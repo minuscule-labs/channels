@@ -13,6 +13,8 @@ import { agentStatusRequestError, pendingAgentInspection, type AgentDiagnosticsS
 import { useAgentActions } from "../lib/use-agent-actions";
 import { actionIsPending } from "../lib/agent-actions";
 import { writeReadSequence } from "../lib/conversation-notifications";
+import { useInboxQuery } from "../lib/inbox";
+import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { isNearTimelineEnd } from "../lib/timeline";
 import { readThreadSelection, threadSelectionStorageKey, writeThreadSelection } from "../lib/thread-selection";
 import { ConversationActivityStrip } from "./conversation-activity-strip";
@@ -112,6 +114,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     retry: false,
     refetchInterval: 60_000,
   });
+  const inbox = useInboxQuery(currentSession.data?.identityId);
+  const threadUnread = useMemo(() => new Map(inbox.isError ? [] : (inbox.data ?? []).map(summary => [summary.conversationId, summary])), [inbox.data, inbox.isError]);
   const threadSelectionKey = currentSession.isSuccess && !activeThread
     ? threadSelectionStorageKey(workspaceId, conversationId, currentSession.data.identityId) : undefined;
   const linkedThread = linkedThreadId ? threads.data?.find(candidate => candidate.id === linkedThreadId
@@ -639,6 +643,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         {linkedThreadId && threads.isSuccess && !threads.isFetching && !linkedThread ? <ErrorNotice
           className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Close thread" onDismiss={() => selectThread()}>Thread is unavailable.</ErrorNotice> : null}
         {threads.error && !activeThread ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Retry threads" onDismiss={() => { void threads.refetch(); }}>{threads.error.message}</ErrorNotice> : null}
+        {inbox.isError && !activeThread && Boolean(threads.data?.length) ? <div role="status" className="flex items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">
+          <span>Unread counts unavailable.</span>
+          <button type="button" className="underline underline-offset-2" onClick={() => { void inbox.refetch(); }}>Retry unread counts</button>
+        </div> : null}
         {bulkActionError ? <ErrorNotice className="border-b border-[var(--danger)]/30 bg-[var(--panel)] px-4 py-2" dismissLabel="Dismiss bulk action error" onDismiss={dismissBulkError}>{bulkActionError}</ErrorNotice> : null}
         {[
           { name: "Conversation status", mutation: lifecycleAction },
@@ -677,8 +685,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             <div>
             {!activeThread&&threads.data?.some(thread=>thread.thread.task)?<section aria-label="Task threads" className="border-b border-[var(--border)] px-4 py-3 sm:px-6">
               <h2 className="mb-2 text-xs font-medium text-[var(--muted)]">Task threads</h2><div className="flex flex-wrap gap-2">
-                {threads.data.filter(thread=>thread.thread.task).map(thread=><button key={thread.id} type="button" className="button-secondary max-w-full text-left" onClick={()=>selectThread(thread)}>
+                {threads.data.filter(thread=>thread.thread.task).map(thread=><button key={thread.id} data-thread-navigation type="button" className="button-secondary max-w-full text-left" onClick={event=>{threadTriggerRef.current=event.currentTarget;selectThread(thread);}}>
                   <span className="truncate">{thread.name}</span><span className="text-xs text-[var(--muted)]">{thread.thread.task?.closedAt?"Closed":thread.thread.task?.state}</span>
+                  <ThreadUnreadBadge count={threadUnread.get(thread.id)?.count} />
                 </button>)}
               </div></section>:null}
             {threadRoot ? <article aria-label="Thread root" className="border-b border-[var(--border)] px-4 py-4 sm:px-6">
@@ -688,6 +697,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             <ConversationTimeline
               messages={messages.data ?? []}
               threads={threads.data?.filter(thread=>!thread.thread.task)}
+              threadUnread={threadUnread}
               hideEmptyState={activeThread}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
               onCopy={async(message,kind)=>{

@@ -110,7 +110,7 @@ test("Activity receives unsubscribed thread replies, keeps full unread counts, a
   await expect(row).toContainText("Activity thread root");
   await expect(row).toContainText("Activity unmentioned thread reply");
   await expect(row.getByLabel("Unread", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Activity unread regression/ }).getByLabel("101 unread messages, 1 direct mention")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Activity unread regression/ }).getByLabel("102 unread messages, 1 direct mention")).toBeVisible();
   const count = (conversationId: string) => page.evaluate(async id => {
     const response = await fetch("/identities/me/inbox");
     const { summaries } = await response.json();
@@ -137,6 +137,7 @@ test("Activity receives unsubscribed thread replies, keeps full unread counts, a
     await expect(page.getByText("Activity arrived without a thread subscription", { exact: true })).toBeVisible();
     await expect.poll(() => count(thread.id)).toBe(0);
     expect(await count(conversation.id)).toBe(101);
+    await expect(page.getByRole("link", { name: /Activity unread regression/ }).getByLabel("101 unread messages, 1 direct mention")).toBeVisible();
     await expect(other.locator(`[data-activity-conversation="${thread.id}"]`)).toBeVisible();
     await expect(other.locator(`[data-activity-conversation="${thread.id}"]`).getByLabel("Unread", { exact: true })).toHaveCount(0);
     const composer = page.getByRole("combobox", { name: "Thread reply", exact: true });

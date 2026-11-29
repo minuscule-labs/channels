@@ -207,6 +207,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
       return { conversationId: conversation.id, workspaceId: conversation.workspaceId,
         parentConversationId: conversation.thread?.parentConversationId, readSequence,
         latestSequence: conversation.messages.at(-1)?.sequence ?? 0,
+        latestMessageAt: conversation.messages.at(-1)?.createdAt,
         count: unread.length, mentionCount: unread.filter(m => m.to.includes(identityId)).length,
         activityCount: unread.filter(message => activityKind(conversation, message, identityId)).length,
         firstUnreadSequence: unread[0]?.sequence };

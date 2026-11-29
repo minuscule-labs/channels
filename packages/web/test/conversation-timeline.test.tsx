@@ -109,3 +109,19 @@ describe("Conversation broadcast labels", () => {
     expect(renderToStaticMarkup(<ConversationTimeline messages={[]} participants={[human, builder]} hideEmptyState />)).toBe("");
   });
 });
+
+describe("Thread unread discovery", () => {
+  it("renders server counts beside links without showing zero or loading badges", () => {
+    const thread = { id: "child", workspaceId: "workspace", name: "Thread", participants: [human, builder], rosterRevision: 1,
+      createdAt: messages[0]!.createdAt, replyCount: 2,
+      thread: { parentConversationId: "conversation-id", rootMessageId: messages[0]!.id, context: [] } };
+    const show = (count?: number) => renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
+      threads={[thread]} threadUnread={count === undefined ? undefined : new Map([[thread.id, { count }]])} onOpenThread={() => undefined} />);
+    expect(show(2)).toContain('aria-label="2 unread replies"');
+    expect(show(2)).toContain('aria-describedby=');
+    expect(show(0)).not.toContain('unread replies');
+    expect(show(0)).not.toContain('aria-describedby=');
+    expect(show()).not.toContain('unread replies');
+    expect(show()).not.toContain('aria-describedby=');
+  });
+});

@@ -7,6 +7,8 @@ export interface ConversationUnreadSummary {
   /** Absent until this human has acknowledged messages; independent of agent processing. */
   readSequence?: number;
   latestSequence: number;
+  /** Latest persisted message, including own/read messages; absent for empty scopes. */
+  latestMessageAt?: string;
   count: number;
   mentionCount: number;
   activityCount: number;
