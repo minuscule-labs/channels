@@ -23,8 +23,16 @@ test("authored message migration upgrades existing conversation folders without 
     const human = await service.createIdentity({ type: "human" });
     const workspace = await service.createWorkspace({ slug: "upgrade", name: "Upgrade" });
     await service.addWorkspaceMember(workspace.id, { identityId: human.id, mentionHandle: "owner", accessRole: "owner" });
-    const conversation = await service.createConversation({ workspaceId: workspace.id, participantIds: [human.id] });
+    // Seed the legacy column shape directly; current storage expects all migrations applied.
+    const conversation = { id: createResourceId("conversation") };
     const now = new Date().toISOString();
+    const seed = createClient({ url });
+    try {
+      await seed.batch([
+        { sql: "INSERT INTO conversations (id, workspace_id, name, created_at, next_sequence, roster_revision) VALUES (?, ?, 'Legacy conversation', ?, 1, 1)", args: [conversation.id, workspace.id, now] },
+        { sql: "INSERT INTO participants (conversation_id, id, type, status, position) VALUES (?, ?, 'human', 'active', 0)", args: [conversation.id, human.id] },
+      ], "write");
+    } finally { seed.close(); }
     const folder = await storage.createConversationFolder({ id: createResourceId("folder"), workspaceId: workspace.id, name: "Existing folder", createdAt: now, updatedAt: now });
     await storage.close();
     const beforeId = createResourceId("message");

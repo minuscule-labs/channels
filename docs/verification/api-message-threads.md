@@ -31,8 +31,9 @@ and production grants were not changed. No release publication/install is implie
 ## Focused evidence
 
 Control/dependency compilation and web type checks passed. Applicable backend
-evidence is 29 checks across core threads, SQLite threads, credential administration,
-MCP and the new thread API. Changed/failing cases were rerun after fixes; this does
+evidence is 32 checks across core threads, SQLite threads, credential administration,
+MCP and the new thread API, including two existing migration cases updated for the
+additive columns and the isolated existing agent-start regression. Changed/failing cases were rerun after fixes; this does
 not claim one local full-workspace suite run.
 
 - Human-thread snapshot, reply/cursor, inherited administration and event behavior.
