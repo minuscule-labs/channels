@@ -93,7 +93,11 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await replyComposer.press("Enter");
   await expect(replyComposer).toHaveValue("");
   await expect(panel.getByText("Thread reply one", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("button", { name: /Open actions for message/ })).toHaveCount(0);
+  await panel.getByRole("button", { name: /Open actions for message/ }).click();
+  await expect(page.getByRole("menuitem")).toHaveCount(1);
+  await expect(page.getByRole("menuitem", { name: "Report to main", exact: true })).toBeEnabled();
+  await expect(page.getByRole("menuitem", { name: "Start thread", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(panel.getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
   await expect(panel).toBeVisible();
   await expect(mainComposer).toHaveValue("Main draft remains here");
