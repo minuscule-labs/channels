@@ -11,7 +11,7 @@ const runtimeRoot = resolve(process.env.MINU_RUNTIME_ROOT ?? resolve(root, "../r
 const output = resolve(root, "release/package");
 const binDirectory = join(output, "dist/bin");
 const assetsDirectory = join(output, "dist/assets");
-const external = ["@libsql/client", "@libsql/client/*", "drizzle-orm", "drizzle-orm/*"];
+const external = ["@libsql/client", "@libsql/client/*", "drizzle-orm", "drizzle-orm/*", "@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/*", "zod", "zod/*"];
 const execFile = promisify(execFileCallback);
 const runtimeSource = JSON.parse(await readFile(join(root, "runtime-source.json"), "utf8"));
 if (!/^[a-f0-9]{40}$/.test(runtimeSource.commit)) throw new Error("runtime-source.json has an invalid Runtime commit");
@@ -95,6 +95,7 @@ await Promise.all([
 
 const workspacePackage = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
 const storagePackage = JSON.parse(await readFile(resolve(root, "packages/storage-drizzle/package.json"), "utf8"));
+const controlPackage = JSON.parse(await readFile(resolve(root, "packages/control/package.json"), "utf8"));
 const releaseMetadata = {
   channelsCommit,
   runtimeCommit,
@@ -115,6 +116,8 @@ const manifest = {
   dependencies: {
     "@libsql/client": storagePackage.dependencies["@libsql/client"],
     "drizzle-orm": storagePackage.dependencies["drizzle-orm"],
+    "@modelcontextprotocol/sdk": controlPackage.dependencies["@modelcontextprotocol/sdk"],
+    "zod": controlPackage.dependencies.zod,
   },
   minuRelease: {
     channelsCommit,

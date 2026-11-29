@@ -6,6 +6,10 @@
 
 The reviewed Channels Agent API delivery adds a narrow, loopback-only credential-authorized status API and authenticated human credential administration. This is an explicit exception to the older MVP authentication/API deferrals below, not approval for hosted deployment, monitoring, message retrieval, lifecycle control or a generic orchestration framework. See [credential contract and provisioning](agent-api-credentials.md). B2 supplies credentials; B3–B5 complete the separate inspection boundary. New keys must not unlock legacy human/service-token endpoints. Authorization on the new API does not retroactively make unchanged legacy APIs confidential. Preserve the communication-only core and separation of collaboration data, private execution state and secrets.
 
+## Subsequent local MCP delivery
+
+The local MCP delivery exposes the existing status API through one stdio tool and the same credentials/permissions. It can target the running v0.0.48 API and does not wait for hosted account work. Message retrieval/search is the next capability slice; authorized thread writes follow their separate rules. See [local MCP inspection](local-mcp.md). This does not expose hosted routes or expand key authority.
+
 ## BLUF
 
 MinuChannels ships as one complete product from human UI through agent execution. Relay, private bindings, local control, and Runtime lifecycle are internal modular subsystems until real non-Conversations consumers justify extraction. MinuRuntime remains independently reusable; the public Conversations core remains communication-only and never executes agents directly.

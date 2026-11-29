@@ -39,6 +39,8 @@
     "@minu/channels-relay": "workspace:*",
     "@minu/channels-relay-storage-drizzle": "workspace:*",
     "@minu/channels-storage-drizzle": "workspace:*",
-    "commander": "^15.0.0"
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "commander": "^15.0.0",
+    "zod": "4.6.7"
   }
 }

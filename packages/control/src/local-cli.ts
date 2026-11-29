@@ -112,6 +112,11 @@ function serviceStatusSummary(status: LocalServiceStatus): string {
 
 async function utilityCommand(args: string[]): Promise<boolean> {
   const command = args[0];
+  if (command === "mcp") {
+    const { runAgentInspectionMcp } = await import("./agent-mcp.ts");
+    await runAgentInspectionMcp(args.slice(1));
+    return true;
+  }
   if (command === "--version" || command === "-V" || command === "version") {
     console.log(await currentVersion());
     return true;
@@ -239,7 +244,7 @@ Lifecycle commands (macOS):
   enable-login, disable-login, remove-service
 
 Other commands:
-  run, paths, doctor, update, version
+  run, mcp, paths, doctor, update, version
 `)
     .showHelpAfterError();
   program.parse(argv);
