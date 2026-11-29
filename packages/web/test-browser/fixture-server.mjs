@@ -194,11 +194,7 @@ const controlService = new LocalControlService({
   runtimes: fixtureRuntimes,
   lifecycle: {
     available: true,
-    // Browser interaction fixture only: real collaboration writes, no model or worker execution.
-    async createConversationTask(parentId,actorIdentityId,input) {
-      const root=input.rootMessageId?{id:input.rootMessageId}:await service.createMessage(parentId,{participantId:actorIdentityId,to:[],body:`Focused task: ${input.brief.title}\n\n${input.brief.objective}`},`focused-task-root:${input.requestId}`);
-      return service.createFocusedTask(parentId,{...input,actorIdentityId,rootMessageId:root.id});
-    },
+    // Browser task observation/Close only: real collaboration writes, no worker execution.
     async closeConversationTask(threadId,actorIdentityId) {
       const task=(await service.getConversationMetadata(threadId)).thread?.task;
       if(!task||!["completed","failed","blocked","cancelled"].includes(task.state))throw new Error("Task not idle");

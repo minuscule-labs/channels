@@ -2,31 +2,29 @@
 
 Updated 29 November 2026 for the project lead.
 
-Channels now supports a complete local task workflow: an agent can create a focused task thread, do the work in a separate session, return a linked result, and continue the original conversation. People can also start these tasks or manually report from any thread to the main conversation.
+Channels now supports a complete local task workflow: an agent can create a focused task thread, do the work in a separate session, return a linked result, and continue the original conversation. People use ordinary threads and can copy a message or its link into the main conversation.
 
 Normal threads and focused tasks use the same saved public conversation context. The distinction is the assignment and return workflow. This delivery reuses the existing conversation model and keeps advanced scheduling, hosted access, and optional context modes outside v1.
 
 ## Delivery status
 
-The API and key-management UI shipped in v0.0.48. The thread additions below are included in the v0.0.49 release preparation. Existing v0.0.48 installations need a packaged update to use them; publication does not update an installation. See the [v0.0.49 release overview](releases/v0.0.49.md).
+The API and key-management UI shipped in v0.0.48. The agent task workflow shipped in v0.0.49. Current source simplifies human menus to Copy link, Copy message and Start/Open thread, with agent permission in Conversation settings; that UI follow-up needs a subsequent packaged update. Existing v0.0.48 installations need a packaged update to use them; publication does not update an installation. See the [v0.0.49 release overview](releases/v0.0.49.md).
 
 | Delivery | Status |
 | --- | --- |
-| Manual Report to main | Merged in [Channels PR 123](https://github.com/minuscule-labs/channels/pull/123) |
 | Native focused task execution and return | Merged in [Channels PR 124](https://github.com/minuscule-labs/channels/pull/124) |
 | Normal thread context as the focused task default | Merged in [Channels PR 125](https://github.com/minuscule-labs/channels/pull/125) |
 | Runtime support for the native tool | Merged in [Runtime PR 35](https://github.com/minuscule-labs/runtime/pull/35) and pinned by Channels |
 
-Native agent delegation currently works with newly started or explicitly replaced owned Pi main sessions. Existing sessions are not automatically replaced to install the tool. The human task UI can use an eligible agent whose Runtime supports managed task execution.
+Native agent delegation currently works with newly started or explicitly replaced owned Pi main sessions. Existing sessions are not automatically replaced to install the tool. Humans request delegation through the main agent; there is no separate human task-creation mode.
 
 ## What users can do
 
 | Workflow | Typical use | What comes back to main |
 | --- | --- | --- |
-| Normal discussion thread | “Explain this decision in more detail.” | A person can use Report to main when useful. |
+| Normal discussion thread | “Explain this decision in more detail.” | A person can write a summary in main and paste a source link. |
 | Agent initiated focused task | “Test this permissions change, report the checks and limits, then continue.” | A linked result and a tool response that lets the original main agent continue. |
-| Human initiated focused task | Start a defined task from a message’s Focused task action and choose an eligible agent. | A linked result for review, without waking the main agent. |
-| Manual Report to main | Share a finding from a normal thread or add a human summary of task work. | An editable, human-authored summary with a link to the source thread. |
+| Copy message and Copy link | Reuse message text or navigate directly to a source message, including inside a thread. | The person chooses what to summarize and share. |
 
 Opening a normal thread does not start an agent. Sending an addressed message can start an eligible thread agent under the existing Start permissions. Explicitly stopped or uncertain sessions still need the existing participant controls.
 
@@ -60,13 +58,18 @@ sequenceDiagram
 
 A result records passed, failed, blocked, or cancelled; a summary; the revision or workspace state tested; checks actually performed; artifact references; and limits. Finishing a turn does not itself count as passing. Malformed output becomes Blocked and remains available in the child for review.
 
-A human-started task follows the same child execution and reporting path, but has no waiting main-agent call to continue.
+Human users create ordinary discussion threads. Agent-created task threads still show progress and results, and keep the existing Close control.
 
-## Manual reporting and closing
+## Sharing messages and closing tasks
 
-Manual reporting is available from each thread message’s actions menu, which pre-fills the draft with that message’s text. The same menu offers Copy thread link. The person reviews or edits it, then posts it to main. Channels adds the source link and attributes the report to that person. It does not copy the full transcript or image attachments. An intentional mention can request follow-up from an already running agent; reporting does not start or resume one.
+Every message menu offers Copy link and Copy message. Main messages also offer
+Start thread, or Open thread when one exists. Copy message copies the original
+text, including Markdown; attachments are not copied. Copy link opens the exact
+message in its conversation/thread. Links do not grant access.
 
-Both task creation and manual reporting preserve the original request for safe retry after a lost response, including across browser reloads. Users should use the original retry action when the outcome is uncertain rather than submit a new request.
+A person can summarize work in main and paste a source link. Human Focused task
+and Report to main controls have been removed from the current UI. Automatic
+reporting for delegated agent work remains part of the native tool workflow.
 
 ```mermaid
 flowchart LR
@@ -84,7 +87,7 @@ The feature extends the existing application layers. Most coordination sits in C
 
 | System area | Responsibility | Main code areas |
 | --- | --- | --- |
-| Web application | Task brief form, delegation policy, task status, results, Close, manual report drafts and retry controls | `packages/web/src/components/`: `conversation-page.tsx`, `focused-task-dialog.tsx`, `thread-report-dialog.tsx`; `packages/web/src/lib/thread-reports.ts` |
+| Web application | Copy actions, normal thread entry, delegation permission in settings, task status/results and Close | `packages/web/src/components/`: `conversation-page.tsx`, `conversation-timeline.tsx`, `conversation-settings-page.tsx` |
 | Core service | Shared thread context capture, brief/result rules, current permissions, task creation and report publication | `packages/core/src/`: `conversation-service.ts`, `thread-tasks.ts`, `types.ts`, `storage.ts` |
 | SQLite storage | Save context and task state; prevent duplicate requests; enforce quota and commit reports together with task updates | `packages/storage-drizzle/src/`: `storage.ts`, `schema.ts`; migration `0016_focused_tasks.sql` |
 | Control | Confirm the caller, start and observe the child, retain the result, return it to main, and verify safe Close | `packages/control/src/`: `agent-host.ts`, `native-thread-tools.ts`, `server.ts` |
@@ -107,11 +110,11 @@ Migration [0016_focused_tasks](../packages/storage-drizzle/drizzle/0016_focused_
 
 The existing one-discussion-thread-per-parent-message rule now applies to normal discussion threads. Multiple focused tasks can attach to the same parent message, with a separate unique request identity preventing duplicate task records.
 
-The public context uses the existing `thread_context_json` field. The brief, child output and parent report use existing message records. Changing focused tasks to the normal context default required no additional migration. Manual reporting also reuses existing messages and request deduplication.
+The public context uses the existing `thread_context_json` field. The brief, child output and parent report use existing message records. Changing focused tasks to the normal context default required no additional migration. Stored reports and legacy server operations remain compatible. Removing human controls and adding copy actions needs no database update.
 
 ## Permissions and v1 limits
 
-An owner or admin must select Allowed before native agent delegation can run. The default Approval required state blocks delegation; v1 does not include an approval inbox or an approve-once flow. Allowed covers creation, execution and return without a separate confirmation for every task. Human task creation uses the current human's permissions.
+An owner or admin who actively participates in the conversation must enable agent delegation in Conversation settings before native delegation can run. The default Approval required state blocks delegation; v1 does not include an approval inbox or an approve-once flow. Allowed covers creation, execution and return without a separate confirmation for every task. Human users create ordinary threads under their existing permissions.
 
 V1 permits one child level and up to five open agent-created tasks per parent conversation. Ordinary discussion threads and human-created tasks do not consume those five slots. One local controller runs at most four tasks simultaneously. A native caller waits for its child; background parallel delegation is deferred.
 
@@ -122,7 +125,7 @@ Existing external API keys do not gain focused task execution permissions automa
 - **Separate conversations still share files.** A task session does not create a worktree or sandbox. Arrange an explicit checkout/worktree when needed, and inspect the reported revision and tested state.
 - **Context is a saved snapshot.** Later decisions in main are not automatically shared. Include important task requirements in the brief.
 - **Uncertain execution needs review.** Recovery observes identifiable existing work and avoids automatically launching a second worker or repeating a task. Some interrupted tasks may require manual inspection or stopping before Close.
-- **A result may be retained without returning to main.** Stop, archive, policy revocation or session replacement can suppress delivery. The child keeps the result; an authorized person can review it and use Report to main.
+- **A result may be retained without returning to main.** Stop, archive, policy revocation or session replacement can suppress delivery. The child keeps the result; an authorized person can review it and copy a summary and source link into main.
 - **Artifacts are references.** This delivery adds no new artifact storage service. Reports link to evidence; they do not automatically upload, download, copy attachments or grant access to it.
 - **Rollout needs an application update and suitable sessions.** Merge status alone does not make the feature available in an already installed app or add the native tool to old workers.
 
@@ -132,6 +135,6 @@ The implementation and context-default follow-up passed focused backend checks, 
 
 A genuine Pi run using GPT-6.1-Sol verified native delegation and continuation before the context-default follow-up. The new default was checked through controlled integration and required CI. Opus and other native caller adapters are not covered by that genuine-model evidence.
 
-The next delivery step is a packaged release following [the release process](releasing.md), including acceptance of the exact installed artifact. Focus that acceptance on delegation from a newly started Pi main session, a visible child with public background, one linked result, continuation in main, manual reporting, and safe Close. Keep brief-only context, hosted MCP, advanced recovery and background scheduling deferred until a demonstrated product need.
+The next delivery step is a packaged release following [the release process](releasing.md), including acceptance of the exact installed artifact. Focus that acceptance on delegation from a newly started Pi main session, a visible child with public background, one linked result, continuation in main, copying message text/links, and safe Close. Keep brief-only context, hosted MCP, advanced recovery and background scheduling deferred until a demonstrated product need.
 
 For implementation details, see [normal threads](conversation-threads.md), [native task behavior](native-thread-workflow.md), and [verification](verification/native-thread-workflow.md).

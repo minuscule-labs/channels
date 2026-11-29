@@ -19,16 +19,12 @@ function MessageRow({
   broadcastTargetLabel,
   thread,
   onOpenThread,
-  onReport,
-  onFocusedTask,
-  onCopyThreadLink,
+  onCopy,
   canStartThread,
 }: {
   thread?: ConversationThread;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onReport?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onFocusedTask?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onCopyThreadLink?(): void;
+  onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   message: ConversationMessage;
   participants: Participant[];
@@ -92,7 +88,7 @@ function MessageRow({
             {thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}
           </button> : null}
         </div>
-        {onOpenThread || onReport || onFocusedTask || onCopyThreadLink ? <DropdownMenu onOpenChange={(open) => { if (open) openingThread.current = false; }}>
+        {onOpenThread || onCopy ? <DropdownMenu onOpenChange={(open) => { if (open) openingThread.current = false; }}>
           <DropdownMenuTrigger asChild>
             <button
               ref={actionsTriggerRef}
@@ -109,6 +105,10 @@ function MessageRow({
             if (openingThread.current) event.preventDefault();
             openingThread.current = false;
           }}>
+            {onCopy ? <>
+              <DropdownMenuItem onSelect={() => onCopy(message, "link")}>Copy link</DropdownMenuItem>
+              <DropdownMenuItem disabled={!message.body.trim()} onSelect={() => onCopy(message, "message")}>Copy message</DropdownMenuItem>
+            </> : null}
             {onOpenThread ? <DropdownMenuItem disabled={!thread && !canStartThread} onSelect={() => {
               if (!actionsTriggerRef.current) return;
               // New threads open asynchronously; keep focus recoverable if creation fails.
@@ -117,15 +117,6 @@ function MessageRow({
             }}>
               {thread ? "Open thread" : "Start thread"}
             </DropdownMenuItem> : null}
-            {onFocusedTask ? <DropdownMenuItem onSelect={() => {
-              if (!actionsTriggerRef.current) return;
-              openingThread.current = true; onFocusedTask(message, actionsTriggerRef.current);
-            }}>Focused task</DropdownMenuItem> : null}
-            {onCopyThreadLink ? <DropdownMenuItem onSelect={onCopyThreadLink}>Copy thread link</DropdownMenuItem> : null}
-            {onReport ? <DropdownMenuItem onSelect={() => {
-              if (!actionsTriggerRef.current) return;
-              openingThread.current = true; onReport(message, actionsTriggerRef.current);
-            }}>Report to main</DropdownMenuItem> : null}
           </DropdownMenuContent>
         </DropdownMenu> : null}
       </div>
@@ -133,12 +124,10 @@ function MessageRow({
   );
 }
 
-function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOpenThread, onReport, onFocusedTask, onCopyThreadLink, canStartThread }: {
+function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOpenThread, onCopy, canStartThread }: {
   thread?: ConversationThread;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onReport?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onFocusedTask?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onCopyThreadLink?(): void;
+  onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   row: TimelineRow;
   participants: Participant[];
@@ -155,7 +144,7 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOp
       </div>
     );
   }
-  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} onOpenThread={onOpenThread} onReport={onReport} onFocusedTask={onFocusedTask} onCopyThreadLink={onCopyThreadLink} canStartThread={canStartThread} />;
+  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />;
 }
 
 function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
@@ -195,17 +184,13 @@ export function ConversationTimeline({
   onViewIssueDetails,
   threads = [],
   onOpenThread,
-  onReport,
-  onFocusedTask,
-  onCopyThreadLink,
+  onCopy,
   canStartThread = false,
   hideEmptyState = false,
 }: {
   threads?: ConversationThread[];
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onReport?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onFocusedTask?(message: ConversationMessage, trigger: HTMLButtonElement): void;
-  onCopyThreadLink?(): void;
+  onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   hideEmptyState?: boolean;
   messages: ConversationMessage[];
@@ -262,7 +247,7 @@ export function ConversationTimeline({
       {timelineItems.map((item) => item.kind === "row"
         ? <TimelineRowView key={item.row.id} row={item.row} participants={attributionParticipants} broadcastTargetLabel={broadcastTargetLabel}
           thread={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
-          onOpenThread={onOpenThread} onReport={onReport} onFocusedTask={onFocusedTask} onCopyThreadLink={onCopyThreadLink} canStartThread={canStartThread} />
+          onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />
         : <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}
           notice={item.notice}

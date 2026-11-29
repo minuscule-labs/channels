@@ -31,34 +31,24 @@ Ordinary with-context session launches use that public snapshot as untrusted ref
 
 Threads inherit the parent's current participants, lifecycle, and working-folder configuration. They cannot independently widen membership, change working folders, or reopen an archived parent. Archive the parent only when managed main/thread work is idle or stopped; an archived parent freezes thread writes and prevents agent starts. Reopen through the parent.
 
-## Returning results to main
+## Sharing messages
 
-Choose **Report to main** from a thread message's actions menu to start a summary
-with that message's text. The same menu offers **Copy thread link** to copy a
-link that opens the thread under its parent conversation. Review
-and edit the draft, then choose **Post to main**. Opening or cancelling the dialog
-posts nothing. The server derives the parent and adds a link back to the thread
-(or the selected reply); it does not copy the full history or image attachments.
+Use a message's actions menu to choose **Copy link** or **Copy message**. Copy
+message copies its original text, including Markdown; image attachments are not
+copied. Copy link opens that exact message, including its thread when applicable.
+Links do not grant access to the conversation.
 
-The report is authored as the current human. Intentional mentions use ordinary
-parent-message routing and may request follow-up from an already running agent;
-this action does not start, resume or replace workers. Parent membership and
-lifecycle permissions still apply. An archived parent cannot receive a report.
+Main-conversation menus also offer **Start thread**, or **Open thread** when one
+already exists. Human users have one thread workflow. To share a result, write a
+summary in main and paste a source link; there is no separate Report to main or
+human Focused task action in the current UI.
 
-The dialog preserves the exact pending payload/key in the user's local draft
-storage before posting. If a response is lost, **Retry original report** recovers
-the same post, including after reload; it does not create a second report. A later
-denial is not proof that an earlier uncertain attempt did not commit. The posted
-receipt offers **View main** to return to that parent message.
+Agents can still delegate bounded work into task threads, return a linked result,
+and continue in main. Workspace owners/admins who actively participate in the
+parent conversation can enable this in **Conversation settings → Agent delegation**.
+Delegated task progress and human Close remain visible. See the [native
+workflow](native-thread-workflow.md).
 
-This manual report action is separate from the implemented native focused-task
-execution and automatic parent continuation.
-The installed v0.0.48 app needs a packaged update before this source feature is
-available there.
-
-Choose **Focused task** from a main-conversation message's actions menu to run
-a bounded assignment anchored to that message.
-
-Focused task threads use the same saved public context plus an explicit brief
-and a separate session; see the [native workflow](native-thread-workflow.md). Existing discussion snapshots and API thread
-creation retain their behavior. Both variants support reviewed Report to main.
+The simplified menus and settings placement require a packaged update after
+v0.0.49. Existing conversations, stored reports and task records remain unchanged;
+no migration is needed for this UI change.
