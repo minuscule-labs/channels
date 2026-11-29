@@ -27,7 +27,7 @@ Keep those browser hostnames distinct: cookies are shared across ports on the sa
 
 ## Iterate and restart
 
-Keep the preview running while changing web components; Vite refreshes the UI. For backend changes, press Ctrl-C in the preview terminal and rerun `pnpm dev:preview`. The build is incremental and the copied data survives. Ctrl-C stops only the preview.
+Keep the preview running while changing web components; Vite refreshes the UI. For backend changes, press Ctrl-C in the preview terminal and rerun `pnpm dev:preview`. The build is incremental and the copied data survives. Ctrl-C stops only the preview. If a preview was started in the background for you, identify its control-listener PID with `lsof -nP -iTCP:47511 -sTCP:LISTEN`, then send `kill -INT <that-pid>` before starting a new foreground preview. Use your chosen control port if you changed it.
 
 Run the smallest affected test files and relevant type checks while developing. Use a focused browser check when the change involves interaction or browser APIs. Review screenshots or the live preview, batch approved changes, and only then prepare a release. Required CI and exact-artifact acceptance still apply when releasing.
 
@@ -67,7 +67,7 @@ A port conflict fails startup rather than silently selecting another port.
 - Production browser keys, service state, run locks, diagnostics, Runtime files and old backups are not copied. API credentials are removed from the copied private database, so production keys cannot authenticate to the preview.
 - Copied workspace roots point to empty folders inside the preview directory; linked Notes folder identifiers are cleared. Authored Skill publication is disabled.
 - No real Runtime adapters are loaded or registered. Startup recovery, Start/Replace, addressed-message execution and native delegation cannot execute agents in this mode. Existing task results remain useful for UI review, but live agent behavior requires a separate isolated execution test.
-- The preview marker prevents an ordinary source launch from accidentally opening copied data with live agents. Always use `pnpm dev:preview` for these directories. Do not remove the marker to enable agents.
+- The preview marker prevents an ordinary source launch from accidentally opening copied data with live agents. Always use `pnpm dev:preview` for these directories. Do not remove the marker to enable agents. The guard is in this source version; do not point an older installed `minu-channels` binary at copied preview data.
 
 Each database snapshot is consistent on its own. The two databases and attachment files are copied sequentially while production continues changing, so this is not an atomic recovery backup. Very recent metadata or an attachment still being written may be absent or temporarily inconsistent. Refresh the preview if that matters. Continue taking complete stopped-data backups for production upgrades and recovery.
 
