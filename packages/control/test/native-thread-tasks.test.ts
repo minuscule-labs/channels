@@ -94,6 +94,13 @@ test("native main turn delegates narrow child, publishes one result and continue
     assert.deepEqual((f.parentResults[0] as {result:unknown}).result,result);
     assert.equal((await f.client.listMessages(f.parent.id)).filter(m=>m.body.includes("View task thread")).length,1);
     assert.equal(f.errors.length,0,f.errors.map(e=>e.message).join("; "));
+    const ownBinding=(await f.store.listConversationBindings(children[0].id))[0];
+    const additional={...ownBinding,id:"additional-task-binding",agentIdentityId:"another-agent",runtimeSessionId:"another-session"};
+    await f.store.putBinding(additional);
+    await assert.rejects(f.host.closeConversationTask(children[0].id,f.owner.id),/Stop other agents/);
+    assert.equal(f.sessions.get(ownBinding.runtimeSessionId)?.status,"idle","Close must reject before suspending any worker");
+    assert.equal((await f.client.getConversation(children[0].id)).thread?.task?.closedAt,undefined);
+    await f.store.deleteBinding(additional.id);
     await f.host.closeConversationTask(children[0].id,f.owner.id);
     assert.ok((await f.client.getConversation(children[0].id)).thread?.task?.closedAt);
   } finally {await f.close();}

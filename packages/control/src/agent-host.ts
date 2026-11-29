@@ -2006,13 +2006,22 @@ export class LocalAgentHost {
   }
 
   async closeConversationTask(threadId: string, actorIdentityId: string): Promise<void> {
+    const releaseAdmission = this.fenceConversationAdmission(threadId);
+    try {
     const child = await this.options.client.getConversation(threadId), task = child.thread?.task;
     if (!task || !taskTerminal(task)) throw new LocalConfigurationRequestError("Finish or stop the task before Close",409,"unavailable");
     await this.baseContext(threadId,task.agentIdentityId,actorIdentityId);
     // Serialize with the ordinary start/stop/replace lifecycle for this exact child.
     await this.exclusive(this.bindingKey(threadId,task.agentIdentityId),async () => {
       if (this.closed || this.quiescing) throw new LocalConfigurationRequestError("Agent host is unavailable",409,"unavailable");
-      const bindings = (await this.options.store.listConversationBindings(threadId)).filter(b => b.agentIdentityId === task.agentIdentityId);
+      const allBindings = await this.options.store.listConversationBindings(threadId);
+      if (allBindings.some(binding => binding.agentIdentityId !== task.agentIdentityId
+          && (binding.state !== "paused" || this.pending.has(this.bindingKey(threadId,binding.agentIdentityId))))
+        || child.participants.some(participant => participant.id !== task.agentIdentityId
+          && this.pending.has(this.bindingKey(threadId,participant.id)))) {
+        throw new LocalConfigurationRequestError("Stop other agents in this task before Close",409,"unavailable");
+      }
+      const bindings = allBindings.filter(b => b.agentIdentityId === task.agentIdentityId);
       if (bindings.length > 1) throw new LocalConfigurationRequestError("Task session is uncertain",409,"unavailable");
       const binding = bindings[0];
       if (binding && binding.state !== "paused") {
@@ -2032,7 +2041,9 @@ export class LocalAgentHost {
       await this.options.client.transitionFocusedTask(threadId,{ actorIdentityId,expectedStates:[task.state],
         closeAdmission:{ expiresAt:new Date(Date.now()+5000).toISOString() } });
       await this.retireBinding(threadId,task.agentIdentityId);
+      for (const binding of allBindings) if (binding.agentIdentityId !== task.agentIdentityId) await this.retireBinding(threadId,binding.agentIdentityId);
     });
+    } finally { releaseAdmission(); }
   }
 
   private runFocusedTask(child: ConversationThread, guard: () => Promise<void>) {

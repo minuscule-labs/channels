@@ -167,6 +167,7 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   Close until execution is proven idle/stopped. No automatic orphan adoption is
   claimed in this delivery.
 - Close is owner/admin only and rejects active/queued work. A connected idle child
+  can close after any additional agents in that task have been stopped. The child
   is delivery-fenced and suspended through Runtime's idle-only boundary before
   Close commits. Closed scopes reject new messages, responses and agent starts.
   Completion/reporting alone does not close a task.
