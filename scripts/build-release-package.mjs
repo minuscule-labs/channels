@@ -65,6 +65,11 @@ await Promise.all([
     resolve(runtimeRoot, "packages/pi/dist/src/owned-worker.js"),
     join(binDirectory, "owned-worker.js"),
   ),
+  // The owned worker loads this extension by URL; it is not a static import in its bundle.
+  bundle(
+    resolve(runtimeRoot, "packages/pi/dist/src/host-tools-extension.js"),
+    join(binDirectory, "host-tools-extension.js"),
+  ),
   // Keep each adapter beside its own worker; both resolve worker URLs relative to import.meta.url.
   bundle(
     resolve(runtimeRoot, "packages/codex/dist/src/index.js"),
