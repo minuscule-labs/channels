@@ -77,7 +77,7 @@ export interface UpdateLocalRuntimeModelPolicyInput {
 }
 
 /** Browser-facing agent API credential administration contract; summaries never include secrets or digests. */
-export type AgentCredentialCapability = "conversation.inspect" | "conversation.read";
+export type AgentCredentialCapability = "conversation.inspect" | "conversation.read" | "conversation.thread.create";
 export interface AgentCredentialGrant { conversationId: string; includeThreads: boolean }
 export type AgentCredentialScopeInput =
   | { mode: "generic"; grants: AgentCredentialGrant[] }

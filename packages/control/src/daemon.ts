@@ -1,3 +1,4 @@
+import { AgentThreadCreates } from "./agent-threads.ts";
 import { ConversationClient } from "@minu/channels-core/client";
 import {
   DrizzleLibSqlRelayStorage,
@@ -165,6 +166,13 @@ export async function createLocalControlDaemon(
       allowedOrigins: [browserSessions.browserOrigin],
       browserSessions,
       agentCredentials,
+      agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: client,
+        async canCreateTarget(principalIdentityId, target) {
+          // Explicit local owner/admin resource entitlement; active parent participation is also required.
+          await agentCredentials.authorizeAdministrator(target.workspaceId, principalIdentityId);
+          return true;
+        },
+      }),
       agentInspection: new AgentStatusInspection({ authorization, bindings: store, status: service, now: options.now }),
       agentMessages: new AgentMessageReads({ conversations: client, authorization: new AgentConversationAuthorization({
         credentials: agentCredentials, conversations: client, now: options.now, capability: "conversation.read",

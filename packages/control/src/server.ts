@@ -1,3 +1,5 @@
+import { AGENT_THREAD_CREATE_PATH, type AgentThreadCreates } from "./agent-threads.ts";
+import { handleAgentThreadHttp } from "./agent-threads-http.ts";
 import type {
   ConversationMetadata,
   ConversationMessage,
@@ -1516,6 +1518,7 @@ export interface LocalControlHttpServerOptions {
   agentCredentials?: AgentCredentialService;
   agentInspection?: AgentStatusInspection;
   agentMessages?: AgentMessageReads;
+  agentThreads?: AgentThreadCreates;
 }
 
 export interface LocalControlHttpServer {
@@ -1608,7 +1611,9 @@ export async function createLocalControlHttpServer(
     }
     const requestPath = new URL(request.url ?? "/", `http://${request.headers.host}`).pathname;
     if (requestPath === "/api/agent" || requestPath.startsWith("/api/agent/")) {
-      if (requestPath === AGENT_MESSAGES_PATH || requestPath === AGENT_MESSAGE_SEARCH_PATH) {
+      if (requestPath === AGENT_THREAD_CREATE_PATH) {
+        void handleAgentThreadHttp(request, response, { threads: options.agentThreads, origin });
+      } else if (requestPath === AGENT_MESSAGES_PATH || requestPath === AGENT_MESSAGE_SEARCH_PATH) {
         void handleAgentMessagesHttp(request, response, { messages: options.agentMessages, origin });
       } else void handleAgentInspectionHttp(request, response, { inspection: options.agentInspection, origin });
       return;

@@ -15,6 +15,7 @@ import {
   ConversationMessageIdConflictError,
   ConversationAttachmentUnavailableError,
   ConversationFolderConflictError,
+  ConversationThreadUnavailableError,
   ConversationResponseRetiredError,
   InMemoryConversationStorage,
   type ConversationAttachmentRecord,
@@ -793,8 +794,6 @@ export class ConversationService {
       await this.assertActiveWorkspaceIdentity(parent, actor.id);
       const root = parent.messages.find((message) => message.id === input.rootMessageId);
       if (!root) throw new ConversationValidationError("Root message is not in this Conversation");
-      const existing = (await this.listThreads(conversationId)).find((thread) => thread.thread.rootMessageId === root.id);
-      if (existing) return existing;
       // Capture the public parent at first creation, reserving the root even
       // when it is older than the recent window or larger than the background budget.
       const context: ConversationMessage[] = [structuredClone(root)];
@@ -806,7 +805,9 @@ export class ConversationService {
         characters += message.body.length;
       }
       context.sort((left, right) => left.sequence - right.sequence);
-      const thread = await this.storage.createConversation({
+      if (input.administratorAdmission && (typeof input.administratorAdmission.workspaceId !== "string"
+        || typeof input.administratorAdmission.expiresAt !== "string")) throw new ConversationValidationError("Invalid thread admission");
+      const committed = await this.storage.commitHumanThread({
         id: createResourceId("conversation"),
         workspaceId: parent.workspaceId,
         name: `Thread #${root.sequence}`,
@@ -814,15 +815,16 @@ export class ConversationService {
         rosterRevision: parent.rosterRevision,
         createdAt: new Date().toISOString(),
         messages: [],
-        thread: { parentConversationId: conversationId, rootMessageId: root.id, context },
-      }).catch(async (error) => {
-        // The unique parent/root key also handles callers using another service instance.
-        const raced = (await this.listThreads(conversationId)).find((candidate) => candidate.thread.rootMessageId === root.id);
-        if (raced) return { ...raced, messages: [] };
+        thread: { parentConversationId: conversationId, rootMessageId: root.id, context,
+          createdBy: { identityId: actor.id, source: input.administratorAdmission ? "api" : "human" } },
+      }, { actorIdentityId: actor.id, expectedRosterRevision: parent.rosterRevision,
+        administratorAdmission: input.administratorAdmission }).catch(error => {
+        if (error instanceof ConversationThreadUnavailableError) throw new ConversationConflictError("Thread target changed or is unavailable");
         throw error;
       });
-      this.notifyConversationUpdated(conversationId);
-      return { ...thread, thread: thread.thread!, replyCount: thread.messages.length };
+      if (committed.created) this.notifyConversationUpdated(conversationId);
+      return { ...committed.conversation, participants: parent.participants, rosterRevision: parent.rosterRevision,
+        thread: committed.conversation.thread!, replyCount: committed.conversation.messages.length };
     }));
   }
 

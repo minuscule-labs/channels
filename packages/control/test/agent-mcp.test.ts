@@ -61,7 +61,7 @@ test("MCP stdio: real daemon and key permissions, strict schema, no data mutatio
   t.after(() => client.close());
   await client.connect(transport);
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name), [AGENT_MCP_TOOL, "conversation_messages", "conversation_search"]);
+  assert.deepEqual(tools.map(tool => tool.name), [AGENT_MCP_TOOL, "conversation_messages", "conversation_search", "conversation_thread_create"]);
   assert.equal(tools[0]!.inputSchema.additionalProperties, false);
   assert.deepEqual(Object.keys(tools[0]!.inputSchema.properties!), ["conversationId"]);
   const before = { messages: await fixture.client.listMessages(fixture.conversation.id),

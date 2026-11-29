@@ -422,6 +422,7 @@ export async function createConversationHttpServer(
       }
       if (threadsMatch && request.method === "POST") {
         const input = await readJson(request) as CreateThreadInput;
+        if (actor && input.administratorAdmission !== undefined) throw new ConversationValidationError("Thread service admission is not a browser input");
         requireActor(input as unknown as Record<string, unknown>, actor, "actorIdentityId");
         json(response, 200, { thread: await service.createThread(threadsMatch[1]!, input) });
         return;

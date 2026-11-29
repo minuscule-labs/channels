@@ -183,11 +183,15 @@ export interface ConversationThreadOrigin {
   rootMessageId: string;
   /** Immutable public background from first thread creation; bounded, with the root always retained. Never a private transcript. */
   context: ConversationMessage[];
+  /** Omitted on legacy threads; never inferred from the root message author. */
+  createdBy?: { identityId: string; source: "human" | "api" };
 }
 
 export interface CreateThreadInput {
   actorIdentityId: string;
   rootMessageId: string;
+  /** Trusted service admission for a delegated owner/admin write. Never a model-selected actor. */
+  administratorAdmission?: { workspaceId: string; expiresAt: string };
 }
 
 export interface ConversationThread extends ConversationMetadata {

@@ -613,6 +613,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             This Conversation is archived and read-only. Reopen it to send messages, edit participants, or manage agents.
           </div>
         ) : null}
+        {activeThread && metadata.data.thread?.createdBy?.source === "api" ? <p aria-label="Thread creation" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)] sm:px-6">
+          Started by {metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.displayName
+            ?? metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.handle ?? "a former participant"} via API
+        </p> : null}
         {openThread.error ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Dismiss thread error" onDismiss={openThread.reset}>{openThread.error.message}</ErrorNotice> : null}
         {linkedThreadId && threads.isSuccess && !threads.isFetching && !linkedThread ? <ErrorNotice
           className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Close thread" onDismiss={() => selectThread()}>Thread is unavailable.</ErrorNotice> : null}

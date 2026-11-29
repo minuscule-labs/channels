@@ -1,6 +1,6 @@
 import { listInbox, listActivity } from "./inbox.ts";
 import { createClient, LibsqlError, type Client } from "@libsql/client";
-import { assertConversationLifecycle, ConversationMessageIdConflictError, ConversationAttachmentUnavailableError, ConversationFolderConflictError, ConversationResponseRetiredError, normalizeConversationFolderName } from "@minu/channels-core";
+import { assertConversationLifecycle, ConversationMessageIdConflictError, ConversationAttachmentUnavailableError, ConversationFolderConflictError, ConversationThreadUnavailableError, ConversationResponseRetiredError, normalizeConversationFolderName } from "@minu/channels-core";
 import { chmod, mkdir } from "node:fs/promises";
 import type {
   Conversation,
@@ -14,6 +14,7 @@ import type {
   ConversationStorage,
   Identity,
   IdentityUpdateResult,
+  HumanThreadCommitOptions,
   MessageCommitResult,
   MessageListOptions,
   MessageAttachment,
@@ -39,6 +40,7 @@ function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<Con
       parentConversationId: row.parentConversationId,
       rootMessageId: row.rootMessageId,
       context: row.threadContext ?? [],
+      ...(row.threadCreatorIdentityId && row.threadCreationSource ? { createdBy: { identityId: row.threadCreatorIdentityId, source: row.threadCreationSource } } : {}),
     },
   } : {};
 }
@@ -112,6 +114,7 @@ const pendingMessageCommits = new Map<
   { requestFingerprint: string; commit: Promise<MessageCommitResult> }
 >();
 const pendingResponseCommits = new Map<string, Promise<ResponseResult>>();
+const pendingHumanThreadCommits = new Map<string, Promise<unknown>>();
 const pendingWorkspaceMemberUpdates = new Map<string, Promise<unknown>>();
 const pendingConversationRosterUpdates = new Map<string, Promise<unknown>>();
 
@@ -480,6 +483,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         rosterRevision: conversation.rosterRevision,
         parentConversationId: conversation.thread?.parentConversationId,
         rootMessageId: conversation.thread?.rootMessageId,
+        threadCreatorIdentityId: conversation.thread?.createdBy?.identityId,
+        threadCreationSource: conversation.thread?.createdBy?.source,
         threadContext: conversation.thread?.context,
       });
       if (conversation.participants.length > 0) {
@@ -504,6 +509,74 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       participants: conversation.participants.map((participant) => ({ ...participant })),
       messages: [],
     };
+  }
+
+  async commitHumanThread(candidate: Conversation, options: HumanThreadCommitOptions): Promise<{ conversation: Conversation; created: boolean }> {
+    // Avoid blocking this event loop on a second local connection's busy timeout.
+    // The transaction below remains the authority/uniqueness boundary across processes.
+    const prior = pendingHumanThreadCommits.get(this.storageKey) ?? Promise.resolve();
+    const current = prior.catch(() => undefined).then(() => this.commitHumanThreadOnce(candidate, options));
+    pendingHumanThreadCommits.set(this.storageKey, current);
+    try { return await current; }
+    finally { if (pendingHumanThreadCommits.get(this.storageKey) === current) pendingHumanThreadCommits.delete(this.storageKey); }
+  }
+
+  private async commitHumanThreadOnce(candidate: Conversation, options: HumanThreadCommitOptions): Promise<{ conversation: Conversation; created: boolean }> {
+    const origin = candidate.thread;
+    if (!origin || candidate.folderId != null || candidate.messages.length) throw new ConversationThreadUnavailableError("Invalid thread candidate");
+    // Lock before reading current authority and the unique parent/root relation.
+    const transaction = await this.client.transaction("write");
+    let threadId = candidate.id;
+    let created = false;
+    try {
+      const { rows } = await transaction.execute({ sql: `
+        SELECT c.workspace_id, c.parent_conversation_id, c.roster_revision, w.status AS workspace_status,
+               i.type AS identity_type, i.status AS identity_status, p.type AS participant_type,
+               p.status AS participant_status, m.status AS member_status, m.access_role,
+               coalesce(l.state, 'active') AS lifecycle
+        FROM conversations c
+        JOIN workspaces w ON w.id = c.workspace_id
+        JOIN identities i ON i.id = ?
+        JOIN participants p ON p.conversation_id = c.id AND p.id = i.id
+        JOIN workspace_members m ON m.workspace_id = c.workspace_id AND m.identity_id = i.id
+        LEFT JOIN conversation_lifecycles l ON l.conversation_id = c.id
+        WHERE c.id = ?`, args: [options.actorIdentityId, origin.parentConversationId] });
+      const parent = rows[0];
+      const admission = options.administratorAdmission;
+      const expired = () => admission && (!Number.isFinite(Date.parse(admission.expiresAt)) || Date.parse(admission.expiresAt) <= Date.now());
+      if (!parent || parent.workspace_id !== candidate.workspaceId || parent.parent_conversation_id !== null
+        || parent.roster_revision !== options.expectedRosterRevision || parent.workspace_status !== "active"
+        || parent.identity_type !== "human" || parent.identity_status !== "active"
+        || parent.participant_type !== "human" || parent.participant_status === "disabled" || parent.member_status !== "active"
+        || parent.lifecycle === "settled" || (admission && (admission.workspaceId !== parent.workspace_id
+          || !["owner", "admin"].includes(String(parent.access_role)) || expired()))) {
+        throw new ConversationThreadUnavailableError("Thread target changed or is unavailable");
+      }
+      if (!(await transaction.execute({ sql: "SELECT id FROM messages WHERE id = ? AND conversation_id = ?",
+        args: [origin.rootMessageId, origin.parentConversationId] })).rows.length) {
+        throw new ConversationThreadUnavailableError("Thread root is unavailable");
+      }
+      const existing = (await transaction.execute({ sql: "SELECT id FROM conversations WHERE parent_conversation_id = ? AND root_message_id = ?",
+        args: [origin.parentConversationId, origin.rootMessageId] })).rows[0];
+      if (existing) threadId = String(existing.id);
+      else {
+        await transaction.execute({ sql: `INSERT INTO conversations
+          (id, workspace_id, name, folder_id, created_at, next_sequence, roster_revision, parent_conversation_id, root_message_id, thread_context_json, thread_creator_identity_id, thread_creation_source)
+          VALUES (?, ?, ?, NULL, ?, 1, ?, ?, ?, ?, ?, ?)`, args: [candidate.id, candidate.workspaceId, candidate.name,
+          candidate.createdAt, candidate.rosterRevision, origin.parentConversationId, origin.rootMessageId, JSON.stringify(origin.context), options.actorIdentityId, admission ? "api" : "human"] });
+        for (const [position, participant] of candidate.participants.entries()) await transaction.execute({ sql: `INSERT INTO participants
+          (conversation_id, id, handle, type, display_name, role, profile, status, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [candidate.id, participant.id, participant.handle ?? null, participant.type, participant.displayName ?? null,
+            participant.role ?? null, participant.profile ?? null, participant.status ?? "active", position] });
+        created = true;
+      }
+      if (expired()) throw new ConversationThreadUnavailableError("Thread admission expired");
+      await transaction.commit();
+    } catch (error) { await transaction.rollback(); throw error; }
+    finally { transaction.close(); }
+    const conversation = await this.getConversation(threadId);
+    if (!conversation) throw new ConversationThreadUnavailableError("Committed thread unavailable");
+    return { conversation, created };
   }
 
   async listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]> {

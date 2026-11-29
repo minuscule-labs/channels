@@ -3,24 +3,27 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { createConversationHttpServer } from "@minu/channels-core";
+import { DrizzleLibSqlConversationStorage } from "@minu/channels-storage-drizzle";
+import { ConversationService, createConversationHttpServer } from "@minu/channels-core";
 import { ConversationClient } from "@minu/channels-core/client";
 import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "@minu/channels-relay-storage-drizzle";
 import type { AgentCredentialIssue } from "../../src/agent-credentials.ts";
 import { createLocalControlDaemon } from "../../src/daemon.ts";
 
 /** Disposable real daemon/credential HTTP/SQLite fixture; never opens the installed product. */
-export async function createMcpInspectionFixture(options: { capabilities?: Array<"conversation.inspect" | "conversation.read">; includeThreads?: boolean } = {}) {
+export async function createMcpInspectionFixture(options: { capabilities?: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create">; includeThreads?: boolean; persistentConversations?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "channels-local-mcp-"));
+  let conversations: DrizzleLibSqlConversationStorage | undefined;
   let core: Awaited<ReturnType<typeof createConversationHttpServer>> | undefined;
   let daemon: Awaited<ReturnType<typeof createLocalControlDaemon>> | undefined;
   let store: DrizzleLibSqlRelayStorage | undefined;
   const close = async () => {
-    await daemon?.close(); await store?.close(); await core?.close();
+    await daemon?.close(); await store?.close(); await core?.close(); await conversations?.close();
     await rm(directory, { recursive: true, force: true });
   };
   try {
-    core = await createConversationHttpServer();
+    if (options.persistentConversations) conversations = await DrizzleLibSqlConversationStorage.open({ url: `file:${join(directory, "conversations.db")}` });
+    core = await createConversationHttpServer(conversations ? { service: new ConversationService(conversations) } : {});
     const client = new ConversationClient(core.endpoint, { serviceToken: core.serviceToken });
     const owner = await client.createIdentity({ type: "human", displayName: "MCP fixture owner" });
     const agent = await client.createIdentity({ type: "agent", displayName: "MCP fixture agent" });
