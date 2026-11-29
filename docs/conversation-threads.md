@@ -50,8 +50,8 @@ the same post, including after reload; it does not create a second report. A lat
 denial is not proof that an earlier uncertain attempt did not commit. The posted
 receipt offers **View main** to return to that parent message.
 
-This manual report action is separate from native focused-task execution and
-automatic parent continuation, which remain the subsequent implementation slice.
+This manual report action is separate from the implemented native focused-task
+execution and automatic parent continuation.
 The installed v0.0.48 app needs a packaged update before this source feature is
 available there.
 
