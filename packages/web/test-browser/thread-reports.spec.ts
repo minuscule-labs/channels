@@ -27,11 +27,19 @@ async function setup(page: Page, request: APIRequestContext, slug: string) {
   return { workspace, conversation, thread, panel };
 }
 
-test("manual thread report reviews a message, posts only the edited summary and returns to main", async ({ page, request }) => {
+test("manual thread report reviews a message, posts only the edited summary and returns to main", async ({ page, request }, info) => {
   const f = await setup(page, request, "thread-report-review");
+  await expect(f.panel.getByRole("button",{name:"Report to main",exact:true})).toHaveCount(0);
   let posts = 0; page.on("request", request => { if (request.method() === "POST" && request.url().endsWith(`/conversations/${f.thread.id}/reports`)) posts++; });
   const actions = f.panel.getByRole("button", { name: "Open actions for message 1", exact: true });
-  await actions.click(); await page.getByRole("menuitem", { name: "Report to main", exact: true }).click();
+  await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
+  await actions.click();await page.getByRole("menuitem",{name:"Copy thread link",exact:true}).click();
+  await expect(f.panel.getByRole("status").filter({hasText:"Thread link copied."})).toBeVisible();
+  const link=await page.evaluate(()=>navigator.clipboard.readText());
+  expect(new URL(link).pathname).toBe(`/app/workspaces/${f.workspace.id}/conversations/${f.conversation.id}`);
+  expect(new URL(link).searchParams.get("threadId")).toBe(f.thread.id);
+  await actions.click();await page.screenshot({path:info.outputPath("thread-actions.png")});
+  await page.getByRole("menuitem", { name: "Report to main", exact: true }).click();
   const report = page.getByRole("dialog", { name: "Report to main", exact: true });
   await expect(report.getByRole("textbox", { name: "Report", exact: true })).toHaveValue("Selected test result");
   expect(posts).toBe(0);
@@ -64,14 +72,16 @@ test("manual report recovers an unknown committed response with the original pay
     }
     else await route.continue();
   });
-  await f.panel.getByRole("button", { name: "Report to main", exact: true }).click();
+  await f.panel.getByRole("button", { name: "Open actions for message 1", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Report to main", exact: true }).click();
   const report = page.getByRole("dialog", { name: "Report to main", exact: true });
   await report.getByRole("textbox", { name: "Report", exact: true }).fill(body);
   await report.getByRole("button", { name: "Post to main", exact: true }).click();
   await expect(report.getByRole("alert")).toContainText("outcome couldn’t be confirmed");
   await expect(report.getByRole("textbox", { name: "Report", exact: true })).toBeDisabled();
   await page.reload();
-  await f.panel.getByRole("button", { name: "Report to main", exact: true }).click();
+  await f.panel.getByRole("button", { name: "Open actions for message 1", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Report to main", exact: true }).click();
   await expect(report.getByRole("textbox", { name: "Report", exact: true })).toHaveValue(body);
   await report.getByRole("button", { name: "Retry original report", exact: true }).click();
   await expect(report.getByRole("status")).toContainText("Report posted");

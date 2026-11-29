@@ -56,9 +56,11 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const viewHash = onCloseThread ? (targetSequence === undefined ? "" : `message-${targetSequence}`) : location.hash;
   const [rosterOpen, setRosterOpen] = useState(false);
   const [report, setReport] = useState<{ source?: ConversationMessage }>();
-  const [focusedTaskOpen,setFocusedTaskOpen]=useState(false);
+  const [focusedTaskRoot,setFocusedTaskRoot]=useState<string>();
+  const focusedTaskTrigger = useRef<HTMLButtonElement | null>(null);
   const [taskCloseError,setTaskCloseError]=useState<string>();
   const [taskClosing,setTaskClosing]=useState(false);
+  const [copyFeedback,setCopyFeedback]=useState<string>();
   const reportTrigger = useRef<HTMLButtonElement | null>(null);
   const [threadSelection, setThreadSelection] = useState<{ key: string; thread: ConversationThread }>();
   const [readingParentThreadId, setReadingParentThreadId] = useState<string>();
@@ -544,11 +546,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
 
   return (
     <Dialog.Root open={Boolean(selectedThread)} modal={false} onOpenChange={(open) => { if (!open) selectThread(); }}>
-      {focusedTaskOpen && currentSession.data?.identityId ? <FocusedTaskDialog key={`${conversationId}:${currentSession.data.identityId}`}
-        workspaceId={workspaceId} parentId={conversationId} actorId={currentSession.data.identityId}
+      {focusedTaskRoot && currentSession.data?.identityId ? <FocusedTaskDialog key={`${conversationId}:${currentSession.data.identityId}`}
+        workspaceId={workspaceId} parentId={conversationId} actorId={currentSession.data.identityId} rootMessageId={focusedTaskRoot}
+        returnFocus={()=>focusedTaskTrigger.current?.focus()}
         agents={participants.filter(p=>p.type==="agent"&&p.status==="active")} allowed={metadata.data.agentTaskPolicy==="allowed"}
         onPolicyChange={()=>{void queryClient.invalidateQueries({queryKey:queryKeys.conversation(conversationId),exact:true});}}
-        onClose={()=>setFocusedTaskOpen(false)} onCreated={thread=>{setFocusedTaskOpen(false);selectThread(thread);
+        onClose={()=>setFocusedTaskRoot(undefined)} onCreated={thread=>{setFocusedTaskRoot(undefined);selectThread(thread);
           void queryClient.invalidateQueries({queryKey:queryKeys.conversationThreads(conversationId),exact:true});}}/>:null}
       {report && metadata.data.thread && currentSession.data?.identityId ? <ThreadReportDialog
         workspaceId={workspaceId} threadId={conversationId} parentId={metadata.data.thread.parentConversationId}
@@ -625,12 +628,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               onDismissBulkResults={() => setBulkResults(undefined)}
             />
           </Drawer>
-          {!activeThread && !settled && canManageAgents && currentParticipant?.status==="active" ? <button type="button" className="button-secondary" onClick={()=>setFocusedTaskOpen(true)}>Focused task</button>:null}
-          {activeThread && !settled && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" ? <button type="button" className="button-secondary" onClick={event => {
-            reportTrigger.current = event.currentTarget; setReport({});
-          }}>Report to main</button> : null}
           {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
         </header>
+        {copyFeedback ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">{copyFeedback}</p> : null}
         {connection === "polling" ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">Live updates are unavailable in this browser. Checking periodically; notification sounds are unavailable in this fallback mode.</p> : null}
         {settled ? (
           <div className="border-b border-[var(--border)] bg-[var(--panel)] px-4 py-2 text-xs text-[var(--muted)]" role="status">
@@ -642,7 +642,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             ?? metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.handle ?? "a former participant"} via API
         </p> : null}
         {focusedTask?<div aria-label="Focused task status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
-          <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"} · explicit brief only</span>
+          <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"}</span>
           {focusedTask.result&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
           {!taskClosed&&!taskBusy&&canManageAgents?<button className="button-secondary ml-auto" type="button" disabled={taskClosing} onClick={async()=>{
             setTaskClosing(true);setTaskCloseError(undefined);
@@ -707,6 +707,15 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               threads={threads.data?.filter(thread=>!thread.thread.task)}
               hideEmptyState={activeThread}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
+              onFocusedTask={!activeThread && !settled && canManageAgents && currentParticipant?.status==="active" ? (message,trigger)=>{
+                focusedTaskTrigger.current=trigger;setFocusedTaskRoot(message.id);
+              }:undefined}
+              onCopyThreadLink={activeThread && metadata.data.thread ? async()=>{
+                const link=new URL(`/app/workspaces/${encodeURIComponent(workspaceId)}/conversations/${encodeURIComponent(metadata.data.thread!.parentConversationId)}`,window.location.origin);
+                link.searchParams.set("threadId",conversationId);setCopyFeedback(undefined);
+                try{await navigator.clipboard.writeText(link.href);setCopyFeedback("Thread link copied.");}
+                catch{setCopyFeedback("Couldn’t copy the thread link. Copy the address from your browser instead.");}
+              }:undefined}
               onReport={activeThread && !settled && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" ? (message, trigger) => {
                 reportTrigger.current = trigger; setReport({ source: message });
               } : undefined}

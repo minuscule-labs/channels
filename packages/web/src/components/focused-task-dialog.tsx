@@ -5,19 +5,20 @@ import type { Participant } from "@minu/channels-core/types";
 import { conversations, localControl } from "../lib/api";
 import { participantLabel } from "../lib/participants";
 
-type Intent = { requestId:string; agentIdentityId:string; brief:TaskBrief };
+type Intent = { requestId:string; agentIdentityId:string; rootMessageId?:string; brief:TaskBrief };
 function restore(key:string):Intent|undefined {
   try {
     const value=JSON.parse(localStorage.getItem(key)??"null") as Intent|null;
     return value && typeof value.requestId==="string" && typeof value.agentIdentityId==="string" && typeof value.brief?.title==="string"
+      && (value.rootMessageId===undefined||typeof value.rootMessageId==="string")
       && typeof value.brief.objective==="string" && [value.brief.constraints,value.brief.decisions,value.brief.acceptanceCriteria,value.brief.artifacts]
         .every(items=>Array.isArray(items)&&items.every(item=>typeof item==="string")) ? value : undefined;
   } catch {return undefined;}
 }
 const empty = ():TaskBrief=>({title:"",objective:"",constraints:[],decisions:[],acceptanceCriteria:[],artifacts:[]});
-export function FocusedTaskDialog({workspaceId,parentId,actorId,agents,allowed,onPolicyChange,onCreated,onClose}:{
-  workspaceId:string;parentId:string;actorId:string;agents:Participant[];allowed:boolean;
-  onPolicyChange():void;onCreated(thread:ConversationThread):void;onClose():void;
+export function FocusedTaskDialog({workspaceId,parentId,actorId,rootMessageId,agents,allowed,onPolicyChange,onCreated,onClose,returnFocus}:{
+  workspaceId:string;parentId:string;actorId:string;rootMessageId:string;agents:Participant[];allowed:boolean;
+  onPolicyChange():void;onCreated(thread:ConversationThread):void;onClose():void;returnFocus():void;
 }) {
   const key=`channels.focused-task.${workspaceId}.${parentId}.${actorId}`;
   const [intent,setIntent]=useState(()=>restore(key));
@@ -26,11 +27,11 @@ export function FocusedTaskDialog({workspaceId,parentId,actorId,agents,allowed,o
   const [busy,setBusy]=useState(false),[policyBusy,setPolicyBusy]=useState(false),[error,setError]=useState<string>();
   const [policyAllowed,setPolicyAllowed]=useState(allowed);
   useEffect(()=>{setPolicyAllowed(allowed);},[allowed]);
-  const busyRef=useRef(false);
+  const busyRef=useRef(false),createdRef=useRef(false);
   const field=(name:keyof TaskBrief,value:string)=>setBrief(current=>({...current,[name]:name==="title"||name==="objective"?value:value.split("\n")}));
   async function submit(){
     if(busyRef.current)return;
-    const input=intent??{requestId:crypto.randomUUID(),agentIdentityId:agentId,brief:{...brief,
+    const input=intent??{requestId:crypto.randomUUID(),agentIdentityId:agentId,rootMessageId,brief:{...brief,
       constraints:brief.constraints.filter(x=>x.trim()),decisions:brief.decisions.filter(x=>x.trim()),
       acceptanceCriteria:brief.acceptanceCriteria.filter(x=>x.trim()),artifacts:brief.artifacts.filter(x=>x.trim())}};
     if(!input.brief.title.trim()||!input.brief.objective.trim()||!input.agentIdentityId)return;
@@ -47,12 +48,12 @@ export function FocusedTaskDialog({workspaceId,parentId,actorId,agents,allowed,o
     try {
       const thread=await localControl.createConversationTask(parentId,input);
       if(thread.thread?.parentConversationId!==parentId||!thread.thread.task)throw new Error();
-      localStorage.removeItem(key);onCreated(thread);
+      localStorage.removeItem(key);createdRef.current=true;onCreated(thread);
     } catch {setError("The task may have been created. Inspect its thread or retry the original task. Its brief is kept unchanged for retry.");}
     finally{busyRef.current=false;setBusy(false);}
   }
   return <Dialog.Root open onOpenChange={open=>{if(!open&&!busy)onClose();}}>
-    <Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-50 bg-black/45"/><Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[90dvh] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel)] shadow-2xl">
+    <Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-50 bg-black/45"/><Dialog.Content onCloseAutoFocus={event=>{if(!createdRef.current){event.preventDefault();returnFocus();}}} className="fixed left-1/2 top-1/2 z-50 flex max-h-[90dvh] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel)] shadow-2xl">
       <header className="border-b border-[var(--border)] px-5 py-4"><Dialog.Title className="font-semibold">Focused task</Dialog.Title>
         <Dialog.Description className="mt-1 text-sm text-[var(--muted)]">Run a bounded task in a separate session and report its result to main.</Dialog.Description></header>
       <div className="space-y-4 overflow-auto px-5 py-4">

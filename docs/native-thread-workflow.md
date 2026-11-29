@@ -15,7 +15,7 @@ For a project-lead overview, see [thread workflows](thread-workflows-project-ove
 ## User workflow
 
 1. In the main conversation, ask the agent to test a feature in a focused thread.
-   The Focused task button also lets an owner/admin start an explicit task. A
+   A message's Focused task action also lets an owner/admin start an explicit task. A
    human-started task posts its result to main for review without waking its agent.
 2. Give the child a task brief, acceptance criteria and selected evidence:
    for example, the feature/diff, relevant files, tested revision/workspace state

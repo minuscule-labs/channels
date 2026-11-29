@@ -20,11 +20,15 @@ function MessageRow({
   thread,
   onOpenThread,
   onReport,
+  onFocusedTask,
+  onCopyThreadLink,
   canStartThread,
 }: {
   thread?: ConversationThread;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onReport?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  onFocusedTask?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  onCopyThreadLink?(): void;
   canStartThread?: boolean;
   message: ConversationMessage;
   participants: Participant[];
@@ -88,7 +92,7 @@ function MessageRow({
             {thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}
           </button> : null}
         </div>
-        {onOpenThread || onReport ? <DropdownMenu onOpenChange={(open) => { if (open) openingThread.current = false; }}>
+        {onOpenThread || onReport || onFocusedTask || onCopyThreadLink ? <DropdownMenu onOpenChange={(open) => { if (open) openingThread.current = false; }}>
           <DropdownMenuTrigger asChild>
             <button
               ref={actionsTriggerRef}
@@ -113,6 +117,11 @@ function MessageRow({
             }}>
               {thread ? "Open thread" : "Start thread"}
             </DropdownMenuItem> : null}
+            {onFocusedTask ? <DropdownMenuItem onSelect={() => {
+              if (!actionsTriggerRef.current) return;
+              openingThread.current = true; onFocusedTask(message, actionsTriggerRef.current);
+            }}>Focused task</DropdownMenuItem> : null}
+            {onCopyThreadLink ? <DropdownMenuItem onSelect={onCopyThreadLink}>Copy thread link</DropdownMenuItem> : null}
             {onReport ? <DropdownMenuItem onSelect={() => {
               if (!actionsTriggerRef.current) return;
               openingThread.current = true; onReport(message, actionsTriggerRef.current);
@@ -124,10 +133,12 @@ function MessageRow({
   );
 }
 
-function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOpenThread, onReport, canStartThread }: {
+function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOpenThread, onReport, onFocusedTask, onCopyThreadLink, canStartThread }: {
   thread?: ConversationThread;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onReport?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  onFocusedTask?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  onCopyThreadLink?(): void;
   canStartThread?: boolean;
   row: TimelineRow;
   participants: Participant[];
@@ -144,7 +155,7 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOp
       </div>
     );
   }
-  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} onOpenThread={onOpenThread} onReport={onReport} canStartThread={canStartThread} />;
+  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} onOpenThread={onOpenThread} onReport={onReport} onFocusedTask={onFocusedTask} onCopyThreadLink={onCopyThreadLink} canStartThread={canStartThread} />;
 }
 
 function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
@@ -185,12 +196,16 @@ export function ConversationTimeline({
   threads = [],
   onOpenThread,
   onReport,
+  onFocusedTask,
+  onCopyThreadLink,
   canStartThread = false,
   hideEmptyState = false,
 }: {
   threads?: ConversationThread[];
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onReport?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  onFocusedTask?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  onCopyThreadLink?(): void;
   canStartThread?: boolean;
   hideEmptyState?: boolean;
   messages: ConversationMessage[];
@@ -247,7 +262,7 @@ export function ConversationTimeline({
       {timelineItems.map((item) => item.kind === "row"
         ? <TimelineRowView key={item.row.id} row={item.row} participants={attributionParticipants} broadcastTargetLabel={broadcastTargetLabel}
           thread={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
-          onOpenThread={onOpenThread} onReport={onReport} canStartThread={canStartThread} />
+          onOpenThread={onOpenThread} onReport={onReport} onFocusedTask={onFocusedTask} onCopyThreadLink={onCopyThreadLink} canStartThread={canStartThread} />
         : <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}
           notice={item.notice}
