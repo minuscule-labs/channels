@@ -31,7 +31,7 @@ test("manual report: reviewed body, human attribution, source link, one parent e
   const retry = await f.client.reportThread(f.thread.id, input);
   assert.deepEqual(retry, first); assert.equal(first.parentConversationId, f.parent.id);
   assert.equal(first.message.participantId, f.human.id); assert.deepEqual(first.message.to, [f.agent.id]);
-  assert.ok(first.message.body.startsWith(input.body + "\n\n[View thread]("));
+  assert.ok(first.message.body.startsWith("[View thread](")); assert.ok(first.message.body.endsWith(input.body));
   assert.ok(first.message.body.includes(`threadId=${f.thread.id}&threadMessage=${f.result.sequence}`));
   assert.ok(!first.message.body.includes("Private child discussion"));
   assert.equal(events.length, 1); assert.equal((await f.client.listMessages(f.parent.id)).length, 2);

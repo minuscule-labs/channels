@@ -852,7 +852,7 @@ export class ConversationService {
       if (input.sourceMessageId !== undefined && !source) throw new ConversationValidationError("Report source is not in this thread");
       const to = resolveMessageTargets(parent, { participantId: actor.id, body: input.body });
       const link = `/app/workspaces/${encodeURIComponent(parent.workspaceId)}/conversations/${encodeURIComponent(parent.id)}?threadId=${encodeURIComponent(threadId)}${source ? `&threadMessage=${source.sequence}` : ""}`;
-      const body = `${input.body}\n\n[View thread](${link})`;
+      const body = `[View thread](${link})\n\n${input.body}`;
       const fingerprint = createHash("sha256").update(JSON.stringify({ threadId, actor: actor.id, body, to, sourceMessageId: input.sourceMessageId })).digest("hex");
       let result: MessageCommitResult;
       try {

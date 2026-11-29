@@ -53,6 +53,7 @@ test("manual thread report reviews a message, posts only the edited summary and 
 
 test("manual report recovers an unknown committed response with the original payload after reload", async ({ page, request }) => {
   const f = await setup(page, request, "thread-report-retry");
+  const body = "Result retained across a lost response.\n\n```text\nUnclosed log excerpt";
   let loseResponse = true;
   await page.route(`**/conversations/${f.thread.id}/reports`, async route => {
     if (loseResponse) {
@@ -65,15 +66,17 @@ test("manual report recovers an unknown committed response with the original pay
   });
   await f.panel.getByRole("button", { name: "Report to main", exact: true }).click();
   const report = page.getByRole("dialog", { name: "Report to main", exact: true });
-  await report.getByRole("textbox", { name: "Report", exact: true }).fill("Result retained across a lost response.");
+  await report.getByRole("textbox", { name: "Report", exact: true }).fill(body);
   await report.getByRole("button", { name: "Post to main", exact: true }).click();
   await expect(report.getByRole("alert")).toContainText("outcome couldn’t be confirmed");
   await expect(report.getByRole("textbox", { name: "Report", exact: true })).toBeDisabled();
   await page.reload();
   await f.panel.getByRole("button", { name: "Report to main", exact: true }).click();
-  await expect(report.getByRole("textbox", { name: "Report", exact: true })).toHaveValue("Result retained across a lost response.");
+  await expect(report.getByRole("textbox", { name: "Report", exact: true })).toHaveValue(body);
   await report.getByRole("button", { name: "Retry original report", exact: true }).click();
   await expect(report.getByRole("status")).toContainText("Report posted");
+  await report.getByRole("button", { name: "View main", exact: true }).click();
+  await expect(page.getByRole("link", { name: "View thread", exact: true })).toBeVisible();
   const { messages } = await (await request.get(`${api}/conversations/${f.conversation.id}/messages`, { headers })).json();
   expect(messages).toHaveLength(2);
 });
