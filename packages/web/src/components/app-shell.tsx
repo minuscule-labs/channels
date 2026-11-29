@@ -481,6 +481,7 @@ export function AppShell() {
         />}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
         <Drawer
           open={navigationOpen}
           onOpenChange={setNavigationOpen}
