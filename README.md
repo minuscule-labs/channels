@@ -114,6 +114,10 @@ The production app binds its sockets to `127.0.0.1` and advertises `http://minu-
 
 A one-time browser bootstrap enforces Host and Origin policy and protects direct collaboration traffic with a private service credential. Agent instructions, source paths, Runtime sessions, and credentials are not exposed through public collaboration metadata.
 
+## Local MCP inspection
+
+The local stdio adapter exposes one `conversation_inspect` tool using the scoped API keys managed in Workspace Settings → Integrations. It calls the existing loopback status API; it does not start agents or retrieve messages. See [private client setup and source usage](docs/local-mcp.md). The running v0.0.48 API is compatible; the adapter command itself is new in this source change.
+
 ## Architecture
 
 ```text

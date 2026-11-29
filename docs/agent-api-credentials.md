@@ -1,6 +1,6 @@
 # Agent API credentials — status inspection
 
-The first adapter is loopback HTTP. These credentials authorize only the separately wired status-inspection API, not legacy collaboration/service-token or human local-control endpoints. MCP, hosted access, message retrieval, management and lifecycle operations are not included.
+The first adapter is loopback HTTP. These credentials authorize only the separately wired status-inspection API, not legacy collaboration/service-token or human local-control endpoints. The [local stdio MCP adapter](local-mcp.md) reuses that HTTP boundary with the same keys and grants; hosted access, message retrieval, management and lifecycle operations are not included.
 
 B2 provides credential administration/persistence; B3/B4 provide shared authorization/bounded projection; B5 wires the loopback HTTP route below. Independent integrated acceptance remains a separate Q2 gate.
 
@@ -91,7 +91,7 @@ curl --silent --show-error --config ./agent-api.private.curl \
 
 The entire raw JSON body, including whitespace, is limited to 1 KiB; extra properties, query parameters, unsafe target selectors and duplicate authorization headers are rejected. Request body parsing shares the operation's eight-request admission limit and five-second deadline. Slow/incomplete bodies receive a bounded unavailable response and the connection is closed. The client disconnect signal prevents later result release; actual Runtime slots remain occupied until real settlement.
 
-A success is a complete B4 snapshot, never a lifecycle/diagnostic response. Errors are fixed-code JSON: 400 invalid_request; 401 unauthenticated; indistinguishable 404 target_unavailable for absent/inaccessible/out-of-scope resources; 503 inspection_unavailable for overload/deadline/inspection failure. Other methods return 405, unsupported `/api/agent/...` operations return 404 unavailable. All responses are no-store. There is no MCP/tool-discovery endpoint: this documented route is the sole supported operation, and knowing lifecycle/admin names grants nothing.
+A success is a complete B4 snapshot, never a lifecycle/diagnostic response. Errors are fixed-code JSON: 400 invalid_request; 401 unauthenticated; indistinguishable 404 target_unavailable for absent/inaccessible/out-of-scope resources; 503 inspection_unavailable for overload/deadline/inspection failure. Other methods return 405, unsupported `/api/agent/...` operations return 404 unavailable. All responses are no-store. There is no HTTP MCP/tool-discovery endpoint; the local stdio adapter discovers only this operation, and knowing lifecycle/admin names grants nothing.
 
 Production resource policy is the approved **current active Workspace human owner/admin inspection entitlement**, including nonparticipants. It is checked for the selected target and any parent in addition to B3 scope/capability checks. Current Channels has no separate private/restricted-thread ACL; if one is introduced, this resource-policy port must narrow access rather than let thread inclusion bypass it.
 

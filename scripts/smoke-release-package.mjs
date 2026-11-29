@@ -207,6 +207,9 @@ try {
   const executable = join(installRoot, "node_modules/.bin/minu-channels");
   const version = (await capture(executable, ["--version"])).trim();
   assert.equal(version, manifest.version, "Packaged CLI must report the exact installed manifest version, including prerelease identifiers");
+  // Loads the command and its external SDK/schema dependencies from the installed package.
+  const mcpHelp = await capture(executable, ["mcp", "--help"]);
+  assert.ok(mcpHelp.includes("conversation_inspect") && mcpHelp.includes("CHANNELS_API_KEY"));
   const help = await capture(executable, ["--help"]);
   for (const command of ["start", "stop", "restart", "status", "open", "enable-login", "disable-login", "remove-service", "run"]) {
     if (!help.includes(command)) throw new Error(`Packaged CLI help is missing ${command}`);
