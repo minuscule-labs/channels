@@ -98,6 +98,16 @@ export class LocalControlClient {
     return this.get<LocalCurrentSession>("/local/session");
   }
 
+  async createConversationTask(conversationId: string, input: { requestId: string; agentIdentityId: string; rootMessageId?: string; brief: import("@minu/channels-core").TaskBrief }) {
+    const result = await this.request<{ thread: import("@minu/channels-core").ConversationThread }>(`/local/conversations/${encodeURIComponent(conversationId)}/tasks`,
+      { method:"POST",body:JSON.stringify(input) },this.lifecycleTimeoutMs);
+    return result.thread;
+  }
+
+  async closeConversationTask(threadId: string): Promise<void> {
+    await this.request(`/local/conversations/${encodeURIComponent(threadId)}/tasks/close`,{method:"POST"},this.lifecycleTimeoutMs);
+  }
+
   async capabilities(): Promise<LocalControlCapabilities> {
     return this.get<LocalControlCapabilities>("/local/capabilities");
   }

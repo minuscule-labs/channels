@@ -1,0 +1,69 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createServer, type IncomingMessage } from "node:http";
+import { taskBrief, type TaskBrief } from "@minu/channels-core";
+
+export const NATIVE_TASK_TOOL = { name: "channels_delegate_task",
+  description: "Run one bounded task in a focused child thread using a separate session of this agent, wait for its result, then continue this main session. Give an explicit brief only: no parent or sibling transcript is inherited. Identify tested revision, checks, evidence and limits. Requires the channel's Allowed delegation policy; at most five open agent-created children until a human closes them. Retry the exact same requestId and brief after uncertainty; do not invent a new key to repeat effects.",
+  inputSchema: { type: "object", additionalProperties: false,
+    properties: { requestId: { type: "string", minLength: 16, maxLength: 128 }, title: { type: "string", maxLength: 160 },
+      objective: { type: "string", maxLength: 6000 },
+      ...Object.fromEntries(["constraints", "decisions", "acceptanceCriteria", "artifacts"].map(key => [key,
+        { type: "array", maxItems: 12, items: { type: "string", maxLength: 1200 } }])) },
+    required: ["requestId", "title", "objective", "constraints", "decisions", "acceptanceCriteria", "artifacts"] },
+};
+export interface NativeTaskCall { operationId: string; toolCallId: string; requestId: string; brief: TaskBrief }
+export function nativeTaskCall(value: unknown): NativeTaskCall {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some(key => !["toolName", "toolCallId", "operationId", "arguments"].includes(key))
+    || input.toolName !== NATIVE_TASK_TOOL.name || typeof input.operationId !== "string" || input.operationId.length > 700
+    || typeof input.toolCallId !== "string" || !input.toolCallId || input.toolCallId.length > 200
+    || !input.arguments || typeof input.arguments !== "object" || Array.isArray(input.arguments)) throw new Error();
+  const { requestId, ...brief } = input.arguments as Record<string, unknown>;
+  if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw new Error();
+  return { operationId: input.operationId, toolCallId: input.toolCallId, requestId, brief: taskBrief(brief) };
+}
+async function body(request: IncomingMessage): Promise<unknown> {
+  if (request.headers["content-type"]?.split(";")[0].trim() !== "application/json") throw new Error();
+  const chunks: Buffer[] = []; let bytes = 0;
+  for await (const chunk of request) { const next = Buffer.from(chunk); bytes += next.length; if (bytes > 65536) throw new Error(); chunks.push(next); }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+/** One process-private loopback server; a separate volatile capability for each binding generation. */
+export async function createNativeThreadTools() {
+  const handlers = new Map<string, { token: string; run(call: NativeTaskCall, signal: AbortSignal): Promise<unknown>; active: number }>();
+  const calls = new Set<AbortController>(); let authority = "", closed = false;
+  const server = createServer((request, response) => { void (async () => {
+    const send = (status: number, value: unknown) => { if (!response.destroyed && !response.writableEnded) {
+      response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value)); } };
+    const secret = request.headers.authorization?.startsWith("Bearer ") ? request.headers.authorization.slice(7) : "";
+    const entry = [...handlers.values()].find(value => Buffer.byteLength(secret) === Buffer.byteLength(value.token)
+      && timingSafeEqual(Buffer.from(secret), Buffer.from(value.token)));
+    if (closed || request.method !== "POST" || request.url !== "/invoke" || request.headers.host !== authority
+      || request.headers.origin !== undefined || request.rawHeaders.filter((value,index) => index % 2 === 0 && value.toLowerCase() === "authorization").length !== 1 || !entry) { send(401, { error: "native_task_unavailable" }); return; }
+    if (entry.active >= 1 || calls.size >= 4) { send(503, { error: "native_task_unavailable" }); return; }
+    entry.active++; const controller = new AbortController(); calls.add(controller);
+    const abort = () => controller.abort(); response.once("close", abort);
+    controller.signal.addEventListener("abort", () => { if (!request.complete) request.destroy(); }, { once: true });
+    const timer = setTimeout(abort, 4 * 60_000);
+    try {
+      const call = nativeTaskCall(await body(request)); controller.signal.throwIfAborted();
+      const value = await entry.run(call, controller.signal); controller.signal.throwIfAborted();
+      if (Buffer.byteLength(JSON.stringify(value)) > 65536) throw new Error(); send(200, value);
+    } catch { send(503, { error: "native_task_unavailable", message: "Task may have been created or completed. Inspect its thread; retry only the original requestId and brief." }); }
+    finally { clearTimeout(timer); response.off("close", abort); calls.delete(controller); entry.active--; }
+  })().catch(() => response.destroy()); });
+  await new Promise<void>((resolve,reject) => { server.once("error",reject); server.listen(0,"127.0.0.1",resolve); });
+  authority = `127.0.0.1:${(server.address() as { port: number }).port}`;
+  return {
+    register(key: string, run: (call: NativeTaskCall, signal: AbortSignal) => Promise<unknown>) {
+      if (closed) throw new Error("Native tools unavailable");
+      const existing = handlers.get(key); if (existing) return { origin: `http://${authority}`, token: existing.token };
+      if (handlers.size >= 256) throw new Error("Native tool capacity reached");
+      const token = randomBytes(32).toString("base64url"); handlers.set(key,{ token,run,active:0 });
+      return { origin: `http://${authority}`, token };
+    },
+    revoke(key: string) { handlers.delete(key); },
+    async close() { closed = true; handlers.clear(); for (const call of calls) call.abort(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); },
+  };
+}

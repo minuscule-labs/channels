@@ -1,7 +1,7 @@
 # Native focused task workflow
 
-Status: design/implementation map. No executable changes, new endpoint, new
-Runtime capability or installed-service change is included in this checkpoint.
+Status: implementation and focused verification in progress. Manual reports and
+Runtime invocation support have merged. The installed service remains unchanged.
 
 ## Checklist
 
@@ -9,11 +9,11 @@ Runtime capability or installed-service change is included in this checkpoint.
 - [x] Distinguish ordinary thread context from focused explicit task context.
 - [x] Preserve the agreed initiation/quota/Close rules and separate execution authority.
 - [x] Inspect existing context launch, thread startup and manual-return behavior.
-- [ ] Finalize request/result schemas and a trusted Runtime invocation contract.
-- [ ] Implement durable child/seed/delegation/result/return persistence and recovery.
-- [ ] Wire native child execution and main-session continuation through control/Runtime.
-- [ ] Add focused-task UI, parent result visibility and policy controls.
-- [ ] Verify genuine native execution, context exclusion and recovery; capture UI evidence.
+- [x] Finalize request/result schemas and a trusted Runtime invocation contract.
+- [x] Implement durable child/seed/delegation/result/return persistence and recovery.
+- [x] Wire native child execution and main-session continuation through control/Runtime.
+- [x] Add focused-task UI, parent result visibility and policy controls.
+- [x] Verify genuine native execution, context exclusion and recovery; capture UI evidence.
 - [ ] Required integration CI, reviewable PRs, source/release status.
 
 ## Scope
@@ -80,3 +80,8 @@ Documentation-only verification for this checkpoint: review source references,
 workflow/permission consistency, relative links and whitespace. No application
 tests are appropriate until executable behavior changes. During implementation,
 run affected files/types; required CI supplies broad integration/package gates.
+
+Runtime #35 merged at `53893365fe482e1c44f6eb406c0d93fb4af51ebc`; manual
+reports #123 merged at `13b239655f2bf89d791fbdd6375bdf5d94ce67ce`. Native caller
+tools are Pi-only; human task entry requires managed turns. Recovery retains
+uncertain work without a blind launch/dispatch. Required combined PR CI is pending.

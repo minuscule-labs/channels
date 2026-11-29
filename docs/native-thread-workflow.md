@@ -1,8 +1,8 @@
 # Native focused task threads
 
-Status: design direction, not implemented functionality. Recorded after API/MCP
-message-thread creation (#122), on Channels main
-`a1498354640eeecf2a4435805353469f876e1e65`.
+Status: source implementation under verification. Manual Report to main merged in
+#123. Native Pi delegation uses Runtime `53893365fe482e1c44f6eb406c0d93fb4af51ebc`
+(Runtime #35). The installed v0.0.48 service is unchanged until a packaged update.
 
 The user wants both ordinary discussion threads and threads that narrow context
 for a bounded task, such as testing a feature, report back, and let the main
@@ -12,7 +12,8 @@ access remains another entry point; it is not a prerequisite for native use.
 ## User workflow
 
 1. In the main conversation, ask the agent to test a feature in a focused thread.
-   A native UI entry should also let a human start that workflow explicitly.
+   The Focused task button also lets an owner/admin start an explicit task. A
+   human-started task posts its result to main for review without waking its agent.
 2. Give the child only a task brief, acceptance criteria and selected evidence:
    for example, the feature/diff, relevant files, tested revision/workspace state
    and appropriate checks. Do not automatically inherit the main transcript,
@@ -112,7 +113,7 @@ The merged `conversation_thread_create` tool creates/reopens existing human
 message threads as a key owner. It does not implement focused task execution,
 result posting or native parent continuation. Preserve that behavior and scope.
 
-The next native feature is usable only when a genuine in-conversation caller can
+Native Pi delegation is verified with a genuine in-conversation caller that can
 create the focused child, execute an authorized task, return one result and
 continue in the original main session. Creation-only evidence is insufficient.
 External MCP/API support for the same focused workflow can follow through the
@@ -121,3 +122,55 @@ Do not automatically upgrade existing API keys.
 
 See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
 [previous entry-point delivery](verification/api-message-threads.md).
+
+## Implemented entry points and limits
+
+- Newly started/replaced owned Pi main sessions register `channels_delegate_task`.
+  Existing workers are not silently replaced; start a new session explicitly to
+  adopt the tool. Native callers delegate to a separate session of the same agent.
+  Other Runtime adapters do not yet expose native caller tools.
+- The native tool accepts a retry ID and explicit title/objective/constraints/
+  decisions/acceptance criteria/artifact references. Channels derives the parent,
+  agent, trigger and current binding from its Relay admission; Runtime supplies
+  its actual current operation ID. Neither prompts nor manifests get a user key.
+- The human UI can select an active agent backed by managed start/turn/stop
+  support. It creates a real parent task request if needed, retains an uncertain
+  creation intent in browser storage, and only retries the original brief/key.
+- Owner/admin delegation policy defaults to approval required. This MVP blocks
+  native delegation until Allowed is selected; it does not offer an approval queue
+  or approve-once path. Allowed covers create, execute, report and same-turn return.
+- Core migration `0016_focused_tasks` adds policy, explicit task state and durable
+  request identity. The existing root uniqueness index becomes discussion-only,
+  so focused children can share a real parent trigger without duplicating ordinary
+  discussion threads. Only open agent-created tasks consume the five-slot quota.
+- Four tasks can execute concurrently in one controller; a task has a bounded
+  execution budget. No background parallel mode is added to the native caller.
+- The child gets its explicit brief, configured persona, published workspace/channel
+  instructions and working-folder guidance. It does not get parent/sibling public
+  history or main Runtime memory. Published rules are preserved independently of
+  conversation context. Configured native skills/repository instructions retain
+  the Runtime's existing behavior.
+- Final task JSON has required typed fields and a 16,000-byte limit. Invalid output
+  produces Blocked, with the child's actual final text available for review; a
+  finished turn alone never implies a passing test. Human-facing messages render
+  concise outcome, tested state, checks, references and limits.
+- Task results are retained before parent publication. Parent entries and native
+  tool results share the same durable task/result identity. Parent result messages
+  have no recipients, so the native caller continues once at its tool boundary.
+- Revocation/Stop/archive/replacement suppress return. An admitted collaboration
+  write may finish; it cannot start or steer a new parent session. Retained results
+  remain visible in the child, with manual Report to main available to authorized
+  humans. Results/references do not confer new access or auto-download artifacts.
+- Recovery observes an existing stable child turn; it never blindly dispatches a
+  missing uncertain turn or repeats a launch. Unconfirmed launch/stop state stays
+  visibly Starting/Running with a Blocked result and cannot release quota through
+  Close until execution is proven idle/stopped. No automatic orphan adoption is
+  claimed in this delivery.
+- Close is owner/admin only and rejects active/queued work. A connected idle child
+  is delivery-fenced and suspended through Runtime's idle-only boundary before
+  Close commits. Closed scopes reject new messages, responses and agent starts.
+  Completion/reporting alone does not close a task.
+
+The generic external API/MCP capability catalogue remains unchanged. Focused
+delegation is not an automatic upgrade to existing API keys. Hosted work remains
+a separate design. See [verification](verification/native-thread-workflow.md).

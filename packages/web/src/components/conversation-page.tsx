@@ -1,4 +1,5 @@
 import { ThreadReportDialog } from "./thread-report-dialog";
+import { FocusedTaskDialog } from "./focused-task-dialog";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -55,6 +56,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const viewHash = onCloseThread ? (targetSequence === undefined ? "" : `message-${targetSequence}`) : location.hash;
   const [rosterOpen, setRosterOpen] = useState(false);
   const [report, setReport] = useState<{ source?: ConversationMessage }>();
+  const [focusedTaskOpen,setFocusedTaskOpen]=useState(false);
+  const [taskCloseError,setTaskCloseError]=useState<string>();
+  const [taskClosing,setTaskClosing]=useState(false);
   const reportTrigger = useRef<HTMLButtonElement | null>(null);
   const [threadSelection, setThreadSelection] = useState<{ key: string; thread: ConversationThread }>();
   const [readingParentThreadId, setReadingParentThreadId] = useState<string>();
@@ -417,6 +421,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     participantSnapshot,
   };
   const settled = lifecycle.data?.state === "settled";
+  const focusedTask = metadata.data?.thread?.task;
+  const taskClosed = Boolean(focusedTask?.closedAt);
+  const taskBusy = Boolean(focusedTask && ["pending","starting","running"].includes(focusedTask.state));
   const lifecycleLabel = lifecycle.data?.state === "snoozed" ? "Snoozed"
     : lifecycle.data?.state === "settled" ? "Archived"
       : "Active";
@@ -537,6 +544,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
 
   return (
     <Dialog.Root open={Boolean(selectedThread)} modal={false} onOpenChange={(open) => { if (!open) selectThread(); }}>
+      {focusedTaskOpen && currentSession.data?.identityId ? <FocusedTaskDialog key={`${conversationId}:${currentSession.data.identityId}`}
+        workspaceId={workspaceId} parentId={conversationId} actorId={currentSession.data.identityId}
+        agents={participants.filter(p=>p.type==="agent"&&p.status==="active")} allowed={metadata.data.agentTaskPolicy==="allowed"}
+        onPolicyChange={()=>{void queryClient.invalidateQueries({queryKey:queryKeys.conversation(conversationId),exact:true});}}
+        onClose={()=>setFocusedTaskOpen(false)} onCreated={thread=>{setFocusedTaskOpen(false);selectThread(thread);
+          void queryClient.invalidateQueries({queryKey:queryKeys.conversationThreads(conversationId),exact:true});}}/>:null}
       {report && metadata.data.thread && currentSession.data?.identityId ? <ThreadReportDialog
         workspaceId={workspaceId} threadId={conversationId} parentId={metadata.data.thread.parentConversationId}
         actorId={currentSession.data.identityId} source={report.source} onClose={() => setReport(undefined)}
@@ -547,7 +560,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--panel)] px-4 pl-14 md:pl-5">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold" title={metadata.data.name}>{activeThread ? "Thread" : `#${metadata.data.name}`}</h1>
+            <h1 className="truncate text-sm font-semibold" title={metadata.data.name}>{focusedTask ? metadata.data.name : activeThread ? "Thread" : `#${metadata.data.name}`}</h1>
             <p className="truncate text-[11px] text-[var(--muted)]">Workspace: {workspace.data?.name ?? "Workspace"}</p>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
@@ -588,7 +601,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               showDiagnostics={canOpenDiagnostics}
               {...participantFeedback}
               drawer
-              readOnly={settled || !canManageAgents}
+              readOnly={settled || taskClosed || !canManageAgents}
               onStartAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
                 action: contextMode === "fresh" ? "start-fresh" : "start",
                 identityId,
@@ -612,6 +625,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               onDismissBulkResults={() => setBulkResults(undefined)}
             />
           </Drawer>
+          {!activeThread && !settled && canManageAgents && currentParticipant?.status==="active" ? <button type="button" className="button-secondary" onClick={()=>setFocusedTaskOpen(true)}>Focused task</button>:null}
           {activeThread && !settled && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" ? <button type="button" className="button-secondary" onClick={event => {
             reportTrigger.current = event.currentTarget; setReport({});
           }}>Report to main</button> : null}
@@ -627,6 +641,17 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           Started by {metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.displayName
             ?? metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.handle ?? "a former participant"} via API
         </p> : null}
+        {focusedTask?<div aria-label="Focused task status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
+          <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"} · explicit brief only</span>
+          {focusedTask.result&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
+          {!taskClosed&&!taskBusy&&canManageAgents?<button className="button-secondary ml-auto" type="button" disabled={taskClosing} onClick={async()=>{
+            setTaskClosing(true);setTaskCloseError(undefined);
+            try{await localControl.closeConversationTask(conversationId);void queryClient.invalidateQueries({queryKey:queryKeys.conversation(conversationId),exact:true});
+              if(metadata.data.thread)void queryClient.invalidateQueries({queryKey:queryKeys.conversationThreads(metadata.data.thread.parentConversationId),exact:true});}
+            catch{setTaskCloseError("The task could not be closed. Its agent must be idle or stopped.");}finally{setTaskClosing(false);}
+          }}>{taskClosing?"Closing…":"Close task"}</button>:null}
+          {taskCloseError?<p role="alert" className="w-full text-[var(--danger)]">{taskCloseError}</p>:null}
+        </div>:null}
         {openThread.error ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Dismiss thread error" onDismiss={openThread.reset}>{openThread.error.message}</ErrorNotice> : null}
         {linkedThreadId && threads.isSuccess && !threads.isFetching && !linkedThread ? <ErrorNotice
           className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Close thread" onDismiss={() => selectThread()}>Thread is unavailable.</ErrorNotice> : null}
@@ -667,13 +692,19 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             }}
           >
             <div>
+            {!activeThread&&threads.data?.some(thread=>thread.thread.task)?<section aria-label="Focused tasks" className="border-b border-[var(--border)] px-4 py-3 sm:px-6">
+              <h2 className="mb-2 text-xs font-medium text-[var(--muted)]">Focused tasks</h2><div className="flex flex-wrap gap-2">
+                {threads.data.filter(thread=>thread.thread.task).map(thread=><button key={thread.id} type="button" className="button-secondary max-w-full text-left" onClick={()=>selectThread(thread)}>
+                  <span className="truncate">{thread.name}</span><span className="text-xs text-[var(--muted)]">{thread.thread.task?.closedAt?"Closed":thread.thread.task?.state}</span>
+                </button>)}
+              </div></section>:null}
             {threadRoot ? <article aria-label="Thread root" className="border-b border-[var(--border)] px-4 py-4 sm:px-6">
               <strong className="text-sm">{participantLabel(attributionParticipants.find(({ id }) => id === threadRoot.participantId), threadRoot.participantId)}</strong>
               <div className="mt-2"><MessageMarkdown body={threadRoot.body} /><MessageImages attachments={threadRoot.attachments ?? []} conversationId={threadRoot.conversationId} /></div>
             </article> : null}
             <ConversationTimeline
               messages={messages.data ?? []}
-              threads={threads.data}
+              threads={threads.data?.filter(thread=>!thread.thread.task)}
               hideEmptyState={activeThread}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
               onReport={activeThread && !settled && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" ? (message, trigger) => {
@@ -681,7 +712,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               } : undefined}
               onOpenThread={activeThread ? undefined : (message, trigger) => {
                 threadTriggerRef.current = trigger;
-                const thread = threads.data?.find((candidate) => candidate.thread.rootMessageId === message.id);
+                const thread = threads.data?.find((candidate) => candidate.thread.rootMessageId === message.id && !candidate.thread.task);
                 if (thread) selectThread(thread);
                 else openThread.mutate(message);
               }}
@@ -724,7 +755,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           defaultRecipientId={threadDefaultRecipient(metadata.data)}
           agents={localAgents.isError ? undefined : localAgents.data?.agents}
           activity={<ConversationActivityStrip agents={localAgents.data?.agents ?? []} participants={participants} />}
-          readOnlyReason={settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
+          readOnlyReason={taskClosed ? "This focused task is closed." : taskBusy ? "The focused task is running. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />
       </section>
       {!activeThread && !selectedThread ? <div className="hidden lg:block">
@@ -736,7 +767,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           localStatus={localStatus}
           showDiagnostics={canOpenDiagnostics}
           {...participantFeedback}
-          readOnly={settled || !canManageAgents}
+          readOnly={settled || taskClosed || !canManageAgents}
           onStartAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
             action: contextMode === "fresh" ? "start-fresh" : "start",
             identityId,

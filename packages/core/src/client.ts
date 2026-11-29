@@ -172,6 +172,20 @@ export class ConversationClient {
     return (await response.json() as { threads: ConversationThread[] }).threads;
   }
 
+  async setAgentTaskPolicy(conversationId: string, actorIdentityId: string, policy: "approval_required" | "allowed"): Promise<void> {
+    await this.request(`/conversations/${conversationId}/task-policy`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ actorIdentityId, policy }) });
+  }
+
+  async createFocusedTask(conversationId: string, input: import("./thread-tasks.ts").CreateFocusedTaskInput): Promise<ConversationThread> {
+    const response = await this.request(`/conversations/${conversationId}/tasks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+    return (await response.json() as { thread: ConversationThread }).thread;
+  }
+
+  async transitionFocusedTask(threadId: string, input: import("./thread-tasks.ts").FocusedTaskTransition): Promise<{ task: import("./thread-tasks.ts").FocusedThreadTask; report?: ConversationMessage; changed: boolean }> {
+    const response = await this.request(`/internal/thread-tasks/${threadId}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+    return await response.json() as { task: import("./thread-tasks.ts").FocusedThreadTask; report?: ConversationMessage; changed: boolean };
+  }
+
   async createThread(conversationId: string, input: CreateThreadInput): Promise<ConversationThread> {
     const response = await this.request(`/conversations/${conversationId}/threads`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),

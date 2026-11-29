@@ -156,6 +156,9 @@ export interface AgentConversationBinding {
   ensureAwake?(): Promise<void | "missing">;
   /** Persist idle-policy timing only after the turn has fully settled. */
   onTurnSettled?(): Promise<void>;
+  /** Trusted turn admission, distinct from observational tool activity. */
+  prepareNativeTurn?(trigger: ConversationMessage, operationId: string): Promise<void>;
+  clearNativeTurn?(): void;
 }
 
 export interface ConversationRuntimeRelayOptions {
@@ -1471,6 +1474,7 @@ export class ConversationRuntimeRelay {
     catch { return undefined; }
   }
   private closeDeliveryObservations(state: BindingState): void {
+    state.binding.clearNativeTurn?.();
     try { this.options.onTurnDeliveryClosed?.(state.binding); } catch {}
   }
 
@@ -1738,6 +1742,7 @@ export class ConversationRuntimeRelay {
   }
 
   private clearActive(state: BindingState): void {
+    state.binding.clearNativeTurn?.();
     state.cancelObservation?.observer.event("observer_lost", "unknown", { source: "relay", reasonCode: "observer_lost", triggerSequence: state.cancelObservation.triggerSequence });
     state.cancelObservation?.observer.finish("unknown");
     state.cancelObservation = undefined;
@@ -1864,6 +1869,7 @@ export class ConversationRuntimeRelay {
     this.assertBeforeDeadline(deadline);
     if (binding.runtime.startTurn && binding.runtime.turn) {
       const turnId = `conversation:${this.options.conversationId}:${binding.participantId}:${trigger.id}`;
+      await binding.prepareNativeTurn?.(trigger, turnId);
       let turn = await this.awaitRuntime(
         binding.runtime.turn(binding.sessionId, turnId),
         `read turn for ${binding.participantId}`,

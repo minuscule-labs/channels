@@ -130,9 +130,10 @@ test("thread creator migration preserves legacy identity and snapshot without in
   await mkdir(join(migrations, "meta"), { recursive: true });
   const source = fileURLToPath(new URL("../../drizzle/", import.meta.url));
   const journal = JSON.parse(await readFile(join(source, "meta/_journal.json"), "utf8"));
-  journal.entries = journal.entries.filter((entry: { tag: string }) => entry.tag !== "0015_thread_creator");
+  journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < 15);
   await writeFile(join(migrations, "meta/_journal.json"), JSON.stringify(journal));
-  for (const name of await readdir(source)) if (name.endsWith(".sql") && name !== "0015_thread_creator.sql") await copyFile(join(source, name), join(migrations, name));
+  const oldFiles = new Set(journal.entries.map((entry: { tag: string }) => `${entry.tag}.sql`));
+  for (const name of await readdir(source)) if (oldFiles.has(name)) await copyFile(join(source, name), join(migrations, name));
   const url = `file:${join(directory, "legacy.db")}`;
   let storage = await DrizzleLibSqlConversationStorage.open({ url, migrationsFolder: migrations });
   try {
@@ -155,6 +156,8 @@ test("thread creator migration preserves legacy identity and snapshot without in
     assert.equal(thread?.thread?.rootMessageId, "legacy-message");
     assert.deepEqual(thread?.thread?.context, context);
     assert.equal(thread?.thread?.createdBy, undefined);
+    assert.equal(thread?.thread?.task, undefined);
+    assert.equal((await storage.getConversationMetadata("legacy-parent"))?.agentTaskPolicy, undefined);
     const replay = await new ConversationService(storage).createThread("legacy-parent", { actorIdentityId: human.id, rootMessageId: "legacy-message",
       administratorAdmission: { workspaceId: "legacy-workspace", expiresAt: new Date(Date.now() + 5000).toISOString() } });
     assert.equal(replay.id, "legacy-thread"); assert.equal(replay.thread.createdBy, undefined); assert.deepEqual(replay.thread.context, context);

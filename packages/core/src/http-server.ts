@@ -416,6 +416,25 @@ export async function createConversationHttpServer(
         return;
       }
 
+      const taskPolicy = url.pathname.match(/^\/conversations\/([^/]+)\/task-policy$/);
+      if (taskPolicy && request.method === "PATCH") {
+        const input = await readJson(request) as { actorIdentityId: string; policy: "approval_required" | "allowed" };
+        requireActor(input, actor, "actorIdentityId");
+        await service.setAgentTaskPolicy(taskPolicy[1]!, input.actorIdentityId, input.policy);
+        json(response, 200, { updated: true }); return;
+      }
+      const tasks = url.pathname.match(/^\/conversations\/([^/]+)\/tasks$/);
+      if (tasks && request.method === "POST") {
+        const input = await readJson(request) as import("./thread-tasks.ts").CreateFocusedTaskInput;
+        requireActor(input as unknown as Record<string, unknown>, actor, "actorIdentityId");
+        json(response, 200, { thread: await service.createFocusedTask(tasks[1]!, input) }); return;
+      }
+      const taskTransition = url.pathname.match(/^\/internal\/thread-tasks\/([^/]+)$/);
+      if (taskTransition && request.method === "POST") {
+        if (actor !== undefined) throw new ConversationValidationError("Private task transition required");
+        const input = await readJson(request) as import("./thread-tasks.ts").FocusedTaskTransition;
+        json(response, 200, await service.transitionFocusedTask(taskTransition[1]!, input)); return;
+      }
       const threadsMatch = url.pathname.match(/^\/conversations\/([^/]+)\/threads$/);
       if (threadsMatch && request.method === "GET") {
         json(response, 200, { threads: await service.listThreads(threadsMatch[1]!) });
