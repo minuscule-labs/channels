@@ -84,13 +84,13 @@ function MessageRow({
           {onOpenThread && thread ? <button
             data-thread-navigation
             type="button"
-            className="mt-2 inline-flex items-center gap-1.5 rounded text-xs text-[var(--accent)] hover:underline"
+            className="mt-2 inline-flex items-center gap-2 rounded hover:underline"
             onClick={(event) => onOpenThread(message, event.currentTarget)}
             aria-label={`Open thread for message ${message.sequence}: ${thread.replyCount} replies`}
             aria-describedby={threadUnread ? unreadId : undefined}
           >
-            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5" />
-            {thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}
+            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            <span className="text-xs leading-5 text-[var(--accent)]">{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
             <ThreadUnreadBadge id={unreadId} count={threadUnread} />
           </button> : null}
         </div>
