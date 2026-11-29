@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.0.49
+
+Release overview: [Local MCP and focused task threads](docs/releases/v0.0.49.md).
+
+- Add the local `minu-channels mcp` stdio adapter with Conversation inspection, bounded message retrieval/search and human-owned-key discussion-thread creation. Read and Create threads permissions are independent opt-ins; existing keys gain no new capabilities automatically.
+- Add reviewed, human-authored Report to main from thread headers and messages, with source links and durable same-request retry after an uncertain response.
+- Add native `channels_delegate_task` for newly started/replaced owned Pi main sessions, plus a human Focused task entry. Run a separate child session, retain a structured result, publish one linked report and continue the original native caller session.
+- Give focused tasks the same immutable public parent context as normal threads, alongside their explicit brief. Preserve published instructions and exclude sibling/private Runtime history. Brief-only mode remains deferred with a code comment.
+- Add owner/admin delegation policy, one child level, five open agent-created tasks per parent and human idle-only Close. Stop/revocation/archive/replacement retain undelivered results without silently restarting the parent or repeating uncertain work.
+- Add public migrations `0015_thread_creator` and `0016_focused_tasks`, retaining existing conversation/message tables and snapshots. Pin Runtime `53893365fe482e1c44f6eb406c0d93fb4af51ebc` and include the owned-worker native extension in release bundles.
+- Document workflows, code/system responsibilities, database changes and v1 rollout limits in the project-lead overview. Hosted access, background delegation, advanced recovery and automatic artifact transfer remain deferred.
+
 ## 0.0.48
 
 Release overview: [Scoped API key management UI](docs/releases/v0.0.48.md).

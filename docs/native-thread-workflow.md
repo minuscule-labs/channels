@@ -1,6 +1,6 @@
 # Native focused task threads
 
-Status: native workflow merged in #124; default-context follow-up under verification.
+Status: native workflow merged in #124; normal-context default merged in #125.
 Manual Report to main merged in #123. Native Pi delegation uses Runtime
 `53893365fe482e1c44f6eb406c0d93fb4af51ebc`
 (Runtime #35). The installed v0.0.48 service is unchanged until a packaged update.
@@ -9,6 +9,8 @@ The user wants ordinary discussion threads and focused threads for a bounded
 task, such as testing a feature, reporting back, and letting the main conversation
 continue. Both use the normal saved public parent context by default. This works
 natively inside Channels. External MCP/API access remains another entry point; it is not a prerequisite for native use.
+
+For a project-lead overview, see [thread workflows](thread-workflows-project-overview.md).
 
 ## User workflow
 
