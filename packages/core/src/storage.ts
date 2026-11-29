@@ -22,6 +22,11 @@ export class ConversationAttachmentUnavailableError extends Error {}
 export class ConversationResponseRetiredError extends Error {}
 export class ConversationFolderConflictError extends Error {}
 export class ConversationThreadUnavailableError extends Error {}
+export interface ThreadReportCommitContext {
+  threadId: string;
+  sourceMessageId?: string;
+  expiresAt: string;
+}
 export interface HumanThreadCommitOptions {
   actorIdentityId: string;
   expectedRosterRevision: number;
@@ -123,6 +128,9 @@ export interface ConversationStorage extends ConversationCursorStore {
     requestFingerprint: string,
     attachmentIds?: string[],
   ): Promise<MessageCommitResult>;
+  /** Required authority-bearing operation, not an ignorable hint on ordinary writes. */
+  commitThreadReport(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string,
+    context: ThreadReportCommitContext): Promise<MessageCommitResult>;
   commitResponse(
     message: NewResponseMessage,
     triggerSequence: number,
@@ -625,19 +633,31 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return copyMessage(stored);
   }
 
-  async commitMessage(
+  async commitMessage(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string,
+    attachmentIds: string[] = []): Promise<MessageCommitResult> {
+    return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, attachmentIds);
+  }
+
+  async commitThreadReport(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string,
+    context: ThreadReportCommitContext): Promise<MessageCommitResult> {
+    return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, [], context);
+  }
+
+  private async commitMessageScoped(
     message: NewConversationMessage,
     idempotencyKey: string,
     requestFingerprint: string,
-    attachmentIds: string[] = [],
+    attachmentIds: string[],
+    threadReport?: ThreadReportCommitContext,
   ): Promise<MessageCommitResult> {
     const requestKey = JSON.stringify([message.conversationId, message.participantId, idempotencyKey]);
     const pending = this.pendingMessages.get(requestKey);
     if (pending) {
       await pending;
+      if (threadReport) this.assertThreadReport(message, threadReport);
       return this.resolveMessageRequest(requestKey, requestFingerprint);
     }
-    const commit = this.commitMessageOnce(requestKey, message, requestFingerprint, attachmentIds);
+    const commit = this.commitMessageOnce(requestKey, message, requestFingerprint, attachmentIds, threadReport);
     this.pendingMessages.set(requestKey, commit);
     try {
       return await commit;
@@ -658,12 +678,32 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     };
   }
 
+  private assertThreadReport(message: NewConversationMessage, report: ThreadReportCommitContext): void {
+    const child = this.conversations.get(report.threadId);
+    const parent = this.conversations.get(message.conversationId);
+    const actor = this.identities.get(message.participantId);
+    const member = parent && this.workspaceMembers.get(`${parent.workspaceId}:${message.participantId}`);
+    if (!child?.thread || !parent || parent.thread || child.thread.parentConversationId !== parent.id
+      || child.workspaceId !== parent.workspaceId || this.workspaces.get(parent.workspaceId)?.status !== "active"
+      || actor?.type !== "human" || actor.status !== "active" || member?.status !== "active"
+      || !parent.participants.some(p => p.id === actor.id && p.status !== "disabled")
+      || this.lifecycles.get(parent.id)?.state === "settled"
+      || !Number.isFinite(Date.parse(report.expiresAt)) || Date.parse(report.expiresAt) <= Date.now()
+      || (report.sourceMessageId !== undefined && !child.messages.some(m => m.id === report.sourceMessageId))
+      || message.to.some(id => id !== "@conversation" && (!parent.participants.some(p => p.id === id && p.status !== "disabled")
+        || this.identities.get(id)?.status !== "active" || this.workspaceMembers.get(`${parent.workspaceId}:${id}`)?.status !== "active"))) {
+      throw new ConversationThreadUnavailableError("Thread report target changed or is unavailable");
+    }
+  }
+
   private async commitMessageOnce(
     requestKey: string,
     message: NewConversationMessage,
     requestFingerprint: string,
     attachmentIds: string[],
+    threadReport?: ThreadReportCommitContext,
   ): Promise<MessageCommitResult> {
+    if (threadReport) this.assertThreadReport(message, threadReport);
     if (this.messageRequests.has(requestKey)) {
       return this.resolveMessageRequest(requestKey, requestFingerprint);
     }

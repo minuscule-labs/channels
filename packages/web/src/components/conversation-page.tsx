@@ -1,3 +1,4 @@
+import { ThreadReportDialog } from "./thread-report-dialog";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -53,6 +54,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   // Parent and thread sequences are independent. A nested thread only owns its explicit target.
   const viewHash = onCloseThread ? (targetSequence === undefined ? "" : `message-${targetSequence}`) : location.hash;
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [report, setReport] = useState<{ source?: ConversationMessage }>();
+  const reportTrigger = useRef<HTMLButtonElement | null>(null);
   const [threadSelection, setThreadSelection] = useState<{ key: string; thread: ConversationThread }>();
   const [readingParentThreadId, setReadingParentThreadId] = useState<string>();
   const restoredThreadSelectionKey = useRef<string | undefined>(undefined);
@@ -534,6 +537,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
 
   return (
     <Dialog.Root open={Boolean(selectedThread)} modal={false} onOpenChange={(open) => { if (!open) selectThread(); }}>
+      {report && metadata.data.thread && currentSession.data?.identityId ? <ThreadReportDialog
+        workspaceId={workspaceId} threadId={conversationId} parentId={metadata.data.thread.parentConversationId}
+        actorId={currentSession.data.identityId} source={report.source} onClose={() => setReport(undefined)}
+        returnFocus={() => reportTrigger.current?.focus()} /> : null}
     <div className="flex min-h-0 min-w-0 flex-1">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col"
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
@@ -605,6 +612,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               onDismissBulkResults={() => setBulkResults(undefined)}
             />
           </Drawer>
+          {activeThread && !settled && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" ? <button type="button" className="button-secondary" onClick={event => {
+            reportTrigger.current = event.currentTarget; setReport({});
+          }}>Report to main</button> : null}
           {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
         </header>
         {connection === "polling" ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">Live updates are unavailable in this browser. Checking periodically; notification sounds are unavailable in this fallback mode.</p> : null}
@@ -666,6 +676,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               threads={threads.data}
               hideEmptyState={activeThread}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
+              onReport={activeThread && !settled && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" ? (message, trigger) => {
+                reportTrigger.current = trigger; setReport({ source: message });
+              } : undefined}
               onOpenThread={activeThread ? undefined : (message, trigger) => {
                 threadTriggerRef.current = trigger;
                 const thread = threads.data?.find((candidate) => candidate.thread.rootMessageId === message.id);

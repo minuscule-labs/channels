@@ -10,6 +10,8 @@ import type {
   ConversationMetadata,
   ConversationThread,
   CreateThreadInput,
+  ReportThreadInput,
+  ThreadReportResult,
   CreateConversationInput,
   CreateIdentityInput,
   CreateMessageInput,
@@ -175,6 +177,13 @@ export class ConversationClient {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
     });
     return (await response.json() as { thread: ConversationThread }).thread;
+  }
+
+  async reportThread(threadId: string, input: ReportThreadInput, options: { signal?: AbortSignal } = {}): Promise<ThreadReportResult> {
+    const response = await this.request(`/conversations/${encodeURIComponent(threadId)}/reports`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input), signal: options.signal,
+    });
+    return await response.json() as ThreadReportResult;
   }
 
   async listWorkspaceFolders(workspaceId: string): Promise<ConversationFolder[]> {

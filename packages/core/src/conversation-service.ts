@@ -41,6 +41,8 @@ import type {
   ConversationMetadata,
   ConversationThread,
   CreateThreadInput,
+  ReportThreadInput,
+  ThreadReportResult,
   CreateConversationInput,
   CreateIdentityInput,
   CreateMessageInput,
@@ -825,6 +827,52 @@ export class ConversationService {
       if (committed.created) this.notifyConversationUpdated(conversationId);
       return { ...committed.conversation, participants: parent.participants, rosterRevision: parent.rosterRevision,
         thread: committed.conversation.thread!, replyCount: committed.conversation.messages.length };
+    }));
+  }
+
+  async reportThread(threadId: string, input: ReportThreadInput): Promise<ThreadReportResult> {
+    const expiresAt = new Date(Date.now() + 15_000).toISOString();
+    if (!input || typeof input !== "object" || Array.isArray(input)
+      || Object.keys(input).some(key => !["actorIdentityId", "requestId", "body", "sourceMessageId"].includes(key))
+      || typeof input.actorIdentityId !== "string" || !input.actorIdentityId
+      || typeof input.requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(input.requestId)
+      || typeof input.body !== "string" || !input.body.trim() || Buffer.byteLength(input.body, "utf8") > 16_000
+      || (input.sourceMessageId !== undefined && (typeof input.sourceMessageId !== "string" || !input.sourceMessageId || input.sourceMessageId.length > 200))) {
+      throw new ConversationValidationError("Invalid thread report");
+    }
+    return this.withConversationMessageAdmission(threadId, () => this.serializeConversation(threadId, async () => {
+      const child = await this.getConversation(threadId);
+      if (!child.thread) throw new ConversationValidationError("A thread is required");
+      const parent = await this.getConversationMetadata(child.thread.parentConversationId);
+      const actor = parent.participants.find(p => p.id === input.actorIdentityId && p.type === "human" && p.status !== "disabled");
+      if (!actor || parent.thread || child.workspaceId !== parent.workspaceId) throw new ConversationValidationError("An active parent participant is required");
+      await this.assertActiveWorkspaceIdentity(child, actor.id);
+      await this.assertConversationMutable(parent.id);
+      const source = input.sourceMessageId === undefined ? undefined : child.messages.find(m => m.id === input.sourceMessageId);
+      if (input.sourceMessageId !== undefined && !source) throw new ConversationValidationError("Report source is not in this thread");
+      const to = resolveMessageTargets(parent, { participantId: actor.id, body: input.body });
+      const link = `/app/workspaces/${encodeURIComponent(parent.workspaceId)}/conversations/${encodeURIComponent(parent.id)}?threadId=${encodeURIComponent(threadId)}${source ? `&threadMessage=${source.sequence}` : ""}`;
+      const body = `${input.body}\n\n[View thread](${link})`;
+      const fingerprint = createHash("sha256").update(JSON.stringify({ threadId, actor: actor.id, body, to, sourceMessageId: input.sourceMessageId })).digest("hex");
+      let result: MessageCommitResult;
+      try {
+        result = await this.storage.commitThreadReport({ id: createResourceId("message"), conversationId: parent.id, participantId: actor.id,
+          body, to, replyTo: undefined, createdAt: new Date().toISOString(), attachments: [] }, `thread-report:${createHash("sha256").update(JSON.stringify([threadId, input.requestId])).digest("hex")}`, fingerprint,
+          { threadId, sourceMessageId: input.sourceMessageId, expiresAt });
+      } catch (error) {
+        if (error instanceof ConversationThreadUnavailableError) throw new ConversationValidationError("Thread report target changed or is unavailable");
+        throw error;
+      }
+      if (result.outcome === "conflict") throw new ConversationConflictError("Report request was already used with a different payload");
+      if (result.outcome === "created") {
+        try {
+          const event: ConversationEvent = { id: createResourceId("event"), type: "message.created", conversationId: parent.id,
+            message: result.message, createdAt: new Date().toISOString() };
+          for (const listener of this.listeners.get(parent.id) ?? []) listener(event);
+          await this.invalidateInbox(parent.id).catch(() => undefined);
+        } catch { throw new Error("Report was committed but its delivery could not be confirmed"); }
+      }
+      return { parentConversationId: parent.id, message: result.message };
     }));
   }
 

@@ -194,6 +194,17 @@ export interface CreateThreadInput {
   administratorAdmission?: { workspaceId: string; expiresAt: string };
 }
 
+export interface ReportThreadInput {
+  actorIdentityId: string;
+  requestId: string;
+  body: string;
+  sourceMessageId?: string;
+}
+export interface ThreadReportResult {
+  parentConversationId: string;
+  message: ConversationMessage;
+}
+
 export interface ConversationThread extends ConversationMetadata {
   thread: ConversationThreadOrigin;
   replyCount: number;
