@@ -136,6 +136,23 @@ test("MCP cancellation aborts an actual upstream read", { timeout: 15_000 }, asy
 });
 
 test("MCP deadline aborts a partial HTTP body without a late success", { timeout: 15_000 }, async t => {
+  if (!global.gc) {
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const child = spawn(process.execPath, ["--expose-gc", "--test", "--test-name-pattern=^MCP deadline aborts", fileURLToPath(import.meta.url)],
+      { env, stdio: ["ignore", "pipe", "pipe"] });
+    t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; }); child.stderr.on("data", chunk => { output += chunk; });
+    const [code] = await once(child, "exit");
+    assert.equal(code, 0, output);
+    assert.match(output, /# tests 1\b/);
+    assert.match(output, /# pass 1\b/);
+    return;
+  }
+  // Reproduces the CI-only hang: the pending body must remain abortable through collection.
+  const collector = setInterval(() => global.gc!(), 50);
+  t.after(() => clearInterval(collector));
   // Fresh origin/connection: the deadline proof is independent of the canceled request's pool state.
   const started = latch(), closed = latch();
   const origin = await mockApi(t, (_request, response) => {

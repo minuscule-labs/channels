@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { performance } from "node:perf_hooks";
+import { request as httpRequest, type IncomingMessage, type ClientRequest } from "node:http";
 import { z } from "zod";
 import { AGENT_INSPECTION_PATH } from "./agent-inspection-http.ts";
 import { AGENT_INSPECTION_BOUNDS, type AgentConversationInspection } from "./agent-inspection-status.ts";
@@ -46,29 +47,62 @@ function failure(error: "unauthenticated" | "invalid_request" | "target_unavaila
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ error }) }], structuredContent: { error } };
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
-  const limit = AGENT_INSPECTION_BOUNDS.responseBytes;
-  if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
-    || Number(response.headers.get("content-length")) > limit || !response.body) {
-    await response.body?.cancel();
-    throw new Error("Unavailable response");
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) throw new Error("Unavailable response");
-      chunks.push(value);
-    }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
+type InspectionErrorCode = "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable";
+class InspectionFailure extends Error {
+  constructor(readonly code: InspectionErrorCode) { super(code); }
+}
+
+/** Own the request/response until settlement; abort destroys actual I/O, including a partial body. */
+function requestInspection(config: AgentMcpConfiguration, input: { conversationId: string }, signal: AbortSignal): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let request: ClientRequest | undefined;
+    let response: IncomingMessage | undefined;
+    let settled = false;
+    const finish = (error?: InspectionFailure, body?: unknown) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", abort);
+      if (error) { response?.destroy(); request?.destroy(); reject(error); }
+      else resolve(body);
+    };
+    const abort = () => finish(new InspectionFailure("inspection_unavailable"));
+    if (signal.aborted) { abort(); return; }
+    request = httpRequest(config.apiOrigin + AGENT_INSPECTION_PATH, {
+      method: "POST", agent: false,
+      headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
+    }, incoming => {
+      response = incoming;
+      if (settled) { incoming.destroy(); return; }
+      incoming.once("error", abort);
+      incoming.once("aborted", abort);
+      incoming.once("close", () => { if (!incoming.complete) abort(); });
+      if (incoming.statusCode !== 200) {
+        finish(new InspectionFailure(incoming.statusCode === 401 ? "unauthenticated"
+          : incoming.statusCode === 404 ? "target_unavailable" : incoming.statusCode === 400 ? "invalid_request" : "inspection_unavailable"));
+        return;
+      }
+      const limit = AGENT_INSPECTION_BOUNDS.responseBytes;
+      if (incoming.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json"
+        || Number(incoming.headers["content-length"]) > limit) { abort(); return; }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      incoming.on("data", (chunk: Buffer) => {
+        if (settled) return;
+        size += chunk.length;
+        if (size > limit) abort();
+        else chunks.push(chunk);
+      });
+      incoming.once("end", () => {
+        if (settled) return;
+        try { finish(undefined, JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown); }
+        catch { abort(); }
+      });
+    });
+    request.once("error", abort);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) { abort(); return; }
+    request.end(JSON.stringify(input));
+  });
 }
 
 /** One stdio tool calling the shipped generic API. The HTTP service owns all current authority checks. */
@@ -93,28 +127,26 @@ export function createAgentInspectionMcpServer(configuration: AgentMcpConfigurat
     }
     active++;
     const cutoff = performance.now() + AGENT_MCP_TIMEOUT_MS;
-    const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(), AGENT_MCP_TIMEOUT_MS);
-    const signal = AbortSignal.any([extra.signal, lifetime.signal, timeout.signal]);
+    const cancellation = new AbortController();
+    const abort = () => cancellation.abort();
+    const timer = setTimeout(abort, AGENT_MCP_TIMEOUT_MS);
+    extra.signal.addEventListener("abort", abort, { once: true });
+    lifetime.signal.addEventListener("abort", abort, { once: true });
+    const signal = cancellation.signal;
     try {
-      const response = await fetch(config.apiOrigin + AGENT_INSPECTION_PATH, {
-        method: "POST", headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
-        body: JSON.stringify(input), credentials: "omit", redirect: "error", cache: "no-store", signal,
-      });
-      if (!response.ok) {
-        await response.body?.cancel();
-        // Do not reflect upstream bodies, URLs, exception messages or credentials into model output.
-        return failure(response.status === 401 ? "unauthenticated" : response.status === 404 ? "target_unavailable"
-          : response.status === 400 ? "invalid_request" : "inspection_unavailable");
-      }
-      const snapshot: AgentConversationInspection = snapshotSchema.parse(await boundedJson(response));
+      const snapshot: AgentConversationInspection = snapshotSchema.parse(await requestInspection(config, input, signal));
       if (signal.aborted || performance.now() >= cutoff || snapshot.conversationId !== input.conversationId
         || new Set(snapshot.participants.map(item => item.identityId)).size !== snapshot.participants.length) {
         return failure("inspection_unavailable");
       }
       return { content: [{ type: "text", text: JSON.stringify(snapshot) }], structuredContent: { ...snapshot } };
-    } catch { return failure("inspection_unavailable"); }
-    finally { clearTimeout(timer); active--; }
+    } catch (error) { return failure(error instanceof InspectionFailure ? error.code : "inspection_unavailable"); }
+    finally {
+      clearTimeout(timer);
+      extra.signal.removeEventListener("abort", abort);
+      lifetime.signal.removeEventListener("abort", abort);
+      active--;
+    }
   });
   return server;
 }
