@@ -1,12 +1,12 @@
 # Agent API credentials — status and message context
 
-The first adapter is loopback HTTP. These credentials authorize only the separately wired agent read API, not legacy collaboration/service-token or human local-control endpoints. The [local stdio MCP adapter](local-mcp.md) reuses that HTTP boundary with the same keys and grants; message retrieval/search requires the separate opt-in `conversation.read` capability described below. Hosted access, posting, management and lifecycle operations are not included.
+The first adapter is loopback HTTP. These credentials authorize only the separately wired Agent API, not legacy collaboration/service-token or human local-control endpoints. The [local stdio MCP adapter](local-mcp.md) reuses that HTTP boundary with the same keys and grants; message retrieval/search requires the separate opt-in `conversation.read` capability described below. Hosted access, posting, agent management and lifecycle operations are not included.
 
 The original B2–B5 status/key boundary shipped in v0.0.48. The subsequent content slice reuses its authorization and credential store with explicit read permission; it is a source change until included in a packaged update.
 
 ## OpenAPI
 
-The [OpenAPI 3.1 specification (`openapi.json`)](openapi.json) describes inspection, message list/search and the six separate human-session credential-administration operations, including authentication, schemas, errors and limits. Import it into an OpenAPI-compatible viewer or client generator. It documents existing routes only; no hosted Swagger UI or documentation endpoint is added.
+The [OpenAPI 3.1 specification (`openapi.json`)](openapi.json) describes inspection, message list/search, delegated message-thread creation and the six separate human-session credential-administration operations, including authentication, schemas, errors and limits. Import it into an OpenAPI-compatible viewer or client generator. It documents existing routes only; no hosted Swagger UI or documentation endpoint is added.
 
 ## Authority and storage
 
@@ -20,7 +20,7 @@ Default expiry is 30 days, maximum 90 days from an explicit create/expiry update
 
 ## Workspace Settings UI
 
-Open **Workspace Settings → Integrations** in an authenticated owner/admin session. The page lists the current human's keys and supports creation, access edits, rotation and revocation. Choose **Specific targets** for an explicit list, or **Single target** for one Conversation or thread. **Inspect status** and **Read messages** are independent capabilities. Read messages starts unchecked and enables both scoped retrieval and search. Existing inspection-only keys retain their current authority. Parent grants can explicitly include existing and future threads; direct thread grants remain exact. Target choices load when an access dialog opens, with bounded thread reads; unavailable existing grants are retained for review.
+Open **Workspace Settings → Integrations** in an authenticated owner/admin session. The page lists the current human's keys and supports creation, access edits, rotation and revocation. Choose **Specific targets** for an explicit list, or **Single target** for one Conversation or thread. **Inspect status**, **Read messages** and **Create threads** are independent capabilities. Create threads starts unchecked and requires the key owner’s active parent participation in addition to owner/admin authority. Read messages starts unchecked and enables both scoped retrieval and search. Existing inspection-only keys retain their current authority. Parent grants can explicitly include existing and future threads; direct thread grants remain exact. Target choices load when an access dialog opens, with bounded thread reads; unavailable existing grants are retained for review.
 
 Creation and rotation display the secret once. Copy it before closing the dialog. The secret stays in transient component state and is excluded from query caches, browser storage and URLs. The Connection example uses the actual loopback inspection URL advertised by the control server's authenticated `/local/capabilities` response. Older servers fall back to a `$CONTROL_ORIGIN` placeholder; use the control origin from the launch URL rather than the web page address.
 
@@ -91,7 +91,7 @@ curl --silent --show-error --config ./agent-api.private.curl \
 
 The entire raw JSON body, including whitespace, is limited to 1 KiB; extra properties, query parameters, unsafe target selectors and duplicate authorization headers are rejected. Request body parsing shares the operation's eight-request admission limit and five-second deadline. Slow/incomplete bodies receive a bounded unavailable response and the connection is closed. The client disconnect signal prevents later result release; actual Runtime slots remain occupied until real settlement.
 
-A success is a complete B4 snapshot, never a lifecycle/diagnostic response. Errors are fixed-code JSON: 400 invalid_request; 401 unauthenticated; indistinguishable 404 target_unavailable for absent/inaccessible/out-of-scope resources; 503 inspection_unavailable for overload/deadline/inspection failure. Other methods return 405, unsupported `/api/agent/...` operations return 404 unavailable. All responses are no-store. There is no HTTP MCP/tool-discovery endpoint; the local stdio adapter exposes these authorized reads, and knowing lifecycle/admin names grants nothing.
+A success is a complete B4 snapshot, never a lifecycle/diagnostic response. Errors are fixed-code JSON: 400 invalid_request; 401 unauthenticated; indistinguishable 404 target_unavailable for absent/inaccessible/out-of-scope resources; 503 inspection_unavailable for overload/deadline/inspection failure. Other methods return 405, unsupported `/api/agent/...` operations return 404 unavailable. All responses are no-store. There is no HTTP MCP/tool-discovery endpoint; the local stdio adapter exposes these authorized operations, and knowing lifecycle/admin names grants nothing.
 
 Production resource policy is the approved **current active Workspace human owner/admin inspection entitlement**, including nonparticipants. It is checked for the selected target and any parent in addition to B3 scope/capability checks. Current Channels has no separate private/restricted-thread ACL; if one is introduced, this resource-policy port must narrow access rather than let thread inclusion bypass it.
 
@@ -185,3 +185,44 @@ The same disconnect/deadline signal reaches B3; no late result is released after
 ## Verification boundary
 
 Use disposable databases and HTTP fixtures. B2 checks migration from 0028, persistence/reopen, human/admin authority, strict grants, digest-only storage, one-time delivery, conflicts and atomic rotation/revocation. Full inspection authorization, bounded Runtime status and independent integrated API/Runtime acceptance are separate B3–B5/Q2 evidence, not implied by credential tests.
+
+
+## Delegated message-thread creation
+
+`POST /api/agent/v1/conversation/threads/create` accepts exactly
+`{conversationId, rootMessageId}`. It requires explicit `conversation.thread.create`,
+a direct parent grant, current active human Workspace owner/admin authority and
+active parent participation. The actor is derived from the key; caller-supplied
+identity, role, binding, seed and title fields are rejected. Read/inspection grants
+remain independent. New read/write permissions do not upgrade existing keys.
+
+Returns only `{version: 1, conversationId, threadId}` with HTTP 200. The existing
+one-thread-per-parent/root identity supplies durable retry recovery, including
+human/API races and restarts. Existing threads retain their original background.
+The operation uses normal public snapshot/inherited membership/lifecycle behavior,
+posts no child message and starts no agents. This is a delegated-human operation;
+managed agents creating titled handoff children during turns are a later feature.
+Their five-open-child rule does not apply here.
+
+Input is at most 4 KiB, output at most 2 KiB, and the parsing/admission budget is
+five seconds. At most four active requests and four actual source writes are
+outstanding; abandoned calls retain source slots until settlement. Core creation
+has an expiring admission and transactionally checks current Workspace, principal,
+owner/admin role, participation, roster, root, depth and lifecycle on creation and
+replay. Additive Conversation migration 0015 stores the human creator and human/API source. Legacy threads retain unknown attribution, including on replay; existing background and message-thread identity stay intact.
+
+Credential validation immediately before write admission is the credential
+linearization point. Rotation/revocation/grant edits before admission prevent it;
+after admission, an accepted write may complete. Private credentials and
+Conversations live in different databases; no cross-database atomic revocation
+claim is made. A post-admission failure/disconnect/timeout can have an unknown
+outcome. Retry exactly the same parent/root after restoring access; it returns
+the original reference without duplicate threads. HTTP/MCP never automatically
+retry writes. Do not change the root to recover an unknown outcome.
+
+Errors before admission are fixed 400 invalid_request, 401 unauthenticated or
+indistinguishable 404 target_unavailable. Post-admission source failures, overload
+and deadlines use 503 thread_create_unavailable; raw errors are withheld. The same
+Host/Origin, bearer-only, no-query and no-store rules apply. See [MCP thread
+creation](local-mcp.md#message-thread-creation). Installed v0.0.48 has no such route;
+use an isolated updated source server until a packaged update.

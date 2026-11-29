@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Channels Agent API",
-    "version": "1.1.0",
-    "description": "Read-only loopback Agent API: status inspection and separately permissioned message retrieval/search, plus human-session credential administration. Existing inspection keys gain no message authority. The API does not expose posting, agent lifecycle, hosted access or OAuth. Local stdio MCP calls these same operations.\n\nUse the loopback control origin, not the web SPA or internal collaboration origin. Host/Origin checks apply; query strings are rejected and responses are no-store. See docs/agent-api-credentials.md and docs/local-mcp.md for private setup and operation limits.",
+    "version": "1.2.0",
+    "description": "Loopback Agent API: status inspection and separately permissioned message retrieval/search, plus explicit delegated-human message-thread creation and human-session credential administration. Existing inspection keys gain no message authority. The API does not expose posting, agent lifecycle, hosted access or OAuth. Local stdio MCP calls these same operations.\n\nUse the loopback control origin, not the web SPA or internal collaboration origin. Host/Origin checks apply; query strings are rejected and responses are no-store. See docs/agent-api-credentials.md and docs/local-mcp.md for private setup and operation limits.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -30,6 +30,10 @@
     {
       "name": "Messages",
       "description": "Requires explicit conversation.read plus current principal and target authorization."
+    },
+    {
+      "name": "Threads",
+      "description": "Explicit conversation.thread.create; current human owner/admin participation required. Existing message threads only."
     },
     {
       "name": "Credential administration",
@@ -607,8 +611,8 @@
             "AgentApiKey": []
           }
         ],
-        "x-max-request-bytes": 1024,
-        "x-max-response-bytes": 131072,
+        "x-max-request-bytes": 4096,
+        "x-max-response-bytes": 524288,
         "x-request-deadline-ms": 5000,
         "requestBody": {
           "required": true,
@@ -678,8 +682,8 @@
             "AgentApiKey": []
           }
         ],
-        "x-max-request-bytes": 1024,
-        "x-max-response-bytes": 131072,
+        "x-max-request-bytes": 4096,
+        "x-max-response-bytes": 524288,
         "x-request-deadline-ms": 5000,
         "requestBody": {
           "required": true,
@@ -727,6 +731,77 @@
           },
           "503": {
             "$ref": "#/components/responses/MessagesUnavailable"
+          }
+        }
+      }
+    },
+    "/api/agent/v1/conversation/threads/create": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Origin"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Threads"
+        ],
+        "operationId": "createConversationMessageThread",
+        "summary": "Create or reopen one existing message thread as the key owner",
+        "description": "Requires conversation.thread.create, a direct top-level parent grant and the current human owner/admin principal as an active parent participant. No model-selected actor/role/Runtime identity. Existing read/inspection keys cannot write. Uses the existing human thread model: one durable thread per parent/root message, normal bounded public parent snapshot and inherited membership/lifecycle. No message is posted and no worker starts. Thread reads require separate read capability and thread scope. No five-child cap applies to these delegated-human message threads.\n\nCredential authority is revalidated immediately before admission. Revocation/grant edits after admission cannot cancel an accepted write. Core rechecks current Workspace, human/admin/participant, parent/root, lifecycle, roster and admission expiry inside its write transaction, including replay. A disconnect, timeout or 503 may follow a committed write; retry exactly the same conversationId/rootMessageId to recover the original reference. No automatic HTTP retries. Five-second parsing/admission budget; at most four requests and four actual source writes outstanding. Expired admission rolls back. Success returns only a safe reference.",
+        "security": [
+          {
+            "AgentApiKey": []
+          }
+        ],
+        "x-max-request-bytes": 4096,
+        "x-max-response-bytes": 2048,
+        "x-request-deadline-ms": 5000,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThreadCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created or reopened message-thread reference; no parent background, messages or private execution data.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadReference"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/LoopbackForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/TargetUnavailable"
+          },
+          "405": {
+            "$ref": "#/components/responses/InspectionMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ThreadCreateUnavailable"
           }
         }
       }
@@ -1353,6 +1428,40 @@
             }
           }
         }
+      },
+      "ThreadCreateUnavailable": {
+        "description": "Thread creation unavailable. After credential admission, timeout/disconnect/503 may follow a committed write; retry the same conversationId/rootMessageId. No raw upstream details.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "thread_create_unavailable"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "example": {
+              "error": "thread_create_unavailable"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -1398,15 +1507,16 @@
       },
       "Capabilities": {
         "type": "array",
-        "maxItems": 2,
+        "maxItems": 3,
         "items": {
           "type": "string",
           "enum": [
             "conversation.inspect",
-            "conversation.read"
+            "conversation.read",
+            "conversation.thread.create"
           ]
         },
-        "description": "Explicit capability ceiling. conversation.read permits scoped message list/search. Existing keys are not upgraded automatically; an empty array disables operations.",
+        "description": "Explicit capability ceiling. conversation.read permits scoped message list/search. Existing keys are not upgraded automatically; an empty array disables operations. conversation.thread.create independently permits creation/reopening of message-linked human threads as the key owner.",
         "uniqueItems": true
       },
       "ConversationGrant": {
@@ -2123,6 +2233,42 @@
               }
             ],
             "description": "Pass the cursor fields with the same Conversation/query. Null means exhausted. Search may return an empty message list with a non-null continuation."
+          }
+        }
+      },
+      "ThreadCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversationId",
+          "rootMessageId"
+        ],
+        "properties": {
+          "conversationId": {
+            "$ref": "#/components/schemas/ConversationSelector"
+          },
+          "rootMessageId": {
+            "$ref": "#/components/schemas/ConversationSelector"
+          }
+        }
+      },
+      "ThreadReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "conversationId",
+          "threadId"
+        ],
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "conversationId": {
+            "$ref": "#/components/schemas/ConversationSelector"
+          },
+          "threadId": {
+            "$ref": "#/components/schemas/ConversationSelector"
           }
         }
       }

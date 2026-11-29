@@ -1,3 +1,4 @@
+import { AGENT_THREAD_CREATE_PATH, AGENT_THREAD_BOUNDS, agentThreadInputSchema, agentThreadResultSchema } from "./agent-threads.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -11,6 +12,7 @@ import { AGENT_INSPECTION_BOUNDS } from "./agent-inspection-status.ts";
 export const AGENT_MCP_TOOL = "conversation_inspect";
 export const AGENT_MCP_MESSAGES_TOOL = "conversation_messages";
 export const AGENT_MCP_SEARCH_TOOL = "conversation_search";
+export const AGENT_MCP_CREATE_THREAD_TOOL = "conversation_thread_create";
 export const AGENT_MCP_TIMEOUT_MS = 6_500;
 const publicId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
 const inputSchema = z.strictObject({ conversationId: publicId });
@@ -46,17 +48,17 @@ export function agentMcpConfiguration(env: NodeJS.ProcessEnv = process.env): Age
   return { apiOrigin: url.origin, apiKey };
 }
 
-function failure(error: "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable" | "messages_unavailable"): CallToolResult {
+function failure(error: "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable"): CallToolResult {
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ error }) }], structuredContent: { error } };
 }
 
-type OperationErrorCode = "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable" | "messages_unavailable";
+type OperationErrorCode = "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable";
 class AgentOperationFailure extends Error {
   constructor(readonly code: OperationErrorCode) { super(code); }
 }
 
 /** Own the request/response until settlement; abort destroys actual I/O, including a partial body. */
-function requestOperation(config: AgentMcpConfiguration, input: Record<string, unknown>, path: string, signal: AbortSignal, limit: number, unavailableCode: "inspection_unavailable" | "messages_unavailable"): Promise<unknown> {
+function requestOperation(config: AgentMcpConfiguration, input: Record<string, unknown>, path: string, signal: AbortSignal, limit: number, unavailableCode: "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable"): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let request: ClientRequest | undefined;
     let response: IncomingMessage | undefined;
@@ -107,19 +109,19 @@ function requestOperation(config: AgentMcpConfiguration, input: Record<string, u
   });
 }
 
-/** Local read-only tools calling the generic API. The HTTP service owns all current authority checks. */
+/** Local tools calling the generic API. The HTTP service owns all current authority checks. */
 export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpServer {
   // Validate even programmatically supplied configuration; no alternative arbitrary-URL port.
   const config = agentMcpConfiguration({ CHANNELS_API_URL: configuration.apiOrigin, CHANNELS_API_KEY: configuration.apiKey });
   const lifetime = new AbortController();
   let active = 0;
-  const server = new McpServer({ name: "minu-channels", version: "1.1.0" }, {
-    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. No writes or agent lifecycle actions.",
+  const server = new McpServer({ name: "minu-channels", version: "1.2.0" }, {
+    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. Thread creation requires conversation.thread.create and the key owner’s active participation. It creates/reopens one existing message thread without starting workers. A failed write may have committed: retry the same parent/root. No posting or agent lifecycle actions.",
     maxToolInputElements: 8,
   });
   server.server.onclose = () => lifetime.abort();
   const run = async (input: Record<string, unknown> & { conversationId: string }, requestSignal: AbortSignal,
-    path: string, schema: z.ZodType, limit: number, unavailableCode: "inspection_unavailable" | "messages_unavailable"): Promise<CallToolResult> => {
+    path: string, schema: z.ZodType, limit: number, unavailableCode: "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable"): Promise<CallToolResult> => {
     if (active >= AGENT_INSPECTION_BOUNDS.activeInspections || lifetime.signal.aborted || requestSignal.aborted) {
       return failure(unavailableCode);
     }
@@ -158,6 +160,11 @@ export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpS
     title: "Search Channels Conversation messages", description: "Search one permitted Conversation/thread using Unicode-lowercase literal substring matching. Requires conversation.read. Scans at most 50 history messages per call. Follow continuation, including after an empty matching page; moreHistory means history remains to scan, not that more matches are guaranteed. Use only one sequence cursor.",
     inputSchema: agentSearchInputSchema, annotations,
   }, (input, extra) => run(input, extra.signal, AGENT_MESSAGE_SEARCH_PATH, agentMessagesResultSchema, AGENT_MESSAGES_BOUNDS.responseBytes, "messages_unavailable"));
+  server.registerTool(AGENT_MCP_CREATE_THREAD_TOOL, {
+    title: "Create a Channels message thread", description: "Create or reopen the existing human thread for one message in a permitted top-level Conversation. Requires conversation.thread.create and the key owner’s current owner/admin role and active parent participation. Returns only the thread ID, captures normal public parent background, and starts no agents. A failure/disconnect may follow a committed write: retry the exact same conversationId/rootMessageId; one parent/root always identifies the same thread. Read access needs its own permission and scope.",
+    inputSchema: agentThreadInputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, (input, extra) => run(input, extra.signal, AGENT_THREAD_CREATE_PATH, agentThreadResultSchema, AGENT_THREAD_BOUNDS.responseBytes, "thread_create_unavailable"));
   return server;
 }
 
@@ -166,12 +173,13 @@ export const createAgentInspectionMcpServer = createAgentMcpServer;
 
 export const AGENT_MCP_HELP = `Usage: minu-channels mcp
 
-Serve conversation_inspect, conversation_messages and conversation_search over stdio. Start Channels separately.
+Serve conversation_inspect, conversation_messages, conversation_search and conversation_thread_create over stdio. Start Channels separately.
 CHANNELS_API_KEY  Required. Supply an API key privately through the client environment.
 CHANNELS_API_URL  Numeric-loopback control origin (default: http://127.0.0.1:47411).
 
 Status requires conversation.inspect; message reads/search require conversation.read.
-Message tools require the updated API. No hosted listener or writes.
+Thread creation requires conversation.thread.create and active owner participation. Failed writes may have committed; retry the same parent/root.
+Message and thread tools require the updated API. No hosted listener or message posting.
 `;
 
 export async function runAgentInspectionMcp(args: string[]): Promise<void> {

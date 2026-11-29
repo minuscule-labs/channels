@@ -1,3 +1,4 @@
+import { AgentThreadCreates } from "../../control/dist/src/agent-threads.js";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { createLocalWebServer } from "../../control/dist/src/local-web-server.js";
@@ -286,6 +287,12 @@ const localControl = await createLocalControlHttpServer({
   allowedOrigins: [browserSessions.browserOrigin],
   browserSessions,
   agentCredentials,
+  agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: conversationClient,
+    async canCreateTarget(principalIdentityId, target) {
+      await agentCredentials.authorizeAdministrator(target.workspaceId, principalIdentityId);
+      return true;
+    },
+  }),
   // The real status-only inspection adapter, so capabilities advertise the bound listener.
   agentInspection: new AgentStatusInspection({
     authorization: new AgentInspectionAuthorization({

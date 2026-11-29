@@ -72,6 +72,8 @@ export const conversations = sqliteTable("conversations", {
   rosterRevision: integer("roster_revision").notNull().default(1),
   parentConversationId: text("parent_conversation_id"),
   rootMessageId: text("root_message_id"),
+  threadCreatorIdentityId: text("thread_creator_identity_id").references(() => identities.id),
+  threadCreationSource: text("thread_creation_source", { enum: ["human", "api"] }),
   threadContext: text("thread_context_json", { mode: "json" }).$type<ConversationMessage[]>(),
 }, (table) => [
   uniqueIndex("conversations_thread_root_unique").on(table.parentConversationId, table.rootMessageId),

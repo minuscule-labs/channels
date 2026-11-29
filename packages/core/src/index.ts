@@ -27,6 +27,8 @@ export {
   ConversationMessageIdConflictError,
   ConversationAttachmentUnavailableError,
   ConversationFolderConflictError,
+  ConversationThreadUnavailableError,
+  type HumanThreadCommitOptions,
   ConversationResponseRetiredError,
   InMemoryConversationStorage,
   type ConversationAttachmentRecord,

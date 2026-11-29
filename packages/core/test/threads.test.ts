@@ -20,6 +20,8 @@ test("HTTP threads retain one root, isolated messages, inherited roster and life
     const root = await client.postMessage(parent.id, { participantId: agent.id, body: "Root" });
     const clarification = await client.postMessage(parent.id, { participantId: human.id, body: "Clarification after root, before thread creation" });
     const input = { actorIdentityId: human.id, rootMessageId: root.id };
+    const browser = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken, actorIdentityId: human.id });
+    await assert.rejects(browser.createThread(parent.id, { ...input, administratorAdmission: { workspaceId: workspace.id, expiresAt: new Date(Date.now() + 5000).toISOString() } }), /not a browser input/);
     const [thread, reopened] = await Promise.all([client.createThread(parent.id, input), client.createThread(parent.id, input)]);
     assert.equal(thread.id, reopened.id);
     assert.deepEqual(thread.thread.context.map(({ id }) => id), [background.id, root.id, clarification.id]);
@@ -117,5 +119,30 @@ test("HTTP creation-time snapshots retain an old root, bound recent background a
     const largeThread = await client.createThread(parent.id, { actorIdentityId: "human", rootMessageId: largeRoot.id });
     assert.deepEqual(largeThread.thread.context.map(({ id }) => id), [largeRoot.id]);
     assert.equal(largeThread.thread.context[0]!.body.length, 16_001);
+  } finally { await server.close(); }
+});
+
+
+test("in-memory delegated thread commit checks current authority and expiry on replay", async () => {
+  const { InMemoryConversationStorage, ConversationThreadUnavailableError } = await import("../src/storage.ts");
+  const { ConversationService } = await import("../src/conversation-service.ts");
+  const storage = new InMemoryConversationStorage();
+  const server = await createConversationHttpServer({ service: new ConversationService(storage) });
+  try {
+    const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
+    const owner = await client.createIdentity({ type: "human" });
+    const workspace = await client.createWorkspace({ slug: "memory-delegated", name: "Delegated" });
+    await client.addWorkspaceMember(workspace.id, { identityId: owner.id, mentionHandle: "owner", accessRole: "owner" });
+    const parent = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id] });
+    const root = await client.postMessage(parent.id, { participantId: owner.id, body: "Root", to: [] });
+    const candidate = { ...parent, id: "new-thread", name: "Thread #1", messages: [], thread: { parentConversationId: parent.id, rootMessageId: root.id, context: [root] } };
+    const options = { actorIdentityId: owner.id, expectedRosterRevision: 1, administratorAdmission: { workspaceId: workspace.id, expiresAt: new Date(Date.now() + 60_000).toISOString() } };
+    await assert.rejects(storage.commitHumanThread(candidate, { ...options, expectedRosterRevision: 2 }), ConversationThreadUnavailableError);
+    assert.equal((await storage.commitHumanThread(candidate, options)).created, true);
+    assert.equal((await storage.commitHumanThread({ ...candidate, id: "another-thread" }, options)).created, false);
+    await assert.rejects(storage.commitHumanThread(candidate, { ...options, administratorAdmission: { workspaceId: workspace.id, expiresAt: new Date(0).toISOString() } }), ConversationThreadUnavailableError);
+    await client.updateConversationLifecycle(parent.id, { actorIdentityId: owner.id, state: "settled" });
+    await assert.rejects(storage.commitHumanThread(candidate, options), ConversationThreadUnavailableError);
+    assert.equal((await storage.listWorkspaceConversations(workspace.id)).filter(c => c.thread).length, 1);
   } finally { await server.close(); }
 });

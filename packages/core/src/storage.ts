@@ -21,6 +21,12 @@ export class ConversationMessageIdConflictError extends Error {}
 export class ConversationAttachmentUnavailableError extends Error {}
 export class ConversationResponseRetiredError extends Error {}
 export class ConversationFolderConflictError extends Error {}
+export class ConversationThreadUnavailableError extends Error {}
+export interface HumanThreadCommitOptions {
+  actorIdentityId: string;
+  expectedRosterRevision: number;
+  administratorAdmission?: { workspaceId: string; expiresAt: string };
+}
 
 export interface ConversationAttachmentRecord {
   id: string;
@@ -91,6 +97,7 @@ export interface ConversationStorage extends ConversationCursorStore {
   updateConversationFolderName(folderId: string, name: string, updatedAt: string): Promise<ConversationFolder | undefined>;
   assignConversationFolder(conversationId: string, folderId: string | null): Promise<ConversationMetadata | undefined>;
   createConversation(conversation: Conversation): Promise<Conversation>;
+  commitHumanThread(conversation: Conversation, options: HumanThreadCommitOptions): Promise<{ conversation: Conversation; created: boolean }>;
   listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]>;
   getConversation(conversationId: string): Promise<Conversation | undefined>;
   getConversationMetadata(conversationId: string): Promise<ConversationMetadata | undefined>;
@@ -412,6 +419,32 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     }
     this.conversations.set(conversation.id, copyConversation(conversation));
     return copyConversation(conversation);
+  }
+
+  async commitHumanThread(candidate: Conversation, options: HumanThreadCommitOptions): Promise<{ conversation: Conversation; created: boolean }> {
+    const origin = candidate.thread;
+    const parent = origin && this.conversations.get(origin.parentConversationId);
+    const actor = this.identities.get(options.actorIdentityId);
+    const member = parent && this.workspaceMembers.get(`${parent.workspaceId}:${options.actorIdentityId}`);
+    const admission = options.administratorAdmission;
+    if (!parent || parent.thread || parent.workspaceId !== candidate.workspaceId
+      || parent.rosterRevision !== options.expectedRosterRevision
+      || this.workspaces.get(parent.workspaceId)?.status !== "active"
+      || actor?.type !== "human" || actor.status !== "active" || member?.status !== "active"
+      || !parent.participants.some(p => p.id === actor.id && p.type === "human" && p.status !== "disabled")
+      || this.lifecycles.get(parent.id)?.state === "settled"
+      || !parent.messages.some(m => m.id === origin!.rootMessageId)
+      || (admission && (admission.workspaceId !== parent.workspaceId || !Number.isFinite(Date.parse(admission.expiresAt))
+        || Date.parse(admission.expiresAt) <= Date.now() || !["owner", "admin"].includes(member.accessRole)))) {
+      throw new ConversationThreadUnavailableError("Thread target changed or is unavailable");
+    }
+    const existing = [...this.conversations.values()].find(c => c.thread?.parentConversationId === parent.id && c.thread.rootMessageId === origin!.rootMessageId);
+    // No yield between the current authority check and publication in this adapter.
+    if (existing) return { conversation: copyConversation(existing), created: false };
+    if (this.conversations.has(candidate.id)) throw new ConversationThreadUnavailableError("Thread id is unavailable");
+    const attributed = { ...candidate, thread: { ...origin!, createdBy: { identityId: actor.id, source: admission ? "api" as const : "human" as const } } };
+    this.conversations.set(candidate.id, copyConversation(attributed));
+    return { conversation: copyConversation(attributed), created: true };
   }
 
   async listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]> {

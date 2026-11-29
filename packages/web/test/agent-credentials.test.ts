@@ -61,6 +61,19 @@ describe("agent credential drafts", () => {
     const opened = { ...credential, capabilities: ["conversation.read"] as LocalAgentCredentialSummary["capabilities"] };
     expect(rebaseDraft({ ...draftFromCredential(opened), name: "Renamed" }, opened, { ...opened, capabilities: [] }).draft.read).toBe(false);
   });
+  it("keeps thread writes opt-in and preserves independently edited write access", () => {
+    expect(newDraft().createThreads).toBe(false);
+    const base = draftFromCredential(credential);
+    expect(base.createThreads).toBe(false);
+    expect(buildUpdateInput({ ...base, createThreads: true }, credential, 3, now).input?.capabilities)
+      .toEqual(["conversation.inspect", "conversation.thread.create"]);
+    const current = { ...credential, revision: 4, capabilities: ["conversation.inspect", "conversation.thread.create"] as LocalAgentCredentialSummary["capabilities"] };
+    const merged = rebaseDraft({ ...base, read: true }, credential, current).draft;
+    expect(merged.createThreads).toBe(true);
+    expect(buildUpdateInput(merged, current, 4, now).input?.capabilities).toEqual(["conversation.inspect", "conversation.read", "conversation.thread.create"]);
+    const removed = rebaseDraft({ ...draftFromCredential(current), name: "New name" }, current, credential).draft;
+    expect(removed.createThreads).toBe(false);
+  });
   it("omits the default 30-day expiry and freezes explicit choices into the create payload", () => {
     const draft = { ...newDraft(), name: " Foreman ", grants: [{ conversationId: "conv_general", includeThreads: false }] };
     expect(buildCreateInput(draft, "ui_request_000001", now).input).toEqual({

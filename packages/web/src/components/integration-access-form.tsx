@@ -66,6 +66,11 @@ export function IntegrationAccessForm({ draft, onChange, catalog, currentExpires
         Read messages
       </label>
       <p className="mt-2 text-xs text-[var(--muted)]">Read and search message content in the selected targets. Does not grant attachment downloads or posting.</p>
+      <label className="mt-3 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+        <input type="checkbox" checked={draft.createThreads} onChange={event => update({ createThreads: event.target.checked })} />
+        Create threads
+      </label>
+      <p className="mt-2 text-xs text-[var(--muted)]">Create or reopen message threads as you. Requires your participation in the selected parent Conversation.</p>
     </div>
 
     <div className="mt-4 rounded-md border border-[var(--border)] p-3">
