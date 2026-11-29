@@ -6,7 +6,8 @@ Source follows manual reports #123 (`13b2396`) and pins Runtime #35
 Focused checks cover strict brief/result fields, default-deny policy, current
 membership and policy on retries, independent child context, atomic five-open
 quota, multiple tasks on one root, one seed/result/report, human idle-only Close,
-SQLite reopen and legacy migration preservation. Controlled native integration
+SQLite reopen and legacy migration preservation. V1 assumes one local controller;
+separate-process stress testing and advanced recovery are deferred. Controlled native integration
 checks same-session parent continuation, result retry, Stop and policy revocation.
 Browser interaction covers policy, brief/start, progress/result/Close and unknown
 creation across reload. Only one browser worker runs per fixture.
