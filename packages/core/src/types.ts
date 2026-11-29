@@ -183,6 +183,7 @@ export interface ConversationThreadOrigin {
   rootMessageId: string;
   /** Immutable public background from first thread creation; bounded, with the root always retained. Never a private transcript. */
   context: ConversationMessage[];
+  task?: import("./thread-tasks.ts").FocusedThreadTask;
   /** Omitted on legacy threads; never inferred from the root message author. */
   createdBy?: { identityId: string; source: "human" | "api" };
 }
@@ -240,6 +241,7 @@ export function normalizeConversationFolderName(value: unknown): string {
 }
 
 export interface ConversationMetadata {
+  agentTaskPolicy?: "approval_required" | "allowed";
   id: string;
   workspaceId: string;
   name: string;

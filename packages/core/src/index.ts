@@ -6,6 +6,8 @@ export {
   type PostMessageOptions,
 } from "./client.ts";
 export { activityCursor, activityBoundary } from "./inbox.ts";
+export { taskBrief, taskResult, taskSeed, taskBriefBody, taskResultBody, taskTerminal, assertTaskActor, ThreadTaskUnavailableError, ThreadTaskConflictError } from "./thread-tasks.ts";
+export type { TaskBrief, TaskResult, TaskState, FocusedThreadTask, CreateFocusedTaskInput, FocusedTaskCommit, FocusedTaskTransition, FocusedTaskReceipt } from "./thread-tasks.ts";
 export type { ActivityItem, ActivityPage, ActivityView, ConversationUnreadSummary } from "./inbox.ts";
 export { createResourceId, isResourceId, RESOURCE_ID_PREFIXES, type ResourceIdPrefix } from "./ids.ts";
 export {
@@ -50,6 +52,9 @@ export {
 } from "./http-server.ts";
 export { assertConversationLifecycle, normalizeConversationFolderName } from "./types.ts";
 export type {
+  ConversationThread,
+  ConversationThreadOrigin,
+  CreateThreadInput,
   AddWorkspaceMemberInput,
   AssignConversationFolderInput,
   CreateConversationFolderInput,

@@ -158,6 +158,8 @@ export interface LocalControlRuntimePort {
 }
 
 export interface LocalControlAgentLifecyclePort {
+  createConversationTask?(conversationId: string, actorIdentityId: string, input: unknown): Promise<import("@minu/channels-core").ConversationThread>;
+  closeConversationTask?(threadId: string, actorIdentityId: string): Promise<void>;
   readonly available: boolean;
   fenceConversationAdmission?(conversationId: string): () => void;
   clearConversationAdmissionFence?(conversationId: string): void;
@@ -921,6 +923,16 @@ export class LocalControlService {
     }
   }
 
+  async createConversationTask(conversationId: string, actorIdentityId: string, input: unknown) {
+    if (!this.options.lifecycle?.createConversationTask) throw new LocalConfigurationRequestError("Focused tasks unavailable",409,"unavailable");
+    return this.options.lifecycle.createConversationTask(conversationId,actorIdentityId,input);
+  }
+
+  async closeConversationTask(threadId: string, actorIdentityId: string) {
+    if (!this.options.lifecycle?.closeConversationTask) throw new LocalConfigurationRequestError("Focused tasks unavailable",409,"unavailable");
+    return this.options.lifecycle.closeConversationTask(threadId,actorIdentityId);
+  }
+
   async startConversationAgent(
     conversationId: string,
     identityId: string,
@@ -1640,6 +1652,8 @@ export async function createLocalControlHttpServer(
       return;
     }
     const isAllowedPost = request.method === "POST" && (
+      /^\/local\/conversations\/[^/]+\/tasks(?:\/close)?$/.test(requestPath)
+      ||
       /^\/local\/conversations\/[^/]+\/agents\/[^/]+\/(start|reconnect|replace|stop|cancel-current)$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/agents\/(start-all|stop-all)$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/agent-actions$/.test(requestPath)
@@ -2179,6 +2193,16 @@ export async function createLocalControlHttpServer(
         );
         json(response, 200, result, origin);
         return;
+      }
+      const taskCreateMatch = path.match(/^\/local\/conversations\/([^/]+)\/tasks$/);
+      if (taskCreateMatch && browserSession && request.method === "POST") {
+        const thread = await options.service.createConversationTask(decodeURIComponent(taskCreateMatch[1]!),browserSession.identityId,await readJson(request));
+        json(response,202,{thread},origin); return;
+      }
+      const taskCloseMatch = path.match(/^\/local\/conversations\/([^/]+)\/tasks\/close$/);
+      if (taskCloseMatch && browserSession && request.method === "POST") {
+        await options.service.closeConversationTask(decodeURIComponent(taskCloseMatch[1]!),browserSession.identityId);
+        json(response,200,{closed:true},origin); return;
       }
       const agentStartMatch = path.match(/^\/local\/conversations\/([^/]+)\/agents\/([^/]+)\/start$/);
       if (agentStartMatch && browserSession && request.method === "POST") {

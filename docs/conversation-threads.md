@@ -54,3 +54,7 @@ This manual report action is separate from native focused-task execution and
 automatic parent continuation, which remain the subsequent implementation slice.
 The installed v0.0.48 app needs a packaged update before this source feature is
 available there.
+
+Focused task threads use explicit briefs and separate sessions; see the [native
+workflow](native-thread-workflow.md). Existing discussion snapshots and API thread
+creation retain their behavior. Both variants support reviewed Report to main.

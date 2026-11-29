@@ -194,6 +194,16 @@ const controlService = new LocalControlService({
   runtimes: fixtureRuntimes,
   lifecycle: {
     available: true,
+    // Browser interaction fixture only: real collaboration writes, no model or worker execution.
+    async createConversationTask(parentId,actorIdentityId,input) {
+      const root=await service.createMessage(parentId,{participantId:actorIdentityId,to:[],body:`Focused task: ${input.brief.title}\n\n${input.brief.objective}`},`focused-task-root:${input.requestId}`);
+      return service.createFocusedTask(parentId,{...input,actorIdentityId,rootMessageId:root.id});
+    },
+    async closeConversationTask(threadId,actorIdentityId) {
+      const task=(await service.getConversationMetadata(threadId)).thread?.task;
+      if(!task||!["completed","failed","blocked","cancelled"].includes(task.state))throw new Error("Task not idle");
+      await service.transitionFocusedTask(threadId,{actorIdentityId,expectedStates:[task.state],closeAdmission:{expiresAt:new Date(Date.now()+5000).toISOString()}});
+    },
     async startConversationAgent(conversationId, identityId) {
       if (identityId !== agent.id) throw new Error("Unknown fixture agent");
       agentBindings.set(`${conversationId}:${identityId}`, "connected");

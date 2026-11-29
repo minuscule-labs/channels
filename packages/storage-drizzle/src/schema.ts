@@ -75,8 +75,13 @@ export const conversations = sqliteTable("conversations", {
   threadCreatorIdentityId: text("thread_creator_identity_id").references(() => identities.id),
   threadCreationSource: text("thread_creation_source", { enum: ["human", "api"] }),
   threadContext: text("thread_context_json", { mode: "json" }).$type<ConversationMessage[]>(),
+  agentTaskPolicy: text("agent_task_policy", { enum: ["approval_required", "allowed"] }).notNull().default("approval_required"),
+  focusedTask: text("focused_task_json", { mode: "json" }).$type<import("@minu/channels-core").FocusedThreadTask>(),
+  taskRequestKey: text("task_request_key"),
+  taskFingerprint: text("task_fingerprint"),
 }, (table) => [
-  uniqueIndex("conversations_thread_root_unique").on(table.parentConversationId, table.rootMessageId),
+  uniqueIndex("conversations_thread_root_unique").on(table.parentConversationId, table.rootMessageId).where(sql`${table.focusedTask} is null`),
+  uniqueIndex("conversations_task_request_unique").on(table.taskRequestKey),
   index("conversations_workspace_folder_idx").on(table.workspaceId, table.folderId),
 ]);
 

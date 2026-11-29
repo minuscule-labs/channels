@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { request as httpRequest } from "node:http";
+import { ConversationClient, createConversationHttpServer } from "@minu/channels-core";
+import { InMemoryRelayBindingStore, type RuntimePortMessage, type RuntimePortTurn } from "@minu/channels-relay";
+import { LocalAgentHost, type LocalManagedRuntimePort, type ManagedRuntimeStartConfig } from "../src/agent-host.ts";
+import { createNativeThreadTools,nativeTaskCall } from "../src/native-thread-tools.ts";
+import { LocalAgentHostConfiguration } from "../src/configuration.ts";
+
+const brief = { title:"Focused feature check",objective:"Test only the selected feature",constraints:[],decisions:[],acceptanceCriteria:["Check selected behavior"],artifacts:[] };
+const result = { outcome:"passed",summary:"Focused check passed",testedState:"fixture revision abc, clean",checks:["selected check"],artifacts:[],limits:["Full suite not run"] };
+async function until(check: () => boolean | Promise<boolean>) {
+  const deadline = Date.now()+7000;
+  while (!await check()) { assert.ok(Date.now()<deadline,"native condition timed out"); await new Promise(resolve=>setTimeout(resolve,10)); }
+}
+async function fixture() {
+  const directory = await realpath(await mkdtemp(join(tmpdir(),"channels-native-task-")));
+  const server = await createConversationHttpServer({port:0}); const client = new ConversationClient(server.endpoint,{serviceToken:server.serviceToken});
+  const store = new InMemoryRelayBindingStore();
+  const owner = await client.createIdentity({type:"human"}), agent = await client.createIdentity({type:"agent"});
+  const workspace = await client.createWorkspace({slug:"native",name:"Native"});
+  await client.addWorkspaceMember(workspace.id,{identityId:owner.id,mentionHandle:"owner",accessRole:"owner"});
+  await client.addWorkspaceMember(workspace.id,{identityId:agent.id,mentionHandle:"agent"});
+  const parent = await client.createConversation({workspaceId:workspace.id,participantIds:[owner.id,agent.id]});
+  const now = new Date().toISOString();
+  await store.putWorkspaceConfig({workspaceId:workspace.id,rootUri:directory,createdAt:now,updatedAt:now});
+  await store.putAgentConfig({id:"agent-config",workspaceId:workspace.id,agentIdentityId:agent.id,runtimeAdapter:"fake",status:"active",createdAt:now,updatedAt:now});
+  const starts: ManagedRuntimeStartConfig[] = [], turns = new Map<string,RuntimePortTurn>();
+  const sessions = new Map<string,{ownerId:string;status:"idle"|"working"|"offline";messages:RuntimePortMessage[]}>();
+  const targets = new Map<string,{origin:string;token:string}>(); const parentResults: unknown[] = [], errors: Error[] = [];
+  let holdChild = false, holdParent = false;
+  const runtime: LocalManagedRuntimePort = {
+    async start(config) { return this.startManaged!(config,"legacy"); },
+    async startManaged(config,ownerId) { starts.push(config); const id=`session-${starts.length}`; sessions.set(id,{ownerId,status:"idle",messages:[]}); return {id,ownerId}; },
+    async status(id) { return sessions.get(id)?.status ?? "offline"; }, async messages(id) { return sessions.get(id)?.messages ?? []; },
+    async send() { throw new Error("Must use recoverable turn"); },
+    async connectManaged(id,ownerId) { assert.equal(sessions.get(id)?.ownerId,ownerId); return {id,ownerId}; },
+    async getManagedSession(id,ownerId) { const value=sessions.get(id); return value?.ownerId===ownerId ? {id,ownerId,state:value.status==="offline"?"suspended":"active"} : undefined; },
+    async resume(id,ownerId) { assert.equal(sessions.get(id)?.ownerId,ownerId); return {id,ownerId}; },
+    async configureHostTools(id,ownerId,target) { assert.equal(sessions.get(id)?.ownerId,ownerId); if(target) targets.set(id,target); else targets.delete(id); },
+    async forceStopManaged(id,ownerId) { assert.equal(sessions.get(id)?.ownerId,ownerId); sessions.get(id)!.status="offline"; },
+    async suspend(id,ownerId) { assert.equal(sessions.get(id)?.ownerId,ownerId);assert.equal(sessions.get(id)!.status,"idle");sessions.get(id)!.status="offline"; },
+    async interrupt(id) { sessions.get(id)!.status="idle"; for(const turn of turns.values())if(turn.status==="running"&&turn.id.includes(parent.id))turn.status="interrupted"; },
+    async turn(_id,turnId) { return turns.get(turnId); },
+    async startTurn(id,turnId,input) {
+      assert.equal(turns.has(turnId),false,"No repeated execution");
+      const turn:RuntimePortTurn={id:turnId,input,status:"running",createdAt:now,updatedAt:now}; turns.set(turnId,turn); sessions.get(id)!.status="working";
+      if(starts[Number(id.split("-")[1])-1].hostTools) {
+        void (async()=>{
+          const target=targets.get(id)!;
+          const response=await fetch(target.origin+"/invoke",{method:"POST",headers:{authorization:`Bearer ${target.token}`,"content-type":"application/json"},
+            body:JSON.stringify({toolName:"channels_delegate_task",toolCallId:"native-call",operationId:turnId,arguments:{requestId:"native-request-0001",...brief}})});
+          const value=await response.json(); parentResults.push(value);
+          if(response.ok&&!holdParent){ turn.response={role:"assistant",content:"Main continued after child result"}; turn.status="completed"; sessions.get(id)!.status="idle"; }
+          else if(response.ok) { /* Keep the real parent turn boundary open for retry evidence. */ }
+          else { turn.status="failed"; sessions.get(id)!.status="idle"; }
+        })().catch(error=>errors.push(error));
+      } else if(!holdChild) {
+        turn.response={role:"assistant",content:JSON.stringify(result)}; turn.status="completed"; sessions.get(id)!.status="idle";
+      }
+      return turn;
+    },
+  };
+  const host = new LocalAgentHost({client,store,runtimes:{fake:runtime},onError:error=>errors.push(error)});
+  return {client,store,owner,agent,parent,host,starts,turns,sessions,targets,parentResults,errors,setHoldChild(value:boolean){holdChild=value;},setHoldParent(value:boolean){holdParent=value;},
+    async close(){await host.close();await server.close();await rm(directory,{recursive:true,force:true});}};
+}
+
+test("native main turn delegates narrow child, publishes one result and continues the original session",{timeout:15000},async()=>{
+  const f=await fixture();
+  try {
+    const configuration=new LocalAgentHostConfiguration({client:f.client,store:f.store});
+    const policy=await configuration.createAuthoredDocument(f.parent.workspaceId,f.owner.id,{conversationId:f.parent.id,
+      kind:"instructions",content:"PUBLISHED_CHANNEL_POLICY_RETAINED: never modify production data."});
+    await configuration.updateAuthoredDocument(f.parent.workspaceId,policy.id,f.owner.id,{action:"publish",expectedVersion:1});
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"UNRELATED_PARENT_SENTINEL",to:[]});
+    await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"allowed");
+    await f.host.startConversationAgent(f.parent.id,f.agent.id,f.owner.id);
+    const parentBinding=(await f.store.listConversationBindings(f.parent.id))[0];
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Test the selected feature in a focused task",to:[f.agent.id]});
+    await until(async()=> (await f.client.listMessages(f.parent.id)).some(m=>m.body==="Main continued after child result"));
+    const children=(await f.client.listThreads(f.parent.id)).filter(t=>t.thread.task);
+    assert.equal(children.length,1); assert.deepEqual(children[0].thread.context,[]);
+    assert.equal(children[0].thread.task?.state,"completed"); assert.ok(children[0].thread.task?.reportMessageId);
+    assert.equal(f.starts.length,2); assert.equal(f.starts[1].hostTools,undefined);
+    const childTurn=[...f.turns.values()].find(t=>t.id.startsWith("focused-task:"))!;
+    assert.doesNotMatch(childTurn.input+f.starts[1].appendSystemPrompt,/UNRELATED_PARENT_SENTINEL/);
+    assert.match(f.starts[1].appendSystemPrompt??"",/PUBLISHED_CHANNEL_POLICY_RETAINED/);
+    assert.match(childTurn.input,/Test only the selected feature/);
+    assert.equal((await f.store.listConversationBindings(f.parent.id))[0].runtimeSessionId,parentBinding.runtimeSessionId);
+    assert.deepEqual((f.parentResults[0] as {result:unknown}).result,result);
+    assert.equal((await f.client.listMessages(f.parent.id)).filter(m=>m.body.includes("View task thread")).length,1);
+    assert.equal(f.errors.length,0,f.errors.map(e=>e.message).join("; "));
+    const ownBinding=(await f.store.listConversationBindings(children[0].id))[0];
+    const additional={...ownBinding,id:"additional-task-binding",agentIdentityId:"another-agent",runtimeSessionId:"another-session"};
+    await f.store.putBinding(additional);
+    await assert.rejects(f.host.closeConversationTask(children[0].id,f.owner.id),/Stop other agents/);
+    assert.equal(f.sessions.get(ownBinding.runtimeSessionId)?.status,"idle","Close must reject before suspending any worker");
+    assert.equal((await f.client.getConversation(children[0].id)).thread?.task?.closedAt,undefined);
+    await f.store.deleteBinding(additional.id);
+    await f.host.closeConversationTask(children[0].id,f.owner.id);
+    assert.ok((await f.client.getConversation(children[0].id)).thread?.task?.closedAt);
+  } finally {await f.close();}
+});
+
+test("policy revocation while child runs retains an unreported result and does not continue main",{timeout:15000},async()=>{
+  const f=await fixture();f.setHoldChild(true);
+  try {
+    await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"allowed");await f.host.startConversationAgent(f.parent.id,f.agent.id,f.owner.id);
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Run task",to:[f.agent.id]});
+    await until(()=>[...f.turns.keys()].some(id=>id.startsWith("focused-task:")));
+    await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"approval_required");
+    await until(async()=>Boolean((await f.client.listThreads(f.parent.id))[0]?.thread.task?.result));
+    const task=(await f.client.listThreads(f.parent.id))[0].thread.task!;
+    assert.equal(task.result?.outcome,"blocked");assert.equal(task.reportMessageId,undefined);
+    assert.equal(f.starts.length,2);assert.equal(f.sessions.get("session-2")?.status,"offline");
+    assert.equal((await f.client.listMessages(f.parent.id)).some(m=>m.body.includes("View task thread")||m.body==="Main continued after child result"),false);
+  } finally {await f.close();}
+});
+
+test("native call schema rejects model-selected parent, actor or operation authority",()=>{
+  const value={toolName:"channels_delegate_task",toolCallId:"call",operationId:"trusted",arguments:{requestId:"native-request-0001",...brief}};
+  assert.equal(nativeTaskCall(value).brief.title,brief.title);
+  for(const fields of [{parentId:"forged"},{actorIdentityId:"owner"},{operationId:"forged"}]) assert.throws(()=>nativeTaskCall({...value,arguments:{...value.arguments,...fields}}));
+});
+
+test("retry at the same native turn boundary returns the durable child result without new execution or report",{timeout:15000},async()=>{
+  const f=await fixture();f.setHoldParent(true);
+  try{
+    await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"allowed");await f.host.startConversationAgent(f.parent.id,f.agent.id,f.owner.id);
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Run task",to:[f.agent.id]});
+    await until(()=>f.parentResults.length===1);
+    const parentTurn=[...f.turns.values()].find(turn=>turn.id.startsWith(`conversation:${f.parent.id}:`))!;
+    const target=f.targets.get("session-1")!;
+    const response=await fetch(target.origin+"/invoke",{method:"POST",headers:{authorization:`Bearer ${target.token}`,"content-type":"application/json"},
+      body:JSON.stringify({toolName:"channels_delegate_task",toolCallId:"retry-call",operationId:parentTurn.id,arguments:{requestId:"native-request-0001",...brief}})});
+    assert.equal(response.status,200);const replay=await response.json() as {threadId:string;reportMessageId:string;result:unknown};
+    assert.deepEqual(replay.result,result);assert.equal(f.starts.length,2);
+    assert.equal([...f.turns.keys()].filter(key=>key.startsWith("focused-task:")).length,1);
+    assert.equal((await f.client.listMessages(f.parent.id)).filter(message=>message.body.includes("View task thread")).length,1);
+    parentTurn.response={role:"assistant",content:"Main continued after child result"};parentTurn.status="completed";f.sessions.get("session-1")!.status="idle";
+    await until(async()=>(await f.client.listMessages(f.parent.id)).some(message=>message.body==="Main continued after child result"));
+  }finally{await f.close();}
+});
+
+test("stopping main during child work stops the child and retains its result without resuming main",{timeout:15000},async()=>{
+  const f=await fixture();f.setHoldChild(true);
+  try{
+    await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"allowed");await f.host.startConversationAgent(f.parent.id,f.agent.id,f.owner.id);
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Run task",to:[f.agent.id]});
+    await until(()=>[...f.turns.keys()].some(key=>key.startsWith("focused-task:")));
+    await f.host.stopConversationAgent(f.parent.id,f.agent.id,f.owner.id);
+    await until(async()=>Boolean((await f.client.listThreads(f.parent.id))[0]?.thread.task?.result));
+    assert.equal((await f.store.listConversationBindings(f.parent.id))[0].state,"paused");
+    assert.equal(f.starts.length,2);assert.equal(f.sessions.get("session-2")?.status,"offline");
+    assert.equal((await f.client.listThreads(f.parent.id))[0].thread.task?.reportMessageId,undefined);
+    assert.equal((await f.client.listMessages(f.parent.id)).some(message=>message.body==="Main continued after child result"),false);
+  }finally{await f.close();}
+});
+
+test("native callback transport rejects forged credentials, hosts, origins and extra model authority before effects",async()=>{
+  const tools=await createNativeThreadTools();let effects=0;
+  const target=tools.register("owned-binding",async()=>{effects++;return {ok:true};});
+  const input={toolName:"channels_delegate_task",toolCallId:"native-call",operationId:"trusted-operation",arguments:{requestId:"native-request-0001",...brief}};
+  const headers={authorization:`Bearer ${target.token}`,"content-type":"application/json"};
+  const invoke=(extra:Record<string,string>,body:unknown=input)=>new Promise<{status:number;body:unknown}>((resolve,reject)=>{
+    const request=httpRequest(target.origin+"/invoke",{method:"POST",agent:false,headers:{...headers,...extra}},response=>{
+      const chunks:Buffer[]=[];response.on("data",chunk=>chunks.push(chunk));response.once("error",reject);
+      response.once("end",()=>{try{resolve({status:response.statusCode!,body:JSON.parse(Buffer.concat(chunks).toString())});}catch(error){reject(error);}});
+    });request.once("error",reject);request.setTimeout(3000,()=>request.destroy(new Error("HTTP test timed out")));request.end(JSON.stringify(body));
+  });
+  try{
+    const rejectedHeaders:Record<string,string>[]=[{authorization:"Bearer forged"},{host:"attacker.example"},{origin:"https://attacker.example"}];
+    for(const extra of rejectedHeaders){
+      const response=await invoke(extra);assert.equal(response.status,401);
+    }
+    const forged=await invoke({}, {...input,arguments:{...input.arguments,actorIdentityId:"owner"}});assert.equal(forged.status,503);
+    assert.equal(effects,0);
+    const accepted=await invoke({});assert.equal(accepted.status,200);assert.deepEqual(accepted.body,{ok:true});assert.equal(effects,1);
+    tools.revoke("owned-binding");const revoked=await invoke({});assert.equal(revoked.status,401);assert.equal(effects,1);
+  }finally{await tools.close();}
+});

@@ -34,16 +34,20 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "./schema.ts";
+import { ThreadTaskUnavailableError, ThreadTaskConflictError, taskTerminal,
+  type FocusedTaskCommit, type FocusedTaskReceipt, type FocusedTaskTransition, type FocusedThreadTask } from "@minu/channels-core";
+import type { Transaction } from "@libsql/client";
 
-function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<ConversationMetadata, "thread"> {
-  return row.parentConversationId && row.rootMessageId ? {
+function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<ConversationMetadata, "thread" | "agentTaskPolicy"> {
+  return { ...(row.agentTaskPolicy === "allowed" ? { agentTaskPolicy: "allowed" as const } : {}), ...(row.parentConversationId && row.rootMessageId ? {
     thread: {
       parentConversationId: row.parentConversationId,
       rootMessageId: row.rootMessageId,
       context: row.threadContext ?? [],
+      ...(row.focusedTask ? { task: row.focusedTask } : {}),
       ...(row.threadCreatorIdentityId && row.threadCreationSource ? { createdBy: { identityId: row.threadCreatorIdentityId, source: row.threadCreationSource } } : {}),
     },
-  } : {};
+  } : {}) };
 }
 
 function conversationFolder(row: typeof schema.conversationFolders.$inferSelect): ConversationFolder {
@@ -465,6 +469,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
   }
 
   async createConversation(conversation: Conversation): Promise<Conversation> {
+    if (conversation.thread?.task) throw new ThreadTaskUnavailableError("Focused tasks require their atomic commit");
     const folderId = conversation.folderId ?? null;
     if (conversation.thread && folderId !== null) throw new Error("Threads cannot be independently filed");
     await this.database.transaction(async (transaction) => {
@@ -512,6 +517,113 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     };
   }
 
+  private async taskWrite<T>(run: (transaction: Transaction) => Promise<T>): Promise<T> {
+    const previous = pendingHumanThreadCommits.get(this.storageKey) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(async () => {
+      const transaction = await this.client.transaction("write");
+      try { const result = await run(transaction); await transaction.commit(); return result; }
+      catch (error) { await transaction.rollback(); throw error; }
+    });
+    pendingHumanThreadCommits.set(this.storageKey, current);
+    try { return await current; }
+    finally { if (pendingHumanThreadCommits.get(this.storageKey) === current) pendingHumanThreadCommits.delete(this.storageKey); }
+  }
+
+  private async taskAuthority(transaction: Transaction, parentId: string, actorId: string, agentId?: string, task?: FocusedThreadTask) {
+    const row = (await transaction.execute({ sql: `SELECT c.*, w.status AS workspace_status, i.type AS actor_type,
+      i.status AS actor_status, p.status AS participant_status, m.status AS member_status, m.access_role,
+      coalesce(l.state,'active') AS lifecycle FROM conversations c JOIN workspaces w ON w.id=c.workspace_id
+      JOIN identities i ON i.id=? JOIN participants p ON p.conversation_id=c.id AND p.id=i.id
+      JOIN workspace_members m ON m.workspace_id=c.workspace_id AND m.identity_id=i.id
+      LEFT JOIN conversation_lifecycles l ON l.conversation_id=c.id WHERE c.id=?`, args: [actorId, parentId] })).rows[0];
+    if (!row || row.parent_conversation_id !== null || row.workspace_status !== "active" || row.lifecycle !== "active"
+      || row.actor_status !== "active" || row.participant_status !== "active" || row.member_status !== "active"
+      || (row.actor_type === "human" ? !["owner", "admin"].includes(String(row.access_role))
+        : row.actor_type !== "agent" || row.agent_task_policy !== "allowed" || (task && task.creatorIdentityId !== actorId))) throw new ThreadTaskUnavailableError("Focused task permission changed");
+    if (agentId && !(await transaction.execute({ sql: `SELECT p.id FROM participants p JOIN identities i ON i.id=p.id
+      JOIN workspace_members m ON m.identity_id=i.id AND m.workspace_id=? WHERE p.conversation_id=? AND p.id=?
+      AND p.type='agent' AND p.status='active' AND i.status='active' AND m.status='active'`, args: [row.workspace_id, parentId, agentId] })).rows.length) throw new ThreadTaskUnavailableError();
+    return row;
+  }
+
+  async setAgentTaskPolicy(conversationId: string, actorIdentityId: string, policy: "approval_required" | "allowed"): Promise<void> {
+    await this.taskWrite(async transaction => {
+      const row = await this.taskAuthority(transaction, conversationId, actorIdentityId);
+      if (row.actor_type !== "human") throw new ThreadTaskUnavailableError();
+      await transaction.execute({ sql: "UPDATE conversations SET agent_task_policy=? WHERE id=?", args: [policy, conversationId] });
+    });
+  }
+
+  async commitFocusedThread({ candidate, seed, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
+    const task = candidate.thread?.task;
+    if (!task || !candidate.thread || candidate.thread.context.length || candidate.messages.length || candidate.folderId != null
+      || seed.conversationId !== candidate.id || seed.id !== task.seedMessageId || seed.participantId !== task.creatorIdentityId || seed.to.length) throw new ThreadTaskUnavailableError();
+    const outcome = await this.taskWrite(async transaction => {
+      const parentId = candidate.thread!.parentConversationId;
+      const parent = await this.taskAuthority(transaction, parentId, task.creatorIdentityId, task.agentIdentityId);
+      if ((parent.actor_type === "human" ? "human" : "agent") !== task.initiator || candidate.workspaceId !== parent.workspace_id
+        || !(await transaction.execute({ sql: "SELECT id FROM messages WHERE conversation_id=? AND id=?", args: [parentId, candidate.thread!.rootMessageId] })).rows.length) throw new ThreadTaskUnavailableError();
+      const existing = (await transaction.execute({ sql: "SELECT id,task_fingerprint FROM conversations WHERE task_request_key=?", args: [requestKey] })).rows[0];
+      if (existing) {
+        if (existing.task_fingerprint !== fingerprint) throw new ThreadTaskConflictError("Task retry content changed");
+        return { id: String(existing.id), created: false };
+      }
+      if (task.initiator === "agent") {
+        const count = (await transaction.execute({ sql: `SELECT count(*) AS n FROM conversations WHERE parent_conversation_id=?
+          AND json_extract(focused_task_json,'$.initiator')='agent' AND json_extract(focused_task_json,'$.closedAt') IS NULL`, args: [parentId] })).rows[0];
+        if (Number(count.n) >= 5) throw new ThreadTaskUnavailableError("Five agent-created tasks remain open");
+      }
+      await transaction.execute({ sql: `INSERT INTO conversations (id,workspace_id,name,created_at,next_sequence,roster_revision,
+        parent_conversation_id,root_message_id,thread_context_json,focused_task_json,task_request_key,task_fingerprint)
+        VALUES (?,?,?,?,2,?,?,?,'[]',?,?,?)`, args: [candidate.id,candidate.workspaceId,candidate.name,candidate.createdAt,
+          parent.roster_revision,parentId,candidate.thread!.rootMessageId,JSON.stringify(task),requestKey,fingerprint] });
+      await transaction.execute({ sql: `INSERT INTO participants (conversation_id,id,handle,type,display_name,role,profile,status,position)
+        SELECT ?,id,handle,type,display_name,role,profile,status,position FROM participants WHERE conversation_id=?`, args: [candidate.id,parentId] });
+      await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at)
+        VALUES (?,?,1,?,'[]',?,?)`, args: [seed.id,candidate.id,seed.participantId,seed.body,seed.createdAt] });
+      return { id: candidate.id, created: true };
+    });
+    const conversation = (await this.getConversation(outcome.id))!;
+    return { conversation, seed: conversation.messages[0], created: outcome.created };
+  }
+
+  async transitionFocusedThread(threadId: string, input: FocusedTaskTransition): Promise<{ task: FocusedThreadTask; report?: ConversationMessage; changed: boolean }> {
+    const outcome = await this.taskWrite(async transaction => {
+      const child = (await transaction.execute({ sql: "SELECT parent_conversation_id,focused_task_json FROM conversations WHERE id=?", args: [threadId] })).rows[0];
+      const task = child?.focused_task_json ? JSON.parse(String(child.focused_task_json)) as FocusedThreadTask : undefined;
+      if (!task || !child) throw new ThreadTaskUnavailableError();
+      const parentId = String(child.parent_conversation_id);
+      const retaining = input.retainResultOnly === true && input.result && !input.report && !input.closeAdmission && input.actorIdentityId === task.creatorIdentityId;
+      const parent = retaining ? (await transaction.execute({ sql: "SELECT id FROM conversations WHERE id=?", args: [parentId] })).rows[0]
+        : await this.taskAuthority(transaction,parentId,input.actorIdentityId,task.agentIdentityId,task);
+      if (input.result && task.result) {
+        if (JSON.stringify(input.result) !== JSON.stringify(task.result)) throw new ThreadTaskConflictError();
+        if (task.reportMessageId || !input.report) return { task, reportId: task.reportMessageId, changed: false };
+      }
+      if (task.closedAt) { if (input.closeAdmission) return { task, changed: false }; throw new ThreadTaskUnavailableError(); }
+      if (!input.expectedStates.includes(task.state)) throw new ThreadTaskConflictError("Task state changed");
+      if (input.closeAdmission && (parent.actor_type !== "human" || !taskTerminal(task) || !Number.isFinite(Date.parse(input.closeAdmission.expiresAt))
+        || Date.parse(input.closeAdmission.expiresAt) <= Date.now())) throw new ThreadTaskUnavailableError();
+      if (input.sourceMessageId && !(await transaction.execute({ sql: "SELECT id FROM messages WHERE id=? AND conversation_id=? AND participant_id=?",
+        args: [input.sourceMessageId,threadId,task.agentIdentityId] })).rows.length) throw new ThreadTaskUnavailableError();
+      const next = { ...task, ...(input.state ? { state: input.state } : {}), ...(input.result ? { result: input.result } : {}),
+        ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}), ...(input.closeAdmission ? { closedAt: new Date().toISOString() } : {}) };
+      if (input.report) {
+        const report = input.report;
+        if (!input.result || report.conversationId !== parentId || report.participantId !== task.agentIdentityId || report.to.length) throw new ThreadTaskUnavailableError();
+        const allocated = (await transaction.execute({ sql: "UPDATE conversations SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS n", args: [parentId] })).rows[0];
+        await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at)
+          VALUES (?,?,?,?,'[]',?,?)`, args: [report.id,parentId,allocated.n,report.participantId,report.body,report.createdAt] });
+        next.reportMessageId = report.id;
+      }
+      if (input.closeAdmission && Date.parse(input.closeAdmission.expiresAt) <= Date.now()) throw new ThreadTaskUnavailableError();
+      await transaction.execute({ sql: "UPDATE conversations SET focused_task_json=? WHERE id=?", args: [JSON.stringify(next),threadId] });
+      return { task: next, reportId: next.reportMessageId, changed: true };
+    });
+    const report = outcome.reportId ? (await this.listMessages((await this.getConversationMetadata(threadId))!.thread!.parentConversationId))!.find(m => m.id === outcome.reportId) : undefined;
+    return { task: outcome.task, report, changed: outcome.changed };
+  }
+
   async commitHumanThread(candidate: Conversation, options: HumanThreadCommitOptions): Promise<{ conversation: Conversation; created: boolean }> {
     // Avoid blocking this event loop on a second local connection's busy timeout.
     // The transaction below remains the authority/uniqueness boundary across processes.
@@ -557,7 +669,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         args: [origin.rootMessageId, origin.parentConversationId] })).rows.length) {
         throw new ConversationThreadUnavailableError("Thread root is unavailable");
       }
-      const existing = (await transaction.execute({ sql: "SELECT id FROM conversations WHERE parent_conversation_id = ? AND root_message_id = ?",
+      const existing = (await transaction.execute({ sql: "SELECT id FROM conversations WHERE parent_conversation_id = ? AND root_message_id = ? AND focused_task_json IS NULL",
         args: [origin.parentConversationId, origin.rootMessageId] })).rows[0];
       if (existing) threadId = String(existing.id);
       else {
@@ -976,7 +1088,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       const [allocated] = await transaction
         .update(schema.conversations)
         .set({ nextSequence: sql`${schema.conversations.nextSequence} + 1` })
-        .where(eq(schema.conversations.id, message.conversationId))
+        .where(and(eq(schema.conversations.id, message.conversationId), sql`json_extract(${schema.conversations.focusedTask}, '$.closedAt') is null`))
         .returning({ sequence: sql<number>`${schema.conversations.nextSequence} - 1` });
       if (!allocated) throw new Error(`Conversation not found: ${message.conversationId}`);
       await transaction.insert(schema.messages).values({
@@ -1172,7 +1284,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         const allocatedResult = await transaction.execute({
           sql: `
             UPDATE conversations SET next_sequence = next_sequence + 1
-            WHERE id = ? RETURNING next_sequence - 1 AS sequence
+            WHERE id = ? AND json_extract(focused_task_json, '$.closedAt') IS NULL RETURNING next_sequence - 1 AS sequence
           `,
           args: [message.conversationId],
         });
@@ -1352,7 +1464,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       const [allocated] = await transaction
         .update(schema.conversations)
         .set({ nextSequence: sql`${schema.conversations.nextSequence} + 1` })
-        .where(eq(schema.conversations.id, message.conversationId))
+        .where(and(eq(schema.conversations.id, message.conversationId), sql`json_extract(${schema.conversations.focusedTask}, '$.closedAt') is null`))
         .returning({ sequence: sql<number>`${schema.conversations.nextSequence} - 1` });
       if (!allocated) throw new Error(`Conversation not found: ${message.conversationId}`);
       await transaction.insert(schema.messages).values({

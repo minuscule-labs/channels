@@ -1,5 +1,7 @@
 import { activityBoundary, activityCursor, activityKind, type ActivityPage, type ActivityItem, type ActivityView, type ConversationUnreadSummary } from "./inbox.ts";
 import { assertConversationLifecycle, normalizeConversationFolderName } from "./types.ts";
+import { assertTaskActor, taskTerminal, ThreadTaskConflictError, ThreadTaskUnavailableError,
+  type FocusedTaskCommit, type FocusedTaskReceipt, type FocusedTaskTransition, type FocusedThreadTask } from "./thread-tasks.ts";
 import type {
   Conversation,
   ConversationCursorStore,
@@ -103,6 +105,9 @@ export interface ConversationStorage extends ConversationCursorStore {
   assignConversationFolder(conversationId: string, folderId: string | null): Promise<ConversationMetadata | undefined>;
   createConversation(conversation: Conversation): Promise<Conversation>;
   commitHumanThread(conversation: Conversation, options: HumanThreadCommitOptions): Promise<{ conversation: Conversation; created: boolean }>;
+  setAgentTaskPolicy(conversationId: string, actorIdentityId: string, policy: "approval_required" | "allowed"): Promise<void>;
+  commitFocusedThread(input: FocusedTaskCommit): Promise<FocusedTaskReceipt>;
+  transitionFocusedThread(threadId: string, input: FocusedTaskTransition): Promise<{ task: FocusedThreadTask; report?: ConversationMessage; changed: boolean }>;
   listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]>;
   getConversation(conversationId: string): Promise<Conversation | undefined>;
   getConversationMetadata(conversationId: string): Promise<ConversationMetadata | undefined>;
@@ -184,6 +189,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
   >();
   private readonly pendingMessages = new Map<string, Promise<MessageCommitResult>>();
   private readonly pendingResponses = new Map<string, Promise<ResponseResult>>();
+  private readonly taskRequests = new Map<string, { threadId: string; fingerprint: string }>();
 
   private inboxConversations(identityId: string): Conversation[] {
     const identity = this.identities.get(identityId);
@@ -418,11 +424,12 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
   }
 
   async createConversation(conversation: Conversation): Promise<Conversation> {
+    if (conversation.thread?.task) throw new ThreadTaskUnavailableError("Focused tasks require their atomic commit");
     this.assertFolderAssignment(conversation, conversation.folderId);
     if (this.conversations.has(conversation.id)) throw new Error(`Conversation id already exists: ${conversation.id}`);
     if (conversation.thread && [...this.conversations.values()].some((existing) =>
       existing.thread?.parentConversationId === conversation.thread!.parentConversationId
-      && existing.thread.rootMessageId === conversation.thread!.rootMessageId)) {
+      && existing.thread.rootMessageId === conversation.thread!.rootMessageId && !existing.thread.task)) {
       throw new Error("Thread already exists for this root message");
     }
     this.conversations.set(conversation.id, copyConversation(conversation));
@@ -446,13 +453,77 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
         || Date.parse(admission.expiresAt) <= Date.now() || !["owner", "admin"].includes(member.accessRole)))) {
       throw new ConversationThreadUnavailableError("Thread target changed or is unavailable");
     }
-    const existing = [...this.conversations.values()].find(c => c.thread?.parentConversationId === parent.id && c.thread.rootMessageId === origin!.rootMessageId);
+    const existing = [...this.conversations.values()].find(c => c.thread?.parentConversationId === parent.id && c.thread.rootMessageId === origin!.rootMessageId && !c.thread.task);
     // No yield between the current authority check and publication in this adapter.
     if (existing) return { conversation: copyConversation(existing), created: false };
     if (this.conversations.has(candidate.id)) throw new ConversationThreadUnavailableError("Thread id is unavailable");
     const attributed = { ...candidate, thread: { ...origin!, createdBy: { identityId: actor.id, source: admission ? "api" as const : "human" as const } } };
     this.conversations.set(candidate.id, copyConversation(attributed));
     return { conversation: copyConversation(attributed), created: true };
+  }
+
+  private assertTaskAuthority(parentId: string, actorId: string, agentId?: string, task?: FocusedThreadTask): Conversation {
+    const parent = this.conversations.get(parentId);
+    assertTaskActor(parent, this.identities.get(actorId), parent && this.workspaceMembers.get(`${parent.workspaceId}:${actorId}`),
+      parent ? this.workspaces.get(parent.workspaceId)?.status === "active" : false,
+      this.lifecycles.get(parentId)?.state ?? "active", agentId, task);
+    if (agentId && (this.identities.get(agentId)?.status !== "active"
+      || this.workspaceMembers.get(`${parent!.workspaceId}:${agentId}`)?.status !== "active")) throw new ThreadTaskUnavailableError();
+    return parent!;
+  }
+
+  async setAgentTaskPolicy(conversationId: string, actorIdentityId: string, policy: "approval_required" | "allowed"): Promise<void> {
+    const parent = this.assertTaskAuthority(conversationId, actorIdentityId);
+    if (this.identities.get(actorIdentityId)?.type !== "human") throw new ThreadTaskUnavailableError();
+    parent.agentTaskPolicy = policy;
+  }
+
+  async commitFocusedThread({ candidate, seed, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
+    const task = candidate.thread?.task;
+    if (!task || !candidate.thread || candidate.thread.context.length || candidate.messages.length || candidate.folderId != null
+      || seed.conversationId !== candidate.id || seed.id !== task.seedMessageId || seed.participantId !== task.creatorIdentityId || seed.to.length) throw new ThreadTaskUnavailableError();
+    const parent = this.assertTaskAuthority(candidate.thread.parentConversationId, task.creatorIdentityId, task.agentIdentityId);
+    const actor = this.identities.get(task.creatorIdentityId)!;
+    if ((actor.type === "human" ? "human" : "agent") !== task.initiator || !parent.messages.some(m => m.id === candidate.thread!.rootMessageId)) throw new ThreadTaskUnavailableError();
+    const prior = this.taskRequests.get(requestKey);
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) throw new ThreadTaskConflictError("Task retry content changed");
+      const existing = this.conversations.get(prior.threadId)!;
+      return { conversation: copyConversation(existing), seed: copyMessage(existing.messages[0]), created: false };
+    }
+    if (task.initiator === "agent" && [...this.conversations.values()].filter(c => c.thread?.parentConversationId === parent.id
+      && c.thread.task?.initiator === "agent" && !c.thread.task.closedAt).length >= 5) throw new ThreadTaskUnavailableError("Five agent-created tasks remain open");
+    if (this.conversations.has(candidate.id)) throw new ThreadTaskConflictError();
+    const stored = copyConversation({ ...candidate, participants: parent.participants, rosterRevision: parent.rosterRevision,
+      messages: [{ ...seed, sequence: 1 }] });
+    this.conversations.set(stored.id, stored); this.taskRequests.set(requestKey, { threadId: stored.id, fingerprint });
+    return { conversation: copyConversation(stored), seed: copyMessage(stored.messages[0]), created: true };
+  }
+
+  async transitionFocusedThread(threadId: string, input: FocusedTaskTransition): Promise<{ task: FocusedThreadTask; report?: ConversationMessage; changed: boolean }> {
+    const child = this.conversations.get(threadId), task = child?.thread?.task;
+    if (!child?.thread || !task) throw new ThreadTaskUnavailableError();
+    const retaining = input.retainResultOnly === true && input.result && !input.report && !input.closeAdmission && input.actorIdentityId === task.creatorIdentityId;
+    const parent = retaining ? this.conversations.get(child.thread.parentConversationId)! : this.assertTaskAuthority(child.thread.parentConversationId, input.actorIdentityId, task.agentIdentityId, task);
+    const existingReport = task.reportMessageId ? parent.messages.find(m => m.id === task.reportMessageId) : undefined;
+    if (input.result && task.result) {
+      if (JSON.stringify(task.result) !== JSON.stringify(input.result)) throw new ThreadTaskConflictError();
+      if (existingReport || !input.report) return { task: structuredClone(task), report: existingReport && copyMessage(existingReport), changed: false };
+    }
+    if (task.closedAt) { if (input.closeAdmission) return { task: structuredClone(task), changed: false }; throw new ThreadTaskUnavailableError(); }
+    if (!input.expectedStates.includes(task.state)) throw new ThreadTaskConflictError("Task state changed");
+    if (input.closeAdmission && (this.identities.get(input.actorIdentityId)?.type !== "human" || !taskTerminal(task)
+      || !Number.isFinite(Date.parse(input.closeAdmission.expiresAt)) || Date.parse(input.closeAdmission.expiresAt) <= Date.now())) throw new ThreadTaskUnavailableError();
+    if (input.sourceMessageId && !child.messages.some(m => m.id === input.sourceMessageId && m.participantId === task.agentIdentityId)) throw new ThreadTaskUnavailableError();
+    const next = { ...task, ...(input.state ? { state: input.state } : {}), ...(input.result ? { result: structuredClone(input.result) } : {}),
+      ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}), ...(input.closeAdmission ? { closedAt: new Date().toISOString() } : {}) };
+    let report: ConversationMessage | undefined;
+    if (input.report) {
+      if (!input.result || input.report.conversationId !== parent.id || input.report.participantId !== task.agentIdentityId || input.report.to.length) throw new ThreadTaskUnavailableError();
+      report = { ...input.report, sequence: (parent.messages.at(-1)?.sequence ?? 0) + 1 }; parent.messages.push(copyMessage(report)); next.reportMessageId = report.id;
+    }
+    child.thread.task = next;
+    return { task: structuredClone(next), report, changed: true };
   }
 
   async listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]> {
@@ -465,6 +536,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
         folderId: conversation.folderId ?? null,
         createdAt: conversation.createdAt,
         rosterRevision: conversation.rosterRevision,
+        ...(conversation.agentTaskPolicy ? { agentTaskPolicy: conversation.agentTaskPolicy } : {}),
         ...(conversation.thread ? { thread: structuredClone(conversation.thread) } : {}),
         participants: conversation.participants.map((participant) => ({ ...participant })),
       }));
@@ -510,6 +582,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
       folderId: conversation.folderId ?? null,
       createdAt: conversation.createdAt,
       rosterRevision: conversation.rosterRevision,
+      ...(conversation.agentTaskPolicy ? { agentTaskPolicy: conversation.agentTaskPolicy } : {}),
       ...(conversation.thread ? { thread: structuredClone(conversation.thread) } : {}),
       participants: conversation.participants.map((participant) => ({ ...participant })),
     };
@@ -607,6 +680,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
   async appendMessage(message: NewConversationMessage, attachmentIds: string[] = []): Promise<ConversationMessage> {
     const conversation = this.conversations.get(message.conversationId);
     if (!conversation) throw new Error(`Conversation not found: ${message.conversationId}`);
+    if (conversation.thread?.task?.closedAt) throw new ConversationThreadUnavailableError("Focused task thread is closed");
     if ([...this.conversations.values()].some(row => row.messages.some(existing => existing.id === message.id))) {
       throw new ConversationMessageIdConflictError("Message ID is already in use");
     }
