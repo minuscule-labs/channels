@@ -111,24 +111,45 @@ test("MCP HTTP boundary: no redirect, private error reflection, invalid success 
   assert.equal(requests, 5); assert.equal(redirectedRequests, 0);
 });
 
-test("MCP cancellation and deadline abort actual upstream reads without returning a late success", { timeout: 20_000 }, async t => {
-  let started = latch(), closed = latch();
+async function within(promise: Promise<void>, label: string, ms = 3000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([promise, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(label)), ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+test("MCP cancellation aborts an actual upstream read", { timeout: 15_000 }, async t => {
+  const started = latch(), closed = latch();
   const origin = await mockApi(t, (_request, response) => {
-    response.once("close", () => closed.resolve());
+    response.once("close", closed.resolve);
     response.writeHead(200, { "content-type": "application/json" }); response.write('{"version":'); started.resolve();
   });
   const client = await memoryClient(t, origin);
   const controller = new AbortController();
   const pending = client.callTool({ name: AGENT_MCP_TOOL, arguments: { conversationId: "permitted" } }, CallToolResultSchema, { signal: controller.signal });
   const rejection = assert.rejects(pending);
-  await started.promise; controller.abort(); await rejection;
-  await Promise.race([closed.promise, new Promise((_, reject) => setTimeout(() => reject(new Error("HTTP body did not abort")), 2000).unref())]);
-  started = latch(); closed = latch();
+  await within(started.promise, "Cancellation request never reached upstream");
+  controller.abort(); await rejection;
+  await within(closed.promise, "Canceled HTTP body remained open");
+});
+
+test("MCP deadline aborts a partial HTTP body without a late success", { timeout: 15_000 }, async t => {
+  // Fresh origin/connection: the deadline proof is independent of the canceled request's pool state.
+  const started = latch(), closed = latch();
+  const origin = await mockApi(t, (_request, response) => {
+    response.once("close", closed.resolve);
+    response.writeHead(200, { "content-type": "application/json" }); response.write('{"version":'); started.resolve();
+  });
+  const client = await memoryClient(t, origin);
   const timestamp = Date.now();
-  const timed = await invoke(client);
+  const pending = invoke(client);
+  await within(started.promise, "Deadline request never reached upstream");
+  const timed = await pending;
   assert.equal(timed.isError, true); assert.deepEqual(timed.structuredContent, { error: "inspection_unavailable" });
   assert.ok(Date.now() - timestamp >= AGENT_MCP_TIMEOUT_MS - 200);
-  await closed.promise;
+  await within(closed.promise, "Deadline expired but partial HTTP body remained open");
 });
 
 test("MCP CLI EOF cancels an in-flight HTTP call and exits without protocol noise or secrets", { timeout: 20_000 }, async t => {
@@ -142,9 +163,9 @@ test("MCP CLI EOF cancels an in-flight HTTP call and exits without protocol nois
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "eof-test", version: "1" } } }) + "\n");
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: AGENT_MCP_TOOL, arguments: { conversationId: "permitted" } } }) + "\n");
-  await started.promise; child.stdin.end();
+  await within(started.promise, "EOF request never reached upstream"); child.stdin.end();
   const [code] = await Promise.race([exited, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("EOF did not stop MCP")), 3000).unref())]);
-  assert.equal(code, 0); await closed.promise;
+  assert.equal(code, 0); await within(closed.promise, "EOF left its HTTP request open");
   for (const line of stdout.trim().split("\n")) assert.equal(JSON.parse(line).jsonrpc, "2.0");
   assert.ok(!(stdout + stderr).includes(fakeKey));
 });

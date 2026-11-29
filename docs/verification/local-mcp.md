@@ -11,12 +11,12 @@ The adapter validates numeric-loopback origin configuration and v1 status respon
 ## Focused development checks
 
 - `pnpm exec tsc -b packages/control --pretty false` — passed, including affected dependencies and test types.
-- `node --test packages/control/dist/test/agent-mcp.test.js` — six tests passed after the final functional change: configuration/diagnostic redaction; real stdio + daemon + SQLite + permission/revocation round trip; unsafe upstream handling; cancellation/deadline; in-flight EOF shutdown. Tests also verify strict arguments, one-tool discovery, no public/private data mutation and no key disclosure.
+- `node --test packages/control/dist/test/agent-mcp.test.js` — seven tests passed after the final functional change: configuration/diagnostic redaction; real stdio + daemon + SQLite + permission/revocation round trip; unsafe upstream handling; cancellation/deadline; in-flight EOF shutdown. Tests also verify strict arguments, one-tool discovery, no public/private data mutation and no key disclosure.
 - `node --test packages/control/dist/test/agent-inspection-http.test.js` — seven existing HTTP tests passed in the initial combined run, including held-read rotation/revocation, disconnect and body deadline. The underlying API/authorization/status implementation was not changed afterward, so this evidence was reused.
 - Focused esbuild CLI check — help, real SDK stdio discovery and real API inspection passed using the release bundling options and linked production dependencies. This is not an npm-installed release test.
 - JavaScript syntax checks for the changed release scripts, local documentation link review and `git diff --check` — passed.
 
-The official SDK and Zod are pinned and retained as external installed dependencies by the package builder. The existing installed-package smoke now loads `mcp --help`, checking the packaged entry point and external SDK/schema resolution. Required combined CI supplies the full integration and installed-package gates; broad suites/packaging were not repeated locally as routine development checks.
+The official SDK and Zod are pinned and retained as external installed dependencies by the package builder. The existing installed-package smoke now loads `mcp --help`, checking the packaged entry point and external SDK/schema resolution. The first CI run passed installed-package checks but exposed an unbounded wait in the combined cancellation/deadline test. Those checks now use independent origins and bounded, stage-specific waits. Required combined CI supplies the full integration and installed-package gates; broad suites/packaging were not repeated locally as routine development checks.
 
 ## Genuine agent acceptance
 

@@ -10,6 +10,6 @@ Authorized scope: the user's 2026-11-28 sequence supersedes hosted-first sequenc
 - [x] Document private client setup and local-only limits in `docs/local-mcp.md`, `docs/agent-api-credentials.md`, `README.md` and `docs/product-boundary.md`; record implementation/acceptance evidence in `docs/verification/local-mcp.md`.
 - [x] Compile control and dependencies; run only the new MCP file and the existing inspection HTTP regression file. A dependency/package boundary change also needs a focused bundled-command check and required combined CI, not routine full local suites.
 - [x] Prove one genuine agent-issued MCP call against a disposable real Channels daemon/API using an isolated Pi config/session and the user's existing provider authorization privately. Record tool invocation/result and usage without credentials. Do not change the user's Pi config, live agent sessions or installed service.
-- [ ] Prepare the combined PR and use required CI for integration/package gates. A source/fixture pass is not installed-release acceptance.
+- [x] Prepare the combined PR and use required CI for integration/package gates. A source/fixture pass is not installed-release acceptance.
 
 One direct tool is intentional: Pi can supply its existing client-side discovery/code-mode wrapper. A server-side code sandbox, large operation catalog, hosted MCP, retrieval/search and writes are outside this bounded delivery.
