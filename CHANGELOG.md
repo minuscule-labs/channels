@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.0.50
+
+Release overview: [Simpler human thread actions](docs/releases/v0.0.50.md).
+
+- Keep human discussion flows in message action menus: Copy link, Copy message and Start/Open thread in main, with Copy link and Copy message inside threads.
+- Copy the original message text/Markdown and link directly to the selected main or thread message, with visible clipboard success and failure feedback.
+- Remove human Focused task and Report to main forms. People can summarize a thread in the main conversation and include a copied source link; native agent delegation and automatic task reports remain available.
+- Move the owner/admin agent-delegation setting to Conversation settings, keeping default-deny behavior and server-confirmed permission changes.
+- Update the project-lead overview and remove obsolete UI forms and draft helpers. Preserve existing task records and compatible server operations, database schemas, API permissions and Runtime pin.
+
 ## 0.0.49
 
 Release overview: [Local MCP and focused task threads](docs/releases/v0.0.49.md).
