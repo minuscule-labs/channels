@@ -15,6 +15,7 @@ import type {
   Identity,
   IdentityUpdateResult,
   HumanThreadCommitOptions,
+  ThreadReportCommitContext,
   MessageCommitResult,
   MessageListOptions,
   MessageAttachment,
@@ -1020,11 +1021,22 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     });
   }
 
-  async commitMessage(
+  async commitMessage(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string,
+    attachmentIds: string[] = []): Promise<MessageCommitResult> {
+    return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, attachmentIds);
+  }
+
+  async commitThreadReport(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string,
+    context: ThreadReportCommitContext): Promise<MessageCommitResult> {
+    return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, [], context);
+  }
+
+  private async commitMessageScoped(
     message: NewConversationMessage,
     idempotencyKey: string,
     requestFingerprint: string,
-    attachmentIds: string[] = [],
+    attachmentIds: string[],
+    threadReport?: ThreadReportCommitContext,
   ): Promise<MessageCommitResult> {
     const requestKey = JSON.stringify([
       this.storageKey,
@@ -1035,8 +1047,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     const pending = pendingMessageCommits.get(requestKey);
     if (pending) {
       const result = await pending.commit;
-      if (pending.requestFingerprint !== requestFingerprint) {
-        return await this.commitMessageWithRetry(message, idempotencyKey, requestFingerprint, attachmentIds);
+      if (threadReport || pending.requestFingerprint !== requestFingerprint) {
+        return await this.commitMessageWithRetry(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport);
       }
       return {
         message: { ...result.message, to: [...result.message.to] },
@@ -1047,7 +1059,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
             : "conflict",
       };
     }
-    const commit = this.commitMessageWithRetry(message, idempotencyKey, requestFingerprint, attachmentIds);
+    const commit = this.commitMessageWithRetry(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport);
     pendingMessageCommits.set(requestKey, { requestFingerprint, commit });
     try {
       return await commit;
@@ -1061,11 +1073,12 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     idempotencyKey: string,
     requestFingerprint: string,
     attachmentIds: string[],
+    threadReport?: ThreadReportCommitContext,
   ): Promise<MessageCommitResult> {
     let lastError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
-        return await this.commitMessageOnce(message, idempotencyKey, requestFingerprint, attachmentIds);
+        return await this.commitMessageOnce(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport);
       } catch (error) {
         lastError = error;
         const code = (error as { code?: string }).code;
@@ -1081,13 +1094,46 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     idempotencyKey: string,
     requestFingerprint: string,
     attachmentIds: string[],
+    threadReport?: ThreadReportCommitContext,
   ): Promise<MessageCommitResult> {
     // A write transaction acquires the lock before the first read. Drizzle's libSQL
     // transaction wrapper currently always starts deferred transactions, which can
     // deadlock when two processes both read and then attempt this commit.
     const transaction = await this.client.transaction("write");
     let result: MessageCommitResult;
+    const checkExpiry = () => {
+      if (threadReport && (!Number.isFinite(Date.parse(threadReport.expiresAt)) || Date.parse(threadReport.expiresAt) <= Date.now()))
+        throw new ConversationThreadUnavailableError("Thread report admission expired");
+    };
     try {
+      if (threadReport) {
+        checkExpiry();
+        const row = (await transaction.execute({ sql: `SELECT p.id, p.workspace_id, p.parent_conversation_id,
+            c.workspace_id AS child_workspace_id, w.status AS workspace_status, i.type, i.status AS identity_status,
+            m.status AS member_status, r.status AS participant_status, coalesce(l.state,'active') AS lifecycle
+          FROM conversations c JOIN conversations p ON p.id = c.parent_conversation_id
+          JOIN workspaces w ON w.id = p.workspace_id JOIN identities i ON i.id = ?
+          JOIN workspace_members m ON m.workspace_id = p.workspace_id AND m.identity_id = i.id
+          JOIN participants r ON r.conversation_id = p.id AND r.id = i.id
+          LEFT JOIN conversation_lifecycles l ON l.conversation_id = p.id WHERE c.id = ?`,
+          args: [message.participantId, threadReport.threadId] })).rows[0];
+        if (!row || row.id !== message.conversationId || row.parent_conversation_id !== null || row.workspace_id !== row.child_workspace_id
+          || row.workspace_status !== "active" || row.type !== "human" || row.identity_status !== "active"
+          || row.member_status !== "active" || row.participant_status === "disabled" || row.lifecycle === "settled" || attachmentIds.length) {
+          throw new ConversationThreadUnavailableError("Thread report target changed or is unavailable");
+        }
+        if (threadReport.sourceMessageId !== undefined && !(await transaction.execute({
+          sql: "SELECT id FROM messages WHERE conversation_id = ? AND id = ?", args: [threadReport.threadId, threadReport.sourceMessageId] })).rows.length) {
+          throw new ConversationThreadUnavailableError("Thread report source unavailable");
+        }
+        for (const target of message.to.filter(id => id !== "@conversation")) {
+          const eligible = (await transaction.execute({ sql: `SELECT p.id FROM participants p
+            JOIN identities i ON i.id = p.id JOIN workspace_members m ON m.identity_id = i.id AND m.workspace_id = ?
+            WHERE p.conversation_id = ? AND p.id = ? AND p.status <> 'disabled' AND i.status = 'active' AND m.status = 'active'`,
+            args: [String(row.workspace_id), message.conversationId, target] })).rows.length;
+          if (!eligible) throw new ConversationThreadUnavailableError("Report recipient changed");
+        }
+      }
       const existingResult = await transaction.execute({
         sql: `
           SELECT i.request_fingerprint, m.id, m.conversation_id, m.sequence,
@@ -1117,6 +1163,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
             attachments: existing.request_fingerprint === requestFingerprint ? [...(message.attachments ?? [])] : [],
           },
         };
+        checkExpiry();
         await transaction.commit();
       } else {
         if ((await transaction.execute({ sql: "SELECT id FROM messages WHERE id = ? LIMIT 1", args: [message.id] })).rows.length) {
@@ -1192,6 +1239,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
             message.createdAt,
           ],
         });
+        checkExpiry();
         await transaction.commit();
         result = {
           outcome: "created",

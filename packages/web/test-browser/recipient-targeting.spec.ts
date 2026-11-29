@@ -108,7 +108,7 @@ test("targeting: main followups stay selected; human mentions switch; broadcasts
   expect((await f.send("Sticky target after reload")).to).toEqual([f.agent.id]);
 });
 
-test("targeting: menus only offer thread actions; mentions keep main and thread selections independent", async ({ page, request }, info) => {
+test("targeting: menus offer thread and report actions; mentions keep main and thread selections independent", async ({ page, request }, info) => {
   const f = await setup(page, request);
   await f.messageMenu();
   await expect(page.getByRole("menuitem")).toHaveCount(1);
@@ -124,7 +124,10 @@ test("targeting: menus only offer thread actions; mentions keep main and thread 
   const thread = await f.openThread();
   expect((await f.send("Thread default question", thread)).to).toEqual([f.agent.id]);
   await expect(panel(page).getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
-  await expect(panel(page).getByRole("button", { name: /Open actions for message/ })).toHaveCount(0);
+  await panel(page).getByRole("button", { name: /Open actions for message/ }).click();
+  await expect(page.getByRole("menuitem")).toHaveCount(1);
+  await expect(page.getByRole("menuitem", { name: "Report to main", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
   const message = await f.send(`@${f.owner.handle} Message inside the thread`, thread);
   expect(message.replyTo).toBeUndefined();
   expect(message.to).toEqual([f.owner.id]);

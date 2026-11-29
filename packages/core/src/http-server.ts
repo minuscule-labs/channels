@@ -16,6 +16,7 @@ import type {
   ConversationEvent,
   CreateConversationInput,
   CreateThreadInput,
+  ReportThreadInput,
   CreateIdentityInput,
   CreateMessageInput,
   CreateResponseInput,
@@ -425,6 +426,14 @@ export async function createConversationHttpServer(
         if (actor && input.administratorAdmission !== undefined) throw new ConversationValidationError("Thread service admission is not a browser input");
         requireActor(input as unknown as Record<string, unknown>, actor, "actorIdentityId");
         json(response, 200, { thread: await service.createThread(threadsMatch[1]!, input) });
+        return;
+      }
+
+      const reportMatch = url.pathname.match(/^\/conversations\/([^/]+)\/reports$/);
+      if (reportMatch && request.method === "POST") {
+        const input = await readJsonObject(request);
+        requireActor(input, actor, "actorIdentityId");
+        json(response, 200, await service.reportThread(reportMatch[1]!, input as unknown as ReportThreadInput));
         return;
       }
 

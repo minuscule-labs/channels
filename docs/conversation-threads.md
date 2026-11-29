@@ -33,6 +33,24 @@ Threads inherit the parent's current participants, lifecycle, and working-folder
 
 ## Returning results to main
 
-For this version, ask the thread agent for a summary, then manually copy and post it in the main conversation. That is an ordinary new message; it does not synchronize histories. Mention an agent when follow-up is needed.
+Choose **Report to main** in a thread header to write a summary, or choose it from
+one of the thread message action menus to start with that message's text. Review
+and edit the draft, then choose **Post to main**. Opening or cancelling the dialog
+posts nothing. The server derives the parent and adds a link back to the thread
+(or the selected reply); it does not copy the full history or image attachments.
 
-A Copy-message action and reviewed Share-to-conversation workflow are separate follow-ups, not part of this implementation.
+The report is authored as the current human. Intentional mentions use ordinary
+parent-message routing and may request follow-up from an already running agent;
+this action does not start, resume or replace workers. Parent membership and
+lifecycle permissions still apply. An archived parent cannot receive a report.
+
+The dialog preserves the exact pending payload/key in the user's local draft
+storage before posting. If a response is lost, **Retry original report** recovers
+the same post, including after reload; it does not create a second report. A later
+denial is not proof that an earlier uncertain attempt did not commit. The posted
+receipt offers **View main** to return to that parent message.
+
+This manual report action is separate from native focused-task execution and
+automatic parent continuation, which remain the subsequent implementation slice.
+The installed v0.0.48 app needs a packaged update before this source feature is
+available there.
