@@ -556,7 +556,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
 
   async commitFocusedThread({ candidate, seed, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
     const task = candidate.thread?.task;
-    if (!task || !candidate.thread || candidate.thread.context.length || candidate.messages.length || candidate.folderId != null
+    if (!task || !candidate.thread || candidate.messages.length || candidate.folderId != null
       || seed.conversationId !== candidate.id || seed.id !== task.seedMessageId || seed.participantId !== task.creatorIdentityId || seed.to.length) throw new ThreadTaskUnavailableError();
     const outcome = await this.taskWrite(async transaction => {
       const parentId = candidate.thread!.parentConversationId;
@@ -575,8 +575,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       }
       await transaction.execute({ sql: `INSERT INTO conversations (id,workspace_id,name,created_at,next_sequence,roster_revision,
         parent_conversation_id,root_message_id,thread_context_json,focused_task_json,task_request_key,task_fingerprint)
-        VALUES (?,?,?,?,2,?,?,?,'[]',?,?,?)`, args: [candidate.id,candidate.workspaceId,candidate.name,candidate.createdAt,
-          parent.roster_revision,parentId,candidate.thread!.rootMessageId,JSON.stringify(task),requestKey,fingerprint] });
+        VALUES (?,?,?,?,2,?,?,?,?,?,?,?)`, args: [candidate.id,candidate.workspaceId,candidate.name,candidate.createdAt,
+          parent.roster_revision,parentId,candidate.thread!.rootMessageId,JSON.stringify(candidate.thread!.context),JSON.stringify(task),requestKey,fingerprint] });
       await transaction.execute({ sql: `INSERT INTO participants (conversation_id,id,handle,type,display_name,role,profile,status,position)
         SELECT ?,id,handle,type,display_name,role,profile,status,position FROM participants WHERE conversation_id=?`, args: [candidate.id,parentId] });
       await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at)

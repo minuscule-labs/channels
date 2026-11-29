@@ -69,25 +69,31 @@ async function fixture() {
     async close(){await host.close();await server.close();await rm(directory,{recursive:true,force:true});}};
 }
 
-test("native main turn delegates narrow child, publishes one result and continues the original session",{timeout:15000},async()=>{
+test("native main turn delegates child with normal thread context, publishes one result and continues the original session",{timeout:15000},async()=>{
   const f=await fixture();
   try {
     const configuration=new LocalAgentHostConfiguration({client:f.client,store:f.store});
     const policy=await configuration.createAuthoredDocument(f.parent.workspaceId,f.owner.id,{conversationId:f.parent.id,
       kind:"instructions",content:"PUBLISHED_CHANNEL_POLICY_RETAINED: never modify production data."});
     await configuration.updateAuthoredDocument(f.parent.workspaceId,policy.id,f.owner.id,{action:"publish",expectedVersion:1});
-    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"UNRELATED_PARENT_SENTINEL",to:[]});
+    const root=await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"PUBLIC_PARENT_CONTEXT_SENTINEL",to:[]});
+    const sibling=await f.client.createThread(f.parent.id,{actorIdentityId:f.owner.id,rootMessageId:root.id});
+    await f.client.postMessage(sibling.id,{participantId:f.owner.id,body:"SIBLING_CONTEXT_SENTINEL",to:[]});
     await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"allowed");
     await f.host.startConversationAgent(f.parent.id,f.agent.id,f.owner.id);
     const parentBinding=(await f.store.listConversationBindings(f.parent.id))[0];
+    f.sessions.get(parentBinding.runtimeSessionId)!.messages.push({role:"user",content:"PRIVATE_RUNTIME_SENTINEL"});
     await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Test the selected feature in a focused task",to:[f.agent.id]});
     await until(async()=> (await f.client.listMessages(f.parent.id)).some(m=>m.body==="Main continued after child result"));
     const children=(await f.client.listThreads(f.parent.id)).filter(t=>t.thread.task);
-    assert.equal(children.length,1); assert.deepEqual(children[0].thread.context,[]);
+    assert.equal(children.length,1); assert.ok(children[0].thread.context.some(message=>message.id===root.id));
     assert.equal(children[0].thread.task?.state,"completed"); assert.ok(children[0].thread.task?.reportMessageId);
     assert.equal(f.starts.length,2); assert.equal(f.starts[1].hostTools,undefined);
     const childTurn=[...f.turns.values()].find(t=>t.id.startsWith("focused-task:"))!;
-    assert.doesNotMatch(childTurn.input+f.starts[1].appendSystemPrompt,/UNRELATED_PARENT_SENTINEL/);
+    assert.match(f.starts[1].appendSystemPrompt??"",/PUBLIC_PARENT_CONTEXT_SENTINEL/);
+    assert.match(f.starts[1].appendSystemPrompt??"",/\[THREAD ROOT\]/);
+    assert.doesNotMatch(childTurn.input+f.starts[1].appendSystemPrompt,/SIBLING_CONTEXT_SENTINEL|PRIVATE_RUNTIME_SENTINEL/);
+    assert.equal((await f.store.getSessionInspectionRecords(f.parent.workspaceId,children[0].id,f.agent.id)).activation?.contextMode,"with_context");
     assert.match(f.starts[1].appendSystemPrompt??"",/PUBLISHED_CHANNEL_POLICY_RETAINED/);
     assert.match(childTurn.input,/Test only the selected feature/);
     assert.equal((await f.store.listConversationBindings(f.parent.id))[0].runtimeSessionId,parentBinding.runtimeSessionId);

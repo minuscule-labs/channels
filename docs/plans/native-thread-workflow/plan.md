@@ -6,20 +6,20 @@ Runtime invocation support have merged. The installed service remains unchanged.
 ## Checklist
 
 - [x] Record the user's native test/report/continue requirement.
-- [x] Distinguish ordinary thread context from focused explicit task context.
+- [x] Reuse ordinary thread context alongside the focused task brief.
 - [x] Preserve the agreed initiation/quota/Close rules and separate execution authority.
 - [x] Inspect existing context launch, thread startup and manual-return behavior.
 - [x] Finalize request/result schemas and a trusted Runtime invocation contract.
 - [x] Implement durable child/seed/delegation/result/return persistence and recovery.
 - [x] Wire native child execution and main-session continuation through control/Runtime.
 - [x] Add focused-task UI, parent result visibility and policy controls.
-- [x] Verify genuine native execution, context exclusion and recovery; capture UI evidence.
+- [x] Verify genuine native execution, context boundaries and recovery; capture UI evidence.
 - [ ] Required integration CI, reviewable PRs, source/release status.
 
 ## Scope
 
 Implement the [native workflow](../../native-thread-workflow.md): a bounded test
-task with deliberately narrow context, independent child session, concise linked
+task with normal saved public context, independent child session, concise linked
 result and continuation in the original parent session. Retain ordinary threads
 and the merged human-owned-key API/MCP behavior. Hosted infrastructure is separate.
 
@@ -61,8 +61,8 @@ identifies the expected boundaries rather than promising every file must change.
 
 1. Ask an already-running Channels agent to test a feature in a focused child.
    Verify the real native invocation path, without a caller-supplied owner API key.
-2. Put unique sentinels in unrelated parent/sibling/private Runtime history. The
-   child must not receive them unless deliberately included in its task brief.
+2. Verify the child receives the normal saved public parent snapshot and brief,
+   while sibling and private Runtime history remain excluded.
 3. Verify permitted child execution, independent session/cursors and tested
    revision/artifacts. Conversation context isolation alone must not claim an
    isolated worktree or frozen filesystem.
@@ -85,3 +85,7 @@ Runtime #35 merged at `53893365fe482e1c44f6eb406c0d93fb4af51ebc`; manual
 reports #123 merged at `13b239655f2bf89d791fbdd6375bdf5d94ce67ce`. Native caller
 tools are Pi-only; human task entry requires managed turns. Recovery retains
 uncertain work without a blind launch/dispatch. Required combined PR CI is pending.
+
+Default-context follow-up: reuse normal thread capture and launch rendering.
+Brief-only mode is deferred until a demonstrated need; a code comment marks the
+creation-time extension point. No new UI setting or database migration is needed.

@@ -1,23 +1,26 @@
 # Native focused task threads
 
-Status: source implementation under verification. Manual Report to main merged in
-#123. Native Pi delegation uses Runtime `53893365fe482e1c44f6eb406c0d93fb4af51ebc`
+Status: native workflow merged in #124; default-context follow-up under verification.
+Manual Report to main merged in #123. Native Pi delegation uses Runtime
+`53893365fe482e1c44f6eb406c0d93fb4af51ebc`
 (Runtime #35). The installed v0.0.48 service is unchanged until a packaged update.
 
-The user wants both ordinary discussion threads and threads that narrow context
-for a bounded task, such as testing a feature, report back, and let the main
-conversation continue. This must work natively inside Channels. External MCP/API
-access remains another entry point; it is not a prerequisite for native use.
+The user wants ordinary discussion threads and focused threads for a bounded
+task, such as testing a feature, reporting back, and letting the main conversation
+continue. Both use the normal saved public parent context by default. This works
+natively inside Channels. External MCP/API access remains another entry point; it is not a prerequisite for native use.
 
 ## User workflow
 
 1. In the main conversation, ask the agent to test a feature in a focused thread.
    The Focused task button also lets an owner/admin start an explicit task. A
    human-started task posts its result to main for review without waking its agent.
-2. Give the child only a task brief, acceptance criteria and selected evidence:
+2. Give the child a task brief, acceptance criteria and selected evidence:
    for example, the feature/diff, relevant files, tested revision/workspace state
-   and appropriate checks. Do not automatically inherit the main transcript,
-   parent Runtime memory, unrelated decisions or sibling discussions.
+   and appropriate checks. It also gets the same immutable public parent snapshot
+   as a normal thread: the root plus recent messages captured at first creation,
+   up to 20 messages and a nominal 16,000-character background budget. Private
+   parent Runtime memory and sibling discussions are excluded.
 3. Run the authorized test task in a separate child agent session. Preserve the
    main agent's session so it can continue with its existing goal and context.
 4. Return a concise, durable result to the parent, linked to the child and its
@@ -31,17 +34,18 @@ Independent conversation context does not itself create an isolated filesystem.
 If a test needs a frozen checkout or worktree, that must be explicitly arranged
 and the result must identify the state actually tested.
 
-## Two context behaviors
+## Two thread workflows
 
 | Behavior | Context | Return |
 | --- | --- | --- |
 | Existing discussion thread | Existing immutable public parent snapshot anchored to one message | Current manual summary/share behavior remains available. |
-| Focused task thread | Explicit task/handoff and deliberately selected evidence; independent session, no automatic parent transcript | Bounded result linked into the parent, with native continuation. |
+| Focused task thread | The same immutable public parent snapshot plus an explicit task brief; independent session | Bounded result linked into the parent, with native continuation. |
 
-Who initiates a thread and what context it receives are separate concepts. A human
-or an eligible managed agent may initiate a focused task through the appropriate
-authority. Do not implement focused context by merely hiding inherited messages
-in the UI: they must not enter the child Runtime input in the first place.
+A human or an eligible managed agent may initiate a focused task through the
+appropriate authority. V1 reuses normal thread context without a context-mode
+setting. Consider a brief-only creation option only if actual usage demonstrates
+a need; the shared snapshot call has a code comment marking that extension point.
+Existing saved snapshots are not refreshed or rewritten.
 
 ## Result contract
 
@@ -145,9 +149,10 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   discussion threads. Only open agent-created tasks consume the five-slot quota.
 - Four tasks can execute concurrently in one controller; a task has a bounded
   execution budget. No background parallel mode is added to the native caller.
-- The child gets its explicit brief, configured persona, published workspace/channel
-  instructions and working-folder guidance. It does not get parent/sibling public
-  history or main Runtime memory. Published rules are preserved independently of
+- The child gets its explicit brief, the normal saved public parent snapshot,
+  configured persona, published workspace/channel instructions and working-folder
+  guidance. It does not get sibling history or main Runtime memory. The snapshot
+  remains untrusted reference data. Published rules are preserved independently of
   conversation context. Configured native skills/repository instructions retain
   the Runtime's existing behavior.
 - Final task JSON has required typed fields and a 16,000-byte limit. Invalid output

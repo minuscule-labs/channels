@@ -71,7 +71,7 @@ export function FocusedTaskDialog({workspaceId,parentId,actorId,agents,allowed,o
         <div className="grid gap-4 sm:grid-cols-2">{([['acceptanceCriteria','Acceptance criteria'],['constraints','Constraints'],['decisions','Selected decisions'],['artifacts','Evidence and artifact references']] as const).map(([name,label])=><label key={name} className="block space-y-1 text-sm"><span>{label}</span>
           <textarea aria-label={label} rows={2} className="settings-input w-full" value={brief[name].join("\n")} disabled={Boolean(intent)||busy} onChange={event=>field(name,event.target.value)}/><span className="block text-xs text-[var(--muted)]">One per line; up to 12.</span></label>)}
         </div>
-        <p className="text-xs text-[var(--muted)]">Only this brief goes to the child. Parent and sibling messages are excluded. Files are shared unless the task explicitly arranges a worktree. Results identify the state tested, checks and limits.</p>
+        <p className="text-xs text-[var(--muted)]">The child receives this brief and the same saved public conversation context as a normal thread. Files are shared unless the task explicitly arranges a worktree. Results identify the state tested, checks and limits.</p>
         {error?<p role="alert" className="text-sm text-[var(--danger)]">{error}</p>:null}
       </div><footer className="flex justify-end gap-2 border-t border-[var(--border)] px-5 py-4"><button type="button" className="button-secondary" disabled={busy} onClick={onClose}>Cancel</button>
         <button type="button" className="button-primary" disabled={busy||!brief.title.trim()||!brief.objective.trim()||!agentId} onClick={()=>void submit()}>{busy?"Starting…":intent?"Retry original task":"Start task"}</button></footer>
