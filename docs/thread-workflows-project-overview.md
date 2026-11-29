@@ -8,7 +8,7 @@ Normal threads and focused tasks use the same saved public conversation context.
 
 ## Delivery status
 
-The API and key-management UI shipped in v0.0.48. The thread additions below are merged into source, but the installed v0.0.48 app has not been updated as part of this delivery. They need a packaged release before users can access them there.
+The API and key-management UI shipped in v0.0.48. The thread additions below are included in the v0.0.49 release preparation. Existing v0.0.48 installations need a packaged update to use them; publication does not update an installation. See the [v0.0.49 release overview](releases/v0.0.49.md).
 
 | Delivery | Status |
 | --- | --- |

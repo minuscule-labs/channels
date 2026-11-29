@@ -10,14 +10,7 @@ The MCP client starts `minu-channels mcp`. Supply `CHANNELS_API_KEY` privately. 
 
 `minu-channels mcp --help` prints setup help. The stdio command prints protocol records only to stdout; diagnostics go to stderr. It does not start Channels, open a browser or read credentials from product databases. Closing stdin or terminating the adapter cancels its outstanding HTTP work without stopping Channels.
 
-The v0.0.48 installed executable does not contain this new command. Until the next release includes it, build this checkout with:
-
-```sh
-pnpm install --frozen-lockfile
-pnpm exec tsc -b packages/control
-```
-
-Configure an absolute Node executable with arguments `/absolute/path/to/channels/packages/control/dist/src/local-cli.js`, `mcp`. Inspection can call an already running v0.0.48 API. Message and thread tools require the updated API as well as the adapter: use an isolated source development instance until a packaged update is released. Use its own data directory, distinct ports and privately issued key; the installed v0.0.48 server has no message-content or delegated thread-create endpoints. Permissions use the existing private key definition. Additive Conversation migration 0015 records creator/source for newly created threads; legacy attribution stays unknown.
+The packaged command and message/thread endpoints are included in v0.0.49. Upgrade both the application and adapter from v0.0.48 before using message or thread tools. Permissions use the existing private key definition; existing keys gain no content or write access automatically. Additive Conversation migration 0015 records creator/source for newly created discussion threads; legacy attribution stays unknown.
 
 ## Pi example
 
@@ -40,7 +33,7 @@ Merge this entry into your **private user-level** `mcp.json`, retaining existing
 }
 ```
 
-Have the launcher supply `CHANNELS_API_KEY` privately. Before this adapter is released, replace `command` and `args` with the source command above. Run `pi mcp list` to check connection/discovery; this does not prove that a particular target is authorized. Ask the agent to inspect a known permitted Conversation/thread ID. Pi calls `mcp__channels__conversation_inspect` with:
+Have the launcher supply `CHANNELS_API_KEY` privately. Run `pi mcp list` to check connection/discovery; this does not prove that a particular target is authorized. Ask the agent to inspect a known permitted Conversation/thread ID. Pi calls `mcp__channels__conversation_inspect` with:
 
 ```json
 { "conversationId": "<permitted Conversation or thread ID>" }
@@ -89,7 +82,7 @@ nested threads. The result is only `{version: 1, conversationId, threadId}`.
 This uses the existing human message-thread model: one thread per parent/root,
 normal bounded public background captured at first creation, inherited
 membership/lifecycle, no initial child post and no automatic worker start. The
-five-open-child limit belongs to the later managed-agent initiation feature.
+five-open-child limit applies only to native agent-created focused tasks.
 
 **A failed write may have committed.** Retry the exact same parent/root to recover
 its reference. `thread_create_unavailable`, network loss, timeout and cancellation
@@ -98,8 +91,6 @@ revocation before admission blocks creation; an already admitted write may finis
 later. Core storage rechecks current resource/principal authority and the expiring
 admission inside the atomic create/replay transaction.
 
-## Next bounded work
+## Native delegation and hosted access
 
-Managed agents initiating titled children during a turn remain the subsequent
-feature: explicit handoff, trusted turn attribution, five open children, human
-Close and channel policy. Hosted access remains a separate track.
+Native focused task execution uses the separate `channels_delegate_task` tool in an eligible owned Pi session. It does not expand this external MCP catalogue or upgrade API keys. See [native tasks](native-thread-workflow.md). Hosted access remains a separate track.
