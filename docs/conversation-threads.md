@@ -33,8 +33,9 @@ Threads inherit the parent's current participants, lifecycle, and working-folder
 
 ## Returning results to main
 
-Choose **Report to main** in a thread header to write a summary, or choose it from
-one of the thread message action menus to start with that message's text. Review
+Choose **Report to main** from a thread message's actions menu to start a summary
+with that message's text. The same menu offers **Copy thread link** to copy a
+link that opens the thread under its parent conversation. Review
 and edit the draft, then choose **Post to main**. Opening or cancelling the dialog
 posts nothing. The server derives the parent and adds a link back to the thread
 (or the selected reply); it does not copy the full history or image attachments.
@@ -54,6 +55,9 @@ This manual report action is separate from the implemented native focused-task
 execution and automatic parent continuation.
 The installed v0.0.48 app needs a packaged update before this source feature is
 available there.
+
+Choose **Focused task** from a main-conversation message's actions menu to run
+a bounded assignment anchored to that message.
 
 Focused task threads use the same saved public context plus an explicit brief
 and a separate session; see the [native workflow](native-thread-workflow.md). Existing discussion snapshots and API thread

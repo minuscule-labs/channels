@@ -25,7 +25,7 @@ Native agent delegation currently works with newly started or explicitly replace
 | --- | --- | --- |
 | Normal discussion thread | “Explain this decision in more detail.” | A person can use Report to main when useful. |
 | Agent initiated focused task | “Test this permissions change, report the checks and limits, then continue.” | A linked result and a tool response that lets the original main agent continue. |
-| Human initiated focused task | Start a defined task from the Focused task button and choose an eligible agent. | A linked result for review, without waking the main agent. |
+| Human initiated focused task | Start a defined task from a message’s Focused task action and choose an eligible agent. | A linked result for review, without waking the main agent. |
 | Manual Report to main | Share a finding from a normal thread or add a human summary of task work. | An editable, human-authored summary with a link to the source thread. |
 
 Opening a normal thread does not start an agent. Sending an addressed message can start an eligible thread agent under the existing Start permissions. Explicitly stopped or uncertain sessions still need the existing participant controls.
@@ -64,7 +64,7 @@ A human-started task follows the same child execution and reporting path, but ha
 
 ## Manual reporting and closing
 
-Manual reporting is available from the thread header or a message action. Starting from a message pre-fills the draft with that message's text. The person reviews or edits it, then posts it to main. Channels adds the source link and attributes the report to that person. It does not copy the full transcript or image attachments. An intentional mention can request follow-up from an already running agent; reporting does not start or resume one.
+Manual reporting is available from each thread message’s actions menu, which pre-fills the draft with that message’s text. The same menu offers Copy thread link. The person reviews or edits it, then posts it to main. Channels adds the source link and attributes the report to that person. It does not copy the full transcript or image attachments. An intentional mention can request follow-up from an already running agent; reporting does not start or resume one.
 
 Both task creation and manual reporting preserve the original request for safe retry after a lost response, including across browser reloads. Users should use the original retry action when the outcome is uncertain rather than submit a new request.
 

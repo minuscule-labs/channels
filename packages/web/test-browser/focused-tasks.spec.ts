@@ -3,24 +3,29 @@ const api=`http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT??58410}`;
 const fixture=`http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT??58413}`;
 const headers={authorization:"Bearer browser-fixture-service-token"};
 test.use({extraHTTPHeaders:{}});
-async function setup(page:Page,request:APIRequestContext,name:string){
+async function setup(page:Page,request:APIRequestContext,name:string,menuScreenshot?:string){
   const {workspaces}=await(await request.get(`${api}/workspaces`,{headers})).json();
   const workspace=workspaces.find((w:{name:string})=>w.name==="Browser Test");
   const {members}=await(await request.get(`${api}/workspaces/${workspace.id}/members`,{headers})).json();
   const owner=members.find((m:{mentionHandle:string})=>m.mentionHandle==="david");
   const agent=members.find((m:{mentionHandle:string})=>m.mentionHandle==="builder");
   const {conversation}=await(await request.post(`${api}/conversations`,{headers,data:{workspaceId:workspace.id,name,participantIds:[owner.identityId,agent.identityId]}})).json();
+  const {message:root}=await(await request.post(`${api}/conversations/${conversation.id}/messages`,{headers,data:{participantId:owner.identityId,body:"Main permission check request",to:[]}})).json();
   const destination=`/app/workspaces/${workspace.id}/conversations/${conversation.id}`;
   const {launchUrl}=await(await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
-  await page.goto(launchUrl);await page.getByRole("button",{name:"Focused task",exact:true}).click();
+  await page.goto(launchUrl);
+  await expect(page.getByRole("button",{name:"Focused task",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Open actions for message 1",exact:true}).click();
+  if(menuScreenshot)await page.screenshot({path:menuScreenshot});
+  await page.getByRole("menuitem",{name:"Focused task",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"Focused task",exact:true});
   await dialog.getByRole("textbox",{name:"Title",exact:true}).fill("Verify access permissions");
   await dialog.getByRole("textbox",{name:"Task objective",exact:true}).fill("Run the selected API permission checks. Report the tested revision and limits.");
   await dialog.getByRole("textbox",{name:"Acceptance criteria",exact:true}).fill("Inspection-only access cannot write\nResults identify actual checks");
-  return {workspace,conversation,owner,agent,dialog};
+  return {workspace,conversation,root,owner,agent,dialog};
 }
 test("focused task UI sets explicit delegation policy, shows progress/result and closes only after completion",async({page,request},info)=>{
-  const f=await setup(page,request,"focused-task-ui");
+  const f=await setup(page,request,"focused-task-ui",info.outputPath("focused-task-actions.png"));
   await expect(f.dialog.getByRole("checkbox",{name:"Allow agent task delegation"})).not.toBeChecked();
   await f.dialog.getByRole("checkbox",{name:"Allow agent task delegation"}).check();
   await expect(f.dialog.getByRole("checkbox",{name:"Allow agent task delegation"})).toBeChecked();
@@ -33,7 +38,8 @@ test("focused task UI sets explicit delegation policy, shows progress/result and
   const {threads}=await(await request.get(`${api}/conversations/${f.conversation.id}/threads`,{headers})).json();
   expect(threads).toHaveLength(1);
   expect(threads[0].thread.context).toHaveLength(1);
-  expect(threads[0].thread.context[0].id).toBe(threads[0].thread.rootMessageId);
+  expect(threads[0].thread.context[0].id).toBe(f.root.id);
+  expect(threads[0].thread.rootMessageId).toBe(f.root.id);
   const result={outcome:"passed",summary:"Focused permission checks passed",testedState:"Browser fixture, revision preview",checks:["Permission contract fixture"],artifacts:[],limits:["No model or worker ran in this browser fixture"]};
   const completed=await request.post(`${api}/internal/thread-tasks/${threads[0].id}`,{headers,data:{actorIdentityId:f.owner.identityId,expectedStates:["pending"],state:"completed",result}});
   expect(completed.ok()).toBe(true);
@@ -58,7 +64,9 @@ test("uncertain task creation survives reload and retries its original brief wit
   });
   await f.dialog.getByRole("button",{name:"Start task",exact:true}).click();
   await expect(f.dialog.getByRole("alert")).toContainText("may have been created");
-  await page.reload();await page.getByRole("button",{name:"Focused task",exact:true}).click();
+  await page.reload();
+  await page.getByRole("button",{name:"Open actions for message 1",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Focused task",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"Focused task",exact:true});
   await expect(dialog.getByRole("textbox",{name:"Title",exact:true})).toBeDisabled();
   await expect(dialog.getByRole("textbox",{name:"Title",exact:true})).toHaveValue("Verify access permissions");

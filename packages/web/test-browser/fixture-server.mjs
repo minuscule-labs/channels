@@ -196,7 +196,7 @@ const controlService = new LocalControlService({
     available: true,
     // Browser interaction fixture only: real collaboration writes, no model or worker execution.
     async createConversationTask(parentId,actorIdentityId,input) {
-      const root=await service.createMessage(parentId,{participantId:actorIdentityId,to:[],body:`Focused task: ${input.brief.title}\n\n${input.brief.objective}`},`focused-task-root:${input.requestId}`);
+      const root=input.rootMessageId?{id:input.rootMessageId}:await service.createMessage(parentId,{participantId:actorIdentityId,to:[],body:`Focused task: ${input.brief.title}\n\n${input.brief.objective}`},`focused-task-root:${input.requestId}`);
       return service.createFocusedTask(parentId,{...input,actorIdentityId,rootMessageId:root.id});
     },
     async closeConversationTask(threadId,actorIdentityId) {
