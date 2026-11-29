@@ -1,9 +1,10 @@
 # Native focused task threads
 
 Status: native workflow merged in #124; normal-context default merged in #125.
-Manual Report to main merged in #123. Native Pi delegation uses Runtime
+Current human UI uses ordinary threads and copy actions. Native Pi delegation uses Runtime
 `53893365fe482e1c44f6eb406c0d93fb4af51ebc`
-(Runtime #35). The installed v0.0.48 service is unchanged until a packaged update.
+(Runtime #35). Core task execution shipped in v0.0.49; the simplified human UI
+requires a subsequent packaged update.
 
 The user wants ordinary discussion threads and focused threads for a bounded
 task, such as testing a feature, reporting back, and letting the main conversation
@@ -15,8 +16,8 @@ For a project-lead overview, see [thread workflows](thread-workflows-project-ove
 ## User workflow
 
 1. In the main conversation, ask the agent to test a feature in a focused thread.
-   A message's Focused task action also lets an owner/admin start an explicit task. A
-   human-started task posts its result to main for review without waking its agent.
+   An owner/admin enables agent delegation in the parent Conversation settings.
+   Human users create ordinary discussion threads and share message text/links.
 2. Give the child a task brief, acceptance criteria and selected evidence:
    for example, the feature/diff, relevant files, tested revision/workspace state
    and appropriate checks. It also gets the same immutable public parent snapshot
@@ -40,11 +41,11 @@ and the result must identify the state actually tested.
 
 | Behavior | Context | Return |
 | --- | --- | --- |
-| Existing discussion thread | Existing immutable public parent snapshot anchored to one message | Current manual summary/share behavior remains available. |
+| Existing discussion thread | Existing immutable public parent snapshot anchored to one message | A person can write a summary in main and paste a message link. |
 | Focused task thread | The same immutable public parent snapshot plus an explicit task brief; independent session | Bounded result linked into the parent, with native continuation. |
 
-A human or an eligible managed agent may initiate a focused task through the
-appropriate authority. V1 reuses normal thread context without a context-mode
+Eligible managed agents initiate focused tasks through their scoped native tool.
+There is no separate human task-creation UI. V1 reuses normal thread context without a context-mode
 setting. Consider a brief-only creation option only if actual usage demonstrates
 a need; the shared snapshot call has a code comment marking that extension point.
 Existing saved snapshots are not refreshed or rewritten.
@@ -139,10 +140,10 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   decisions/acceptance criteria/artifact references. Channels derives the parent,
   agent, trigger and current binding from its Relay admission; Runtime supplies
   its actual current operation ID. Neither prompts nor manifests get a user key.
-- The human UI can select an active agent backed by managed start/turn/stop
-  support. It creates a real parent task request if needed, retains an uncertain
-  creation intent in browser storage, and only retries the original brief/key.
-- Owner/admin delegation policy defaults to approval required. This MVP blocks
+- Human users create ordinary threads. Their message menus provide Copy link
+  and Copy message, with Start/Open thread in main. Explicit task creation is an
+  agent action; older task records remain readable and closable.
+- Owner/admin delegation policy in Conversation settings defaults to approval required. This MVP blocks
   native delegation until Allowed is selected; it does not offer an approval queue
   or approve-once path. Allowed covers create, execute, report and same-turn return.
 - Core migration `0016_focused_tasks` adds policy, explicit task state and durable
@@ -166,8 +167,8 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   have no recipients, so the native caller continues once at its tool boundary.
 - Revocation/Stop/archive/replacement suppress return. An admitted collaboration
   write may finish; it cannot start or steer a new parent session. Retained results
-  remain visible in the child, with manual Report to main available to authorized
-  humans. Results/references do not confer new access or auto-download artifacts.
+  remain visible in the child. Authorized humans can copy the result text and
+  source message link into main. Results/references do not confer new access or auto-download artifacts.
 - Recovery observes an existing stable child turn; it never blindly dispatches a
   missing uncertain turn or repeats a launch. Unconfirmed launch/stop state stays
   visibly Starting/Running with a Blocked result and cannot release quota through

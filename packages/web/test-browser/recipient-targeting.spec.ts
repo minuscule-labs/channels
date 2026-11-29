@@ -108,10 +108,10 @@ test("targeting: main followups stay selected; human mentions switch; broadcasts
   expect((await f.send("Sticky target after reload")).to).toEqual([f.agent.id]);
 });
 
-test("targeting: menus offer thread and report actions; mentions keep main and thread selections independent", async ({ page, request }, info) => {
+test("targeting: menus offer copy and thread actions; mentions keep main and thread selections independent", async ({ page, request }, info) => {
   const f = await setup(page, request);
   await f.messageMenu();
-  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Focused task"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Copy link", "Copy message", "Start thread"]);
   await expect(page.getByRole("menuitem", { name: "Start thread", exact: true })).toBeEnabled();
   await expect(page.getByRole("menuitem", { name: "Reply", exact: true })).toHaveCount(0);
   await page.getByRole("menu").screenshot({ path: info.outputPath("message-actions.png") });
@@ -125,8 +125,8 @@ test("targeting: menus offer thread and report actions; mentions keep main and t
   expect((await f.send("Thread default question", thread)).to).toEqual([f.agent.id]);
   await expect(panel(page).getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
   await panel(page).getByRole("button", { name: /Open actions for message/ }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Copy thread link", "Report to main"]);
-  await expect(page.getByRole("menuitem", { name: "Report to main", exact: true })).toBeEnabled();
+  await expect(page.getByRole("menuitem")).toHaveText(["Copy link", "Copy message"]);
+  await expect(page.getByRole("menuitem", { name: "Copy message", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
   const message = await f.send(`@${f.owner.handle} Message inside the thread`, thread);
   expect(message.replyTo).toBeUndefined();
@@ -135,7 +135,7 @@ test("targeting: menus offer thread and report actions; mentions keep main and t
   await page.reload();
   expect((await f.send("Main selection after reload")).to).toEqual([f.peer.id]);
   await f.messageMenu();
-  await expect(page.getByRole("menuitem")).toHaveText(["Open thread", "Focused task"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Copy link", "Copy message", "Open thread"]);
   await expect(page.getByRole("menuitem", { name: "Open thread", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
   await f.openThread();

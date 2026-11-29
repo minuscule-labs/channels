@@ -1,5 +1,3 @@
-import { ThreadReportDialog } from "./thread-report-dialog";
-import { FocusedTaskDialog } from "./focused-task-dialog";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -55,13 +53,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   // Parent and thread sequences are independent. A nested thread only owns its explicit target.
   const viewHash = onCloseThread ? (targetSequence === undefined ? "" : `message-${targetSequence}`) : location.hash;
   const [rosterOpen, setRosterOpen] = useState(false);
-  const [report, setReport] = useState<{ source?: ConversationMessage }>();
-  const [focusedTaskRoot,setFocusedTaskRoot]=useState<string>();
-  const focusedTaskTrigger = useRef<HTMLButtonElement | null>(null);
   const [taskCloseError,setTaskCloseError]=useState<string>();
   const [taskClosing,setTaskClosing]=useState(false);
   const [copyFeedback,setCopyFeedback]=useState<string>();
-  const reportTrigger = useRef<HTMLButtonElement | null>(null);
   const [threadSelection, setThreadSelection] = useState<{ key: string; thread: ConversationThread }>();
   const [readingParentThreadId, setReadingParentThreadId] = useState<string>();
   const restoredThreadSelectionKey = useRef<string | undefined>(undefined);
@@ -546,17 +540,6 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
 
   return (
     <Dialog.Root open={Boolean(selectedThread)} modal={false} onOpenChange={(open) => { if (!open) selectThread(); }}>
-      {focusedTaskRoot && currentSession.data?.identityId ? <FocusedTaskDialog key={`${conversationId}:${currentSession.data.identityId}`}
-        workspaceId={workspaceId} parentId={conversationId} actorId={currentSession.data.identityId} rootMessageId={focusedTaskRoot}
-        returnFocus={()=>focusedTaskTrigger.current?.focus()}
-        agents={participants.filter(p=>p.type==="agent"&&p.status==="active")} allowed={metadata.data.agentTaskPolicy==="allowed"}
-        onPolicyChange={()=>{void queryClient.invalidateQueries({queryKey:queryKeys.conversation(conversationId),exact:true});}}
-        onClose={()=>setFocusedTaskRoot(undefined)} onCreated={thread=>{setFocusedTaskRoot(undefined);selectThread(thread);
-          void queryClient.invalidateQueries({queryKey:queryKeys.conversationThreads(conversationId),exact:true});}}/>:null}
-      {report && metadata.data.thread && currentSession.data?.identityId ? <ThreadReportDialog
-        workspaceId={workspaceId} threadId={conversationId} parentId={metadata.data.thread.parentConversationId}
-        actorId={currentSession.data.identityId} source={report.source} onClose={() => setReport(undefined)}
-        returnFocus={() => reportTrigger.current?.focus()} /> : null}
     <div className="flex min-h-0 min-w-0 flex-1">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col"
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
@@ -692,8 +675,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             }}
           >
             <div>
-            {!activeThread&&threads.data?.some(thread=>thread.thread.task)?<section aria-label="Focused tasks" className="border-b border-[var(--border)] px-4 py-3 sm:px-6">
-              <h2 className="mb-2 text-xs font-medium text-[var(--muted)]">Focused tasks</h2><div className="flex flex-wrap gap-2">
+            {!activeThread&&threads.data?.some(thread=>thread.thread.task)?<section aria-label="Task threads" className="border-b border-[var(--border)] px-4 py-3 sm:px-6">
+              <h2 className="mb-2 text-xs font-medium text-[var(--muted)]">Task threads</h2><div className="flex flex-wrap gap-2">
                 {threads.data.filter(thread=>thread.thread.task).map(thread=><button key={thread.id} type="button" className="button-secondary max-w-full text-left" onClick={()=>selectThread(thread)}>
                   <span className="truncate">{thread.name}</span><span className="text-xs text-[var(--muted)]">{thread.thread.task?.closedAt?"Closed":thread.thread.task?.state}</span>
                 </button>)}
@@ -707,18 +690,19 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               threads={threads.data?.filter(thread=>!thread.thread.task)}
               hideEmptyState={activeThread}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
-              onFocusedTask={!activeThread && !settled && canManageAgents && currentParticipant?.status==="active" ? (message,trigger)=>{
-                focusedTaskTrigger.current=trigger;setFocusedTaskRoot(message.id);
-              }:undefined}
-              onCopyThreadLink={activeThread && metadata.data.thread ? async()=>{
-                const link=new URL(`/app/workspaces/${encodeURIComponent(workspaceId)}/conversations/${encodeURIComponent(metadata.data.thread!.parentConversationId)}`,window.location.origin);
-                link.searchParams.set("threadId",conversationId);setCopyFeedback(undefined);
-                try{await navigator.clipboard.writeText(link.href);setCopyFeedback("Thread link copied.");}
-                catch{setCopyFeedback("Couldn’t copy the thread link. Copy the address from your browser instead.");}
-              }:undefined}
-              onReport={activeThread && !settled && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" ? (message, trigger) => {
-                reportTrigger.current = trigger; setReport({ source: message });
-              } : undefined}
+              onCopy={async(message,kind)=>{
+                let text=message.body;
+                if(kind==="link"){
+                  const thread=metadata.data.thread;
+                  const link=new URL(`/app/workspaces/${encodeURIComponent(workspaceId)}/conversations/${encodeURIComponent(thread?.parentConversationId??conversationId)}`,window.location.origin);
+                  if(thread){link.searchParams.set("threadId",conversationId);link.searchParams.set("threadMessage",String(message.sequence));}
+                  else link.hash=`message-${message.sequence}`;
+                  text=link.href;
+                }
+                setCopyFeedback(undefined);
+                try{await navigator.clipboard.writeText(text);setCopyFeedback(kind==="link"?"Link copied.":"Message copied.");}
+                catch{setCopyFeedback("Couldn’t copy. Select the message text or copy the address from your browser instead.");}
+              }}
               onOpenThread={activeThread ? undefined : (message, trigger) => {
                 threadTriggerRef.current = trigger;
                 const thread = threads.data?.find((candidate) => candidate.thread.rootMessageId === message.id && !candidate.thread.task);

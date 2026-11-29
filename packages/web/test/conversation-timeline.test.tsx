@@ -90,21 +90,21 @@ describe("Conversation broadcast labels", () => {
     expect(memberHtml).not.toContain('aria-label="View Runtime issue details for Builder"');
   });
 
-  it("keeps reply shortcuts and message menus on parent timelines only", () => {
+  it("keeps thread creation on parent timelines and offers copy menus in threads", () => {
     const thread = {
       id: "thread-scope", workspaceId: "workspace-id", name: "Thread", participants: [human, builder],
       rosterRevision: 1, createdAt: messages[0]!.createdAt, replyCount: 2,
       thread: { parentConversationId: "conversation-id", rootMessageId: messages[0]!.id, context: [messages[0]!] },
     };
     const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
-      threads={[thread]} onOpenThread={() => undefined} canStartThread={false} />);
+      threads={[thread]} onOpenThread={() => undefined} onCopy={() => undefined} canStartThread={false} />);
     expect(html).toContain("2 replies");
     expect(html).toContain('aria-label="Open thread for message 1: 2 replies"');
     expect(html.match(/aria-label="Open actions for message \d+"/g)).toHaveLength(messages.length);
     expect(html.match(/aria-haspopup="menu"/g)).toHaveLength(messages.length);
     expect(html).not.toContain("Start thread on message");
-    const replies = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]} />);
-    expect(replies).not.toContain("Open actions for message");
+    const replies = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]} onCopy={() => undefined} />);
+    expect(replies.match(/aria-label="Open actions for message \d+"/g)).toHaveLength(messages.length);
     expect(replies).not.toContain("Open thread for message");
     expect(renderToStaticMarkup(<ConversationTimeline messages={[]} participants={[human, builder]} hideEmptyState />)).toBe("");
   });

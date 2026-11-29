@@ -48,8 +48,10 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await messageMenu.focus();
   await messageMenu.press("ArrowDown");
   const startThread = page.getByRole("menuitem", { name: "Start thread", exact: true });
+  await expect(page.getByRole("menuitem",{name:"Copy link",exact:true})).toBeFocused();
+  await page.keyboard.press("ArrowDown");await page.keyboard.press("ArrowDown");
   await expect(startThread).toBeFocused();
-  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Focused task"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Copy link", "Copy message", "Start thread"]);
   await expect(page.getByRole("menuitem", { name: "Reply", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -94,8 +96,8 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await expect(replyComposer).toHaveValue("");
   await expect(panel.getByText("Thread reply one", { exact: true })).toBeVisible();
   await panel.getByRole("button", { name: /Open actions for message/ }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Copy thread link", "Report to main"]);
-  await expect(page.getByRole("menuitem", { name: "Report to main", exact: true })).toBeEnabled();
+  await expect(page.getByRole("menuitem")).toHaveText(["Copy link", "Copy message"]);
+  await expect(page.getByRole("menuitem", { name: "Copy message", exact: true })).toBeEnabled();
   await expect(page.getByRole("menuitem", { name: "Start thread", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(panel.getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
