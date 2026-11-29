@@ -2,7 +2,8 @@ import type { LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import { hasChannelMentionCollision } from "@minu/channels-core/mentions";
 import { AlertCircle, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
-import { useMemo, useRef } from "react";
+import { useId, useMemo, useRef } from "react";
+import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { shortId } from "../lib/messages";
 import { participantHandle, participantLabel } from "../lib/participants";
 import { projectTimeline, type TimelineRow } from "../lib/timeline";
@@ -18,11 +19,13 @@ function MessageRow({
   continuation,
   broadcastTargetLabel,
   thread,
+  threadUnread,
   onOpenThread,
   onCopy,
   canStartThread,
 }: {
   thread?: ConversationThread;
+  threadUnread?: number;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
@@ -32,6 +35,7 @@ function MessageRow({
   broadcastTargetLabel: BroadcastTargetLabel;
 }) {
   const actionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const unreadId = useId();
   const openingThread = useRef(false);
   const author = participants.find(({ id }) => id === message.participantId);
   const targets = message.to.map((id) =>
@@ -83,9 +87,11 @@ function MessageRow({
             className="mt-2 inline-flex items-center gap-1.5 rounded text-xs text-[var(--accent)] hover:underline"
             onClick={(event) => onOpenThread(message, event.currentTarget)}
             aria-label={`Open thread for message ${message.sequence}: ${thread.replyCount} replies`}
+            aria-describedby={threadUnread ? unreadId : undefined}
           >
             <MessageSquare aria-hidden="true" className="h-3.5 w-3.5" />
             {thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}
+            <ThreadUnreadBadge id={unreadId} count={threadUnread} />
           </button> : null}
         </div>
         {onOpenThread || onCopy ? <DropdownMenu onOpenChange={(open) => { if (open) openingThread.current = false; }}>
@@ -124,8 +130,9 @@ function MessageRow({
   );
 }
 
-function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOpenThread, onCopy, canStartThread }: {
+function TimelineRowView({ row, participants, broadcastTargetLabel, thread, threadUnread, onOpenThread, onCopy, canStartThread }: {
   thread?: ConversationThread;
+  threadUnread?: number;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
@@ -144,7 +151,7 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOp
       </div>
     );
   }
-  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />;
+  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />;
 }
 
 function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
@@ -183,12 +190,14 @@ export function ConversationTimeline({
   canOpenIssueDetails = false,
   onViewIssueDetails,
   threads = [],
+  threadUnread,
   onOpenThread,
   onCopy,
   canStartThread = false,
   hideEmptyState = false,
 }: {
   threads?: ConversationThread[];
+  threadUnread?: ReadonlyMap<string, { count: number }>;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
@@ -247,6 +256,7 @@ export function ConversationTimeline({
       {timelineItems.map((item) => item.kind === "row"
         ? <TimelineRowView key={item.row.id} row={item.row} participants={attributionParticipants} broadcastTargetLabel={broadcastTargetLabel}
           thread={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
+          threadUnread={item.row.kind === "message" ? threadUnread?.get(threadsByRoot.get(item.row.message.id)?.id ?? "")?.count : undefined}
           onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />
         : <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}

@@ -154,3 +154,29 @@ test("Activity views group threads across authors without changing eligibility, 
     for (const view of ["all", "mentions", "threads"]) assert.deepEqual((await page(view)).items, []);
   } finally { await server.close(); }
 });
+
+test("inbox retains parent and thread recency independently of own messages and read cursors", async () => {
+  const service = new ConversationService();
+  const human = await service.createIdentity({ type: "human" });
+  const other = await service.createIdentity({ type: "human" });
+  const workspace = await service.createWorkspace({ slug: "discovery", name: "Discovery" });
+  for (const [index, person] of [human, other].entries()) await service.addWorkspaceMember(workspace.id, {
+    identityId: person.id, mentionHandle: `person${index}`, accessRole: "owner",
+  });
+  const parent = await service.createConversation({ workspaceId: workspace.id, participantIds: [human.id, other.id] });
+  assert.equal((await service.listInbox(human.id))[0]?.latestMessageAt, undefined);
+  const root = await service.createMessage(parent.id, { participantId: human.id, body: "Root" });
+  await service.acknowledgeRead(parent.id, human.id, root.sequence);
+  const thread = await service.createThread(parent.id, { actorIdentityId: human.id, rootMessageId: root.id });
+  const reply = await service.createMessage(thread.id, { participantId: other.id, body: "Reply" });
+  await service.acknowledgeRead(thread.id, human.id, reply.sequence);
+  const own = await service.createMessage(thread.id, { participantId: human.id, body: "Own latest" });
+  const inbox = await service.listInbox(human.id);
+  const main = inbox.find(item => item.conversationId === parent.id)!;
+  const child = inbox.find(item => item.conversationId === thread.id)!;
+  assert.equal(main.latestMessageAt, root.createdAt);
+  assert.equal(main.count, 0);
+  assert.equal(child.latestMessageAt, own.createdAt);
+  assert.equal(child.count, 0);
+  assert.equal(child.parentConversationId, parent.id);
+});

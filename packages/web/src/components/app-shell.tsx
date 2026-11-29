@@ -13,6 +13,7 @@ import { announceLifecycleChange, listenForLifecycleChanges, snoozeRefetchInterv
 import { playNotificationSound } from "../lib/notification-sound";
 import { readSequence, readSound, writeSound, type NotificationSound } from "../lib/conversation-notifications";
 import { inboxKey, activityKey, useInbox } from "../lib/inbox";
+import { navigationUnread, recentConversations } from "../lib/conversation-discovery";
 import { Drawer } from "./ui/drawer";
 import { NavigationSidebar, type WorkspaceNavigationItem } from "./navigation-sidebar";
 import { NotificationPreferencesContext } from "./notification-preferences";
@@ -171,10 +172,7 @@ export function AppShell() {
       }).catch(() => { importedReadCursors.current.delete(key); });
     }
   }, [inbox.data, currentSession.data?.identityId, queryClient]);
-  const unread = useMemo(() => new Map((selectedConversations.data ?? []).map((conversation) => [
-    conversation.id,
-    allUnread.get(conversation.id) ?? { count: 0, mentionCount: 0 },
-  ])), [allUnread, selectedConversations.data]);
+  const unread = useMemo(() => navigationUnread(inbox.data ?? []), [inbox.data]);
   const unreadTotal = [...allUnread.values()].reduce((sum, value) => sum + value.count, 0);
   const activityUnread = [...allUnread.values()].filter(value => value.workspaceId === selectedWorkspaceId)
     .reduce((sum, value) => sum + (value.activityCount ?? 0), 0);
@@ -190,12 +188,12 @@ export function AppShell() {
   ])), [conversationLifecycleQueries, selectedConversations.data]);
   const navigationItems = useMemo<WorkspaceNavigationItem[]>(() => selectedWorkspace ? [{
     workspace: selectedWorkspace,
-    conversations: selectedConversations.data ?? [],
+    conversations: inbox.data ? recentConversations(selectedConversations.data ?? [], inbox.data) : selectedConversations.data ?? [],
     folders: workspaceFolders.data ?? [],
     loading: selectedConversations.isLoading,
     lifecycle: conversationLifecycles,
     unread,
-  }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread]);
+  }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread, inbox.data]);
 
   const selectWorkspace = async (workspaceId: string, returnToWorkspace = false) => {
     const workspace = (workspaces.data ?? []).find((candidate) => candidate.id === workspaceId);

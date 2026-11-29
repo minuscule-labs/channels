@@ -123,3 +123,35 @@ test("durable inbox counts all messages, keeps read scopes monotonic and project
     assert.deepEqual(await service.listActivity(human.id), { items: [] });
   } finally { await storage.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test("durable inbox retains parent and thread recency across read, reopen and access revocation", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "channels-discovery-"));
+  const url = `file:${join(directory, "collaboration.db")}`;
+  let storage = await DrizzleLibSqlConversationStorage.open({ url });
+  try {
+    let service = new ConversationService(storage);
+    const human = await service.createIdentity({ type: "human" });
+    const other = await service.createIdentity({ type: "human" });
+    const workspace = await service.createWorkspace({ slug: "discovery", name: "Discovery" });
+    for (const [index, person] of [human, other].entries()) await service.addWorkspaceMember(workspace.id, {
+      identityId: person.id, mentionHandle: `person${index}`, accessRole: "owner",
+    });
+    const parent = await service.createConversation({ workspaceId: workspace.id, participantIds: [human.id, other.id] });
+    assert.equal((await service.listInbox(human.id))[0]?.latestMessageAt, undefined);
+    const root = await service.createMessage(parent.id, { participantId: human.id, body: "Root" });
+    const thread = await service.createThread(parent.id, { actorIdentityId: human.id, rootMessageId: root.id });
+    const reply = await service.createMessage(thread.id, { participantId: other.id, body: "Reply" });
+    await service.acknowledgeRead(thread.id, human.id, reply.sequence);
+    const own = await service.createMessage(thread.id, { participantId: human.id, body: "Own latest" });
+    await storage.close();
+    storage = await DrizzleLibSqlConversationStorage.open({ url });
+    service = new ConversationService(storage);
+    const inbox = await service.listInbox(human.id);
+    const child = inbox.find(item => item.conversationId === thread.id)!;
+    assert.equal(child.latestMessageAt, own.createdAt);
+    assert.equal(child.count, 0);
+    assert.equal(child.parentConversationId, parent.id);
+    await service.updateConversationParticipants(parent.id, { actorIdentityId: other.id, expectedRosterRevision: parent.rosterRevision, participantIds: [other.id] });
+    assert.deepEqual(await service.listInbox(human.id), []);
+  } finally { await storage.close(); await rm(directory, { recursive: true, force: true }); }
+});
