@@ -12,12 +12,13 @@ checks same-session parent continuation, result retry, Stop and policy revocatio
 Browser interaction covers policy, brief/start, progress/result/Close and unknown
 creation across reload. Only one browser worker runs per fixture.
 
-The real-agent wiring check uses the local authenticated Pi model
+The original real-agent wiring check (before the public-context default change)
+uses the local authenticated Pi model
 `openai-codex/gpt-6.1-sol`. A main agent invokes the native tool, its separate child
 runs the specified test, a single linked result reaches main, and the original
-main session continues. Parent, sibling and private Runtime sentinels are absent
-from the child's actual inputs/messages. This does not verify Opus or another
-adapter's native invocation support.
+main session continues. That historical brief-only run excluded parent, sibling
+and private Runtime sentinels. It does not verify the new public-context default,
+Opus or another adapter's native invocation support.
 
 The first real-agent attempt exposed an ambiguous result type: a child returned
 an object for `testedState`. The strict boundary returned Blocked. The final
@@ -35,3 +36,15 @@ the actual-agent evidence. All verification data is disposable.
 Focused passes are not a full-suite pass. Required combined PR CI supplies broad
 integration, browser shards and packaging verification. No local release check,
 tag, install, service restart or production update is part of this source delivery.
+
+The default-context follow-up is verified by the existing normal-thread snapshot
+checks, memory/SQLite task persistence and retry/reopen checks, and controlled
+native execution proving public parent context reaches the child while sibling
+and private Runtime history remain excluded. Required follow-up CI supplies the
+combined integration and packaging gate; no new genuine-model run is claimed.
+
+Follow-up local checks passed: `pnpm exec tsc -b packages/control --pretty false`,
+`pnpm web:check`, and the existing `threads.test.js` (Core), `thread-tasks.test.js`
+(Storage Drizzle), and `native-thread-tasks.test.js` (Control). The SQLite case was
+rerun after normalizing its test expectation for omitted optional JSON fields.
+Browser behavior remains in the existing focused-task spec for required CI.

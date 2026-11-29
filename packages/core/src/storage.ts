@@ -480,7 +480,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
 
   async commitFocusedThread({ candidate, seed, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
     const task = candidate.thread?.task;
-    if (!task || !candidate.thread || candidate.thread.context.length || candidate.messages.length || candidate.folderId != null
+    if (!task || !candidate.thread || candidate.messages.length || candidate.folderId != null
       || seed.conversationId !== candidate.id || seed.id !== task.seedMessageId || seed.participantId !== task.creatorIdentityId || seed.to.length) throw new ThreadTaskUnavailableError();
     const parent = this.assertTaskAuthority(candidate.thread.parentConversationId, task.creatorIdentityId, task.agentIdentityId);
     const actor = this.identities.get(task.creatorIdentityId)!;

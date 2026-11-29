@@ -73,6 +73,22 @@ type EventListener = (event: ConversationEvent) => void;
 
 const LEGACY_WORKSPACE_ID = "legacy-default-workspace";
 
+function threadContext(parent: Conversation, rootMessageId: string): ConversationMessage[] {
+  const root = parent.messages.find(message => message.id === rootMessageId);
+  if (!root) throw new ConversationValidationError("Root message is not in this Conversation");
+  // Capture the public parent at first creation, reserving the root even
+  // when it is older than the recent window or larger than the background budget.
+  const context: ConversationMessage[] = [structuredClone(root)];
+  let characters = root.body.length;
+  for (const message of [...parent.messages].reverse()) {
+    if (message.id === root.id) continue;
+    if (context.length >= 20 || characters + message.body.length > 16_000) break;
+    context.push(structuredClone(message));
+    characters += message.body.length;
+  }
+  return context.sort((left, right) => left.sequence - right.sequence);
+}
+
 function folderMutationName(input: CreateConversationFolderInput): string {
   if (!input || typeof input !== "object" || Array.isArray(input)
     || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
@@ -798,17 +814,7 @@ export class ConversationService {
       await this.assertActiveWorkspaceIdentity(parent, actor.id);
       const root = parent.messages.find((message) => message.id === input.rootMessageId);
       if (!root) throw new ConversationValidationError("Root message is not in this Conversation");
-      // Capture the public parent at first creation, reserving the root even
-      // when it is older than the recent window or larger than the background budget.
-      const context: ConversationMessage[] = [structuredClone(root)];
-      let characters = root.body.length;
-      for (const message of [...parent.messages].reverse()) {
-        if (message.id === root.id) continue;
-        if (context.length >= 20 || characters + message.body.length > 16_000) break;
-        context.push(structuredClone(message));
-        characters += message.body.length;
-      }
-      context.sort((left, right) => left.sequence - right.sequence);
+      const context = threadContext(parent, root.id);
       if (input.administratorAdmission && (typeof input.administratorAdmission.workspaceId !== "string"
         || typeof input.administratorAdmission.expiresAt !== "string")) throw new ConversationValidationError("Invalid thread admission");
       const committed = await this.storage.commitHumanThread({
@@ -890,13 +896,16 @@ export class ConversationService {
     return this.taskMutation(async () => {
       const brief = taskBrief(input.brief), parent = await this.getConversation(conversationId), actor = await this.getIdentity(input.actorIdentityId);
       if (parent.thread) throw new ConversationValidationError("Nested threads are not supported");
+      // V1 uses the normal thread snapshot. If real usage needs brief-only tasks,
+      // add an explicit creation-time opt-out here; do not build a context mode yet.
+      const context = threadContext(parent, input.rootMessageId);
       const now = new Date().toISOString(), id = createResourceId("conversation"), seedId = createResourceId("message");
       const task: FocusedThreadTask = { creatorIdentityId: actor.id, initiator: actor.type === "human" ? "human" : "agent",
         agentIdentityId: input.agentIdentityId, brief, seedMessageId: seedId, state: "pending" };
       const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
       const committed = await this.storage.commitFocusedThread({
         candidate: { id, workspaceId: parent.workspaceId, name: brief.title, createdAt: now, participants: parent.participants,
-          rosterRevision: parent.rosterRevision, messages: [], thread: { parentConversationId: parent.id, rootMessageId: input.rootMessageId, context: [], task } },
+          rosterRevision: parent.rosterRevision, messages: [], thread: { parentConversationId: parent.id, rootMessageId: input.rootMessageId, context, task } },
         seed: { id: seedId, conversationId: id, participantId: actor.id, to: [], body: taskBriefBody(brief), createdAt: now },
         requestKey: hash([parent.id,actor.id,input.requestId]), fingerprint: hash([parent.id,actor.id,input.agentIdentityId,input.rootMessageId,brief]),
       });

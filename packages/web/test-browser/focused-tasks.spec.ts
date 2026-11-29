@@ -31,7 +31,9 @@ test("focused task UI sets explicit delegation policy, shows progress/result and
   await expect(panel.getByLabel("Focused task status")).toContainText("pending");
   await expect(panel.getByRole("button",{name:"Close task",exact:true})).toHaveCount(0);
   const {threads}=await(await request.get(`${api}/conversations/${f.conversation.id}/threads`,{headers})).json();
-  expect(threads).toHaveLength(1);expect(threads[0].thread.context).toEqual([]);
+  expect(threads).toHaveLength(1);
+  expect(threads[0].thread.context).toHaveLength(1);
+  expect(threads[0].thread.context[0].id).toBe(threads[0].thread.rootMessageId);
   const result={outcome:"passed",summary:"Focused permission checks passed",testedState:"Browser fixture, revision preview",checks:["Permission contract fixture"],artifacts:[],limits:["No model or worker ran in this browser fixture"]};
   const completed=await request.post(`${api}/internal/thread-tasks/${threads[0].id}`,{headers,data:{actorIdentityId:f.owner.identityId,expectedStates:["pending"],state:"completed",result}});
   expect(completed.ok()).toBe(true);
