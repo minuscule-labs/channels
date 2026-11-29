@@ -59,6 +59,8 @@ export {
 } from "./session.ts";
 import type { LocalAgentDiagnosticReads } from "./agent-diagnostic-reads.ts";
 import { handleAgentCredentialAdmin } from "./agent-credential-http.ts";
+import { AGENT_MESSAGES_PATH, AGENT_MESSAGE_SEARCH_PATH, type AgentMessageReads } from "./agent-messages.ts";
+import { handleAgentMessagesHttp } from "./agent-messages-http.ts";
 import { AGENT_INSPECTION_PATH, handleAgentInspectionHttp } from "./agent-inspection-http.ts";
 import type { AgentStatusInspection } from "./agent-inspection-status.ts";
 import type { AgentCredentialService } from "./agent-credentials.ts";
@@ -1513,6 +1515,7 @@ export interface LocalControlHttpServerOptions {
   selectLocalFolder?: () => Promise<string | undefined>;
   agentCredentials?: AgentCredentialService;
   agentInspection?: AgentStatusInspection;
+  agentMessages?: AgentMessageReads;
 }
 
 export interface LocalControlHttpServer {
@@ -1605,7 +1608,9 @@ export async function createLocalControlHttpServer(
     }
     const requestPath = new URL(request.url ?? "/", `http://${request.headers.host}`).pathname;
     if (requestPath === "/api/agent" || requestPath.startsWith("/api/agent/")) {
-      void handleAgentInspectionHttp(request, response, { inspection: options.agentInspection, origin });
+      if (requestPath === AGENT_MESSAGES_PATH || requestPath === AGENT_MESSAGE_SEARCH_PATH) {
+        void handleAgentMessagesHttp(request, response, { messages: options.agentMessages, origin });
+      } else void handleAgentInspectionHttp(request, response, { inspection: options.agentInspection, origin });
       return;
     }
     if (/^\/local\/workspaces\/[^/]+\/agent-credentials(?:\/|$)/.test(requestPath)) {

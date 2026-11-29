@@ -63,7 +63,8 @@ export function scopeGrants(scope: AgentCredentialScopeInput): AgentCredentialGr
 }
 
 export function capabilityLabel(credential: Pick<LocalAgentCredentialSummary, "capabilities">): string {
-  return credential.capabilities.includes("conversation.inspect") ? "Inspect status" : "Inspection off";
+  return [credential.capabilities.includes("conversation.inspect") ? "Inspect status" : undefined,
+    credential.capabilities.includes("conversation.read") ? "Read messages" : undefined].filter(Boolean).join(" + ") || "Access off";
 }
 
 export function grantSummary(credential: Pick<LocalAgentCredentialSummary, "scope" | "capabilities">, catalog: ReadonlyMap<string, CredentialTarget>): string {
@@ -85,11 +86,12 @@ export interface AccessDraft {
   /** Grants are kept across mode switches and when their target is not currently loaded. */
   grants: AgentCredentialGrant[];
   inspect: boolean;
+  read: boolean;
   expiry: ExpiryChoice;
 }
 
 export function newDraft(): AccessDraft {
-  return { name: "", mode: "generic", grants: [], inspect: true, expiry: { kind: "days", days: DEFAULT_EXPIRY_DAYS } };
+  return { name: "", mode: "generic", grants: [], inspect: true, read: false, expiry: { kind: "days", days: DEFAULT_EXPIRY_DAYS } };
 }
 
 export function draftFromCredential(credential: LocalAgentCredentialSummary): AccessDraft {
@@ -98,6 +100,7 @@ export function draftFromCredential(credential: LocalAgentCredentialSummary): Ac
     mode: credential.scope.mode,
     grants: scopeGrants(credential.scope).map(grant => ({ ...grant })),
     inspect: credential.capabilities.includes("conversation.inspect"),
+    read: credential.capabilities.includes("conversation.read"),
     expiry: { kind: "keep" },
   };
 }
@@ -171,9 +174,13 @@ export function buildCreateInput(draft: AccessDraft, requestId: string, now: num
   const error = name.error ?? scope.error ?? expiry.error;
   if (error) return { error };
   return { input: {
-    requestId, name: name.name!, capabilities: draft.inspect ? ["conversation.inspect"] : [], scope: scope.scope!,
+    requestId, name: name.name!, capabilities: draftCapabilities(draft), scope: scope.scope!,
     ...(expiry.expiresAt ? { expiresAt: expiry.expiresAt } : {}),
   } };
+}
+
+function draftCapabilities(draft: AccessDraft): CreateLocalAgentCredentialInput["capabilities"] {
+  return [...(draft.inspect ? ["conversation.inspect" as const] : []), ...(draft.read ? ["conversation.read" as const] : [])];
 }
 
 function sameGrants(a: AgentCredentialGrant[], b: AgentCredentialGrant[]): boolean {
@@ -203,6 +210,7 @@ export function rebaseDraft(draft: AccessDraft, opened: LocalAgentCredentialSumm
   const rebased: AccessDraft = {
     name: draft.name.trim() !== base.name ? draft.name : latest.name,
     inspect: draft.inspect !== base.inspect ? draft.inspect : latest.inspect,
+    read: draft.read !== base.read ? draft.read : latest.read,
     // "Keep" now refers to the current expiry; an explicit choice is the human's edit.
     expiry: draft.expiry,
     mode: latest.mode,
@@ -239,7 +247,7 @@ export function buildUpdateInput(draft: AccessDraft, credential: LocalAgentCrede
   const input: UpdateLocalAgentCredentialInput = { expectedRevision };
   if (name.name !== credential.name) input.name = name.name;
   const inspect = credential.capabilities.includes("conversation.inspect");
-  if (draft.inspect !== inspect) input.capabilities = draft.inspect ? ["conversation.inspect"] : [];
+  if (draft.inspect !== inspect || draft.read !== credential.capabilities.includes("conversation.read")) input.capabilities = draftCapabilities(draft);
   if (!sameScope(scope.scope!, credential.scope)) input.scope = scope.scope;
   if (expiry.expiresAt) input.expiresAt = expiry.expiresAt;
   if (Object.keys(input).length === 1) return { error: "No changes to save." };

@@ -61,6 +61,11 @@ export function IntegrationAccessForm({ draft, onChange, catalog, currentExpires
         <input type="checkbox" checked={draft.inspect} onChange={event => update({ inspect: event.target.checked })} />
         Inspect status
       </label>
+      <label className="mt-3 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+        <input type="checkbox" checked={draft.read} onChange={event => update({ read: event.target.checked })} />
+        Read messages
+      </label>
+      <p className="mt-2 text-xs text-[var(--muted)]">Read and search message content in the selected targets. Does not grant attachment downloads or posting.</p>
     </div>
 
     <div className="mt-4 rounded-md border border-[var(--border)] p-3">

@@ -13,7 +13,7 @@ export interface AgentCredentialRecord {
   principalIdentityId: string;
   requestId: string;
   name: string;
-  capabilities: Array<"conversation.inspect">;
+  capabilities: Array<"conversation.inspect" | "conversation.read">;
   scope: AgentCredentialScope;
   revision: number;
   secretGeneration: number;

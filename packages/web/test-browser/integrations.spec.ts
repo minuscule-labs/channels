@@ -52,6 +52,7 @@ test("API keys: create, copy, edit with a stale revision, rotate and revoke thro
   const dialog = page.getByRole("dialog", { name: "Create API key" });
   await dialog.getByLabel("Key name").fill("Foreman");
   await expect(dialog.getByLabel("Inspect status")).toBeChecked();
+  await expect(dialog.getByLabel("Read messages", { exact: true })).not.toBeChecked();
   await expect(dialog.getByLabel("Expiry")).toHaveValue("30");
   await dialog.getByLabel("Search Conversations and threads").fill("keys-parent");
   await expect(dialog.getByRole("button", { name: `Add ${thread.name} in #keys-parent` })).toBeVisible();
@@ -117,7 +118,7 @@ test("API keys: create, copy, edit with a stale revision, rotate and revoke thro
   await expect(edit).toHaveCount(0);
   await expect(actions).toBeFocused();
   await expect(row).toContainText("Foreman (other tab)");
-  await expect(row).toContainText("Inspection off · 1 target");
+  await expect(row).toContainText("Access off · 1 target");
 
   await actions.click();
   await page.getByRole("menuitem", { name: "Rotate key" }).click();
@@ -222,4 +223,23 @@ test("API keys: a rotation denied after it committed stays unresolved until curr
   await expect(row.getByText("Needs review")).toHaveCount(0);
   await expect(actions).toBeFocused();
   expect(rotations).toBe(1);
+});
+
+
+test("API keys: explicitly grant message reads without enabling inspection", async ({ page, request }) => {
+  const { workspace, conversation } = await integrationsWorkspace(request, "keys-message-read");
+  const settings = await launch(page, request, workspace.id);
+  await settings.getByRole("button", { name: "Create key" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create API key" });
+  await dialog.getByLabel("Key name").fill("Context reader");
+  await expect(dialog.getByLabel("Read messages", { exact: true })).not.toBeChecked();
+  await dialog.getByLabel("Read messages", { exact: true }).check();
+  await dialog.getByLabel("Inspect status", { exact: true }).uncheck();
+  await dialog.getByLabel("Search Conversations and threads").fill("keys-parent");
+  await dialog.getByRole("button", { name: "Add #keys-parent", exact: true }).click();
+  const created = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith(`/workspaces/${workspace.id}/agent-credentials`));
+  await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+  expect((await created).postDataJSON()).toMatchObject({ capabilities: ["conversation.read"], scope: { grants: [{ conversationId: conversation.id, includeThreads: false }] } });
+  await page.getByRole("dialog", { name: "API key created" }).getByRole("button", { name: "Done", exact: true }).click();
+  await expect(settings.getByRole("row").filter({ hasText: "Context reader" })).toContainText("Read messages · 1 target");
 });

@@ -4,10 +4,13 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { performance } from "node:perf_hooks";
 import { request as httpRequest, type IncomingMessage, type ClientRequest } from "node:http";
 import { z } from "zod";
+import { AGENT_MESSAGES_PATH, AGENT_MESSAGE_SEARCH_PATH, AGENT_MESSAGES_BOUNDS, agentMessagesInputSchema, agentSearchInputSchema, agentMessagesResultSchema } from "./agent-messages.ts";
 import { AGENT_INSPECTION_PATH } from "./agent-inspection-http.ts";
-import { AGENT_INSPECTION_BOUNDS, type AgentConversationInspection } from "./agent-inspection-status.ts";
+import { AGENT_INSPECTION_BOUNDS } from "./agent-inspection-status.ts";
 
 export const AGENT_MCP_TOOL = "conversation_inspect";
+export const AGENT_MCP_MESSAGES_TOOL = "conversation_messages";
+export const AGENT_MCP_SEARCH_TOOL = "conversation_search";
 export const AGENT_MCP_TIMEOUT_MS = 6_500;
 const publicId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
 const inputSchema = z.strictObject({ conversationId: publicId });
@@ -23,7 +26,7 @@ const snapshotSchema = z.strictObject({
       lastVerifiedAt: z.iso.datetime().optional(),
     }).optional(),
   })).max(AGENT_INSPECTION_BOUNDS.participants),
-});
+}).refine(value => new Set(value.participants.map(item => item.identityId)).size === value.participants.length);
 
 export interface AgentMcpConfiguration { apiOrigin: string; apiKey: string }
 
@@ -38,36 +41,36 @@ export function agentMcpConfiguration(env: NodeJS.ProcessEnv = process.env): Age
   }
   const apiKey = env.CHANNELS_API_KEY;
   if (!apiKey || !/^chak_[a-f0-9]{32}_[A-Za-z0-9_-]{43}$/.test(apiKey)) {
-    throw new Error("Set CHANNELS_API_KEY privately to an active Channels inspection key.");
+    throw new Error("Set CHANNELS_API_KEY privately to an active Channels API key.");
   }
   return { apiOrigin: url.origin, apiKey };
 }
 
-function failure(error: "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable"): CallToolResult {
+function failure(error: "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable" | "messages_unavailable"): CallToolResult {
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ error }) }], structuredContent: { error } };
 }
 
-type InspectionErrorCode = "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable";
-class InspectionFailure extends Error {
-  constructor(readonly code: InspectionErrorCode) { super(code); }
+type OperationErrorCode = "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable" | "messages_unavailable";
+class AgentOperationFailure extends Error {
+  constructor(readonly code: OperationErrorCode) { super(code); }
 }
 
 /** Own the request/response until settlement; abort destroys actual I/O, including a partial body. */
-function requestInspection(config: AgentMcpConfiguration, input: { conversationId: string }, signal: AbortSignal): Promise<unknown> {
+function requestOperation(config: AgentMcpConfiguration, input: Record<string, unknown>, path: string, signal: AbortSignal, limit: number, unavailableCode: "inspection_unavailable" | "messages_unavailable"): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let request: ClientRequest | undefined;
     let response: IncomingMessage | undefined;
     let settled = false;
-    const finish = (error?: InspectionFailure, body?: unknown) => {
+    const finish = (error?: AgentOperationFailure, body?: unknown) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener("abort", abort);
       if (error) { response?.destroy(); request?.destroy(); reject(error); }
       else resolve(body);
     };
-    const abort = () => finish(new InspectionFailure("inspection_unavailable"));
+    const abort = () => finish(new AgentOperationFailure(unavailableCode));
     if (signal.aborted) { abort(); return; }
-    request = httpRequest(config.apiOrigin + AGENT_INSPECTION_PATH, {
+    request = httpRequest(config.apiOrigin + path, {
       method: "POST", agent: false,
       headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
     }, incoming => {
@@ -77,11 +80,10 @@ function requestInspection(config: AgentMcpConfiguration, input: { conversationI
       incoming.once("aborted", abort);
       incoming.once("close", () => { if (!incoming.complete) abort(); });
       if (incoming.statusCode !== 200) {
-        finish(new InspectionFailure(incoming.statusCode === 401 ? "unauthenticated"
-          : incoming.statusCode === 404 ? "target_unavailable" : incoming.statusCode === 400 ? "invalid_request" : "inspection_unavailable"));
+        finish(new AgentOperationFailure(incoming.statusCode === 401 ? "unauthenticated"
+          : incoming.statusCode === 404 ? "target_unavailable" : incoming.statusCode === 400 ? "invalid_request" : unavailableCode));
         return;
       }
-      const limit = AGENT_INSPECTION_BOUNDS.responseBytes;
       if (incoming.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json"
         || Number(incoming.headers["content-length"]) > limit) { abort(); return; }
       const chunks: Buffer[] = [];
@@ -105,59 +107,71 @@ function requestInspection(config: AgentMcpConfiguration, input: { conversationI
   });
 }
 
-/** One stdio tool calling the shipped generic API. The HTTP service owns all current authority checks. */
-export function createAgentInspectionMcpServer(configuration: AgentMcpConfiguration): McpServer {
+/** Local read-only tools calling the generic API. The HTTP service owns all current authority checks. */
+export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpServer {
   // Validate even programmatically supplied configuration; no alternative arbitrary-URL port.
   const config = agentMcpConfiguration({ CHANNELS_API_URL: configuration.apiOrigin, CHANNELS_API_KEY: configuration.apiKey });
   const lifetime = new AbortController();
   let active = 0;
-  const server = new McpServer({ name: "minu-channels", version: "1.0.0" }, {
-    instructions: "Inspect status for an explicitly permitted Channels Conversation or thread ID. No history, message search, writes or agent lifecycle actions are available.",
+  const server = new McpServer({ name: "minu-channels", version: "1.1.0" }, {
+    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. No writes or agent lifecycle actions.",
     maxToolInputElements: 8,
   });
   server.server.onclose = () => lifetime.abort();
-  server.registerTool(AGENT_MCP_TOOL, {
-    title: "Inspect Channels Conversation status",
-    description: "Inspect participant and agent status for a known permitted Conversation or thread ID. Uses the configured Channels key; never accepts credentials or URLs as tool arguments. Does not return message content or start agents.",
-    inputSchema,
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, async (input, extra): Promise<CallToolResult> => {
-    if (active >= AGENT_INSPECTION_BOUNDS.activeInspections || lifetime.signal.aborted || extra.signal.aborted) {
-      return failure("inspection_unavailable");
+  const run = async (input: Record<string, unknown> & { conversationId: string }, requestSignal: AbortSignal,
+    path: string, schema: z.ZodType, limit: number, unavailableCode: "inspection_unavailable" | "messages_unavailable"): Promise<CallToolResult> => {
+    if (active >= AGENT_INSPECTION_BOUNDS.activeInspections || lifetime.signal.aborted || requestSignal.aborted) {
+      return failure(unavailableCode);
     }
     active++;
     const cutoff = performance.now() + AGENT_MCP_TIMEOUT_MS;
     const cancellation = new AbortController();
     const abort = () => cancellation.abort();
     const timer = setTimeout(abort, AGENT_MCP_TIMEOUT_MS);
-    extra.signal.addEventListener("abort", abort, { once: true });
+    requestSignal.addEventListener("abort", abort, { once: true });
     lifetime.signal.addEventListener("abort", abort, { once: true });
     const signal = cancellation.signal;
     try {
-      const snapshot: AgentConversationInspection = snapshotSchema.parse(await requestInspection(config, input, signal));
-      if (signal.aborted || performance.now() >= cutoff || snapshot.conversationId !== input.conversationId
-        || new Set(snapshot.participants.map(item => item.identityId)).size !== snapshot.participants.length) {
-        return failure("inspection_unavailable");
+      const snapshot = schema.parse(await requestOperation(config, input, path, signal, limit, unavailableCode)) as Record<string, unknown>;
+      if (signal.aborted || performance.now() >= cutoff || snapshot.conversationId !== input.conversationId) {
+        return failure(unavailableCode);
       }
       return { content: [{ type: "text", text: JSON.stringify(snapshot) }], structuredContent: { ...snapshot } };
-    } catch (error) { return failure(error instanceof InspectionFailure ? error.code : "inspection_unavailable"); }
+    } catch (error) { return failure(error instanceof AgentOperationFailure ? error.code : unavailableCode); }
     finally {
       clearTimeout(timer);
-      extra.signal.removeEventListener("abort", abort);
+      requestSignal.removeEventListener("abort", abort);
       lifetime.signal.removeEventListener("abort", abort);
       active--;
     }
-  });
+  };
+  const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  server.registerTool(AGENT_MCP_TOOL, {
+    title: "Inspect Channels Conversation status", description: "Inspect public participant and agent status for a permitted Conversation/thread ID. Requires conversation.inspect; does not return messages or start agents.",
+    inputSchema, annotations,
+  }, (input, extra) => run(input, extra.signal, AGENT_INSPECTION_PATH, snapshotSchema, AGENT_INSPECTION_BOUNDS.responseBytes, "inspection_unavailable"));
+  server.registerTool(AGENT_MCP_MESSAGES_TOOL, {
+    title: "Read Channels Conversation messages", description: "Read a bounded page of full message text in a known permitted Conversation/thread. Requires conversation.read. Defaults to recent history; use either beforeSequence (older) or afterSequence (newer). Follow continuation. No attachment bytes, posting or read acknowledgments.",
+    inputSchema: agentMessagesInputSchema, annotations,
+  }, (input, extra) => run(input, extra.signal, AGENT_MESSAGES_PATH, agentMessagesResultSchema, AGENT_MESSAGES_BOUNDS.responseBytes, "messages_unavailable"));
+  server.registerTool(AGENT_MCP_SEARCH_TOOL, {
+    title: "Search Channels Conversation messages", description: "Search one permitted Conversation/thread using Unicode-lowercase literal substring matching. Requires conversation.read. Scans at most 50 history messages per call. Follow continuation, including after an empty matching page; moreHistory means history remains to scan, not that more matches are guaranteed. Use only one sequence cursor.",
+    inputSchema: agentSearchInputSchema, annotations,
+  }, (input, extra) => run(input, extra.signal, AGENT_MESSAGE_SEARCH_PATH, agentMessagesResultSchema, AGENT_MESSAGES_BOUNDS.responseBytes, "messages_unavailable"));
   return server;
 }
 
+// Keep the original internal entry point compatible with existing callers.
+export const createAgentInspectionMcpServer = createAgentMcpServer;
+
 export const AGENT_MCP_HELP = `Usage: minu-channels mcp
 
-Serve the conversation_inspect MCP tool over stdio. Start Channels separately.
-CHANNELS_API_KEY  Required. Supply an inspection key privately through the client environment.
+Serve conversation_inspect, conversation_messages and conversation_search over stdio. Start Channels separately.
+CHANNELS_API_KEY  Required. Supply an API key privately through the client environment.
 CHANNELS_API_URL  Numeric-loopback control origin (default: http://127.0.0.1:47411).
 
-Only the existing status API is available. No hosted listener, message access or writes.
+Status requires conversation.inspect; message reads/search require conversation.read.
+Message tools require the updated API. No hosted listener or writes.
 `;
 
 export async function runAgentInspectionMcp(args: string[]): Promise<void> {
@@ -166,7 +180,7 @@ export async function runAgentInspectionMcp(args: string[]): Promise<void> {
     return;
   }
   if (args.length) throw new Error("Use minu-channels mcp with private environment configuration; see mcp --help.");
-  const server = createAgentInspectionMcpServer(agentMcpConfiguration());
+  const server = createAgentMcpServer(agentMcpConfiguration());
   const onclose = server.server.onclose;
   const cleanup = () => {
     process.stdin.removeListener("end", stop);

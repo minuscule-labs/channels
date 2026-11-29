@@ -1,18 +1,18 @@
-# Agent API credentials — status inspection
+# Agent API credentials — status and message context
 
-The first adapter is loopback HTTP. These credentials authorize only the separately wired status-inspection API, not legacy collaboration/service-token or human local-control endpoints. The [local stdio MCP adapter](local-mcp.md) reuses that HTTP boundary with the same keys and grants; hosted access, message retrieval, management and lifecycle operations are not included.
+The first adapter is loopback HTTP. These credentials authorize only the separately wired agent read API, not legacy collaboration/service-token or human local-control endpoints. The [local stdio MCP adapter](local-mcp.md) reuses that HTTP boundary with the same keys and grants; message retrieval/search requires the separate opt-in `conversation.read` capability described below. Hosted access, posting, management and lifecycle operations are not included.
 
-B2 provides credential administration/persistence; B3/B4 provide shared authorization/bounded projection; B5 wires the loopback HTTP route below. Independent integrated acceptance remains a separate Q2 gate.
+The original B2–B5 status/key boundary shipped in v0.0.48. The subsequent content slice reuses its authorization and credential store with explicit read permission; it is a source change until included in a packaged update.
 
 ## OpenAPI
 
-The [OpenAPI 3.1 specification (`openapi.json`)](openapi.json) describes the inspection endpoint and the six separate human-session credential-administration operations, including authentication, schemas, errors and limits. Import it into an OpenAPI-compatible viewer or client generator. It documents existing routes only; no hosted Swagger UI or documentation endpoint is added.
+The [OpenAPI 3.1 specification (`openapi.json`)](openapi.json) describes inspection, message list/search and the six separate human-session credential-administration operations, including authentication, schemas, errors and limits. Import it into an OpenAPI-compatible viewer or client generator. It documents existing routes only; no hosted Swagger UI or documentation endpoint is added.
 
 ## Authority and storage
 
-An active human Workspace owner/admin may create and manage their own delegated keys. Administration uses the existing authenticated human browser-session boundary, including Host/Origin validation. There is no bearer-key administration or API-key-to-browser-session exchange. A principal cannot transfer a key to another identity or Workspace; other administrators cannot read/rotate that principal's keys. Disabling/demoting the principal removes their inspection entitlement, even if the credential remains recorded.
+An active human Workspace owner/admin may create and manage their own delegated keys. Administration uses the existing authenticated human browser-session boundary, including Host/Origin validation. There is no bearer-key administration or API-key-to-browser-session exchange. A principal cannot transfer a key to another identity or Workspace; other administrators cannot read/rotate that principal's keys. Disabling/demoting the principal removes their delegated read entitlement, even if the credential remains recorded.
 
-Grants must name known conversations/threads in the selected Workspace. A PM client and the authorizing owner/admin need not participate in those targets. `includeThreads` must be explicitly selected for a parent Conversation to include its existing/future threads. A direct thread grant is exact and requires `includeThreads: false`. No wildcard scope exists. Current principal and target authorization still apply on inspection; a key's grant is a ceiling.
+Grants must name known conversations/threads in the selected Workspace. A PM client and the authorizing owner/admin need not participate in those targets. `includeThreads` must be explicitly selected for a parent Conversation to include its existing/future threads. A direct thread grant is exact and requires `includeThreads: false`. No wildcard scope exists. Current principal and target authorization still apply on every read; a key's grant is a ceiling.
 
 Keys contain a public credential ID and a 256-bit random secret. Only a SHA-256 verification digest is stored in the private Relay SQLite database; high-entropy secrets are not passwords. Raw secrets are returned once on creation/rotation, never in lists/reads or errors. Keep the local data directory private. No credential is stored in collaboration metadata or supplied as a model-visible tool argument.
 
@@ -20,7 +20,7 @@ Default expiry is 30 days, maximum 90 days from an explicit create/expiry update
 
 ## Workspace Settings UI
 
-Open **Workspace Settings → Integrations** in an authenticated owner/admin session. The page lists the current human's keys and supports creation, access edits, rotation and revocation. Choose **Specific targets** for an explicit list, or **Single target** for one Conversation or thread. **Inspect status** is the only available capability. Parent grants can explicitly include existing and future threads; direct thread grants remain exact. Target choices load when an access dialog opens, with bounded thread reads; unavailable existing grants are retained for review.
+Open **Workspace Settings → Integrations** in an authenticated owner/admin session. The page lists the current human's keys and supports creation, access edits, rotation and revocation. Choose **Specific targets** for an explicit list, or **Single target** for one Conversation or thread. **Inspect status** and **Read messages** are independent capabilities. Read messages starts unchecked and enables both scoped retrieval and search. Existing inspection-only keys retain their current authority. Parent grants can explicitly include existing and future threads; direct thread grants remain exact. Target choices load when an access dialog opens, with bounded thread reads; unavailable existing grants are retained for review.
 
 Creation and rotation display the secret once. Copy it before closing the dialog. The secret stays in transient component state and is excluded from query caches, browser storage and URLs. The Connection example uses the actual loopback inspection URL advertised by the control server's authenticated `/local/capabilities` response. Older servers fall back to a `$CONTROL_ORIGIN` placeholder; use the control origin from the launch URL rather than the web page address.
 
@@ -69,7 +69,7 @@ Generic scope instead uses `{ "mode": "generic", "grants": [{ "conversationId": 
 
 Run the local product without opening a browser, for example `minu-channels run /path/to/workspace --no-open --control-port 47411`. Existing product startup/recovery policy is unchanged; inspection itself never starts agents. Provision the human-authorized key once using the non-UI instructions above. The product still includes its normal local web server; a new UI-free deployment package is not part of this slice.
 
-The supported API origin is the **loopback control origin**, normally `http://127.0.0.1:47411`, or the control origin in the human launch URL. It is not the web SPA port or the internal collaboration service. There is exactly one agent operation:
+The supported API origin is the **loopback control origin**, normally `http://127.0.0.1:47411`, or the control origin in the human launch URL. It is not the web SPA port or the internal collaboration service. The existing status operation is:
 
 `POST /api/agent/v1/conversation/inspect`
 
@@ -91,7 +91,7 @@ curl --silent --show-error --config ./agent-api.private.curl \
 
 The entire raw JSON body, including whitespace, is limited to 1 KiB; extra properties, query parameters, unsafe target selectors and duplicate authorization headers are rejected. Request body parsing shares the operation's eight-request admission limit and five-second deadline. Slow/incomplete bodies receive a bounded unavailable response and the connection is closed. The client disconnect signal prevents later result release; actual Runtime slots remain occupied until real settlement.
 
-A success is a complete B4 snapshot, never a lifecycle/diagnostic response. Errors are fixed-code JSON: 400 invalid_request; 401 unauthenticated; indistinguishable 404 target_unavailable for absent/inaccessible/out-of-scope resources; 503 inspection_unavailable for overload/deadline/inspection failure. Other methods return 405, unsupported `/api/agent/...` operations return 404 unavailable. All responses are no-store. There is no HTTP MCP/tool-discovery endpoint; the local stdio adapter discovers only this operation, and knowing lifecycle/admin names grants nothing.
+A success is a complete B4 snapshot, never a lifecycle/diagnostic response. Errors are fixed-code JSON: 400 invalid_request; 401 unauthenticated; indistinguishable 404 target_unavailable for absent/inaccessible/out-of-scope resources; 503 inspection_unavailable for overload/deadline/inspection failure. Other methods return 405, unsupported `/api/agent/...` operations return 404 unavailable. All responses are no-store. There is no HTTP MCP/tool-discovery endpoint; the local stdio adapter exposes these authorized reads, and knowing lifecycle/admin names grants nothing.
 
 Production resource policy is the approved **current active Workspace human owner/admin inspection entitlement**, including nonparticipants. It is checked for the selected target and any parent in addition to B3 scope/capability checks. Current Channels has no separate private/restricted-thread ACL; if one is introduced, this resource-policy port must narrow access rather than let thread inclusion bypass it.
 
@@ -111,6 +111,33 @@ pnpm test
 ```
 
 The app's loader honors this root too, not just the smoke script. Selection order is: explicit per-adapter module override, explicit `MINU_RUNTIME_ROOT`, packaged adapter, then the existing development sibling fallback. With an explicit root, a missing module or empty root fails clearly; it never silently borrows another checkout. Without an explicit root, existing packaged behavior is unchanged. The loader does not build/fetch Runtime or rewrite the pin automatically; the smoke reports the actual source/artifact identity for comparison.
+
+## Message retrieval and search
+
+The updated source API additionally accepts:
+
+- `POST /api/agent/v1/conversation/messages/list`
+- `POST /api/agent/v1/conversation/messages/search`
+
+Both require explicit `conversation.read`, current human Workspace owner/admin authority and the same resource/parent/grant checks as inspection. Current local policy permits that owner/admin to read explicitly granted targets without participation; no separate restricted-thread ACL exists. The resource-policy port must narrow this entitlement if restricted resources are introduced. A direct thread grant returns thread messages only, and parent inclusion is opt-in. `conversation.read` does not imply `conversation.inspect`.
+
+The installed v0.0.48 API has no content routes. An updated source server and adapter are required until these changes are released. Existing keys gain no capability automatically; an owner/admin must explicitly enable **Read messages**. Permissions are stored in the existing private key definition, with no collaboration schema migration.
+
+Example list body:
+
+```json
+{ "conversationId": "conversation_public_id", "limit": 20 }
+```
+
+Search adds `query`, nonempty literal text up to 256 characters. Matching uses locale-independent JavaScript Unicode lowercase and substring inclusion, with no regex or SQL wildcard syntax. At most 50 source messages are examined in a search call; it does not silently treat a bounded window as complete history search.
+
+Use at most one exclusive `beforeSequence` (older) or `afterSequence` (newer) cursor. Defaults start with recent history, and messages within a page are chronological. Send the returned `continuation` fields with the same target/query to continue; null means exhausted. `moreHistory` means history remains to examine, not that another match is guaranteed. An empty matching page can therefore have a continuation. `scannedMessages` reports how many messages were examined.
+
+Page size is 1–20, default 20. A 512 KiB response bound can shorten a page without truncating or skipping a message. The read projection includes message/author IDs, sequence, addressing, full body, reply reference, creation time and attachment IDs. No attachment content URL/bytes, authored execution linkage, private configuration or Runtime status is included. Reading/searching never acknowledges a read cursor, posts or modifies a Conversation.
+
+Inputs are strict JSON up to 4 KiB. The five-second budget includes parsing and final authority checks. At most four content operations and four actual source promises are outstanding; cancellation ends the caller's wait while a source slot remains occupied until its promise settles. Source queries use the existing indexed sequence pagination with bounded row counts, not an unbounded text scan.
+
+Responses are no-store. Fixed errors are 400 `invalid_request`, 401 `unauthenticated`, indistinguishable 404 `target_unavailable`, and 503 `messages_unavailable`; no raw source/network errors are returned. Cookies/service tokens do not replace the bearer key. Rotation, expiry, principal changes and grant revocation are rechecked before content release. [Local MCP setup](local-mcp.md) uses these same operations and permissions.
 
 ## Administrative contract
 

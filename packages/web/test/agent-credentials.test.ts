@@ -42,12 +42,25 @@ describe("agent credential targets", () => {
   it("summarizes supported capability and scope without inventing usage", () => {
     expect(grantSummary(credential, byId)).toBe("Inspect status · 2 targets (1 with threads)");
     expect(grantSummary({ capabilities: [], scope: { mode: "locked", conversationId: "conv_general", includeThreads: true } }, byId))
-      .toBe("Inspection off · Single target: #general + threads");
-    expect(grantSummary({ capabilities: [], scope: { mode: "locked", conversationId: "conv_unloaded", includeThreads: false } }, byId)).toBe("Inspection off · Single target");
+      .toBe("Access off · Single target: #general + threads");
+    expect(grantSummary({ capabilities: [], scope: { mode: "locked", conversationId: "conv_unloaded", includeThreads: false } }, byId)).toBe("Access off · Single target");
   });
 });
 
 describe("agent credential drafts", () => {
+  it("keeps message access opt-in and preserves independently changed permissions during review", () => {
+    const draft = draftFromCredential(credential);
+    expect(newDraft().read).toBe(false);
+    expect(draft.read).toBe(false);
+    expect(buildUpdateInput({ ...draft, read: true }, credential, 3, now).input?.capabilities)
+      .toEqual(["conversation.inspect", "conversation.read"]);
+    const latest = { ...credential, revision: 4, capabilities: ["conversation.inspect", "conversation.read"] as LocalAgentCredentialSummary["capabilities"] };
+    const rebased = rebaseDraft({ ...draft, inspect: false }, credential, latest).draft;
+    expect(rebased.read).toBe(true);
+    expect(buildUpdateInput(rebased, latest, 4, now).input?.capabilities).toEqual(["conversation.read"]);
+    const opened = { ...credential, capabilities: ["conversation.read"] as LocalAgentCredentialSummary["capabilities"] };
+    expect(rebaseDraft({ ...draftFromCredential(opened), name: "Renamed" }, opened, { ...opened, capabilities: [] }).draft.read).toBe(false);
+  });
   it("omits the default 30-day expiry and freezes explicit choices into the create payload", () => {
     const draft = { ...newDraft(), name: " Foreman ", grants: [{ conversationId: "conv_general", includeThreads: false }] };
     expect(buildCreateInput(draft, "ui_request_000001", now).input).toEqual({

@@ -38,7 +38,7 @@ test("MCP configuration: only numeric loopback origins and privately supplied in
     "http://127.0.0.1?key=private", "http://secret@127.0.0.1", "http://127.0.0.1/#private", " http://127.0.0.1"])
     assert.throws(() => agentMcpConfiguration({ CHANNELS_API_KEY: fakeKey, CHANNELS_API_URL: source }), { message: "CHANNELS_API_URL must be a numeric-loopback HTTP origin." });
   for (const key of [undefined, "private-credential", fakeKey + "\n"])
-    assert.throws(() => agentMcpConfiguration({ CHANNELS_API_KEY: key }), { message: "Set CHANNELS_API_KEY privately to an active Channels inspection key." });
+    assert.throws(() => agentMcpConfiguration({ CHANNELS_API_KEY: key }), { message: "Set CHANNELS_API_KEY privately to an active Channels API key." });
 });
 
 test("MCP CLI setup diagnostics do not echo private environment values", { timeout: 10_000 }, async () => {
@@ -61,7 +61,7 @@ test("MCP stdio: real daemon and key permissions, strict schema, no data mutatio
   t.after(() => client.close());
   await client.connect(transport);
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name), [AGENT_MCP_TOOL]);
+  assert.deepEqual(tools.map(tool => tool.name), [AGENT_MCP_TOOL, "conversation_messages", "conversation_search"]);
   assert.equal(tools[0]!.inputSchema.additionalProperties, false);
   assert.deepEqual(Object.keys(tools[0]!.inputSchema.properties!), ["conversationId"]);
   const before = { messages: await fixture.client.listMessages(fixture.conversation.id),
