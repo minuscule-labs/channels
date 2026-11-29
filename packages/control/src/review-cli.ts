@@ -250,7 +250,7 @@ async function main(): Promise<void> {
     console.log(`  Conversations: ${app.conversationsEndpoint}`);
     console.log(`  Control:  ${app.controlEndpoint}`);
     console.log(`  Handles:  ${persistent ? "@you, @builder" : "@you, @builder, @reviewer"}`);
-    console.log(managedRuntime
+    console.log(values.preview ? "  Agent:    all execution disabled; copied sessions cannot resume" : managedRuntime
       ? persistent
         ? "  Agent:    previously active agents resume idle; click Start for a new agent, then mention it for a response"
         : "  Agent:    click Start for @builder, then mention it for a live Pi response"
@@ -262,7 +262,7 @@ async function main(): Promise<void> {
     if (persistent && "initialized" in app) {
       console.log(`  Setup:    ${app.initialized ? "created a fresh local Workspace" : "reopened existing local data"}`);
     }
-    console.log(`  Runtime:  ${managedRuntime
+    console.log(`  Runtime:  ${values.preview ? "disabled (UI preview only)" : managedRuntime
       ? persistent ? "Pi/Codex (resumes previously active sessions on startup)" : "live Pi (starts only on explicit click)"
       : "deterministic simulation"}`);
     if (values["no-open"]) {
