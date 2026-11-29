@@ -10,7 +10,7 @@ import type { AgentCredentialIssue } from "../../src/agent-credentials.ts";
 import { createLocalControlDaemon } from "../../src/daemon.ts";
 
 /** Disposable real daemon/credential HTTP/SQLite fixture; never opens the installed product. */
-export async function createMcpInspectionFixture() {
+export async function createMcpInspectionFixture(options: { capabilities?: Array<"conversation.inspect" | "conversation.read">; includeThreads?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "channels-local-mcp-"));
   let core: Awaited<ReturnType<typeof createConversationHttpServer>> | undefined;
   let daemon: Awaited<ReturnType<typeof createLocalControlDaemon>> | undefined;
@@ -39,10 +39,10 @@ export async function createMcpInspectionFixture() {
     const adminPath = `${daemon.endpoint}/local/workspaces/${workspace.id}/agent-credentials`;
     const created = await fetch(adminPath, { method: "POST", headers: { cookie, "content-type": "application/json" },
       body: JSON.stringify({ requestId: randomUUID(), name: "Local MCP fixture",
-        capabilities: ["conversation.inspect"], scope: { mode: "locked", conversationId: conversation.id, includeThreads: false } }) });
+        capabilities: options.capabilities ?? ["conversation.inspect"], scope: { mode: "locked", conversationId: conversation.id, includeThreads: options.includeThreads ?? false } }) });
     assert.equal(created.status, 201);
     const issue = await created.json() as AgentCredentialIssue;
-    return { directory, client, conversation, denied, owner, agent, workspace, store, issue, apiOrigin: daemon.endpoint, close,
+    return { directory, client, conversation, denied, owner, agent, workspace, store, issue, cookie, apiOrigin: daemon.endpoint, close,
       async revoke() {
         const result = await fetch(`${adminPath}/${issue.credential.id}/revoke`, { method: "POST",
           headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ expectedRevision: issue.credential.revision }) });

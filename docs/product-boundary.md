@@ -8,7 +8,7 @@ The reviewed Channels Agent API delivery adds a narrow, loopback-only credential
 
 ## Subsequent local MCP delivery
 
-The local MCP delivery exposes the existing status API through one stdio tool and the same credentials/permissions. It can target the running v0.0.48 API and does not wait for hosted account work. Message retrieval/search is the next capability slice; authorized thread writes follow their separate rules. See [local MCP inspection](local-mcp.md). This does not expose hosted routes or expand key authority.
+The local MCP delivery exposes the existing status API through one stdio tool and the same credentials/permissions. It can target the running v0.0.48 API and does not wait for hosted account work. The subsequent message-context slice adds explicit `conversation.read` and two bounded read/search operations with the same grants and final authority checks. Existing keys gain no content access automatically. Authorized thread writes follow their separate rules. See [local MCP inspection](local-mcp.md). No hosted routes are exposed. Existing keys receive no additional authority unless their owner explicitly edits the permissions.
 
 ## BLUF
 

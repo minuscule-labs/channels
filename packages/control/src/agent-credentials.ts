@@ -8,14 +8,14 @@ export interface AgentCredentialIssue { credential: AgentCredentialSummary; secr
 export interface AgentCredentialCreate {
   requestId: string;
   name: string;
-  capabilities: Array<"conversation.inspect">;
+  capabilities: Array<"conversation.inspect" | "conversation.read">;
   scope: AgentCredentialScope;
   expiresAt?: string;
 }
 export interface AgentCredentialUpdate {
   expectedRevision: number;
   name?: string;
-  capabilities?: Array<"conversation.inspect">;
+  capabilities?: Array<"conversation.inspect" | "conversation.read">;
   scope?: AgentCredentialScope;
   expiresAt?: string;
 }
@@ -43,9 +43,9 @@ function revision(value: unknown): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) >= Number.MAX_SAFE_INTEGER) invalid();
   return value as number;
 }
-function capabilities(value: unknown): Array<"conversation.inspect"> {
-  if (!Array.isArray(value) || value.length > 1 || value.some(item => item !== "conversation.inspect")) invalid();
-  return [...value] as Array<"conversation.inspect">;
+function capabilities(value: unknown): Array<"conversation.inspect" | "conversation.read"> {
+  if (!Array.isArray(value) || value.length > 2 || new Set(value).size !== value.length || value.some(item => !["conversation.inspect", "conversation.read"].includes(item))) invalid();
+  return [...value] as Array<"conversation.inspect" | "conversation.read">;
 }
 function grant(value: unknown): { conversationId: string; includeThreads: boolean } {
   const input = object(value, ["conversationId", "includeThreads"]);

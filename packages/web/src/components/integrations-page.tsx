@@ -64,7 +64,7 @@ function ApiKeysSection({ workspaceId }: { workspaceId: string }) {
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 id="api-keys-heading" className="text-lg font-semibold">API keys</h2>
-          <p className="mt-1 text-sm text-[var(--muted)]">Keys for scripts and agents that inspect Conversation status.</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">Keys for scripts and agents with explicit Conversation status or message access.</p>
         </div>
         {!denied ? <ApiKeyAccessDialog workspaceId={workspaceId} open={createOpen} onOpenChange={setCreateOpen}
           trigger={<button type="button" className="button-primary self-start sm:self-auto">Create key</button>} /> : null}

@@ -30,6 +30,8 @@ import {
 import { loadBrowserSessionKey } from "./session-key.ts";
 import { AgentCredentialService } from "./agent-credentials.ts";
 import { AgentInspectionAuthorization } from "./agent-inspection-authorization.ts";
+import { AgentConversationAuthorization } from "./agent-conversation-authorization.ts";
+import { AgentMessageReads } from "./agent-messages.ts";
 import { AgentStatusInspection } from "./agent-inspection-status.ts";
 
 export interface LocalControlDaemonOptions {
@@ -164,6 +166,15 @@ export async function createLocalControlDaemon(
       browserSessions,
       agentCredentials,
       agentInspection: new AgentStatusInspection({ authorization, bindings: store, status: service, now: options.now }),
+      agentMessages: new AgentMessageReads({ conversations: client, authorization: new AgentConversationAuthorization({
+        credentials: agentCredentials, conversations: client, now: options.now, capability: "conversation.read",
+        async canAccessTarget(principalIdentityId, target) {
+          // Local owner/admin content entitlement is explicit and independent of status permission.
+          // Current local threads have no separate ACL. A future restricted-resource policy must narrow this port.
+          await agentCredentials.authorizeAdministrator(target.workspaceId, principalIdentityId);
+          return true;
+        },
+      }) }),
     });
     return {
       endpoint: server.endpoint,

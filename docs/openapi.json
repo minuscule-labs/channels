@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Channels Agent API",
-    "version": "1.0.0",
-    "description": "Status-only loopback HTTP contract: one bearer-authorized inspection operation, plus separate human-session credential provisioning/administration. It does not expose the rest of local control, messages, lifecycle operations, discovery, MCP, hosted access or OAuth.\n\nUse the product's loopback control origin, not its web SPA or internal collaboration origin. Host validation and configured Origin validation apply to every operation. Query strings are rejected and all responses use Cache-Control: no-store. This is a portable specification file, not a newly hosted Swagger UI or endpoint. Browser-based API explorers must still satisfy existing session/Origin rules.\n\nSee docs/agent-api-credentials.md for human session bootstrap, private-file curl examples and uncertain-outcome recovery. No actual credentials or production resource IDs are included here.",
+    "version": "1.1.0",
+    "description": "Read-only loopback Agent API: status inspection and separately permissioned message retrieval/search, plus human-session credential administration. Existing inspection keys gain no message authority. The API does not expose posting, agent lifecycle, hosted access or OAuth. Local stdio MCP calls these same operations.\n\nUse the loopback control origin, not the web SPA or internal collaboration origin. Host/Origin checks apply; query strings are rejected and responses are no-store. See docs/agent-api-credentials.md and docs/local-mcp.md for private setup and operation limits.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -28,6 +28,10 @@
       "description": "Read-only bearer-key operation; no human browser session required."
     },
     {
+      "name": "Messages",
+      "description": "Requires explicit conversation.read plus current principal and target authorization."
+    },
+    {
       "name": "Credential administration",
       "description": "Human Workspace owner/admin session only; API keys cannot administer credentials."
     }
@@ -45,7 +49,7 @@
         ],
         "operationId": "inspectConversation",
         "summary": "Inspect one explicitly permitted Conversation or thread",
-        "description": "The sole agent operation: read-only conversation/agent status. Supply exactly one Authorization header with the case-sensitive value 'Bearer <key>'; cookies and legacy service tokens do not authorize inspection. No query string or extra JSON fields. The delegating principal must remain an active human Workspace owner/admin; participation in the target is not required. Capability, scope, current target/parent policy, credential revision/generation and expiry are rechecked before release.\n\nThe five-second request budget includes body parsing, authorization, roster/status work and final checks. At most eight inspections and four actual inspection Runtime calls may be outstanding process-wide. Each probe has a two-second result budget; new probes stop at four seconds. A timed-out call retains its slot until actual settlement. Failures may yield uncertain participants in a complete 200 snapshot; incomplete rosters fail 503. No agent start/resume/reconnect, messages, cursors, browser selection or recipient changes occur.",
+        "description": "Read-only operation: read-only conversation/agent status. Supply exactly one Authorization header with the case-sensitive value 'Bearer <key>'; cookies and legacy service tokens do not authorize inspection. No query string or extra JSON fields. The delegating principal must remain an active human Workspace owner/admin; participation in the target is not required. Capability, scope, current target/parent policy, credential revision/generation and expiry are rechecked before release.\n\nThe five-second request budget includes body parsing, authorization, roster/status work and final checks. At most eight inspections and four actual inspection Runtime calls may be outstanding process-wide. Each probe has a two-second result budget; new probes stop at four seconds. A timed-out call retains its slot until actual settlement. Failures may yield uncertain participants in a complete 200 snapshot; incomplete rosters fail 503. No agent start/resume/reconnect, messages, cursors, browser selection or recipient changes occur.",
         "security": [
           {
             "AgentApiKey": []
@@ -584,6 +588,148 @@
           }
         }
       }
+    },
+    "/api/agent/v1/conversation/messages/list": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Origin"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "listConversationMessages",
+        "summary": "Read scoped Conversation or thread messages",
+        "description": "Requires conversation.read and the same explicit target/thread grants, active human owner/admin principal, expiry and revocation checks as other delegated reads. Final authority is revalidated before release. No cookie or legacy service-token fallback. A content grant does not imply status inspection.\n\nInput is at most 4 KiB and the five-second budget includes parsing and final authorization. At most four content operations/source reads are outstanding. Result is at most 512 KiB; full messages are never silently truncated. No read cursor, message, participant or Runtime state is changed. Attachment IDs grant no byte access.\n\nDefaults to recent history. Use at most one exclusive sequence cursor to traverse older/newer messages. Limit is 1\u201320; byte limits may shorten a page.",
+        "security": [
+          {
+            "AgentApiKey": []
+          }
+        ],
+        "x-max-request-bytes": 1024,
+        "x-max-response-bytes": 131072,
+        "x-request-deadline-ms": 5000,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessagesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bounded chronological content page and explicit continuation; no private execution/configuration data.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessagePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/LoopbackForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/TargetUnavailable"
+          },
+          "405": {
+            "$ref": "#/components/responses/InspectionMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/MessagesUnavailable"
+          }
+        }
+      }
+    },
+    "/api/agent/v1/conversation/messages/search": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Origin"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "operationId": "searchConversationMessages",
+        "summary": "Search a bounded page of scoped message history",
+        "description": "Requires conversation.read and the same explicit target/thread grants, active human owner/admin principal, expiry and revocation checks as other delegated reads. Final authority is revalidated before release. No cookie or legacy service-token fallback. A content grant does not imply status inspection.\n\nInput is at most 4 KiB and the five-second budget includes parsing and final authorization. At most four content operations/source reads are outstanding. Result is at most 512 KiB; full messages are never silently truncated. No read cursor, message, participant or Runtime state is changed. Attachment IDs grant no byte access.\n\nSearch examines at most 50 source history messages per call using Unicode-lowercase literal substring matching. Follow continuation even after an empty matching page. No unbounded full-history scan or implicit Workspace-wide search.",
+        "security": [
+          {
+            "AgentApiKey": []
+          }
+        ],
+        "x-max-request-bytes": 1024,
+        "x-max-response-bytes": 131072,
+        "x-request-deadline-ms": 5000,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bounded chronological content page and explicit continuation; no private execution/configuration data.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessagePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/LoopbackForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/TargetUnavailable"
+          },
+          "405": {
+            "$ref": "#/components/responses/InspectionMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/MessagesUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -592,7 +738,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "chak_<32 lowercase hex credential ID>_<43 base64url characters>",
-        "description": "One-time delegated key issued by a human owner/admin. Exactly one case-sensitive 'Bearer <key>' header. Requires conversation.inspect plus current scope/principal/resource authorization; never authorizes credential administration or legacy local-control/service endpoints."
+        "description": "One-time delegated owner/admin key. Exactly one case-sensitive Bearer header. Requires the operation capability (conversation.inspect or conversation.read), current target scope and current owner/admin resource authority. Never grants key administration or legacy local-control access."
       },
       "HumanBrowserSession": {
         "type": "apiKey",
@@ -1067,7 +1213,7 @@
         }
       },
       "InspectionMethodNotAllowed": {
-        "description": "method_not_allowed: inspection supports POST only.",
+        "description": "method_not_allowed: agent read operations support POST only.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -1173,6 +1319,40 @@
             }
           }
         }
+      },
+      "MessagesUnavailable": {
+        "description": "Content read unavailable, overloaded, canceled, expired deadline or unsafe source/result. Fixed messages_unavailable error; no raw upstream details.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "messages_unavailable"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "example": {
+              "error": "messages_unavailable"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -1218,14 +1398,16 @@
       },
       "Capabilities": {
         "type": "array",
-        "maxItems": 1,
+        "maxItems": 2,
         "items": {
           "type": "string",
           "enum": [
-            "conversation.inspect"
+            "conversation.inspect",
+            "conversation.read"
           ]
         },
-        "description": "Explicit capability ceiling. The empty array disables operations without changing scope. No other capability is implemented."
+        "description": "Explicit capability ceiling. conversation.read permits scoped message list/search. Existing keys are not upgraded automatically; an empty array disables operations.",
+        "uniqueItems": true
       },
       "ConversationGrant": {
         "type": "object",
@@ -1715,6 +1897,232 @@
           "error": {
             "type": "string",
             "description": "Fixed code only, except the control gate's fixed 'Forbidden host'/'Forbidden origin' strings. Never contains secrets or diagnostic details."
+          }
+        }
+      },
+      "MessagesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversationId"
+        ],
+        "properties": {
+          "conversationId": {
+            "$ref": "#/components/schemas/ScopedConversationId"
+          },
+          "beforeSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740990,
+            "description": "Exclusive upper bound; traverse older history. Default is recent history."
+          },
+          "afterSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740990,
+            "description": "Exclusive lower bound; traverse newer history."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 20
+          }
+        },
+        "not": {
+          "required": [
+            "beforeSequence",
+            "afterSequence"
+          ]
+        }
+      },
+      "MessageSearchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conversationId",
+          "query"
+        ],
+        "properties": {
+          "conversationId": {
+            "$ref": "#/components/schemas/ScopedConversationId"
+          },
+          "beforeSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740990,
+            "description": "Exclusive upper bound; traverse older history. Default is recent history."
+          },
+          "afterSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740990,
+            "description": "Exclusive lower bound; traverse newer history."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 20
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Non-whitespace literal substring, with no NUL. Both query and body use JavaScript Unicode lowercase; no regex, token syntax or SQL wildcards.",
+            "allOf": [
+              {
+                "pattern": "\\S"
+              },
+              {
+                "not": {
+                  "pattern": "\\u0000"
+                }
+              }
+            ]
+          }
+        },
+        "not": {
+          "required": [
+            "beforeSequence",
+            "afterSequence"
+          ]
+        }
+      },
+      "AgentMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "sequence",
+          "participantId",
+          "to",
+          "body",
+          "createdAt",
+          "attachmentIds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740990
+          },
+          "participantId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "to": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 65536,
+            "description": "Full message text; at most 64 KiB UTF-8 at message creation. Pages may be shortened to retain complete messages within the response byte limit."
+          },
+          "replyTo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attachmentIds": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "References only. No content URL, download credential or byte-access grant."
+          }
+        }
+      },
+      "MessagePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "conversationId",
+          "messages",
+          "scannedMessages",
+          "moreHistory",
+          "continuation"
+        ],
+        "properties": {
+          "version": {
+            "const": 1,
+            "type": "integer"
+          },
+          "conversationId": {
+            "$ref": "#/components/schemas/ScopedConversationId"
+          },
+          "messages": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/AgentMessage"
+            },
+            "description": "Chronological within each page, regardless of traversal direction."
+          },
+          "scannedMessages": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "moreHistory": {
+            "type": "boolean",
+            "description": "More history remains to examine. For search, it does not guarantee another match."
+          },
+          "continuation": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "beforeSequence"
+                ],
+                "properties": {
+                  "beforeSequence": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740990
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "afterSequence"
+                ],
+                "properties": {
+                  "afterSequence": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740990
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass the cursor fields with the same Conversation/query. Null means exhausted. Search may return an empty message list with a non-null continuation."
           }
         }
       }
