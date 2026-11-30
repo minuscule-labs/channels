@@ -20,14 +20,14 @@ test("private relay storage rejects remote database URLs", async () => {
   );
 });
 
-test("Workspace idle sleep policy persists without changing private Workspace source or other settings", async () => {
+test("Workspace idle sleep and indefinite turn policy persist without changing private Workspace source or other settings", async () => {
   const directory = await mkdtemp(join(tmpdir(), "minu-sleep-policy-storage-"));
   const url = localRelayLibSqlUrl(join(directory, "relay.db"));
   let store = await DrizzleLibSqlRelayStorage.open({ url });
   try {
     const original = {
       workspaceId: "workspace-policy", rootUri: "file:///private/source",
-      notesFolderId: "private-notes", idleSleepTimeoutMs: 15 * 60_000, turnTimeoutMs: 10 * 60_000,
+      notesFolderId: "private-notes", idleSleepTimeoutMs: 15 * 60_000, turnTimeoutMs: 0,
       createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
     };
     await store.putWorkspaceConfig(original);

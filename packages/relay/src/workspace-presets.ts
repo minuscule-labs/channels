@@ -12,6 +12,7 @@ export interface WorkspacePresetDefinition {
   conversationPresets: Array<{ name: string; agentKeys: string[]; guidance?: string }>;
   instructions: string;
   idleSleepTimeoutMs?: number;
+  /** Zero explicitly selects an indefinite turn timeout. */
   turnTimeoutMs?: number;
 }
 export interface WorkspaceCompositionPlan extends Omit<WorkspacePresetDefinition, "agents"> {

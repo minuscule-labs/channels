@@ -19,9 +19,18 @@ import { NavigationSidebar, type WorkspaceNavigationItem } from "./navigation-si
 import { NotificationPreferencesContext } from "./notification-preferences";
 import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsSidebar } from "./workspace-settings-sidebar";
+import { SearchTopBar } from "./search-top-bar";
+import { SearchLauncherContext, type SearchLauncher } from "../lib/search";
 
 export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const href = useRouterState({ select: (state) => state.location.href });
+  const searchBar = useRef<SearchLauncher>(null);
+  const searchLauncher = useMemo<SearchLauncher>(() => ({ open: options => searchBar.current?.open(options) }), []);
+  // Escape from results returns to the view that opened search.
+  const returnHref = useRef<string | undefined>(undefined);
+  const onSearchResults = /^\/app\/workspaces\/[^/]+\/search$/.test(pathname);
+  useEffect(() => { if (!onSearchResults) returnHref.current = href; }, [href, onSearchResults]);
   const activityView = useRouterState({ select: state => state.location.search.view });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -439,46 +448,7 @@ export function AppShell() {
     );
   }
 
-  return (
-    <div className="flex h-screen min-h-0 overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      {lifecycleAction.error ? (
-        <div className="fixed inset-x-4 top-3 z-50 flex items-center justify-between gap-3 rounded-md border border-[var(--danger)]/40 bg-[var(--panel)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg" role="alert">
-          <span>{lifecycleAction.error.message}</span>
-          <button className="icon-button inline-flex" type="button" aria-label="Dismiss lifecycle error" onClick={() => lifecycleAction.reset()}>×</button>
-        </div>
-      ) : null}
-      {workspaceFolders.error ? (
-        <div role="alert" className="fixed right-4 top-3 z-50 rounded-md border border-[var(--danger)] bg-[var(--panel)] p-3 text-xs">
-          {workspaceFolders.error.message}
-          <button className="ml-2 underline" type="button" onClick={() => void workspaceFolders.refetch()}>Retry folders</button>
-        </div>
-      ) : null}
-      <div className="hidden md:block">
-        {settingsWorkspaceId ? <WorkspaceSettingsSidebar
-          key={settingsWorkspaceId}
-          workspaceId={settingsWorkspaceId}
-          pathname={pathname}
-          onBack={() => selectWorkspace(settingsWorkspaceId, true)}
-        /> : <NavigationSidebar
-          items={navigationItems}
-          identityId={currentSession.data?.identityId}
-          actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}
-          collapsedFolders={collapsedFolders}
-          onFolderCollapseChange={changeFolderCollapse}
-          activeConversationId={selectedConversationId}
-          activeAgentsWorkspaceId={activeAgentsWorkspaceId}
-          workspaces={workspaces.data ?? []}
-          selectedWorkspaceId={selectedWorkspaceId}
-          onSelectWorkspace={(workspaceId) => void selectWorkspace(workspaceId)}
-          workspaceUnread={workspaceUnread}
-          activityUnread={activityUnread}
-          sound={sound}
-          onSoundChange={currentSession.isSuccess ? changeSound : undefined}
-          onLifecycleChange={canAdministerLifecycle ? runLifecycleChange : undefined}
-          pendingLifecycleConversationId={lifecycleAction.isPending ? lifecycleAction.variables.conversationId : undefined}
-        />}
-      </div>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+  const navigationDrawer = (
         <Drawer
           open={navigationOpen}
           onOpenChange={setNavigationOpen}
@@ -488,7 +458,7 @@ export function AppShell() {
           trigger={(
             <button
               type="button"
-              className="icon-button fixed top-2.5 left-3 z-40 inline-flex md:hidden"
+              className="icon-button inline-flex shrink-0 md:hidden"
               aria-label="Open navigation"
             >
               <Menu className="h-4 w-4" />
@@ -523,8 +493,56 @@ export function AppShell() {
             onClose={() => setNavigationOpen(false)}
           />}
         </Drawer>
+  );
+  return (
+    <SearchLauncherContext.Provider value={selectedWorkspace ? searchLauncher : null}>
+    <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+      {lifecycleAction.error ? (
+        <div className="fixed inset-x-4 top-3 z-50 flex items-center justify-between gap-3 rounded-md border border-[var(--danger)]/40 bg-[var(--panel)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg" role="alert">
+          <span>{lifecycleAction.error.message}</span>
+          <button className="icon-button inline-flex" type="button" aria-label="Dismiss lifecycle error" onClick={() => lifecycleAction.reset()}>×</button>
+        </div>
+      ) : null}
+      {workspaceFolders.error ? (
+        <div role="alert" className="fixed right-4 top-3 z-50 rounded-md border border-[var(--danger)] bg-[var(--panel)] p-3 text-xs">
+          {workspaceFolders.error.message}
+          <button className="ml-2 underline" type="button" onClick={() => void workspaceFolders.refetch()}>Retry folders</button>
+        </div>
+      ) : null}
+      {selectedWorkspace ? <SearchTopBar ref={searchBar} workspace={selectedWorkspace} navigation={navigationDrawer}
+        conversations={selectedConversations.data ?? []} returnHref={onSearchResults ? returnHref.current : undefined} />
+        : <header className="flex h-12 shrink-0 items-center border-b border-[var(--border)] px-3 md:hidden">{navigationDrawer}</header>}
+      <div className="flex min-h-0 flex-1">
+      <div className="hidden md:block">
+        {settingsWorkspaceId ? <WorkspaceSettingsSidebar
+          key={settingsWorkspaceId}
+          workspaceId={settingsWorkspaceId}
+          pathname={pathname}
+          onBack={() => selectWorkspace(settingsWorkspaceId, true)}
+        /> : <NavigationSidebar
+          items={navigationItems}
+          identityId={currentSession.data?.identityId}
+          actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}
+          collapsedFolders={collapsedFolders}
+          onFolderCollapseChange={changeFolderCollapse}
+          activeConversationId={selectedConversationId}
+          activeAgentsWorkspaceId={activeAgentsWorkspaceId}
+          workspaces={workspaces.data ?? []}
+          selectedWorkspaceId={selectedWorkspaceId}
+          onSelectWorkspace={(workspaceId) => void selectWorkspace(workspaceId)}
+          workspaceUnread={workspaceUnread}
+          activityUnread={activityUnread}
+          sound={sound}
+          onSoundChange={currentSession.isSuccess ? changeSound : undefined}
+          onLifecycleChange={canAdministerLifecycle ? runLifecycleChange : undefined}
+          pendingLifecycleConversationId={lifecycleAction.isPending ? lifecycleAction.variables.conversationId : undefined}
+        />}
+      </div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <NotificationPreferencesContext.Provider value={currentSession.data ? { sound, onSoundChange: changeSound } : null}><Outlet /></NotificationPreferencesContext.Provider>
       </div>
+      </div>
     </div>
+    </SearchLauncherContext.Provider>
   );
 }

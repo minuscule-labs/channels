@@ -125,13 +125,13 @@ test("delegated thread commit revalidates authority atomically, races safely and
 });
 
 
-test("thread creator migration preserves legacy identity and snapshot without inventing attribution", async () => {
+for (const previousMigration of [14, 17]) test(`thread creator migration preserves legacy identity and snapshot after migration ${previousMigration}`, async () => {
   const directory = await mkdtemp(join(tmpdir(), "channels-thread-upgrade-"));
   const migrations = join(directory, "old-migrations");
   await mkdir(join(migrations, "meta"), { recursive: true });
   const source = fileURLToPath(new URL("../../drizzle/", import.meta.url));
   const journal = JSON.parse(await readFile(join(source, "meta/_journal.json"), "utf8"));
-  journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < 15);
+  journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx <= previousMigration);
   await writeFile(join(migrations, "meta/_journal.json"), JSON.stringify(journal));
   const oldFiles = new Set(journal.entries.map((entry: { tag: string }) => `${entry.tag}.sql`));
   for (const name of await readdir(source)) if (oldFiles.has(name)) await copyFile(join(source, name), join(migrations, name));

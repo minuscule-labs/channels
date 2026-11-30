@@ -65,7 +65,7 @@ async function fixture() {
     },
   };
   const host = new LocalAgentHost({client,store,runtimes:{fake:runtime},onError:error=>errors.push(error)});
-  return {client,store,owner,agent,parent,host,starts,turns,sessions,targets,parentResults,errors,setHoldChild(value:boolean){holdChild=value;},setHoldParent(value:boolean){holdParent=value;},
+  return {client,store,owner,agent,parent,host,runtime,starts,turns,sessions,targets,parentResults,errors,setHoldChild(value:boolean){holdChild=value;},setHoldParent(value:boolean){holdParent=value;},
     async close(){await host.close();await server.close();await rm(directory,{recursive:true,force:true});}};
 }
 
@@ -89,6 +89,7 @@ test("native main turn delegates child with normal thread context, publishes one
     assert.equal(children.length,1); assert.ok(children[0].thread.context.some(message=>message.id===root.id));
     assert.equal(children[0].thread.task?.state,"completed"); assert.ok(children[0].thread.task?.reportMessageId);
     assert.equal(f.starts.length,2); assert.equal(f.starts[1].hostTools,undefined);
+    assert.equal(f.starts[0].hostTools?.[0].timeoutMs,0,"Control owns the native task deadline");
     const childTurn=[...f.turns.values()].find(t=>t.id.startsWith("focused-task:"))!;
     assert.match(f.starts[1].appendSystemPrompt??"",/PUBLIC_PARENT_CONTEXT_SENTINEL/);
     assert.match(f.starts[1].appendSystemPrompt??"",/\[THREAD ROOT\]/);
@@ -152,9 +153,10 @@ test("retry at the same native turn boundary returns the durable child result wi
   }finally{await f.close();}
 });
 
-test("stopping main during child work stops the child and retains its result without resuming main",{timeout:15000},async()=>{
+test("stopping main during indefinite child work stops the child and retains its result without resuming main",{timeout:15000},async()=>{
   const f=await fixture();f.setHoldChild(true);
   try{
+    await f.store.putWorkspaceConfig({...(await f.store.getWorkspaceConfig(f.parent.workspaceId))!,turnTimeoutMs:0});
     await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"allowed");await f.host.startConversationAgent(f.parent.id,f.agent.id,f.owner.id);
     await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Run task",to:[f.agent.id]});
     await until(()=>[...f.turns.keys()].some(key=>key.startsWith("focused-task:")));
@@ -189,3 +191,73 @@ test("native callback transport rejects forged credentials, hosts, origins and e
     tools.revoke("owned-binding");const revoked=await invoke({});assert.equal(revoked.status,401);assert.equal(effects,1);
   }finally{await tools.close();}
 });
+
+for (const indefinite of [false,true]) test(`focused review can complete ${indefinite?"after 120 minutes with an indefinite workspace limit":"after the former three-and-a-half-minute cutoff"}`,{timeout:15000},async t=>{
+  let elapsed = 0;
+  const wallStarted = Date.now();
+  t.mock.method(Date,"now",()=>wallStarted+elapsed);
+  t.mock.method(performance,"now",()=>elapsed);
+  const f=await fixture();f.setHoldChild(true);
+  let observations=0;
+  const observe=f.runtime.turn!.bind(f.runtime);
+  f.runtime.turn=async(sessionId,turnId)=>{
+    const turn=await observe(sessionId,turnId);
+    if(turn?.status==="running") observations++;
+    return turn;
+  };
+  try{
+    if(indefinite) await f.store.putWorkspaceConfig({...(await f.store.getWorkspaceConfig(f.parent.workspaceId))!,turnTimeoutMs:0});
+    const child=await f.host.createConversationTask(f.parent.id,f.owner.id,
+      {requestId:"long-review-request-0001",agentIdentityId:f.agent.id,brief});
+    await until(()=>observations>0);
+    const before=observations;
+    elapsed=(indefinite?180:4)*60_000;
+    await until(async()=>observations>before||Boolean((await f.client.getConversation(child.id)).thread?.task?.result));
+    assert.equal((await f.client.getConversation(child.id)).thread?.task?.result,undefined);
+    const turn=[...f.turns.values()][0];
+    turn.response={role:"assistant",content:JSON.stringify(result)};turn.status="completed";
+    f.sessions.get("session-1")!.status="idle";
+    await until(async()=>Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+    const task=(await f.client.getConversation(child.id)).thread!.task!;
+    assert.equal(task.state,"completed");assert.deepEqual(task.result,result);
+    assert.ok(task.reportMessageId);assert.equal(f.starts.length,1);
+  }finally{await f.close();}
+});
+
+for(const configuredMinutes of [undefined,30,120]) {
+  test(`focused task pins ${configuredMinutes??"default 60"}-minute workspace limit and stops at expiry`,{timeout:15000},async t=>{
+    let elapsed=0;
+    const wallStarted=Date.now();
+    t.mock.method(Date,"now",()=>wallStarted+elapsed);
+    t.mock.method(performance,"now",()=>elapsed);
+    const f=await fixture();f.setHoldChild(true);
+    let observations=0;
+    const observe=f.runtime.turn!.bind(f.runtime);
+    f.runtime.turn=async(sessionId,turnId)=>{
+      const turn=await observe(sessionId,turnId);
+      if(turn?.status==="running") observations++;
+      return turn;
+    };
+    try{
+      const workspace=(await f.store.getWorkspaceConfig(f.parent.workspaceId))!;
+      if(configuredMinutes!==undefined) await f.store.putWorkspaceConfig({...workspace,turnTimeoutMs:configuredMinutes*60_000});
+      const child=await f.host.createConversationTask(f.parent.id,f.owner.id,
+        {requestId:`workspace-limit-${configuredMinutes??"default"}-request`,agentIdentityId:f.agent.id,brief});
+      await until(()=>observations>0);
+      // Later policy edits apply to future turns, not to the already admitted execution.
+      await f.store.putWorkspaceConfig({...workspace,turnTimeoutMs:(configuredMinutes===30?120:30)*60_000});
+      const before=observations;
+      elapsed=(configuredMinutes??60)*60_000-1;
+      await until(async()=>observations>before||Boolean((await f.client.getConversation(child.id)).thread?.task?.result));
+      assert.equal((await f.client.getConversation(child.id)).thread?.task?.result,undefined,"task remains running until its pinned deadline");
+      elapsed++;
+      await until(async()=>Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+      const task=(await f.client.getConversation(child.id)).thread!.task!;
+      assert.equal(task.state,"blocked");assert.equal(task.result?.outcome,"blocked");
+      assert.ok(task.reportMessageId);
+      assert.equal(f.sessions.get("session-1")?.status,"offline","timeout confirms worker cleanup");
+      assert.equal((await f.store.listConversationBindings(child.id))[0].state,"paused");
+      assert.equal(f.starts.length,1,"deadline never launches a replacement");
+    }finally{await f.close();}
+  });
+}

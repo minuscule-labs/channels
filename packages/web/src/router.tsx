@@ -7,6 +7,8 @@ import { ConversationPage } from "./components/conversation-page";
 import { ActivityPage } from "./components/activity-page";
 import { conversationThreadSearch } from "./lib/thread-selection";
 import { activitySearch } from "./lib/activity";
+import { messageSearchRoute } from "./lib/search";
+import { SearchPage } from "./components/search-page";
 
 const rootRoute = createRootRoute({ component: AppShell });
 type AgentPageExport = "AgentManagementPage" | "AgentCreatePage" | "AgentDetailPage";
@@ -120,6 +122,8 @@ const activityRoute = createRoute({ getParentRoute: () => rootRoute, path: "/app
 // AppShell resolves old bookmarks using its existing workspace selection.
 const legacyActivityRoute = createRoute({ getParentRoute: () => rootRoute, path: "/app/activity", validateSearch: activitySearch, component: () => null });
 
+const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: "/app/workspaces/$workspaceId/search", validateSearch: messageSearchRoute, component: SearchPage });
+
 const conversationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app/workspaces/$workspaceId/conversations/$conversationId",
@@ -181,7 +185,7 @@ const settingsRoutes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/app/workspaces/$workspaceId/conversations/$conversationId/settings", component: () => <Suspense fallback={<ContentRoutePending />}><ConversationSettingsPage /></Suspense> }),
 ];
 
-const routeTree = rootRoute.addChildren([...settingsRoutes, indexRoute, activityRoute, legacyActivityRoute, agentManagementRoute, agentCreateRoute, agentDetailRoute, conversationRoute, participantDiagnosticsRoute, legacyConversationRoute]);
+const routeTree = rootRoute.addChildren([...settingsRoutes, indexRoute, activityRoute, legacyActivityRoute, searchRoute, agentManagementRoute, agentCreateRoute, agentDetailRoute, conversationRoute, participantDiagnosticsRoute, legacyConversationRoute]);
 export const router = createRouter({ routeTree });
 
 declare module "@tanstack/react-router" {

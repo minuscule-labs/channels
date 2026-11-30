@@ -6,6 +6,8 @@ export {
   type PostMessageOptions,
 } from "./client.ts";
 export { activityCursor, activityBoundary } from "./inbox.ts";
+export { MESSAGE_SEARCH_LIMITS, foldSearchText, normalizeSearchTerms, messageMatchesTerms, messageMatchesFilters, normalizeSearchFilters, normalizeSearchInstant, searchExcerpt, searchFingerprint, searchCursor, searchCursorBoundary, effectiveSearchLifecycle, projectSearchHit } from "./search.ts";
+export type { MessageSearchResult, MessageSearchPage, MessageSearchHit, MessageSearchQuery, MessageSearchFilters } from "./search.ts";
 export { taskBrief, taskResult, taskSeed, taskBriefBody, taskResultBody, taskTerminal, assertTaskActor, ThreadTaskUnavailableError, ThreadTaskConflictError } from "./thread-tasks.ts";
 export type { TaskBrief, TaskResult, TaskState, FocusedThreadTask, CreateFocusedTaskInput, FocusedTaskCommit, FocusedTaskTransition, FocusedTaskReceipt } from "./thread-tasks.ts";
 export type { ActivityItem, ActivityPage, ActivityView, ConversationUnreadSummary } from "./inbox.ts";

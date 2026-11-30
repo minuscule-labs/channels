@@ -125,7 +125,14 @@
       "idx": 17,
       "version": "6",
       "when": 1788314400006,
-      "tag": "0017_external_agent_attribution",
+      "tag": "0017_message_search_text",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1788314400007,
+      "tag": "0018_external_agent_attribution",
       "breakpoints": true
     }
   ]

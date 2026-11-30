@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage } from "node:http";
 import { taskBrief, type TaskBrief } from "@minu/channels-core";
 
 export const NATIVE_TASK_TOOL = { name: "channels_delegate_task",
+  // Control owns the workspace deadline; Runtime still fences cancellation and turn ownership.
+  timeoutMs: 0,
   description: "Run one bounded task in a focused child thread using a separate session of this agent, wait for its result, then continue this main session. Give an explicit brief; the child also receives the same saved public parent snapshot as a normal thread, without private session memory or sibling history. Identify tested revision, checks, evidence and limits. Requires the channel's Allowed delegation policy; at most five open agent-created children until a human closes them. Retry the exact same requestId and brief after uncertainty; do not invent a new key to repeat effects.",
   inputSchema: { type: "object", additionalProperties: false,
     properties: { requestId: { type: "string", minLength: 16, maxLength: 128 }, title: { type: "string", maxLength: 160 },

@@ -25,7 +25,7 @@ principal or attribution override. Core validates and projects trusted admission
 metadata inside the existing thread commit path. Idempotent parent/root retries
 return the original thread, preserving its original creator snapshot.
 
-Migration `0017_external_agent_attribution.sql` adds an optional JSON field to the
+Migration `0018_external_agent_attribution.sql` adds an optional JSON field to the
 Conversations database. Older thread records are not rewritten or assigned an
 invented external actor. Existing human creation and legacy API provenance remain
 available. The original creator column retains the authorizing human foreign key;
