@@ -16,6 +16,10 @@
       "types": "./dist/src/ids.d.ts",
       "default": "./dist/src/ids.js"
     },
+    "./search": {
+      "types": "./dist/src/search.d.ts",
+      "default": "./dist/src/search.js"
+    },
     "./mentions": {
       "types": "./dist/src/mentions.d.ts",
       "default": "./dist/src/mentions.js"

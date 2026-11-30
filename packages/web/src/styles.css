@@ -274,3 +274,13 @@ pre.th-code { margin: 0; color: var(--th-token); }
     --th-variable: #953800;
   }
 }
+
+/* Linked/search target: brief, non-semantic emphasis. */
+[data-target-highlight] { animation: minu-target-highlight 2.5s ease-out; }
+@keyframes minu-target-highlight {
+  0%, 40% { background-color: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+  100% { background-color: transparent; box-shadow: inset 3px 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-target-highlight] { animation: none; background-color: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+}

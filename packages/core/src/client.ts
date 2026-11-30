@@ -32,6 +32,7 @@ import type {
 } from "./types.ts";
 import type { MessageListOptions } from "./storage.ts";
 import type { ActivityPage, ActivityView, ConversationUnreadSummary } from "./inbox.ts";
+import type { MessageSearchPage } from "./search.ts";
 import { MAX_IMAGE_BYTES } from "./image-validation.ts";
 
 export interface ConversationEventOptions {
@@ -386,6 +387,15 @@ export class ConversationClient {
     if (workspaceId !== undefined) query.set("workspaceId", workspaceId);
     if (view !== undefined) query.set("view", view);
     return (await (await this.request(`/identities/me/activity${query.size ? `?${query}` : ""}`)).json()) as ActivityPage;
+  }
+
+  async searchMessages(workspaceId: string, options: {
+    query: string; conversationId?: string; participantId?: string; since?: string; until?: string; cursor?: string; signal?: AbortSignal;
+  }): Promise<MessageSearchPage> {
+    const query = new URLSearchParams({ q: options.query });
+    for (const name of ["conversationId", "participantId", "since", "until"] as const) if (options[name]) query.set(name, options[name]);
+    if (options.cursor) query.set("cursor", options.cursor);
+    return (await (await this.request(`/workspaces/${encodeURIComponent(workspaceId)}/messages/search?${query}`, { signal: options.signal })).json()) as MessageSearchPage;
   }
 
   async acknowledgeRead(conversationId: string, sequence: number): Promise<number> {

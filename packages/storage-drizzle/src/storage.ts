@@ -1,6 +1,7 @@
 import { listInbox, listActivity } from "./inbox.ts";
+import { backfillMessageSearchText, searchMessages } from "./search.ts";
 import { createClient, LibsqlError, type Client } from "@libsql/client";
-import { assertConversationLifecycle, ConversationMessageIdConflictError, ConversationAttachmentUnavailableError, ConversationFolderConflictError, ConversationThreadUnavailableError, ConversationResponseRetiredError, normalizeConversationFolderName } from "@minu/channels-core";
+import { assertConversationLifecycle, foldSearchText, ConversationMessageIdConflictError, ConversationAttachmentUnavailableError, ConversationFolderConflictError, ConversationThreadUnavailableError, ConversationResponseRetiredError, normalizeConversationFolderName } from "@minu/channels-core";
 import { chmod, mkdir } from "node:fs/promises";
 import type {
   Conversation,
@@ -169,6 +170,7 @@ function messageAttachment(attachment: ConversationAttachmentRecord): MessageAtt
 export class DrizzleLibSqlConversationStorage implements ConversationStorage, ConversationCursorStore {
   listInbox(identityId: string) { return listInbox(this.client, identityId); }
   listActivity(identityId: string, before?: string, workspaceId?: string, view?: import("@minu/channels-core").ActivityView) { return listActivity(this.client, identityId, before, workspaceId, view); }
+  searchMessages(query: import("@minu/channels-core").MessageSearchQuery) { return searchMessages(this.client, query); }
   async acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number> {
     const rows = await this.database.insert(schema.humanReadCursors).values({ conversationId, identityId, sequence })
       .onConflictDoUpdate({ target: [schema.humanReadCursors.conversationId, schema.humanReadCursors.identityId],
@@ -192,6 +194,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     await migrate(database, {
       migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
     });
+    // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
+    await backfillMessageSearchText(client);
     return new DrizzleLibSqlConversationStorage(client, database, options.url);
   }
 
@@ -579,8 +583,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
           parent.roster_revision,parentId,candidate.thread!.rootMessageId,JSON.stringify(candidate.thread!.context),JSON.stringify(task),requestKey,fingerprint] });
       await transaction.execute({ sql: `INSERT INTO participants (conversation_id,id,handle,type,display_name,role,profile,status,position)
         SELECT ?,id,handle,type,display_name,role,profile,status,position FROM participants WHERE conversation_id=?`, args: [candidate.id,parentId] });
-      await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at)
-        VALUES (?,?,1,?,'[]',?,?)`, args: [seed.id,candidate.id,seed.participantId,seed.body,seed.createdAt] });
+      await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
+        VALUES (?,?,1,?,'[]',?,?,?)`, args: [seed.id,candidate.id,seed.participantId,seed.body,seed.createdAt,foldSearchText(seed.body)] });
       return { id: candidate.id, created: true };
     });
     const conversation = (await this.getConversation(outcome.id))!;
@@ -612,8 +616,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         const report = input.report;
         if (!input.result || report.conversationId !== parentId || report.participantId !== task.agentIdentityId || report.to.length) throw new ThreadTaskUnavailableError();
         const allocated = (await transaction.execute({ sql: "UPDATE conversations SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS n", args: [parentId] })).rows[0];
-        await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at)
-          VALUES (?,?,?,?,'[]',?,?)`, args: [report.id,parentId,allocated.n,report.participantId,report.body,report.createdAt] });
+        await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
+          VALUES (?,?,?,?,'[]',?,?,?)`, args: [report.id,parentId,allocated.n,report.participantId,report.body,report.createdAt,foldSearchText(report.body)] });
         next.reportMessageId = report.id;
       }
       if (input.closeAdmission && Date.parse(input.closeAdmission.expiresAt) <= Date.now()) throw new ThreadTaskUnavailableError();
@@ -1102,6 +1106,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         authoredInvocationId: message.authoredInvocationId,
         authoredSkill: message.authoredSkill,
         createdAt: message.createdAt,
+        searchText: foldSearchText(message.body),
       });
       const attachments: MessageAttachment[] = [];
       for (const [position, attachmentId] of attachmentIds.entries()) {
@@ -1294,8 +1299,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         await transaction.execute({
           sql: `
             INSERT INTO messages
-              (id, conversation_id, sequence, participant_id, targets_json, body, reply_to, created_at, authored_invocation_id, authored_skill_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (id, conversation_id, sequence, participant_id, targets_json, body, reply_to, created_at, authored_invocation_id, authored_skill_json, search_text)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
           args: [
             message.id,
@@ -1308,6 +1313,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
             message.createdAt,
             message.authoredInvocationId ?? null,
             message.authoredSkill ? JSON.stringify(message.authoredSkill) : null,
+            foldSearchText(message.body),
           ],
         });
         for (const [position, attachmentId] of attachmentIds.entries()) {
@@ -1476,6 +1482,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         body: message.body,
         replyTo: message.replyTo,
         createdAt: message.createdAt,
+        searchText: foldSearchText(message.body),
       });
       const updatedAt = new Date().toISOString();
       await transaction

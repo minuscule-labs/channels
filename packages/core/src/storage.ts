@@ -1,5 +1,6 @@
 import { activityBoundary, activityCursor, activityKind, type ActivityPage, type ActivityItem, type ActivityView, type ConversationUnreadSummary } from "./inbox.ts";
 import { assertConversationLifecycle, normalizeConversationFolderName } from "./types.ts";
+import { messageMatchesFilters, messageMatchesTerms, type MessageSearchHit, type MessageSearchQuery } from "./search.ts";
 import { assertTaskActor, taskTerminal, ThreadTaskConflictError, ThreadTaskUnavailableError,
   type FocusedTaskCommit, type FocusedTaskReceipt, type FocusedTaskTransition, type FocusedThreadTask } from "./thread-tasks.ts";
 import type {
@@ -81,6 +82,8 @@ export interface ConversationRosterUpdateResult {
 export interface ConversationStorage extends ConversationCursorStore {
   listInbox(identityId: string): Promise<ConversationUnreadSummary[]>;
   listActivity(identityId: string, before?: string, workspaceId?: string, view?: ActivityView): Promise<ActivityPage>;
+  /** Read-only. Persisted message rows only (never thread context snapshots), newest first by (createdAt, id). */
+  searchMessages(query: MessageSearchQuery): Promise<MessageSearchHit[]>;
   acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number>;
   createIdentity(identity: Identity): Promise<Identity>;
   updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined>;
@@ -248,6 +251,32 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     const remaining = boundary ? items.filter(item => item.createdAt < boundary.createdAt || (item.createdAt === boundary.createdAt && item.id < boundary.id)) : items;
     const page = remaining.slice(0, 50);
     return { items: page, ...(remaining.length > 50 ? { nextCursor: activityCursor(page.at(-1)!) } : {}) };
+  }
+
+  async searchMessages({ workspaceId, conversationId, terms, before, limit, ...filters }: MessageSearchQuery): Promise<MessageSearchHit[]> {
+    const hits: MessageSearchHit[] = [];
+    for (const conversation of this.conversations.values()) {
+      const parentId = conversation.thread?.parentConversationId ?? conversation.id;
+      if (conversation.workspaceId !== workspaceId || (conversationId !== undefined && parentId !== conversationId)) continue;
+      const parent = this.conversations.get(parentId);
+      const root = conversation.thread ? parent?.messages.find(message => message.id === conversation.thread!.rootMessageId)
+        ?? conversation.thread.context.find(message => message.id === conversation.thread!.rootMessageId) : undefined;
+      const lifecycle = this.lifecycles.get(parentId);
+      for (const message of conversation.messages) {
+        if (before && !(message.createdAt < before.createdAt || (message.createdAt === before.createdAt && message.id < before.id))) continue;
+        if (!messageMatchesFilters(message, filters) || !messageMatchesTerms(message.body, terms)) continue;
+        hits.push({ id: message.id, conversationId: conversation.id, workspaceId,
+          ...(conversation.thread ? { parentConversationId: parentId } : {}),
+          ...(root ? { rootSequence: root.sequence, threadPreview: root.body.slice(0, 256) } : {}),
+          sequence: message.sequence, participantId: message.participantId,
+          authorName: this.identities.get(message.participantId)?.displayName ?? message.participantId,
+          createdAt: message.createdAt, body: message.body, conversationName: parent?.name ?? conversation.name,
+          ...(lifecycle ? { lifecycleState: lifecycle.state, ...(lifecycle.snoozedUntil ? { snoozedUntil: lifecycle.snoozedUntil } : {}) } : {}) });
+      }
+    }
+    // Binary string order, matching SQLite and the cursor boundary.
+    const order = (a: string, b: string) => a < b ? 1 : a > b ? -1 : 0;
+    return hits.sort((a, b) => order(a.createdAt, b.createdAt) || order(a.id, b.id)).slice(0, limit);
   }
 
   async acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number> {

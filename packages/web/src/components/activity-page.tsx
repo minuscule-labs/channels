@@ -60,7 +60,7 @@ export function ActivityPage() {
     saveView();
   }, [viewKey, pageCount, needsMore, session.isSuccess, activity.isSuccess, saveView]);
   return <section ref={scrollRef} onScroll={saveView} className="minu-scroll h-full overflow-y-auto p-5" aria-labelledby="activity-heading">
-    <h1 id="activity-heading" className="mb-5 pl-9 text-xl font-semibold md:pl-0">Activity</h1>
+    <h1 id="activity-heading" className="mb-5 text-xl font-semibold">Activity</h1>
     <div role="tablist" aria-label="Activity views" className="mb-4 flex gap-1 border-b border-[var(--border)]">
       {views.map(tab => <Link key={tab} id={`activity-tab-${tab}`} role="tab" aria-selected={view === tab} aria-controls="activity-feed"
         tabIndex={view === tab ? 0 : -1} to="/app/workspaces/$workspaceId/activity" params={{ workspaceId }}

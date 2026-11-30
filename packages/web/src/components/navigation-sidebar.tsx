@@ -9,6 +9,7 @@ import type { NotificationSound } from "../lib/conversation-notifications";
 import { CreateConversationDialog, EditConversationParticipantsDialog } from "./conversation-administration-dialog";
 import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsDialog } from "./workspace-settings-dialog";
+import { FindConversation } from "./find-conversation";
 
 function snoozeAt(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString();
@@ -404,6 +405,9 @@ export function NavigationSidebar({
         </div>
       </div>
       <nav className="minu-scroll min-h-0 flex-1 overflow-y-auto p-3" aria-label="Workspaces and Conversations">
+        {selectedWorkspaceId ? <FindConversation workspaceId={selectedWorkspaceId}
+          conversations={items.find(item => item.workspace.id === selectedWorkspaceId)?.conversations ?? []}
+          lifecycle={items.find(item => item.workspace.id === selectedWorkspaceId)?.lifecycle} onNavigate={onNavigate} /> : null}
         {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} className="mb-3 flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-[var(--hover)]" activeProps={{ className: "bg-[var(--hover)] font-semibold" }}>
           <Bell className="h-4 w-4" aria-hidden="true" />Activity
           {activityUnread > 0 ? <span
