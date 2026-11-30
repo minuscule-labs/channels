@@ -15,6 +15,7 @@ The review branch combines sol-med's backend/Runtime work and Opus UI's web impl
 - Explicit `MINU_RUNTIME_ROOT` cross-repository Relay → managed Codex worker → native expected-turn fixture passes. Six focused Codex Runtime cases passed; optional-contract package builds passed.
 - CI identified five affected legacy fixture/assertion failures: recovery and thread capture now seal admitted revisions; the HTTP fixture requires an active human author; the migration adds an empty steering table. Those exact cases pass after updating the fixtures and preserving content/revision/cursor checks.
 - Runtime PR #37 CI passed on Ubuntu and macOS. Channels final-head integration CI remains required.
+- CI browser failures were reproduced with focused cases. Fixed bounded background refresh replacing loaded history, retained a >100-message edit-conflict regression, and made existing Activity/pane tests explicitly position at the visible end when delivery badges add height. All three affected browser cases pass with one worker; web type checks pass.
 - Documentation links and `git diff --check` checked.
 
 Required CI supplies broad integration, browser and packaging coverage for the final commit. This is not a workspace-wide local test pass or genuine-provider acceptance. No installed product upgrade, merge, tag or release is part of this change.

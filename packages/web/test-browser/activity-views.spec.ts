@@ -86,6 +86,8 @@ test("Activity tabs group replies without changing notification counts, read sco
     await grouped.getByRole("link").click();
     const panel = page.getByRole("dialog", { name: "Thread", exact: true });
     await expect(panel.getByRole("log").locator(`[data-message-sequence="${mention.sequence}"]`)).toBeFocused();
+    // Delivery badges can put the latest reply below the linked message. Read it explicitly.
+    await panel.getByRole("log").locator("article").last().scrollIntoViewIfNeeded();
     await expect.poll(async () => (await summary(thread.id))?.count).toBe(0);
     await expect(badge()).toHaveText("3");
     expect((await summary(parent.id))?.readSequence).toBeUndefined();

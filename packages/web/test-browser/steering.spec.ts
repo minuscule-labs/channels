@@ -69,6 +69,8 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
 
 test("edits and cancels pending messages and preserves an edit when dispatch wins", async ({ page, request }) => {
   const data = await open(page, request);
+  // Mutation reconciliation must keep the edited row beyond the background observer's 100-message page.
+  for (let i = 0; i < 2; i++) expect((await request.post(`${fixture}/peer-message?author=human&count=50&body=History`)).ok()).toBe(true);
   const post = async (body: string) => {
     const response = await request.post(`${api}/conversations/${data.conversationId}/messages`, {
       data: { participantId: data.authorId, to: [data.agentId], body },
