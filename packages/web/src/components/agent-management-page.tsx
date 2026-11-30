@@ -243,6 +243,8 @@ function AgentLaunchProfileForm({
     (model) => model.provider === selectedProvider
       && JSON.stringify([model.provider, model.id]) === selectedModelKey,
   );
+  // modelKey retains the selected ID even when Runtime discovery is unavailable.
+  const selectedModelId = selectedModelKey ? (JSON.parse(selectedModelKey) as [string, string])[1] : undefined;
   const defaultModel = runtimeOptions.data?.defaultModel;
   const defaultModelName = runtimeOptions.data?.models.find(
     (model) => model.provider === defaultModel?.provider && model.id === defaultModel?.id,
@@ -339,7 +341,7 @@ function AgentLaunchProfileForm({
         <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">{agent.status}</span>
       </div>
       <dl className="mt-3 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
-        <div><dt className="text-[var(--muted)]">Model</dt><dd className="mt-0.5 break-words">{configurationReady ? selectedModel?.name ?? defaultModelName ?? "Adapter default" : agentConfiguration.isError ? "Unavailable" : "Loading…"}</dd></div>
+        <div><dt className="text-[var(--muted)]">Model</dt><dd className="mt-0.5 break-words">{configurationReady ? selectedModel?.name ?? selectedModelId ?? defaultModelName ?? "Adapter default" : agentConfiguration.isError ? "Unavailable" : "Loading…"}</dd></div>
         <div><dt className="text-[var(--muted)]">Effort</dt><dd className="mt-0.5">{configurationReady ? effortLabel((reasoningLevel || runtimeOptions.data?.defaultReasoningLevel) as LocalReasoningLevel | undefined) : agentConfiguration.isError ? "Unavailable" : "Loading…"}</dd></div>
         <div><dt className="text-[var(--muted)]">Skills for new sessions</dt><dd className="mt-0.5">{agent.skillsConfigured ? `${agent.selectedSkillCount} selected` : "Adapter defaults"}</dd></div>
         <div><dt className="text-[var(--muted)]">Agent instructions</dt><dd className="mt-0.5">{agent.personaConfigured ? "Configured" : "Not configured"}</dd></div>

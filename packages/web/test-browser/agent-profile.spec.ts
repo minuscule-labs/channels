@@ -1,8 +1,55 @@
 import { expect, test } from "@playwright/test";
+import type { LocalWorkspaceAgentConfiguration } from "@minu/channels-control/contracts";
 import { openParticipantSection } from "./participant-menu";
 
 const conversationsBase = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixtureBase = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
+
+test("saved model stays visible when Runtime discovery fails", async ({ page, request }) => {
+  const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json();
+  const workspace = workspaces.find((w: { name: string }) => w.name === "Browser Test");
+  const { conversations } = await (await request.get(`${conversationsBase}/workspaces/${workspace.id}/conversations`)).json();
+  const conversation = conversations.find((c: { name: string }) => c.name === "browser-collaboration");
+  const agent = conversation.participants.find((p: { handle: string }) => p.handle === "builder");
+  let explicitModel = true;
+  let discoveryReads = 0;
+  let configurationReads = 0;
+  await page.route(`**/local/workspaces/${workspace.id}/config`, async route => {
+    const response = await route.fetch({ url: `http://127.0.0.1:${process.env.MINU_TEST_CONTROL_PORT ?? 58411}${new URL(route.request().url()).pathname}` });
+    const data = await response.json();
+    data.agents = data.agents.map((a: { identityId: string }) => a.identityId === agent.id
+      ? { ...a, configured: true, runtimeConfigured: true, status: "active" } : a);
+    await route.fulfill({ json: data });
+  });
+  await page.route(`**/local/workspaces/${workspace.id}/agents/${agent.id}/config`, route => {
+    configurationReads++;
+    const data: LocalWorkspaceAgentConfiguration = { protocolVersion: 25, workspaceId: workspace.id, identityId: agent.id,
+      instructions: { source: "none" }, runtimeAdapter: "pi", reasoningLevel: "high", status: "active",
+      handoffSummaryTokens: 4000, recentContextTokens: 8000, recentContextMessages: 50, changesApplyToNewSessions: true,
+      ...(explicitModel ? { modelProvider: "openai-codex", modelId: "saved-review-model" } : {}) };
+    return route.fulfill({ json: data });
+  });
+  await page.route(`**/local/workspaces/${workspace.id}/agents/${agent.id}/runtime-options`, route => {
+    discoveryReads++;
+    return route.fulfill({ status: 503, json: { error: "Runtime discovery unavailable" } });
+  });
+  const destination = `/app/workspaces/${workspace.id}/agents`;
+  const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
+  await page.goto(launchUrl);
+  await page.getByRole("table", { name: "Agents", exact: true }).getByRole("button", { name: "Agent actions for Builder Agent", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const profile = page.locator("form").filter({ has: page.getByText("Private launch profile", { exact: true }) });
+  const model = profile.locator("dl > div").filter({ has: page.locator("dt").filter({ hasText: /^Model$/ }) }).locator("dd");
+  await expect.poll(() => configurationReads).toBeGreaterThan(0);
+  await expect.poll(() => discoveryReads).toBeGreaterThan(0);
+  await expect(model).toHaveText("saved-review-model");
+  await expect(profile.locator("dl")).toContainText("High");
+
+  // Discovery failure must still distinguish a genuinely unset model.
+  explicitModel = false;
+  await page.reload();
+  await expect(model).toHaveText("Adapter default");
+});
 
 test("model and effort are visible in mentions, participant details and the agent table", async ({ page, request }, testInfo) => {
   const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json();
