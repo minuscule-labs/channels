@@ -7,9 +7,12 @@ import { InMemoryConversationStorage } from "../src/storage.ts";
 
 test("context admission is internal-only and validates the complete revision read set", async () => {
   const storage = new InMemoryConversationStorage();
+  await storage.createIdentity({ id: "author", type: "human", status: "active", createdAt: "now", updatedAt: "now" });
+  await storage.createWorkspace({ id: "workspace", slug: "workspace", name: "Workspace", status: "active", createdAt: "now", updatedAt: "now" });
+  await storage.addWorkspaceMember({ workspaceId: "workspace", identityId: "author", mentionHandle: "author", accessRole: "owner", status: "active", joinedAt: "now", updatedAt: "now" });
   await storage.createConversation({
     id: "parent", workspaceId: "workspace", name: "Admission", rosterRevision: 1,
-    createdAt: "2026-11-29", participants: [], messages: [{
+    createdAt: "2026-11-29", participants: [{ id: "author", type: "human", status: "active" }], messages: [{
       id: "pending", conversationId: "parent", sequence: 1, participantId: "author",
       to: ["agent"], body: "original", createdAt: "2026-11-29",
       delivery: { revision: 1, kind: "queued", state: "pending", editable: false },

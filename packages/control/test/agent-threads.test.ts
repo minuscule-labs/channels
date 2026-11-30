@@ -49,7 +49,11 @@ test("thread API: explicit write permission, one parent/root, safe response and 
   const read = await keys.create(f.workspace.id, f.owner.id, { requestId: randomUUID(), name: "Read only", capabilities: ["conversation.inspect", "conversation.read"], scope: f.issue.credential.scope });
   assert.equal((await call(f.apiOrigin, read.secret, input)).status, 404);
   for (const conversationId of [f.denied.id, value.threadId, "unavailable"]) assert.equal((await call(f.apiOrigin, f.issue.secret, { ...input, conversationId })).status, 404);
-  assert.deepEqual({ messages: await f.client.listMessages(f.conversation.id), cursor: await f.client.getCursor(f.conversation.id, f.agent.id), bindings: await f.store.listConversationBindings(f.conversation.id) }, before);
+  assert.deepEqual({ messages: await f.client.listMessages(f.conversation.id), cursor: await f.client.getCursor(f.conversation.id, f.agent.id), bindings: await f.store.listConversationBindings(f.conversation.id) }, {
+    ...before, messages: before.messages.map(message => ({ ...message,
+      delivery: { ...message.delivery!, state: "sealed", editable: false } })),
+  });
+  assert.equal(before.messages[0]?.delivery?.state, "pending", "Thread capture seals its source revision");
   assert.ok(!JSON.stringify(value).includes(f.issue.secret));
   await f.revoke(); assert.equal((await call(f.apiOrigin, f.issue.secret, input)).status, 401);
 });

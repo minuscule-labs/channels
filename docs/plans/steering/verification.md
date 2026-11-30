@@ -13,6 +13,8 @@ The review branch combines sol-med's backend/Runtime work and Opus UI's web impl
 - SQLite admission, snapshot capture/reopen and independent-process edit/admission races are covered. An authenticated actor is checked under the SQLite mutation lock.
 - Existing targeted core message/idempotency/SSE/authentication cases: 6 pass. Existing SQLite message/response idempotency and mixed-ID cases: 3 pass. Existing control status/capability projections: 2 pass.
 - Explicit `MINU_RUNTIME_ROOT` cross-repository Relay → managed Codex worker → native expected-turn fixture passes. Six focused Codex Runtime cases passed; optional-contract package builds passed.
+- CI identified five affected legacy fixture/assertion failures: recovery and thread capture now seal admitted revisions; the HTTP fixture requires an active human author; the migration adds an empty steering table. Those exact cases pass after updating the fixtures and preserving content/revision/cursor checks.
+- Runtime PR #37 CI passed on Ubuntu and macOS. Channels final-head integration CI remains required.
 - Documentation links and `git diff --check` checked.
 
 Required CI supplies broad integration, browser and packaging coverage for the final commit. This is not a workspace-wide local test pass or genuine-provider acceptance. No installed product upgrade, merge, tag or release is part of this change.
