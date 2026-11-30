@@ -866,8 +866,7 @@ test("shows saved instructions and Runtime selections only on authenticated agen
   const agentResponseBody = await agentResponse.text();
   expect(agentResponseBody).toContain(runtimeValue);
   expect(agentResponseBody).not.toContain(personaValue);
-  await expect(agentForm.getByText(`Harness: ${runtimeValue}`, { exact: true })).toBeVisible();
-  await expect(agentForm.getByText("Agent instructions: configured", { exact: true })).toBeVisible();
+  await expect(agentForm.locator("dl > div").filter({ hasText: /^Agent instructions/ }).locator("dd")).toHaveText("Configured");
   await expect(agentForm.getByLabel("Harness", { exact: true })).toHaveValue(runtimeValue);
   await agentForm.getByRole("tab", { name: "General" }).click();
   await expect(page.getByRole("textbox", { name: "Agent instructions", exact: true })).toHaveValue(personaValue);
@@ -885,7 +884,8 @@ test("shows saved instructions and Runtime selections only on authenticated agen
   await expect(providerSelect).toHaveValue("openai-codex");
   await expect(modelSelect).toHaveValue(JSON.stringify(["openai-codex", "gpt-5.6-sol"]));
   await expect(reasoningSelect).toHaveValue("medium");
-  await expect(activeAgentForm.getByText(/default/i)).toHaveCount(0);
+  await expect(activeAgentForm.locator("dl > div").filter({ hasText: /^Model/ })).not.toContainText(/default/i);
+  await expect(activeAgentForm.locator("dl > div").filter({ hasText: /^Effort/ })).not.toContainText(/default/i);
   await activeAgentForm.getByText("Manage available provider models", { exact: true }).click();
   await activeAgentForm.getByLabel("Enable Browser Fast").uncheck();
   const modelPolicyResponsePromise = page.waitForResponse((response) =>
@@ -903,11 +903,10 @@ test("shows saved instructions and Runtime selections only on authenticated agen
   await activeAgentForm.getByRole("button", { name: "Save launch profile" }).click();
   const launchProfileResponse = await launchProfileResponsePromise;
   expect(launchProfileResponse.ok()).toBe(true);
-  const launchProfileBody = await launchProfileResponse.text();
-  expect(launchProfileBody).not.toContain("gpt-browser-deep");
-  expect(launchProfileBody).not.toContain("medium");
-  await expect(activeAgentForm.getByText("Model: Browser Deep", { exact: true })).toBeVisible();
-  await expect(activeAgentForm.getByText("Reasoning: medium", { exact: true })).toBeVisible();
+  const launchProfileBody = await launchProfileResponse.json();
+  expect(launchProfileBody.agents).toContainEqual(expect.objectContaining({ model: { provider: "openai", id: "gpt-browser-deep" }, reasoningLevel: "medium" }));
+  await expect(activeAgentForm.locator("dl > div").filter({ hasText: /^Model/ }).locator("dd")).toHaveText("Browser Deep");
+  await expect(activeAgentForm.locator("dl > div").filter({ hasText: /^Effort/ }).locator("dd")).toHaveText("Medium");
   await page.reload();
   await activeAgentForm.getByRole("tab", { name: "Runtime" }).click();
   await expect(activeAgentForm.getByRole("combobox", { name: "Provider", exact: true })).toHaveValue("openai");
@@ -930,7 +929,7 @@ test("lists agents, opens a detail page, and adds an agent", async ({ page, requ
   })).status, workspace.id)).toBe(200);
 
   const table = page.getByRole("table", { name: "Agents", exact: true });
-  await expect(table.getByRole("columnheader")).toHaveText(["Name", "Description", "Actions"]);
+  await expect(table.getByRole("columnheader")).toHaveText(["Name", "Model", "Effort", "Description", "Actions"]);
   await expect(table.getByRole("cell", { name: /^Builder Agent @builder$/ })).toBeVisible();
   await expect(table.getByRole("cell", { name: "Implements features and verifies changes.", exact: true })).toBeVisible();
   await expect(table).toHaveCSS("font-size", "14px");
@@ -984,10 +983,11 @@ test("lists agents, opens a detail page, and adds an agent", async ({ page, requ
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("settings-agent-edit-mobile.png") });
   await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(page.getByText("Model: Browser Deep", { exact: true })).toBeVisible();
-  await expect(page.getByText("Reasoning: high", { exact: true })).toBeVisible();
-  await expect(page.getByText("Skills configured for new sessions (1): configured", { exact: true })).toBeVisible();
-  await expect(page.getByText("Agent instructions: configured", { exact: true })).toBeVisible();
+  const profileSummary = page.locator("form").filter({ hasText: "Private launch profile" }).locator("dl");
+  await expect(profileSummary.locator("div").filter({ hasText: /^Model/ }).locator("dd")).toHaveText("Browser Deep");
+  await expect(profileSummary.locator("div").filter({ hasText: /^Effort/ }).locator("dd")).toHaveText("High");
+  await expect(profileSummary.locator("div").filter({ hasText: /^Skills for new sessions/ }).locator("dd")).toHaveText("1 selected");
+  await expect(profileSummary.locator("div").filter({ hasText: /^Agent instructions/ }).locator("dd")).toHaveText("Configured");
   const createdIdentityForm = page.locator("form").filter({ hasText: "The name identifies the agent" });
   await createdIdentityForm.getByLabel("Name", { exact: true }).fill("Browser Lead Review Agent");
   await createdIdentityForm.getByRole("button", { name: "Save identity" }).click();
@@ -1148,7 +1148,7 @@ test("saves a Codex skill list only when the selection changes", async ({ page, 
   await launchProfile.getByRole("tab", { name: "Skills" }).click();
   await expect(launchProfile.getByRole("checkbox", { name: /pdf:pdf/ })).toBeChecked();
   await launchProfile.getByRole("button", { name: "Save launch profile" }).click();
-  await expect(launchProfile.getByText("Skills for new sessions: all", { exact: true })).toBeVisible();
+  await expect(launchProfile.locator("dl > div").filter({ hasText: /^Skills for new sessions/ }).locator("dd")).toHaveText("Adapter defaults");
   expect(saved.at(-1)?.runtimeAdapter).toBe("codex");
   expect(saved.at(-1)).not.toHaveProperty("skillIds");
 
@@ -1660,7 +1660,7 @@ test("Agent table handles empty Workspaces and retains the member access boundar
   const { workspace } = await response.json();
   expect((await request.post(`${conversationsBase}/workspaces/${workspace.id}/members`, { data: { identityId: owner.identityId, mentionHandle: "owner", accessRole: "owner" } })).ok()).toBe(true);
   await launchAuthenticated(page, request, `/app/workspaces/${workspace.id}/agents`);
-  await expect(page.getByRole("table", { name: "Agents", exact: true }).getByRole("columnheader")).toHaveText(["Name", "Description", "Actions"]);
+  await expect(page.getByRole("table", { name: "Agents", exact: true }).getByRole("columnheader")).toHaveText(["Name", "Model", "Effort", "Description", "Actions"]);
   await expect(page.getByText("No agents belong to this Workspace yet.", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Add agent", exact: true })).toHaveCount(1);
   await page.screenshot({ path: info.outputPath("agents-table-empty.png") });

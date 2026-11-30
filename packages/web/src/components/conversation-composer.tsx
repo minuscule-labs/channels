@@ -1,3 +1,5 @@
+import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
+import { agentProfileLabel } from "../lib/agent-profile";
 import type { ConversationMessage, Participant } from "@minu/channels-core/types";
 import { hasChannelMentionCollision, mentionHandles } from "@minu/channels-core/mentions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,6 +34,7 @@ interface MentionSuggestion {
   id: string;
   handle: string;
   label: string;
+  profile?: string;
 }
 
 function readDraft(workspaceId: string, conversationId: string, authorIdentityId: string): string {
@@ -46,6 +49,7 @@ export function ConversationComposer({
   currentHumanIdentityId,
   identityStatus,
   agents,
+  agentProfiles,
   activity,
   readOnlyReason,
   thread = false,
@@ -57,7 +61,9 @@ export function ConversationComposer({
   conversationId: string;
   currentHumanIdentityId?: string;
   identityStatus: "loading" | "ready" | "unavailable";
+  agentProfiles?: ReadonlyMap<string, LocalAgentProfileSummary>;
   agents?: ReadonlyArray<AgentActivityState>;
+
   activity?: ReactNode;
   readOnlyReason?: string;
   thread?: boolean;
@@ -251,10 +257,12 @@ export function ConversationComposer({
         .map((participant) => ({
           id: participant.id,
           handle: participant.handle ?? participant.id,
-          label: `${participant.displayName ?? participant.type} · ${participant.type}`,
+          label: participant.displayName ?? "",
+          ...((participant.type === "agent" || participant.type === "service") && agentProfiles
+            ? { profile: agentProfileLabel(agentProfiles.get(participant.id), "mention") } : {}),
         })),
     ].filter(({ handle }) => handle.toLowerCase().startsWith(mentionQuery.value)).slice(0, 6);
-  }, [dismissedMention, mentionIdentity, mentionQuery, participants]);
+  }, [dismissedMention, mentionIdentity, mentionQuery, participants, agentProfiles]);
 
   useEffect(() => setSelectedSuggestion(0), [mentionIdentity, suggestions.length]);
   const activeSuggestionIndex = Math.min(selectedSuggestion, Math.max(0, suggestions.length - 1));
@@ -536,8 +544,8 @@ export function ConversationComposer({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => insertMention(suggestion)}
               >
-                <span className="font-mono">@{suggestion.handle}</span>
-                <span className="truncate pl-4 text-xs text-[var(--muted)]">{suggestion.label}</span>
+                <span className="min-w-0 flex-1 truncate font-mono">@{suggestion.handle}</span>
+                <span className="max-w-[65%] truncate pl-4 text-xs text-[var(--muted)]" title={[suggestion.label, suggestion.profile].filter(Boolean).join(" · ")}>{suggestion.profile ?? suggestion.label}</span>
               </button>
             ))}
           </div>

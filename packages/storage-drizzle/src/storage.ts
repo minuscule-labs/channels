@@ -1,6 +1,8 @@
 import { mutableDeliveryActor } from "./delivery-authority.ts";
 import { createIntent, readIntent, claimIntent, settleIntent } from "./steering.ts";
 import type { SteeringIntent, SteeringSubmission } from "@minu/channels-core";
+import { threadCreationAttribution } from "@minu/channels-core";
+
 import { listInbox, listActivity } from "./inbox.ts";
 import { backfillMessageSearchText, searchMessages } from "./search.ts";
 import { createClient, LibsqlError, type Client } from "@libsql/client";
@@ -69,7 +71,7 @@ function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<Con
       rootMessageId: row.rootMessageId,
       context: row.threadContext ?? [],
       ...(row.focusedTask ? { task: row.focusedTask } : {}),
-      ...(row.threadCreatorIdentityId && row.threadCreationSource ? { createdBy: { identityId: row.threadCreatorIdentityId, source: row.threadCreationSource } } : {}),
+      ...(row.threadCreationAttribution ? { createdBy: row.threadCreationAttribution } : row.threadCreatorIdentityId && row.threadCreationSource ? { createdBy: { identityId: row.threadCreatorIdentityId, source: row.threadCreationSource } } : {}),
     },
   } : {}) };
 }
@@ -605,7 +607,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         rosterRevision: conversation.rosterRevision,
         parentConversationId: conversation.thread?.parentConversationId,
         rootMessageId: conversation.thread?.rootMessageId,
-        threadCreatorIdentityId: conversation.thread?.createdBy?.identityId,
+        threadCreatorIdentityId: conversation.thread?.createdBy?.authorizedByIdentityId ?? conversation.thread?.createdBy?.identityId,
+        threadCreationAttribution: conversation.thread?.createdBy,
         threadCreationSource: conversation.thread?.createdBy?.source,
         threadContext: conversation.thread?.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed" as const, editable: false } } : {}) })),
       });
@@ -773,6 +776,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         WHERE c.id = ?`, args: [options.actorIdentityId, origin.parentConversationId] });
       const parent = rows[0];
       const admission = options.administratorAdmission;
+      const attribution = threadCreationAttribution(options.actorIdentityId, admission);
       const expired = () => admission && (!Number.isFinite(Date.parse(admission.expiresAt)) || Date.parse(admission.expiresAt) <= Date.now());
       if (!parent || parent.workspace_id !== candidate.workspaceId || parent.parent_conversation_id !== null
         || parent.roster_revision !== options.expectedRosterRevision || parent.workspace_status !== "active"
@@ -792,9 +796,10 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       else {
         await sealThreadContext(transaction, origin.parentConversationId, origin.context);
         await transaction.execute({ sql: `INSERT INTO conversations
-          (id, workspace_id, name, folder_id, created_at, next_sequence, roster_revision, parent_conversation_id, root_message_id, thread_context_json, thread_creator_identity_id, thread_creation_source)
-          VALUES (?, ?, ?, NULL, ?, 1, ?, ?, ?, ?, ?, ?)`, args: [candidate.id, candidate.workspaceId, candidate.name,
-          candidate.createdAt, candidate.rosterRevision, origin.parentConversationId, origin.rootMessageId, JSON.stringify(origin.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))), options.actorIdentityId, admission ? "api" : "human"] });
+          (id, workspace_id, name, folder_id, created_at, next_sequence, roster_revision, parent_conversation_id, root_message_id, thread_context_json, thread_creator_identity_id, thread_creation_source, thread_creation_attribution_json)
+          VALUES (?, ?, ?, NULL, ?, 1, ?, ?, ?, ?, ?, ?, ?)`, args: [candidate.id, candidate.workspaceId, candidate.name,
+          candidate.createdAt, candidate.rosterRevision, origin.parentConversationId, origin.rootMessageId, JSON.stringify(origin.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))), options.actorIdentityId, admission ? "api" : "human", JSON.stringify(attribution)] });
+
         for (const [position, participant] of candidate.participants.entries()) await transaction.execute({ sql: `INSERT INTO participants
           (conversation_id, id, handle, type, display_name, role, profile, status, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [candidate.id, participant.id, participant.handle ?? null, participant.type, participant.displayName ?? null,

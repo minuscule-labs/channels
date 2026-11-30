@@ -316,7 +316,7 @@ export interface LocalControlServiceOptions {
   authoredSkillPublicationEnabled?: boolean;
   lifecycle?: LocalControlAgentLifecyclePort;
   diagnosticReads?: Pick<LocalAgentDiagnosticReads, "history" | "detail" | "report">;
-  sessionInspections?: Pick<LocalAgentSessionInspections, "read" | "events">;
+  sessionInspections?: Pick<LocalAgentSessionInspections, "read" | "events"> & Partial<Pick<LocalAgentSessionInspections, "profiles">>;
   deliveryReads?: Pick<LocalDeliveryReads, "read">;
   statusTimeoutMs?: number;
 }
@@ -1027,6 +1027,11 @@ export class LocalControlService {
       throw new LocalConfigurationRequestError("Not found", 404, "unavailable");
     }
     return this.options.lifecycle.listConversationTurnFailures(conversationId, actorIdentityId, limit);
+  }
+
+  async conversationAgentProfiles(conversationId: string, actor: string, signal?: AbortSignal) {
+    if (!this.options.sessionInspections?.profiles) throw new LocalConfigurationRequestError("Not found", 404, "unavailable");
+    return this.options.sessionInspections.profiles(conversationId, actor, signal);
   }
 
   async agentSessionInspection(conversationId: string, identityId: string, actorIdentityId: string, signal?: AbortSignal) {
@@ -1794,6 +1799,22 @@ export async function createLocalControlHttpServer(
         }
         json(response, request.method === "POST" ? 202 : 200, value, origin);
         return;
+      }
+      const profilesMatch = path.match(/^\/local\/conversations\/([^/]+)\/agent-profiles$/);
+      if (profilesMatch && request.method === "GET" && browserSession) {
+        if (url.search) throw new LocalConfigurationRequestError("Invalid profile query", 400, "invalid");
+        const controller = new AbortController();
+        const disconnected = () => controller.abort();
+        response.once("close", disconnected);
+        let value;
+        try { value = await options.service.conversationAgentProfiles(decodeURIComponent(profilesMatch[1]!), browserSession.identityId, controller.signal); }
+        finally { response.off("close", disconnected); }
+        if (response.destroyed) return;
+        const fresh = options.browserSessions?.authenticate(request.headers.cookie);
+        if (!fresh || fresh.scope !== browserSession.scope || fresh.identityId !== browserSession.identityId) {
+          json(response, 401, { error: "Local browser session required" }, origin); return;
+        }
+        json(response, 200, value, origin); return;
       }
       const agentStatusMatch = path.match(/^\/local\/conversations\/([^/]+)\/agents\/([^/]+)$/);
       if (agentStatusMatch && request.method === "GET") {

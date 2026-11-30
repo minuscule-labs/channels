@@ -1,6 +1,6 @@
 # Local MCP
 
-This delivery adds a local stdio adapter to the status API shipped in v0.0.48. It works independently of hosted account/Workspace design. The small tool set maps to the same generic API: `conversation_inspect` uses `conversation.inspect`; `conversation_messages` and `conversation_search` require explicit `conversation.read`. `conversation_thread_create` independently requires `conversation.thread.create` and creates/reopens an existing human message thread as the key owner. No tool posts messages or runs agents.
+This delivery adds a local stdio adapter to the status API shipped in v0.0.48. It works independently of hosted account/Workspace design. The small tool set maps to the same generic API: `conversation_inspect` uses `conversation.inspect`; `conversation_messages` and `conversation_search` require explicit `conversation.read`. `conversation_thread_create` independently requires `conversation.thread.create` and creates/reopens a message thread under the external-agent identity with the key owner’s authorization. No tool posts messages or runs agents.
 
 ## Setup
 
@@ -79,7 +79,7 @@ is off; reading a returned thread separately requires Read messages and an
 appropriate direct/inherited thread grant. A direct thread target cannot create
 nested threads. The result is only `{version: 1, conversationId, threadId}`.
 
-This uses the existing human message-thread model: one thread per parent/root,
+This uses the existing message-thread model: one thread per parent/root,
 normal bounded public background captured at first creation, inherited
 membership/lifecycle, no initial child post and no automatic worker start. The
 five-open-child limit applies only to native agent-created focused tasks.
@@ -94,3 +94,10 @@ admission inside the atomic create/replay transaction.
 ## Native delegation and hosted access
 
 Native focused task execution uses the separate `channels_delegate_task` tool in an eligible owned Pi session. It does not expand this external MCP catalogue or upgrade API keys. See [native tasks](native-thread-workflow.md). Hosted access remains a separate track.
+
+## External-agent attribution
+
+Credentials have a separate public **Agent name** for new external actions.
+New threads identify the external agent and retain the human key owner as the
+authorizing principal. Rotation preserves the external identity, and historical
+threads are not rewritten. See [external-agent attribution](external-agent-attribution.md).

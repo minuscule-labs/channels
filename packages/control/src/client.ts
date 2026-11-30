@@ -1,3 +1,4 @@
+import type { LocalConversationAgentProfiles } from "./contracts.ts";
 import type {
   ConversationMetadata,
   EffectiveConversationLifecycle,
@@ -204,6 +205,10 @@ export class LocalControlClient {
     return this.get<LocalConversationTurnFailuresResponse>(
       `/local/conversations/${encodeURIComponent(conversationId)}/turn-failures${search}`,
     );
+  }
+
+  async conversationAgentProfiles(conversationId: string, signal?: AbortSignal): Promise<LocalConversationAgentProfiles> {
+    return this.request(`/local/conversations/${encodeURIComponent(conversationId)}/agent-profiles`, { signal });
   }
 
   async agentSessionInspection(conversationId: string, identityId: string, signal?: AbortSignal): Promise<LocalAgentSessionInspection> {

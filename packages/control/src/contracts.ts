@@ -1,3 +1,15 @@
+/** Compact, privileged projection: never includes prompts, skills or Runtime identifiers. */
+export interface LocalAgentProfileSummary {
+  identityId: string;
+  capturedAt: string;
+  running?: Pick<LocalRuntimeSessionProfile, "model" | "reasoning">;
+  saved?: { model?: { provider: string; id: string }; reasoningLevel?: LocalReasoningLevel };
+}
+export interface LocalConversationAgentProfiles {
+  protocolVersion: typeof LOCAL_CONTROL_PROTOCOL_VERSION;
+  conversationId: string;
+  agents: LocalAgentProfileSummary[];
+}
 import type { DiagnosticDetail, DiagnosticHistory, DeliveryHistory, DeliveryDetail } from "@minu/channels-relay";
 import type { ConversationPreset, ConversationSetup, ConversationCreationSetup, ConversationSettings } from "@minu/channels-relay";
 export type { ConversationPreset, ConversationSetup, ConversationCreationSetup, ConversationSettings } from "@minu/channels-relay";
@@ -88,6 +100,7 @@ export interface LocalAgentCredentialSummary {
   principalIdentityId: string;
   requestId: string;
   name: string;
+  externalAgent?: import("@minu/channels-core/types").ExternalAgentIdentity;
   capabilities: AgentCredentialCapability[];
   scope: AgentCredentialScopeInput;
   revision: number;
@@ -102,6 +115,7 @@ export interface LocalAgentCredentialIssue { credential: LocalAgentCredentialSum
 export interface CreateLocalAgentCredentialInput {
   requestId: string;
   name: string;
+  externalAgentName?: string;
   capabilities: AgentCredentialCapability[];
   scope: AgentCredentialScopeInput;
   expiresAt?: string;
@@ -109,6 +123,7 @@ export interface CreateLocalAgentCredentialInput {
 export interface UpdateLocalAgentCredentialInput {
   expectedRevision: number;
   name?: string;
+  externalAgentName?: string;
   capabilities?: AgentCredentialCapability[];
   scope?: AgentCredentialScopeInput;
   expiresAt?: string;
@@ -159,6 +174,9 @@ export interface LocalWorkspaceAgentConfigurationSummary {
   runtimeConfigured: boolean;
   /** Authenticated local-control display label; never exposed by public Conversation APIs. */
   runtimeAdapter?: string;
+  /** Saved choices for future sessions, not a live Runtime observation. */
+  model?: { provider: string; id: string };
+  reasoningLevel?: LocalReasoningLevel;
   modelConfigured: boolean;
   reasoningConfigured: boolean;
   skillsConfigured: boolean;

@@ -19,6 +19,7 @@ import {
   ConversationAttachmentUnavailableError,
   ConversationFolderConflictError,
   ConversationThreadUnavailableError,
+  threadCreationAttribution,
   ConversationResponseRetiredError,
   InMemoryConversationStorage,
   type ConversationAttachmentRecord,
@@ -860,7 +861,7 @@ export class ConversationService {
         createdAt: new Date().toISOString(),
         messages: [],
         thread: { parentConversationId: conversationId, rootMessageId: root.id, context,
-          createdBy: { identityId: actor.id, source: input.administratorAdmission ? "api" : "human" } },
+          createdBy: threadCreationAttribution(actor.id, input.administratorAdmission) },
       }, { actorIdentityId: actor.id, expectedRosterRevision: parent.rosterRevision,
         administratorAdmission: input.administratorAdmission }).catch(error => {
         if (error instanceof ConversationThreadUnavailableError) throw new ConversationConflictError("Thread target changed or is unavailable");

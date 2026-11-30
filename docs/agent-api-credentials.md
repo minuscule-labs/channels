@@ -200,16 +200,16 @@ Returns only `{version: 1, conversationId, threadId}` with HTTP 200. The existin
 one-thread-per-parent/root identity supplies durable retry recovery, including
 human/API races and restarts. Existing threads retain their original background.
 The operation uses normal public snapshot/inherited membership/lifecycle behavior,
-posts no child message and starts no agents. This is a delegated-human operation;
-managed agents creating titled handoff children during turns are a later feature.
-Their five-open-child rule does not apply here.
+posts no child message and starts no agents. The external agent receives attribution,
+while the human principal authorizes the operation. Native agent-created focused
+tasks use their separate workflow; their five-open-child rule does not apply here.
 
 Input is at most 4 KiB, output at most 2 KiB, and the parsing/admission budget is
 five seconds. At most four active requests and four actual source writes are
 outstanding; abandoned calls retain source slots until settlement. Core creation
 has an expiring admission and transactionally checks current Workspace, principal,
 owner/admin role, participation, roster, root, depth and lifecycle on creation and
-replay. Additive Conversation migration 0015 stores the human creator and human/API source. Legacy threads retain unknown attribution, including on replay; existing background and message-thread identity stay intact.
+replay. Conversation migration 0015 retains the human authorizing identity and human/API source. Migration 0017 adds the external actor snapshot for new actions. Legacy attribution is preserved, including on replay; existing background and message-thread identity stay intact.
 
 Credential validation immediately before write admission is the credential
 linearization point. Rotation/revocation/grant edits before admission prevent it;
@@ -226,3 +226,10 @@ and deadlines use 503 thread_create_unavailable; raw errors are withheld. The sa
 Host/Origin, bearer-only, no-query and no-store rules apply. See [MCP thread
 creation](local-mcp.md#message-thread-creation). Installed v0.0.48 has no such route;
 use an isolated updated source server until a packaged update.
+
+## External-agent attribution
+
+Credentials have a separate public **Agent name** for new external actions.
+New threads identify the external agent and retain the human key owner as the
+authorizing principal. Rotation preserves the external identity, and historical
+threads are not rewritten. See [external-agent attribution](external-agent-attribution.md).

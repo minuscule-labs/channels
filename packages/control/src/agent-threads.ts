@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import { z } from "zod";
 import type { ConversationClient } from "@minu/channels-core/client";
 import type { ConversationMetadata } from "@minu/channels-core/types";
-import { AgentCredentialError, type AgentCredentialService } from "./agent-credentials.ts";
+import { credentialExternalAgent, AgentCredentialError, type AgentCredentialService } from "./agent-credentials.ts";
 
 export const AGENT_THREAD_CREATE_PATH = "/api/agent/v1/conversation/threads/create";
 export const AGENT_THREAD_BOUNDS = Object.freeze({ deadlineMs: 5000, inputBytes: 4096, responseBytes: 2048, activeWrites: 4 });
@@ -33,7 +33,7 @@ export class AgentThreadCreates {
   }) {}
 
   async create(secret: string, readInput: (signal: AbortSignal) => Promise<unknown>,
-    release: (result: AgentThreadResult) => void, options: { signal?: AbortSignal } = {}): Promise<void> {
+    release: (result: AgentThreadResult) => void, options: { signal?: AbortSignal; transport?: "api" | "mcp" } = {}): Promise<void> {
     if (options.signal?.aborted || activeWrites >= AGENT_THREAD_BOUNDS.activeWrites) unavailable();
     activeWrites++;
     const cancellation = new AbortController();
@@ -83,7 +83,8 @@ export class AgentThreadCreates {
         guard();
         return this.options.conversations.createThread(parsed.data.conversationId, {
           actorIdentityId: current.principalIdentityId, rootMessageId: parsed.data.rootMessageId,
-          administratorAdmission: { workspaceId: current.workspaceId, expiresAt: new Date(admissionExpiry).toISOString() },
+          administratorAdmission: { workspaceId: current.workspaceId, expiresAt: new Date(admissionExpiry).toISOString(),
+            externalAgent: credentialExternalAgent(current), transport: options.transport ?? "api" },
         });
       });
       void pending.then(() => { sourceWrites--; }, () => { sourceWrites--; });

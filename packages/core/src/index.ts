@@ -37,6 +37,7 @@ export {
   ConversationAttachmentUnavailableError,
   ConversationFolderConflictError,
   ConversationThreadUnavailableError,
+  threadCreationAttribution,
   type HumanThreadCommitOptions,
   type ThreadReportCommitContext,
   ConversationResponseRetiredError,
@@ -61,6 +62,9 @@ export { assertConversationLifecycle, normalizeConversationFolderName } from "./
 export type {
   ConversationThread,
   ConversationThreadOrigin,
+  ExternalAgentIdentity,
+  ThreadCreationAttribution,
+  ThreadAdministratorAdmission,
   CreateThreadInput,
   AddWorkspaceMemberInput,
   AssignConversationFolderInput,

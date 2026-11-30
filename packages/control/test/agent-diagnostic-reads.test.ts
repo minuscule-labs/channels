@@ -125,6 +125,40 @@ async function fixture() {
     async close() { await server.close(); await journal.close(); await core.close(); await rm(directory, { recursive: true, force: true }); } };
 }
 
+test("compact agent profiles expose observed and launch choices without integrations or private data", async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const response = await fetch(`${f.server.endpoint}/local/conversations/${f.conversation.id}/agent-profiles`, { headers: f.headers });
+  assert.equal(response.status, 200);
+  const value = await response.json() as import("../src/contracts.ts").LocalConversationAgentProfiles;
+  const profile = value.agents.find(p => p.identityId === f.agent.id)!;
+  assert.deepEqual(profile.saved, { model: { provider: "provider", id: "future-model" }, reasoningLevel: "high" });
+  assert.deepEqual(profile.running, { model: { status: "verified", provider: "provider", id: "running-model" }, reasoning: { status: "verified", level: "low" } });
+  assert.equal(f.profileReads(), 1); assert.equal(f.integrationReads(), 0); assert.equal(f.eventReads(), 0);
+  assert.doesNotMatch(JSON.stringify(value), /SECRET|skill|binding|runtimeOwner|runtimeSession|persona|prompt/);
+  const now = new Date().toISOString();
+  assert.ok(await f.store.acquireBindingLease(f.binding.id, "profile-test", now, new Date(Date.now() + 60_000).toISOString()));
+  assert.ok(await f.store.updateBindingState(f.binding.id, 3, "profile-test", "sleeping", undefined, now));
+  const sleeping = await f.sessionInspections.profiles(f.conversation.id, f.owner.id);
+  assert.equal(sleeping.agents.find(p => p.identityId === f.agent.id)?.running, undefined);
+  assert.equal(f.profileReads(), 1, "A sleeping worker is never contacted");
+});
+
+test("compact agent profiles reject access loss during reads and invalid queries", async t => {
+  for (const mode of ["role", "session"] as const) {
+    const f = await fixture(); t.after(() => f.close());
+    const url = `${f.server.endpoint}/local/conversations/${f.conversation.id}/agent-profiles`;
+    assert.equal((await fetch(`${url}?private=1`, { headers: f.headers })).status, 400);
+    assert.equal((await fetch(url, { headers: { ...f.headers, cookie: "" } })).status, 401);
+    const entered = gate(), pending = gate();
+    f.profileReader(async () => { entered.release(); await pending.promise; return f.profile(); });
+    const reading = fetch(url, { headers: f.headers });
+    await entered.promise;
+    try { if (mode === "role") await f.member({ accessRole: "member" }); else f.expire(); }
+    finally { pending.release(); }
+    assert.equal((await reading).status, mode === "role" ? 404 : 401);
+  }
+});
+
 test("message delivery trails are exact-owned, projected, bounded, read-only and kept out of reports", async context => {
   const f = await fixture(); context.after(() => f.close());
   const before = JSON.stringify(await f.store.getSessionInspectionRecords(f.workspace.id, f.conversation.id, f.agent.id));

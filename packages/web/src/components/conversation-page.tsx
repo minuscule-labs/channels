@@ -1,3 +1,4 @@
+import { ThreadCreationInfo } from "./thread-creation-info";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -242,6 +243,16 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     && currentIdentity?.type === "human" && currentIdentity.status === "active" && currentMembership?.status === "active"
     && (currentMembership.accessRole === "owner" || currentMembership.accessRole === "admin");
   const canOpenDiagnostics = canViewTurnFailureNotices && canManageAgents;
+  const profiles = useQuery({
+    queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId),
+    queryFn: ({ signal }) => localControl.conversationAgentProfiles(conversationId, signal),
+    enabled: canOpenDiagnostics,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const agentProfiles = useMemo(() => canOpenDiagnostics && !profiles.isError
+    ? new Map(profiles.data?.agents.map(profile => [profile.identityId, profile])) : undefined,
+    [canOpenDiagnostics, profiles.data, profiles.isError]);
   const deliveryContext: MessageDeliveryContext = {
     viewerId,
     conversationId,
@@ -257,7 +268,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     },
   };
+
   const refreshAgentState = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceConfiguration(workspaceId) });
@@ -363,7 +376,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     return () => {
       // Purge privileged Phase 1 projections on observed access/identity loss and navigation.
       // New history/detail/report data never enters this shared cache.
-      for (const queryKey of [queryKeys.localConversationTurnFailures(conversationId, humanId), queryKeys.localConversationAgents(conversationId)]) {
+      for (const queryKey of [queryKeys.localConversationTurnFailures(conversationId, humanId), queryKeys.localConversationAgents(conversationId), queryKeys.localConversationAgentProfiles(conversationId, humanId)]) {
         void queryClient.cancelQueries({ queryKey, exact: true });
         queryClient.removeQueries({ queryKey, exact: true });
       }
@@ -396,6 +409,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const [refreshingParticipants, setRefreshingParticipants] = useState<ReadonlySet<string>>(new Set());
   const [participantSnapshots, setParticipantSnapshots] = useState<ReadonlyMap<string, { receivedAt: number; attemptedAt: number; refreshFailed: boolean; refreshError?: string }>>(new Map());
   const refreshParticipant = async (identityId: string) => {
+    void profiles.refetch();
     if (refreshingParticipants.has(identityId)) return;
     setRefreshingParticipants(current => new Set(current).add(identityId));
     try {
@@ -456,6 +470,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     } else focusMessage(sequence);
   };
   const participantFeedback = {
+    threadCreation: metadata.data?.thread?.createdBy,
+    agentProfiles,
     diagnosticScope: canOpenDiagnostics ? { humanIdentityId: currentSession.data!.identityId, workspaceId, conversationId } : undefined,
     onViewMessage: viewMessage,
     pendingActions,
@@ -690,10 +706,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             This Conversation is archived and read-only. Reopen it to send messages, edit participants, or manage agents.
           </div>
         ) : null}
-        {activeThread && metadata.data.thread?.createdBy?.source === "api" ? <p aria-label="Thread creation" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)] sm:px-6">
-          Started by {metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.displayName
-            ?? metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.handle ?? "a former participant"} via API
-        </p> : null}
+        {activeThread ? <ThreadCreationInfo createdBy={metadata.data.thread?.createdBy} /> : null}
         {focusedTask?<div aria-label="Focused task status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
           <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"}</span>
           {focusedTask.result&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
@@ -820,6 +833,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           participants={participants}
           workspaceId={workspaceId}
           conversationId={conversationId}
+          agentProfiles={agentProfiles}
           currentHumanIdentityId={currentSession.isSuccess ? currentSession.data.identityId : undefined}
           identityStatus={currentSession.isPending ? "loading" : currentSession.isError ? "unavailable" : "ready"}
           thread={activeThread}
@@ -889,6 +903,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         />
       </Dialog.Content> : null}
       {issueDialogParticipant ? <ParticipantDetailsDialog
+        profile={agentProfiles?.get(issueDialogParticipant.id)}
         participant={issueDialogParticipant}
         agent={localAgentMap?.get(issueDialogParticipant.id)}
         messages={messages.data ?? []}

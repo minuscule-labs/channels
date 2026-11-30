@@ -23,3 +23,7 @@ Required CI supplies broad integration, browser and packaging coverage for the f
 ## V1 limits
 
 Queue stays default. Exact-turn steering is advertised only for verified Codex workers. Pi/Claude and older workers remain unavailable. Images, authored-skill invocation mutations, account preferences, slash commands, queue reorder and a separate outbox are deferred. Unknown steering outcomes never replay automatically.
+
+## Main integration
+
+Merged current main's model visibility and external agent attribution into the review branch. Kept attribution alongside context sealing and both composer features. Steering migrations now follow main's `0018_external_agent_attribution` as `0019_message_admission` and `0020_steering_intents`. Focused core/storage thread, admission, migration and authenticated API checks pass (12 tests); two single-worker browser cases verify model/effort visibility and exact-turn steering/lost-response recovery. Affected builds and web types pass. Required CI must pass again for this combined target before merging.
