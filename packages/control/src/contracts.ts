@@ -389,6 +389,10 @@ export interface LocalControlCapabilities {
     agentSkills: boolean;
     authoredContent?: boolean;
     authoredSkillPublication?: boolean;
+    /** Authenticated durable steering routes; exact-turn eligibility is checked per agent. */
+    messageSteering?: boolean;
+    /** Authenticated viewer-specific pending projections and guarded mutations. */
+    pendingMessageEdits?: boolean;
     agentStart: boolean;
     agentReplace: boolean;
     agentStop: boolean;

@@ -517,7 +517,11 @@ for (const persistent of [false, true]) {
       assert.match(f.runtime.startConfigs.at(-1)?.appendSystemPrompt ?? "", /PINNED_INSTRUCTIONS_V1/);
       assert.doesNotMatch(f.runtime.startConfigs.at(-1)?.appendSystemPrompt ?? "", /PENDING_INSTRUCTIONS_V2/);
       assert.doesNotMatch(f.runtime.startConfigs.at(-1)?.appendSystemPrompt ?? "", /EXCLUDED_BEFORE_FRESH/);
-      assert.deepEqual(await f.client.listMessages(f.conversation.id), before);
+      const after = await f.client.listMessages(f.conversation.id);
+      assert.deepEqual(after, before.map(message => message.body === "RECENT_PUBLIC_DECISION"
+        ? { ...message, delivery: { ...message.delivery!, state: "sealed", editable: false } } : message));
+      assert.equal(before.at(-1)?.delivery?.state, "pending");
+      assert.equal(after.at(-1)?.delivery?.state, "sealed", "Replacement context seals the admitted revision");
       assert.equal(await store.getCursor(f.conversation.id, f.agent.id), before.at(-1)?.sequence);
       assert.deepEqual(f.runtime.sentInputs, [], "Historical triggers must not be replayed");
       const history = await store.listSessionHistory(f.conversation.id, f.agent.id);

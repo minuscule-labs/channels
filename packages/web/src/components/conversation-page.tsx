@@ -30,6 +30,10 @@ import { ParticipantDetailsDialog } from "./participant-details-dialog";
 import { Drawer } from "./ui/drawer";
 import { ErrorNotice } from "./ui/error-notice";
 import { isFindShortcut, isMacPlatform, useSearchLauncher } from "../lib/search";
+import { mergeMessages } from "../lib/messages";
+import { withDeliveries } from "../lib/steering";
+import { resolvePendingMessageControl, resolveSteeringControl } from "../lib/steering-control";
+import { MessageDeliveryControls, type MessageDeliveryContext } from "./steering-controls";
 
 export function ConversationPage() {
   const { workspaceId, conversationId } = useParams({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
@@ -203,6 +207,25 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     retry: false,
     refetchInterval: (query) => query.state.status === "error" ? 30_000 : 5_000,
   });
+  // Live steering/editing exists only behind verified durable control routes; otherwise rows stay immutable.
+  const steeringControl = useMemo(() => resolveSteeringControl(localControl, localCapabilities.data), [localCapabilities.data]);
+  const pendingControl = useMemo(() => resolvePendingMessageControl(localControl, localCapabilities.data), [localCapabilities.data]);
+  const viewerId = currentSession.isSuccess ? currentSession.data.identityId : undefined;
+  const deliveriesKey = queryKeys.messageDeliveries(conversationId, viewerId ?? "");
+  const deliveries = useQuery({
+    queryKey: deliveriesKey,
+    queryFn: async () => new Map((await pendingControl!.conversationMessages(conversationId))
+      .flatMap((message) => message.delivery ? [[message.id, message.delivery] as const] : [])),
+    enabled: Boolean(pendingControl && viewerId),
+    retry: false,
+    refetchInterval: 5_000,
+  });
+  useEffect(() => {
+    if (pendingControl && viewerId) void queryClient.invalidateQueries({ queryKey: deliveriesKey, exact: true });
+  }, [messages.dataUpdatedAt]);
+  // A failed projection read falls back to immutable rows rather than stale mutability.
+  const timelineMessages = useMemo(() => withDeliveries(messages.data ?? [], deliveries.isError ? undefined : deliveries.data),
+    [messages.data, deliveries.data, deliveries.isError]);
   const { connection, retry, reconciliationVersion } = useLiveConversation(conversationId, currentSession.data?.identityId, {
     suspended: Boolean(lifecycle.data && lifecycle.data.state !== "active"),
     parentId: metadata.data?.thread?.parentConversationId,
@@ -230,6 +253,22 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const agentProfiles = useMemo(() => canOpenDiagnostics && !profiles.isError
     ? new Map(profiles.data?.agents.map(profile => [profile.identityId, profile])) : undefined,
     [canOpenDiagnostics, profiles.data, profiles.isError]);
+  const deliveryContext: MessageDeliveryContext = {
+    viewerId,
+    conversationId,
+    participants,
+    agents: localAgents.isError ? undefined : localAgents.data?.agents,
+    steering: steeringControl,
+    pending: pendingControl,
+    projectionReady: Boolean(pendingControl) && deliveries.isSuccess && !deliveries.isError,
+    onMessage: (message) => {
+      if (message) queryClient.setQueryData<ConversationMessage[]>(queryKeys.conversationMessages(conversationId), (current) => mergeMessages(current, [message]));
+      void queryClient.invalidateQueries({ queryKey: deliveriesKey, exact: true });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
+    },
+  };
+
   const refreshAgentState = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
@@ -735,7 +774,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               <div className="mt-2"><MessageMarkdown body={threadRoot.body} /><MessageImages attachments={threadRoot.attachments ?? []} conversationId={threadRoot.conversationId} /></div>
             </article> : null}
             <ConversationTimeline
-              messages={messages.data ?? []}
+              messages={timelineMessages}
+              renderMessageDelivery={(message) => "delivery" in message || (pendingControl && viewerId && message.participantId === viewerId)
+                ? <MessageDeliveryControls key={`${message.id}:${viewerId ?? ""}`} message={message} context={deliveryContext} /> : null}
               threads={threads.data?.filter(thread=>!thread.thread.task)}
               threadUnread={threadUnread}
               hideEmptyState={activeThread}
@@ -798,6 +839,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           thread={activeThread}
           defaultRecipientId={threadDefaultRecipient(metadata.data)}
           agents={localAgents.isError ? undefined : localAgents.data?.agents}
+          steering={steeringControl}
           activity={<ConversationActivityStrip agents={localAgents.data?.agents ?? []} participants={participants} />}
           readOnlyReason={taskClosed ? "This focused task is closed." : taskBusy ? "The focused task is running. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />

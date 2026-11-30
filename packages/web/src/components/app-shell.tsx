@@ -158,7 +158,11 @@ export function AppShell() {
   useQueries({
     queries: observedConversations.map((conversation) => ({
       queryKey: queryKeys.conversationMessages(conversation.id),
-      queryFn: () => conversations.listMessages(conversation.id, { limit: 100 }),
+      queryFn: async () => {
+        const incoming = await conversations.listMessages(conversation.id, { limit: 100 });
+        // A bounded background refresh must retain history already loaded by the open chat.
+        return mergeMessages(queryClient.getQueryData<ConversationMessage[]>(queryKeys.conversationMessages(conversation.id)), incoming);
+      },
       enabled: Boolean(currentSession.data?.identityId),
       staleTime: Infinity,
     })),

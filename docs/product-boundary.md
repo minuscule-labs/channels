@@ -141,6 +141,10 @@ Do not expand the MVP with richer supervision policy, optional first-mention aut
 
 Architecture consolidation is allowed only when required to ship the items above; it is not an independent MVP project. New lifecycle edge cases should generally be documented unless they expose data loss, duplicate execution, authorization failure, secret leakage, stale output, or inability to recover the shipped flow.
 
+### Approved steering exception
+
+The owner approved explicit steering and editing/cancellation of ordinary pending messages, and resumed implementation in isolated worktrees on November 29, 2026. This is a bounded exception to the steering UI deferral above; the implementation contract and support limits are recorded in [steering and pending messages](steering.md). Queue remains the default. Steering must target one verified working agent's exact current turn, with authenticated authorization, durable delivery outcomes and no automatic replay, retargeting or queue fallback. Pending content becomes immutable before it enters any Runtime context, including another participant's context or a stored thread snapshot. Account preference infrastructure, multi-agent steering, new slash commands and lifecycle changes remain outside this exception.
+
 ## Immediate implementation sequence
 
 1. ~~Bind the browser session to the current human and remove per-message author selection.~~ Implemented with a presentation-safe `/local/session` projection; public Conversations authorization remains future work.

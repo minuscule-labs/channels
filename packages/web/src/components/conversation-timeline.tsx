@@ -2,13 +2,14 @@ import type { LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import { hasChannelMentionCollision } from "@minu/channels-core/mentions";
 import { AlertCircle, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
-import { useId, useMemo, useRef } from "react";
+import { useId, useMemo, useRef, type ReactNode } from "react";
 import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { shortId } from "../lib/messages";
 import { participantHandle, participantLabel } from "../lib/participants";
 import { projectTimeline, type TimelineRow } from "../lib/timeline";
 import { MessageImages } from "./message-images";
 import { MessageMarkdown } from "./message-markdown";
+import type { DeliveredMessage } from "../lib/steering-contract";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "./ui/dropdown-menu";
 
 type BroadcastTargetLabel = "@channel" | "@conversation";
@@ -23,7 +24,9 @@ function MessageRow({
   onOpenThread,
   onCopy,
   canStartThread,
+  delivery,
 }: {
+  delivery?: ReactNode;
   thread?: ConversationThread;
   threadUnread?: number;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
@@ -43,10 +46,12 @@ function MessageRow({
       : `@${participantHandle(participants.find((participant) => participant.id === id), id)}`,
   );
   const timestamp = new Date(message.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const canceled = (message as DeliveredMessage).delivery?.state === "canceled";
 
   return (
     <article
       data-message-sequence={message.sequence}
+      data-delivery-state={(message as DeliveredMessage).delivery?.state}
       tabIndex={-1}
       className={`group px-4 sm:px-6 ${continuation ? "py-2" : "border-t border-[var(--border-subtle)] py-4 first:border-t-0"}`}
       aria-label={`Message ${message.sequence} from ${participantLabel(author, message.participantId)}`}
@@ -74,13 +79,14 @@ function MessageRow({
             </div>
           ) : null}
           {targets.length ? <p className={`${continuation ? "" : "mt-1"} text-[11px] text-[var(--muted)]`}>to {targets.join(", ")}</p> : null}
-          <div className={continuation || targets.length ? "mt-1" : "mt-2"}>
+          <div className={`${continuation || targets.length ? "mt-1" : "mt-2"}${canceled ? " opacity-60" : ""}`}>
             {message.authoredSkill ? <span aria-label="Attached skill" className="mb-1 inline-flex max-w-full rounded border border-[var(--border)] bg-[var(--panel)] px-2 py-0.5 text-xs font-medium">
               <span className="truncate">{message.authoredSkill.name}</span>
             </span> : null}
             <MessageMarkdown body={message.body} />
             <MessageImages attachments={message.attachments ?? []} conversationId={message.conversationId} />
           </div>
+          {delivery}
           {onOpenThread && thread ? <button
             data-thread-navigation
             type="button"
@@ -130,7 +136,8 @@ function MessageRow({
   );
 }
 
-function TimelineRowView({ row, participants, broadcastTargetLabel, thread, threadUnread, onOpenThread, onCopy, canStartThread }: {
+function TimelineRowView({ row, participants, broadcastTargetLabel, thread, threadUnread, onOpenThread, onCopy, canStartThread, renderMessageDelivery }: {
+  renderMessageDelivery?(message: ConversationMessage): ReactNode;
   thread?: ConversationThread;
   threadUnread?: number;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
@@ -151,7 +158,7 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, thread, thre
       </div>
     );
   }
-  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />;
+  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} delivery={renderMessageDelivery?.(row.message)} />;
 }
 
 function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
@@ -195,7 +202,10 @@ export function ConversationTimeline({
   onCopy,
   canStartThread = false,
   hideEmptyState = false,
+  renderMessageDelivery,
 }: {
+  /** Viewer-specific pending/steering state and author actions, rendered under the message body. */
+  renderMessageDelivery?(message: ConversationMessage): ReactNode;
   threads?: ConversationThread[];
   threadUnread?: ReadonlyMap<string, { count: number }>;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
@@ -257,7 +267,7 @@ export function ConversationTimeline({
         ? <TimelineRowView key={item.row.id} row={item.row} participants={attributionParticipants} broadcastTargetLabel={broadcastTargetLabel}
           thread={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
           threadUnread={item.row.kind === "message" ? threadUnread?.get(threadsByRoot.get(item.row.message.id)?.id ?? "")?.count : undefined}
-          onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />
+          onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />
         : <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}
           notice={item.notice}

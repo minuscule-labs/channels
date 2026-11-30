@@ -303,7 +303,7 @@ test("folder storage migration preserves a populated 0010 database and stays usa
   try {
     const after = createClient({ url: legacy.url });
     try {
-      assert.deepEqual(await snapshot(after), { ...before, human_read_cursors: [] });
+      assert.deepEqual(await snapshot(after), { ...before, human_read_cursors: [], steering_intents: [] });
       assert.ok((await after.execute("SELECT agent_task_policy, focused_task_json, task_request_key, task_fingerprint FROM conversations")).rows
         .every(row => row.agent_task_policy === "approval_required" && row.focused_task_json === null && row.task_request_key === null && row.task_fingerprint === null));
       assert.ok((await after.execute("SELECT thread_creator_identity_id, thread_creation_source, thread_creation_attribution_json FROM conversations")).rows

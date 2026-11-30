@@ -180,20 +180,35 @@ const fixtureBindings = {
     }];
   },
 };
-const controlService = new LocalControlService({
-  conversations: {
+const controlConversationDirectory = {
     getConversation: service.getConversation.bind(service),
     listThreads: service.listThreads.bind(service),
     getConversationLifecycle: service.getConversationLifecycle.bind(service),
     updateConversationLifecycle: service.updateConversationLifecycle.bind(service),
     listMessages: service.listMessages.bind(service),
     postMessage: (id, input, options) => service.createMessage(id, input, options?.idempotencyKey),
-  },
+};
+let steeringFixtureToken = "browser-steering-turn-1";
+const steeringFixtureCalls = [];
+const controlService = new LocalControlService({
+  conversations: controlConversationDirectory,
   withConversationMessageAdmission: service.withConversationMessageAdmission.bind(service),
   bindings: fixtureBindings,
   runtimes: fixtureRuntimes,
   lifecycle: {
     available: true,
+    async steeringEligibility(conversationId, participantId) {
+      const base = { participantId, turnScope: conversationId };
+      return controlConversationDirectory.deliveryOperation && conversationId === conversation.id && participantId === agent.id && agentActivity
+        ? { ...base, canSteer: true, targetToken: steeringFixtureToken, triggerSequence: agentActivity.triggerSequence }
+        : { ...base, canSteer: false, reason: "not_working" };
+    },
+    async steerReviewed(conversationId, participantId, token, body) {
+      if (!controlConversationDirectory.deliveryOperation || conversationId !== conversation.id || participantId !== agent.id
+        || token !== steeringFixtureToken || !agentActivity) return { state: "not_delivered", reason: "target_stale" };
+      steeringFixtureCalls.push(body);
+      return { state: "accepted" };
+    },
     // Browser task observation/Close only: real collaboration writes, no worker execution.
     async closeConversationTask(threadId,actorIdentityId) {
       const task=(await service.getConversationMetadata(threadId)).thread?.task;
@@ -322,6 +337,34 @@ const gateway = await createLocalWebServer({
 });
 const controlServer = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", `http://127.0.0.1:${fixturePort}`);
+  if (url.pathname === "/steering-fixture") {
+    if (request.method === "POST") {
+      const action = url.searchParams.get("action");
+      if (action === "enable") {
+        controlConversationDirectory.deliveryOperation = service.deliveryOperation.bind(service);
+        steeringFixtureToken = "browser-steering-turn-1";
+        steeringFixtureCalls.length = 0;
+        agentActivity = { phase: "running", triggerMessageId: initialTrigger.id, triggerSequence: initialTrigger.sequence,
+          startedAt: new Date().toISOString(), queuedTurns: 0, queuedTurnsExact: true };
+      } else if (action === "disable") {
+        delete controlConversationDirectory.deliveryOperation;
+        agentActivity = undefined;
+      } else if (action === "turn") {
+        steeringFixtureToken += "-next";
+        if (agentActivity) agentActivity = { ...agentActivity, triggerSequence: agentActivity.triggerSequence + 1 };
+      } else if (action === "admit") {
+        const messages = await service.listMessages(conversation.id);
+        const message = messages.find(message => message.id === url.searchParams.get("messageId"));
+        if (!message || !await service.admitMessageContext(conversation.id, { messages: [{ messageId: message.id, revision: message.delivery?.revision ?? 1 }] })) {
+          response.writeHead(409).end(); return;
+        }
+      } else { response.writeHead(400).end(); return; }
+    } else if (request.method !== "GET") { response.writeHead(405).end(); return; }
+    response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    response.end(JSON.stringify({ workspaceId: workspace.id, conversationId: conversation.id, authorId: human.id,
+      agentId: agent.id, calls: steeringFixtureCalls }));
+    return;
+  }
   if (request.method === "GET" && url.pathname === "/stream-metrics") {
     response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     response.end(JSON.stringify({ active: activeEventStreams.size, opened: openedEventStreams, topics: [...activeEventStreams].map(({ ids }) => ids) }));

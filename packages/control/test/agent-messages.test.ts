@@ -61,7 +61,13 @@ test("message API: read permission, paging, empty search continuation, thread gr
   const direct = await credentials.create(f.workspace.id, f.owner.id, { requestId: randomUUID(), name: "Exact thread", capabilities: ["conversation.read"], scope: { mode: "locked", conversationId: thread.id, includeThreads: false } });
   assert.equal((await call(f.apiOrigin, direct.secret, { conversationId: thread.id })).status, 200);
   assert.equal((await call(f.apiOrigin, direct.secret, { conversationId: f.conversation.id })).status, 404);
-  assert.deepEqual({ messages: await f.client.listMessages(f.conversation.id), cursor: await f.client.getCursor(f.conversation.id, f.agent.id), bindings: await f.store.listConversationBindings(f.conversation.id) }, before);
+  const after = { messages: await f.client.listMessages(f.conversation.id), cursor: await f.client.getCursor(f.conversation.id, f.agent.id), bindings: await f.store.listConversationBindings(f.conversation.id) };
+  const content = (messages: ConversationMessage[]) => messages.map(({ delivery: _delivery, ...message }) => message);
+  assert.deepEqual({ ...after, messages: content(after.messages) }, { ...before, messages: content(before.messages) });
+  assert.deepEqual(after.messages.map(message => message.delivery?.revision ?? 1), before.messages.map(message => message.delivery?.revision ?? 1));
+  assert.equal(before.messages.find(message => message.sequence === 2)?.delivery?.state, "pending");
+  assert.equal(after.messages.find(message => message.sequence === 2)?.delivery?.state ?? "sealed", "sealed",
+    "the tool search admitted the returned pending content without changing its body or cursors");
   await f.revoke(); assert.equal((await call(f.apiOrigin, f.issue.secret, { conversationId: f.conversation.id })).status, 401);
 });
 

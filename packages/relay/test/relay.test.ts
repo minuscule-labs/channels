@@ -1199,6 +1199,34 @@ test("unaddressed human messages do not guess the sole agent; explicit recipient
   }
 });
 
+test("Relay seals the entire context read set before dispatch and rebuilds on admission conflict", async () => {
+  class AdmissionStorage extends InMemoryConversationStorage {
+    attempts = 0;
+    selected: string[] = [];
+    override async admitMessages(messages: Parameters<InMemoryConversationStorage["admitMessages"]>[0]) {
+      this.attempts += 1;
+      if (this.attempts === 1) return false;
+      this.selected = messages.map(message => message.messageId);
+      return super.admitMessages(messages);
+    }
+  }
+  const storage = new AdmissionStorage();
+  const server = await createConversationHttpServer({ service: new ConversationService(storage) });
+  const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
+  const runtime = new FakeRuntime(() => { assert.ok(storage.attempts >= 2); return "admitted"; });
+  const conversation = await client.createConversation({ participants: [{ id: "user", type: "human" }, { id: "agent", type: "agent" }] });
+  const background = await client.postMessage(conversation.id, { participantId: "user", body: "background" });
+  const relay = new ConversationRuntimeRelay({ client, conversationId: conversation.id,
+    bindings: [{ participantId: "agent", sessionId: "session", runtime }] });
+  try {
+    await relay.start();
+    const trigger = await client.postMessage(conversation.id, { participantId: "user", body: "@agent act" });
+    await waitUntil(async () => (await client.listMessages(conversation.id)).some(message => message.body === "admitted"));
+    assert.deepEqual(storage.selected, [background.id, trigger.id]);
+    assert.equal(runtime.prompts.get("session")?.length, 1);
+  } finally { await relay.stop(); await server.close(); }
+});
+
 test("an addressed turn includes bounded Conversation history from before the binding cursor", async () => {
   const server = await createConversationHttpServer();
   const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });

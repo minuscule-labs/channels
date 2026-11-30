@@ -334,6 +334,7 @@ function publicConversationHandoffSource(
   const selected: ConversationMessage[] = [];
   let characters = 0;
   for (const message of [...messages].reverse()) {
+    if (message.delivery?.state === "canceled" || message.delivery?.kind === "steering") continue;
     const lineLength = message.body.length + 80;
     if (selected.length > 0 && characters + lineLength > HANDOFF_SOURCE_TOKEN_LIMIT * 4) break;
     selected.push(message);
@@ -1254,6 +1255,20 @@ export class LocalAgentHost {
     });
   }
 
+  async steeringEligibility(conversationId: string, participantId: string): Promise<import("@minu/channels-core").SteeringEligibility> {
+    const relay = this.runners.get(conversationId)?.relay;
+    return relay ? relay.steeringEligibility(participantId) : { participantId, turnScope: conversationId, canSteer: false, reason: "unavailable" };
+  }
+
+  async steerReviewed(conversationId: string, participantId: string, token: string, input: string) {
+    return this.exclusive(this.bindingKey(conversationId, participantId), async () => {
+      const relay = this.runners.get(conversationId)?.relay;
+      if (!relay || this.conversationAdmissionFences.has(conversationId) || this.closed || this.quiescing)
+        return { state: "not_delivered" as const, reason: "target_unavailable" as const };
+      return relay.steerReviewed(participantId, token, input);
+    });
+  }
+
   activity(conversationId: string, agentIdentityId: string): RelayAgentActivity | undefined {
     return this.runners.get(conversationId)?.relay.activity(agentIdentityId);
   }
@@ -1693,7 +1708,9 @@ export class LocalAgentHost {
     const floor = activation.contextMode === "fresh" ? activation.conversationSequenceAtActivation! : 0;
     const maxMessages = context.agentConfig.recentContextMessages ?? 50;
     const budget = Math.min(context.agentConfig.recentContextTokens ?? 8_000, HANDOFF_SOURCE_TOKEN_LIMIT) * 4;
-    const eligible = maxMessages > 0 ? messages.filter(message => message.sequence > floor).slice(-maxMessages) : [];
+    const eligible = maxMessages > 0 ? messages.filter(message => message.sequence > floor && message.delivery?.kind !== "steering" && message.delivery?.state !== "canceled").slice(-Math.min(maxMessages, 1000)) : [];
+    if (budget > 0 && eligible.length && !await this.options.client.admitMessageContext(conversationId, eligible.map(message => ({ messageId: message.id, revision: message.delivery?.revision ?? 1 }))))
+      throw new LocalConfigurationRequestError("Recovery context changed before admission", 409, "unavailable");
     const handoff = budget > 0 && eligible.length > 0
       ? `The previous agent session could not resume. Its worker has been stopped. This is a bounded recovery snapshot, not a complete private memory. Do not repeat prior actions merely because they appear here; wait for new Conversation work.\n\n${publicConversationHandoffSource(eligible, context.conversation.participants).slice(-budget)}`
       : undefined;
@@ -2488,6 +2505,13 @@ export class LocalAgentHost {
     };
   }
 
+  private async admittedPublicMessages(conversationId: string): Promise<ConversationMessage[]> {
+    const messages = (await this.options.client.listMessages(conversationId)).filter(message => message.delivery?.state !== "canceled" && message.delivery?.kind !== "steering").slice(-1000);
+    if (!await this.options.client.admitMessageContext(conversationId, messages.map(message => ({ messageId: message.id, revision: message.delivery?.revision ?? 1 }))))
+      throw new LocalConfigurationRequestError("Conversation context changed before admission; retry explicitly", 409, "unavailable");
+    return messages;
+  }
+
   private async authoredLaunchContext(
     conversation: ConversationMetadata,
     agentConfig: WorkspaceAgentConfig,
@@ -2548,7 +2572,7 @@ export class LocalAgentHost {
     const limit = agentConfig.handoffSummaryTokens ?? 4_000;
     if (limit === 0) return undefined;
     const source = publicConversationHandoffSource(
-      await this.options.client.listMessages(conversationId),
+      await this.admittedPublicMessages(conversationId),
       participants,
     );
     if (source === "Public Conversation transcript for handoff summarization:") return undefined;

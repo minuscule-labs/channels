@@ -53,7 +53,7 @@ let activeReads = 0;
 export class AgentMessageReads {
   constructor(private readonly options: {
     authorization: Pick<AgentConversationAuthorization, "read">;
-    conversations: Pick<ConversationClient, "listMessages">;
+    conversations: Pick<ConversationClient, "listMessages"> & Partial<Pick<ConversationClient, "admitMessageContext">>;
   }) {}
 
   private async page(input: Input, signal: AbortSignal, cutoff: number): Promise<AgentMessagesResult> {
@@ -84,7 +84,8 @@ export class AgentMessageReads {
       if (signal.aborted || performance.now() >= cutoff || row.conversationId !== input.conversationId || !Number.isSafeInteger(row.sequence)
         || (forward ? row.sequence <= lastSequence : row.sequence >= lastSequence)
         || typeof row.body !== "string" || Buffer.byteLength(row.body, "utf8") > 64 * 1024) unavailable();
-      const matchesQuery = query === undefined || row.body.toLowerCase().includes(query);
+      const matchesQuery = row.delivery?.state !== "canceled" && row.delivery?.kind !== "steering"
+        && (query === undefined || row.body.toLowerCase().includes(query));
       if (matchesQuery) {
         const projected = messageSchema.parse({ id: row.id, sequence: row.sequence, participantId: row.participantId,
           to: row.to, body: row.body, ...(row.replyTo === undefined ? {} : { replyTo: row.replyTo }), createdAt: row.createdAt,
@@ -103,6 +104,19 @@ export class AgentMessageReads {
     }
     const page = result();
     if (Buffer.byteLength(JSON.stringify(page), "utf8") > AGENT_MESSAGES_BOUNDS.responseBytes) unavailable();
+    const selectedIds = new Set(page.messages.map(message => message.id));
+    const selected = rows.filter(row => selectedIds.has(row.id));
+    if (selected.some(row => row.delivery?.state === "pending")) {
+      // Native tools can consume history outside Relay's initial prompt. Seal the
+      // exact returned revisions before exposing them to that Runtime context.
+      const admit = this.options.conversations.admitMessageContext;
+      if (!admit || signal.aborted || performance.now() >= cutoff || outstandingSourceReads >= AGENT_MESSAGES_BOUNDS.sourceReads) unavailable();
+      outstandingSourceReads++;
+      const admission = Promise.resolve().then(() => admit.call(this.options.conversations, input.conversationId,
+        selected.map(row => ({ messageId: row.id, revision: row.delivery?.revision ?? 1 })), { signal }));
+      void admission.then(() => { outstandingSourceReads--; }, () => { outstandingSourceReads--; });
+      if (!await waitFor(admission, signal)) unavailable();
+    }
     return agentMessagesResultSchema.parse(page);
   }
 
