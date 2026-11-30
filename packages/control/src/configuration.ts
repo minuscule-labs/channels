@@ -1355,6 +1355,8 @@ export class LocalAgentHostConfiguration {
           personaConfigured: Boolean(config?.personaPrompt || config?.personaRef),
           runtimeConfigured: Boolean(config?.runtimeAdapter),
           ...(config?.runtimeAdapter ? { runtimeAdapter: config.runtimeAdapter } : {}),
+          ...(config?.modelProvider && config.modelId ? { model: { provider: config.modelProvider, id: config.modelId } } : {}),
+          ...(config?.reasoningLevel ? { reasoningLevel: config.reasoningLevel } : {}),
           modelConfigured: Boolean(config?.modelProvider && config?.modelId),
           reasoningConfigured: Boolean(config?.reasoningLevel),
           skillsConfigured: config?.skillIds !== undefined || config?.accountSkills !== undefined || config?.workspaceSkillIds !== undefined,

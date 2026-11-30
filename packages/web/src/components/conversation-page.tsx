@@ -218,7 +218,18 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     && currentIdentity?.type === "human" && currentIdentity.status === "active" && currentMembership?.status === "active"
     && (currentMembership.accessRole === "owner" || currentMembership.accessRole === "admin");
   const canOpenDiagnostics = canViewTurnFailureNotices && canManageAgents;
+  const profiles = useQuery({
+    queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId),
+    queryFn: ({ signal }) => localControl.conversationAgentProfiles(conversationId, signal),
+    enabled: canOpenDiagnostics,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const agentProfiles = useMemo(() => canOpenDiagnostics && !profiles.isError
+    ? new Map(profiles.data?.agents.map(profile => [profile.identityId, profile])) : undefined,
+    [canOpenDiagnostics, profiles.data, profiles.isError]);
   const refreshAgentState = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceConfiguration(workspaceId) });
@@ -324,7 +335,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     return () => {
       // Purge privileged Phase 1 projections on observed access/identity loss and navigation.
       // New history/detail/report data never enters this shared cache.
-      for (const queryKey of [queryKeys.localConversationTurnFailures(conversationId, humanId), queryKeys.localConversationAgents(conversationId)]) {
+      for (const queryKey of [queryKeys.localConversationTurnFailures(conversationId, humanId), queryKeys.localConversationAgents(conversationId), queryKeys.localConversationAgentProfiles(conversationId, humanId)]) {
         void queryClient.cancelQueries({ queryKey, exact: true });
         queryClient.removeQueries({ queryKey, exact: true });
       }
@@ -357,6 +368,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const [refreshingParticipants, setRefreshingParticipants] = useState<ReadonlySet<string>>(new Set());
   const [participantSnapshots, setParticipantSnapshots] = useState<ReadonlyMap<string, { receivedAt: number; attemptedAt: number; refreshFailed: boolean; refreshError?: string }>>(new Map());
   const refreshParticipant = async (identityId: string) => {
+    void profiles.refetch();
     if (refreshingParticipants.has(identityId)) return;
     setRefreshingParticipants(current => new Set(current).add(identityId));
     try {
@@ -410,6 +422,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     } else focusMessage(sequence);
   };
   const participantFeedback = {
+    agentProfiles,
     diagnosticScope: canOpenDiagnostics ? { humanIdentityId: currentSession.data!.identityId, workspaceId, conversationId } : undefined,
     onViewMessage: viewMessage,
     pendingActions,
@@ -752,6 +765,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           participants={participants}
           workspaceId={workspaceId}
           conversationId={conversationId}
+          agentProfiles={agentProfiles}
           currentHumanIdentityId={currentSession.isSuccess ? currentSession.data.identityId : undefined}
           identityStatus={currentSession.isPending ? "loading" : currentSession.isError ? "unavailable" : "ready"}
           thread={activeThread}
@@ -820,6 +834,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         />
       </Dialog.Content> : null}
       {issueDialogParticipant ? <ParticipantDetailsDialog
+        profile={agentProfiles?.get(issueDialogParticipant.id)}
         participant={issueDialogParticipant}
         agent={localAgentMap?.get(issueDialogParticipant.id)}
         messages={messages.data ?? []}

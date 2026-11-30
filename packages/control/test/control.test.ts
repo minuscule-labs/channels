@@ -1992,7 +1992,7 @@ test("Runtime discovery is scoped by canonical Workspace source root", async () 
   }
 });
 
-test("private configuration keeps lists redacted and returns agent details only to authorized local owners", async () => {
+test("private configuration exposes launch model and effort while keeping prompts and paths private", async () => {
   const conversationServer = await createConversationHttpServer({ port: 0 });
   const store = new InMemoryRelayBindingStore();
   const audit: LocalControlAuditEvent[] = [];
@@ -2058,6 +2058,8 @@ test("private configuration keeps lists redacted and returns agent details only 
       personaConfigured: true,
       runtimeConfigured: true,
       runtimeAdapter: "pi-owned",
+      model: { provider: "openai-private", id: "gpt-private" },
+      reasoningLevel: "high",
       modelConfigured: true,
       reasoningConfigured: true,
       skillsConfigured: false,
@@ -2096,7 +2098,7 @@ test("private configuration keeps lists redacted and returns agent details only 
     const presented = JSON.stringify(summary);
     assert.doesNotMatch(
       presented,
-      /private\/source|private-notes-folder|PRIVATE PERSONA|openai-private|gpt-private|personaPrompt|modelProvider|modelId|reasoningLevel|rootUri/,
+      /private\/source|private-notes-folder|PRIVATE PERSONA|personaPrompt|modelProvider|modelId|rootUri/,
     );
     assert.doesNotMatch(
       JSON.stringify(audit),

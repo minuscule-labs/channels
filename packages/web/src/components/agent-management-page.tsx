@@ -1,7 +1,9 @@
+import { effortLabel } from "../lib/agent-profile";
 import { harnessDiscoveryMessage } from "../lib/harness-errors";
 import { HarnessSelect } from "./harness-select";
 import type {
   LocalWorkspaceAgentConfigurationSummary,
+  LocalReasoningLevel,
   UpdateLocalWorkspaceAgentConfigurationInput,
 } from "@minu/channels-control/contracts";
 import type { Identity, WorkspaceMember } from "@minu/channels-core/types";
@@ -31,27 +33,6 @@ import { WorkspaceSettingsLayout } from "./workspace-settings-page";
 
 function modelKey(model: { provider: string; id: string }): string {
   return JSON.stringify([model.provider, model.id]);
-}
-
-function ConfigurationState({ configured, label }: { configured: boolean; label: string }) {
-  return (
-    <span
-      className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--muted)]"
-      data-configured={configured}
-    >
-      <span className={`status-dot ${configured ? "" : "opacity-30"}`} />
-      {label}: {configured ? "configured" : "not configured"}
-    </span>
-  );
-}
-
-function ConfigurationValue({ label, value }: { label: string; value?: string }) {
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--muted)]">
-      <span className={`status-dot ${value ? "" : "opacity-30"}`} />
-      {label}: {value ?? "unavailable"}
-    </span>
-  );
 }
 
 function AgentIdentityForm({
@@ -357,17 +338,12 @@ function AgentLaunchProfileForm({
         </div>
         <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] uppercase tracking-wide text-[var(--muted)]">{agent.status}</span>
       </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--muted)]">
-          Harness: {agent.runtimeAdapter ?? "not configured"}
-        </span>
-        <ConfigurationValue label="Model" value={selectedModel?.name ?? defaultModelName} />
-        <ConfigurationValue label="Reasoning" value={reasoningLevel || runtimeOptions.data?.defaultReasoningLevel} />
-        {agent.runtimeAdapter === "codex" && !agent.skillsConfigured
-          ? <ConfigurationValue label="Skills for new sessions" value="all" />
-          : <ConfigurationState configured={agent.skillsConfigured} label={`Skills configured for new sessions (${agent.selectedSkillCount})`} />}
-        <ConfigurationState configured={agent.personaConfigured} label="Agent instructions" />
-      </div>
+      <dl className="mt-3 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
+        <div><dt className="text-[var(--muted)]">Model</dt><dd className="mt-0.5 break-words">{configurationReady ? selectedModel?.name ?? defaultModelName ?? "Adapter default" : agentConfiguration.isError ? "Unavailable" : "Loading…"}</dd></div>
+        <div><dt className="text-[var(--muted)]">Effort</dt><dd className="mt-0.5">{configurationReady ? effortLabel((reasoningLevel || runtimeOptions.data?.defaultReasoningLevel) as LocalReasoningLevel | undefined) : agentConfiguration.isError ? "Unavailable" : "Loading…"}</dd></div>
+        <div><dt className="text-[var(--muted)]">Skills for new sessions</dt><dd className="mt-0.5">{agent.skillsConfigured ? `${agent.selectedSkillCount} selected` : "Adapter defaults"}</dd></div>
+        <div><dt className="text-[var(--muted)]">Agent instructions</dt><dd className="mt-0.5">{agent.personaConfigured ? "Configured" : "Not configured"}</dd></div>
+      </dl>
       {missingSkills.length ? (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[var(--danger)]">
           <p>{missingSkillsMessage(agent.runtimeAdapter ?? "", missingSkills)}</p>
@@ -669,15 +645,18 @@ export function AgentManagementPage() {
   return <WorkspaceSettingsLayout>
     <section aria-label="Workspace agents" className="space-y-3">
       <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">Workspace agents</h2><AddAgentLink workspaceId={workspaceId} /></div>
+      <p className="text-xs text-[var(--muted)]">Model and effort are launch settings for new sessions. Existing sessions may differ.</p>
       <div className="overflow-hidden rounded-md border border-[var(--border)]">
         <table aria-label="Agents" className="w-full table-fixed text-sm">
-          <colgroup><col className="w-1/3" /><col /><col className="w-14" /></colgroup>
-          <thead className="bg-[var(--panel)] text-left text-xs text-[var(--muted)]"><tr><th scope="col" className="px-3 py-2 font-medium">Name</th><th scope="col" className="px-3 py-2 font-medium">Description</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{data.agents.map(({ identity, member }) => {
+          <colgroup><col className="w-[28%]" /><col /><col className="w-24" /><col className="hidden lg:table-column" /><col className="w-14" /></colgroup>
+          <thead className="bg-[var(--panel)] text-left text-xs text-[var(--muted)]"><tr><th scope="col" className="px-3 py-2 font-medium">Name</th><th scope="col" className="px-3 py-2 font-medium">Model</th><th scope="col" className="px-3 py-2 font-medium">Effort</th><th scope="col" className="hidden px-3 py-2 font-medium lg:table-cell">Description</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>{data.agents.map(({ identity, member, config }) => {
             const name = identity.displayName ?? `@${member.mentionHandle}`;
             return <tr key={identity.id} className="border-t border-[var(--border)] align-top">
               <td className="break-words px-3 py-3 font-medium">{name}<div className="mt-1 break-words font-mono text-xs font-normal text-[var(--muted)]">@{member.mentionHandle}</div></td>
-              <td className="break-words px-3 py-3 text-[var(--muted)]">{member.profileOverride ?? identity.publicProfile ?? member.roleLabel ?? identity.type}</td>
+              <td className="break-words px-3 py-3 text-[var(--muted)]" title={config.model ? `${config.model.provider}/${config.model.id}` : undefined}>{config.configured ? config.model?.id ?? "Adapter default" : "Not configured"}</td>
+              <td className="break-words px-3 py-3 text-[var(--muted)]">{config.configured ? effortLabel(config.reasoningLevel) : "Not configured"}</td>
+              <td className="hidden break-words px-3 py-3 text-[var(--muted)] lg:table-cell">{member.profileOverride ?? identity.publicProfile ?? member.roleLabel ?? identity.type}</td>
               <td className="px-2 py-2"><DropdownMenu><DropdownMenuTrigger asChild><button type="button" className="icon-button inline-flex" aria-label={`Agent actions for ${name}`}><EllipsisVertical className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => void navigate({ to: "/app/workspaces/$workspaceId/agents/$agentId", params: { workspaceId, agentId: identity.id } })}>Edit</DropdownMenuItem></DropdownMenuContent>
               </DropdownMenu></td>
@@ -780,13 +759,11 @@ export function AgentDetailPage() {
                   <p className="truncate font-mono text-[11px] text-[var(--muted)]">@{agent.member.mentionHandle} · {agent.identity.type} · {agent.member.status}</p>
                 </div>
               </div>
-              <span className="text-[11px] text-[var(--muted)]">{agent.config.boundConversationCount} active Runtime {agent.config.boundConversationCount === 1 ? "binding" : "bindings"}</span>
             </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {assignedConversations.length
-                ? assignedConversations.map((conversation) => <span key={conversation.id} className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--muted)]">#{conversation.name}</span>)
-                : <span className="text-[11px] text-[var(--muted)]">Not assigned to a Conversation</span>}
-            </div>
+            <details className="mt-3 text-xs text-[var(--muted)]">
+              <summary className="cursor-pointer">Conversations ({assignedConversations.length})</summary>
+              {assignedConversations.length ? <ul className="mt-2 space-y-1">{assignedConversations.map(conversation => <li key={conversation.id}><Link to="/app/workspaces/$workspaceId/conversations/$conversationId" params={{ workspaceId, conversationId: conversation.id }} className="hover:text-[var(--text)]">#{conversation.name}</Link></li>)}</ul> : <p className="mt-2">Not assigned to a Conversation</p>}
+            </details>
             {configurationWarning ? (
               <div className="mt-4 rounded-lg border border-[var(--warning)]/40 bg-[var(--bg)] p-3 text-sm text-[var(--warning)]" role="alert">
                 Agent created, but its launch profile needs attention: {configurationWarning}

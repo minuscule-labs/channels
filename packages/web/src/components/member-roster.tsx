@@ -1,3 +1,5 @@
+import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
+import { agentProfileLabel } from "../lib/agent-profile";
 import type {
   LocalBulkAgentLifecycleResult,
   LocalConversationAgent,
@@ -32,6 +34,7 @@ function bulkReasonLabel(reason: LocalBulkAgentLifecycleResult["reason"]): strin
 
 export function MemberRoster({
   participants,
+  agentProfiles,
   currentHumanIdentityId,
   messages = [],
   localAgents,
@@ -65,6 +68,7 @@ export function MemberRoster({
   onViewMessage,
 }: {
   participants: Participant[];
+  agentProfiles?: ReadonlyMap<string, LocalAgentProfileSummary>;
   currentHumanIdentityId?: string;
   messages?: readonly ConversationMessage[];
   localAgents?: ReadonlyMap<string, LocalConversationAgent>;
@@ -269,6 +273,7 @@ export function MemberRoster({
                   {!minimized ? <><span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span><EllipsisVertical aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--muted)]" /></> : null}
                 </button>)}
               </div>
+              {!minimized && showDiagnostics && (participant.type === "agent" || participant.type === "service") ? <p className="mt-1 break-words pl-10 text-[11px] text-[var(--muted)]" title={agentProfileLabel(agentProfiles?.get(participant.id))}>{agentProfileLabel(agentProfiles?.get(participant.id))}</p> : null}
               {!minimized && pendingInspection ? <p aria-label="Pending participant action" className="mt-1 pl-10 text-[11px] text-[var(--muted)]">
                 Pending: {pendingInspection.label} · {elapsedLabel(new Date(pendingInspection.requestedAt).toISOString(), now)}
               </p> : null}
@@ -324,6 +329,7 @@ export function MemberRoster({
       </ul>
       {selectedParticipant ? <ParticipantDetailsDialog
         participant={selectedParticipant}
+        profile={agentProfiles?.get(selectedParticipant.id)}
         agent={localAgents?.get(selectedParticipant.id)}
         participants={participants}
         messages={messages}
