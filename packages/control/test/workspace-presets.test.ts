@@ -24,7 +24,7 @@ async function fixture() {
   const template = await config.createAccountLibraryItem(owner.id, templateContent);
   const content = { kind: "workspace-preset" as const, name: "Engineering", description: "Starter", definition: {
     agents: [{ key: "review", templateId: template.id, displayName: "Reviewer", mentionHandle: "reviewer", accountSkillIds: [skill.id] }],
-    conversationPresets: [{ name: "Review channel", agentKeys: ["review"], guidance: "Discuss findings" }], instructions: "DEFAULT_WORKSPACE_INSTRUCTIONS", idleSleepTimeoutMs: 900_000, turnTimeoutMs: 7_200_000,
+    conversationPresets: [{ name: "Review channel", agentKeys: ["review"], guidance: "Discuss findings" }], instructions: "DEFAULT_WORKSPACE_INSTRUCTIONS", idleSleepTimeoutMs: 900_000, turnTimeoutMs: 0,
   } };
   const preset = await config.createAccountLibraryItem(owner.id, content);
   const plan = await config.previewWorkspacePreset(preset.id, owner.id);
@@ -98,7 +98,7 @@ test("workspace composition creates customized independent agents, shared refs, 
     assert.deepEqual(await f.store.listSessionHistory(conversation.id), []);
     const workspace = (await f.store.getWorkspaceConfig(result.workspaceId))!;
     assert.equal(workspace.idleSleepTimeoutMs, 900_000);
-    assert.equal(workspace.turnTimeoutMs, 7_200_000);
+    assert.equal(workspace.turnTimeoutMs, 0);
     assert.equal(workspace.notesFolderId, undefined);
     assert.equal(workspace.runtimeModelPolicies, undefined);
     const presets = await f.store.listConversationPresets(result.workspaceId);

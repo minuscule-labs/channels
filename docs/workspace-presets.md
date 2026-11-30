@@ -37,6 +37,8 @@ GET  /local/workspace-compositions
 GET  /local/workspace-compositions/:requestId
 ```
 
+`turnTimeoutMs` supports 30, 60 or 120 minutes in milliseconds, or `0` for Indefinite. Omission uses the standard workspace default. The preset editor and composition review both expose Indefinite explicitly.
+
 Preview resolves the current owned templates and supplies their reviewed versions and reusable configuration. The user can customize the resolved plan before submitting:
 
 ```text

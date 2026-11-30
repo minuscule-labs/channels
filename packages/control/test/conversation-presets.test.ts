@@ -336,11 +336,11 @@ test("editable settings use scoped revisions, validate defaults, and leave creat
   assert.deepEqual(await f.store.getConversationCreationSetup(f.workspace.id, f.input.id), original);
   await f.client.updateWorkspaceMember(f.workspace.id, f.agent.id, { actorIdentityId: f.owner.id, status: "disabled" });
   assert.deepEqual(await f.config.updateConversationSettings(f.input.id, f.owner.id, update), saved, "exact settings retries survive subsequent membership changes");
-  for (const turnTimeoutMs of [30, 60, 120].map(minutes => minutes * 60_000)) {
+  for (const turnTimeoutMs of [30, 60, 120, 0].map(minutes => minutes * 60_000)) {
     await f.config.updateWorkspaceConfiguration(f.workspace.id, f.owner.id, { turnTimeoutMs });
     assert.equal((await f.config.getWorkspaceConfiguration(f.workspace.id, f.owner.id)).turnTimeoutMs, turnTimeoutMs);
   }
-  for (const turnTimeoutMs of [0, 600_000, 3_600_001, 10_800_000]) {
+  for (const turnTimeoutMs of [-1, Infinity, 600_000, 3_600_001, 10_800_000]) {
     await assert.rejects(f.config.updateWorkspaceConfiguration(f.workspace.id, f.owner.id, { turnTimeoutMs }), { status: 400 });
   }
   await f.config.updateWorkspaceConfiguration(f.workspace.id, f.owner.id, { turnTimeoutMs: null });

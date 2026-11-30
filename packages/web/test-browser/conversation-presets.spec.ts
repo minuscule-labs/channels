@@ -88,7 +88,7 @@ test("workspace sidebar, page-scoped Conversation tabs, preset editor and creati
   await page.setViewportSize({ width: 1280, height: 900 });
   await navigation.getByRole("link", { name: "Defaults & timeouts", exact: true }).click();
   await expect(content.getByLabel("Turn timeout", { exact: true })).toHaveValue(String(60 * 60_000));
-  await expect(content.getByLabel("Turn timeout", { exact: true }).getByRole("option")).toHaveText(["30 minutes", "1 hour (default)", "2 hours"]);
+  await expect(content.getByLabel("Turn timeout", { exact: true }).getByRole("option")).toHaveText(["30 minutes", "1 hour (default)", "2 hours", "Indefinite"]);
   await page.screenshot({ path: info.outputPath("workspace-turn-timeout-default.png") });
   await content.getByLabel("Turn timeout", { exact: true }).selectOption(String(120 * 60_000));
   await content.getByRole("button", { name: "Save turn timeout", exact: true }).click();
@@ -96,6 +96,12 @@ test("workspace sidebar, page-scoped Conversation tabs, preset editor and creati
   expect((await local(`/local/workspaces/${workspace.id}/config`)).body.turnTimeoutMs).toBe(7_200_000);
   await page.reload();
   await expect(content.getByLabel("Turn timeout", { exact: true })).toHaveValue("7200000");
+  await content.getByLabel("Turn timeout", { exact: true }).selectOption("0");
+  await content.getByRole("button", { name: "Save turn timeout", exact: true }).click();
+  await expect(content.getByText("Saved", { exact: true })).toBeVisible();
+  expect((await local(`/local/workspaces/${workspace.id}/config`)).body.turnTimeoutMs).toBe(0);
+  await page.reload();
+  await expect(content.getByLabel("Turn timeout", { exact: true })).toHaveValue("0");
 
   await page.getByRole("button", { name: "Back to workspace", exact: true }).click();
   await page.getByRole("button", { name: `Quick create Conversation in ${workspace.name}` }).click();
