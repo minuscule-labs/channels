@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { activityBoundary, type ActivityView } from "./inbox.ts";
+import { MESSAGE_SEARCH_LIMITS, normalizeSearchFilters, normalizeSearchTerms, projectSearchHit, searchCursor, searchCursorBoundary, searchFingerprint, type MessageSearchPage } from "./search.ts";
 import {
   InMemoryAttachmentContentStore,
   type AttachmentContentStore,
@@ -274,6 +275,37 @@ export class ConversationService {
       throw new ConversationValidationError("Invalid Activity view");
     }
     return this.storage.listActivity(identityId, before, workspaceId, view as ActivityView | undefined);
+  }
+
+  /** Read-only product search for an active human Workspace member. Never changes lifecycle, read state or delivery. */
+  async searchMessages(identityId: string, workspaceId: string, input: {
+    query?: unknown; conversationId?: string; participantId?: unknown; since?: unknown; until?: unknown; cursor?: string;
+  }): Promise<MessageSearchPage> {
+    await this.assertInboxHuman(identityId);
+    let terms: string[];
+    let filters: ReturnType<typeof normalizeSearchFilters>;
+    try { terms = normalizeSearchTerms(input.query); filters = normalizeSearchFilters(input); }
+    catch (error) { throw new ConversationValidationError(error instanceof Error ? error.message : "Invalid search query"); }
+    if ((await this.storage.getWorkspaceMember(workspaceId, identityId))?.status !== "active") {
+      throw new ConversationNotFoundError(`Workspace not found: ${workspaceId}`);
+    }
+    const { conversationId } = input;
+    if (conversationId !== undefined) {
+      const scope = await this.storage.getConversationMetadata(conversationId);
+      if (!scope || scope.workspaceId !== workspaceId) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
+      if (scope.thread) throw new ConversationValidationError("Search scope must be a top-level Conversation");
+    }
+    const scope = { ...(conversationId === undefined ? {} : { conversationId }), ...filters };
+    const fingerprint = searchFingerprint(workspaceId, scope, terms);
+    let before: { createdAt: string; id: string } | undefined;
+    try { before = searchCursorBoundary(input.cursor, fingerprint); }
+    catch { throw new ConversationValidationError("Invalid search cursor"); }
+    const size = MESSAGE_SEARCH_LIMITS.pageSize;
+    const hits = await this.storage.searchMessages({ workspaceId, ...scope, terms,
+      ...(before ? { before } : {}), limit: size + 1 });
+    const now = Date.now();
+    const items = hits.slice(0, size).map(hit => projectSearchHit(hit, terms, now));
+    return { items, ...(hits.length > size ? { nextCursor: searchCursor(fingerprint, items.at(-1)!) } : {}) };
   }
 
   async acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number> {

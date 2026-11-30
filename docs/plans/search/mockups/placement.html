@@ -1,0 +1,169 @@
+<!doctype html>
+<!-- DESIGN MOCKUP for Search v1 placement review. Synthetic content; not the running app; no network or app code. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Search v1 placement mockup (not the app)</title>
+<style>
+  :root { --bg:#111318; --panel:#171a20; --panel-muted:#0d0f13; --hover:#222731; --selected:#29303c; --border:#2c323d;
+    --text:#e4e8ef; --muted:#9099a8; --accent:#7ca8ff; --warning:#e6b85c; --note:#ff9f43; }
+  * { box-sizing: border-box; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  .banner { min-height:28px; padding:4px 8px; text-align:center; display:flex; align-items:center; justify-content:center; gap:8px; background:repeating-linear-gradient(135deg,#3a2a12 0 12px,#33240f 12px 24px);
+    color:#ffd59a; font-weight:700; font-size:12px; letter-spacing:.02em; border-bottom:1px solid #5a4220; }
+  .app { display:flex; flex-direction:column; flex:1; min-height:0; }
+  .topbar { height:44px; flex-shrink:0; display:flex; align-items:center; gap:10px; padding:0 12px; background:var(--panel-muted); border-bottom:1px solid var(--border); position:relative; }
+  .topbar .spacer { flex:1; }
+  .search { flex:0 1 640px; margin:0 auto; height:30px; display:flex; align-items:center; gap:8px; padding:0 10px; border:1px solid var(--border);
+    border-radius:8px; background:var(--panel); color:var(--muted); }
+  .search.focus { border-color:var(--accent); box-shadow:0 0 0 2px #7ca8ff33; color:var(--text); }
+  .chip { display:inline-flex; align-items:center; gap:4px; padding:1px 6px; border-radius:6px; background:var(--selected); color:var(--text); font-size:12px; white-space:nowrap; }
+  .kbd { margin-left:auto; font-size:11px; border:1px solid var(--border); border-radius:4px; padding:0 5px; color:var(--muted); }
+  .icon { width:16px; height:16px; display:inline-block; flex-shrink:0; }
+  .row { display:flex; min-height:0; flex:1; }
+  aside { width:288px; flex-shrink:0; background:var(--panel-muted); border-right:1px solid var(--border); display:flex; flex-direction:column; }
+  aside .head { height:48px; display:flex; align-items:center; padding:0 16px; border-bottom:1px solid var(--border); font-weight:600; }
+  aside nav { padding:12px; display:flex; flex-direction:column; gap:2px; }
+  .find { height:30px; display:flex; align-items:center; gap:8px; padding:0 8px; border:1px solid var(--border); border-radius:6px; color:var(--muted); background:var(--panel); margin-bottom:6px; position:relative; }
+  .navrow { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:5px; color:var(--text); }
+  .navrow.active { background:var(--selected); font-weight:600; }
+  .navrow .badge { margin-left:auto; font-size:10px; background:var(--accent); color:#fff; border-radius:9px; padding:0 6px; }
+  .group { margin:10px 8px 4px; font-size:13px; font-weight:600; }
+  .muted { color:var(--muted); }
+  main { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .chead { height:56px; display:flex; align-items:center; gap:10px; padding:0 20px; border-bottom:1px solid var(--border); background:var(--panel); }
+  .chead h1 { font-size:14px; margin:0; }
+  .iconbtn { width:34px; height:34px; display:inline-flex; align-items:center; justify-content:center; border-radius:6px; color:var(--muted); position:relative; }
+  .iconbtn.hl { background:var(--hover); color:var(--text); outline:2px solid var(--accent); }
+  .content { padding:20px 24px; overflow:hidden; }
+  .scope { display:flex; align-items:center; gap:10px; margin:4px 0 16px; position:relative; }
+  select, .select { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:4px 26px 4px 8px; font:inherit; }
+  .result { border-bottom:1px solid var(--border); padding:12px 8px; }
+  .result .meta { font-size:12px; color:var(--muted); display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .result .who { color:var(--text); font-weight:600; font-size:13px; }
+  .life { font-size:10px; border:1px solid var(--border); border-radius:9px; padding:0 6px; }
+  mark { background:#e6b85c40; color:inherit; border-radius:2px; padding:0 1px; }
+  .msg { display:flex; gap:10px; padding:8px 20px; }
+  .avatar { width:28px; height:28px; border-radius:6px; background:var(--selected); display:grid; place-items:center; font-size:11px; font-weight:700; flex-shrink:0; }
+  .msg.target { background:#7ca8ff1f; box-shadow: inset 3px 0 0 var(--accent); }
+  .thread { width:420px; border-left:1px solid var(--border); background:var(--panel); display:flex; flex-direction:column; }
+  /* Annotation layer */
+  .note { position:absolute; z-index:10; background:var(--note); color:#1b1206; font-weight:700; border-radius:50%; width:22px; height:22px; display:grid; place-items:center; font-size:12px; box-shadow:0 0 0 3px #1b1206; }
+  .ring { outline:2px dashed var(--note); outline-offset:3px; border-radius:8px; }
+  .legend { position:fixed; right:14px; bottom:14px; width:400px; background:#1b1206ee; border:1px solid var(--note); border-radius:10px; padding:10px 12px; color:#ffe2bf; font-size:12px; z-index:20; }
+  .legend h2 { margin:0 0 6px; font-size:12px; color:var(--note); text-transform:uppercase; letter-spacing:.06em; }
+  .legend ol { margin:0; padding-left:18px; }
+  .legend li { margin:3px 0; }
+  /* Narrow */
+  body.narrow aside { display:none; }
+  body.narrow .search { flex:1; }
+  body.narrow .legend { left:10px; right:10px; width:auto; bottom:10px; }
+  body.narrow .content { padding:14px; }
+  body.narrow .kbd { display:none; }
+</style>
+</head>
+<body>
+<div class="banner">DESIGN MOCKUP · synthetic sample content · not the running app · placement review only (Search v1 M0)</div>
+<div class="app" id="app"></div>
+<script>
+const view = new URLSearchParams(location.search).get("view") || "results";
+const narrow = view === "narrow";
+if (narrow) document.body.classList.add("narrow");
+const svg = {
+  search: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  hash: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg>',
+  bell: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/></svg>',
+  users: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/></svg>',
+  menu: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
+  thread: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+};
+const topbar = (inner, cls = "") => `<div class="topbar">
+  ${narrow ? `<span class="iconbtn" aria-label="Open navigation">${svg.menu}</span>` : `<span class="muted" style="width:276px;font-weight:600;color:var(--text)">MinuChannels</span>`}
+  <div class="search ${cls}" id="topsearch">${inner}</div>${narrow ? "" : '<span style="width:276px"></span>'}
+</div>`;
+const sidebar = `<aside><div class="head">Search Demo ▾</div><nav>
+  <div class="find" id="find">${svg.search}<span>Find a conversation</span></div>
+  <div class="navrow">${svg.bell} Activity</div>
+  <div class="group">Search Demo</div>
+  <div class="navrow active">${svg.hash} search-planning <span class="badge">2</span></div>
+  <div class="navrow">${svg.hash} release-notes</div>
+  <div class="navrow">${svg.hash} general</div>
+  <div class="group muted" style="font-size:12px">Snoozed · Settled</div>
+  <div class="navrow muted">${svg.hash} october-release <span class="life" style="margin-left:auto">Archived</span></div>
+</nav></aside>`;
+const results = [
+  ["Coworker", "CW", "Nov 23, 10:18", "search-planning", "Thread reply · “Kickoff: Search v1 scope”", "", "Opening a <mark>release</mark> result must reveal the exact <mark>reply</mark>, not the latest message."],
+  ["Foreman", "FM", "Nov 23, 10:10", "search-planning", "", "", "The <mark>release</mark> checklist covers historical messages and thread <mark>reply</mark> targets."],
+  ["Verifier", "VV", "Nov 22, 15:46", "october-release", "", "Archived", "<mark>Release</mark> verification: one main-message jump and one thread-<mark>reply</mark> jump."],
+  ["You", "DK", "Oct 30, 09:02", "release-notes", "Thread reply · “v0.0.48 notes”", "Snoozed", "Can the <mark>release</mark> notes link the <mark>reply</mark> that approved the change?"],
+];
+const resultList = results.map(([who, av, when, conv, thread, life, text]) => `<div class="result">
+  <div class="meta"><span>#${conv}</span>${thread ? `<span>· ${svg.thread.replace('class="icon"', 'class="icon" style="width:12px;height:12px"')} ${thread}</span>` : ""}${life ? `<span class="life">${life}</span>` : ""}</div>
+  <div style="display:flex;gap:10px;margin-top:6px"><div class="avatar">${av}</div><div><div><span class="who">${who}</span> <span class="muted" style="font-size:12px">${when}</span></div><div>${text}</div></div></div>
+</div>`).join("");
+
+let html = "", notes = [], legend = [];
+if (view === "results" || view === "narrow") {
+  html = topbar(`${svg.search}<span style="color:var(--text)">release reply</span>${narrow ? "" : '<span class="kbd">Enter</span>'}`, "focus") +
+    `<div class="row">${narrow ? "" : sidebar}<main>
+      <div class="content">
+        <div class="scope" id="scope"><h1 style="font-size:16px;margin:0">Search results</h1>
+          <label class="muted" style="margin-left:${narrow ? "auto" : "16px"}">In</label>
+          <span class="select">All of Search Demo ▾</span></div>
+        <p class="muted" style="margin:-6px 0 10px;font-size:12px">Newest first · messages and thread replies</p>
+        <div id="list">${resultList}</div>
+        <button class="select" style="margin-top:12px;padding:5px 10px">Load more</button>
+      </div></main></div>`;
+  notes = narrow
+    ? [["topsearch", 1, -8, -8], ["scope", 3, -6, -10]]
+    : [["topsearch", 1, -8, -10], ["find", 2, -8, -10], ["scope", 3, -6, -10], ["list", 4, -4, -12]];
+  legend = narrow ? [
+    "<b>Top bar</b> stays on narrow screens: navigation button + full-width search field (same query editor).",
+    "Sidebar collapses into the existing navigation drawer; <b>Find a conversation</b> is at the top of the drawer (not shown).",
+    "<b>Scope</b> selector: same results view; no cramped side panel.",
+  ] : [
+    "<b>Top app bar</b> — persistent Workspace search field; the only query editor (Enter to submit). Scoped searches show an <span class=chip>in #name ×</span> chip.",
+    "<b>Find a conversation</b> — name lookup in the sidebar; jumps to a Conversation. Not message search.",
+    "<b>Editable scope</b> — All of Workspace or one Conversation (incl. Snoozed/Archived). Changing it reruns the same query.",
+    "<b>Shared results</b> — newest first; Conversation, thread indicator, lifecycle badge, author, time, safe highlighted excerpt; Load more. Sidebar stays visible.",
+  ];
+} else if (view === "conversation") {
+  html = topbar(`${svg.search}<span class="chip">in #search-planning <span class="muted">×</span></span><span class="muted">Search messages and replies…</span><span class="kbd">Enter</span>`, "focus") +
+    `<div class="row">${sidebar}<main style="flex-direction:row">
+      <div style="flex:1;display:flex;flex-direction:column;min-width:0">
+        <div class="chead"><div style="flex:1"><h1>#search-planning</h1><div class="muted" style="font-size:11px">Workspace: Search Demo</div></div>
+          <span class="iconbtn hl" id="magnifier" title="Search this Conversation (⌘F / Ctrl+F)">${svg.search}</span>
+          <span class="iconbtn">${svg.users}</span></div>
+        <div class="msg"><div class="avatar">DK</div><div><b>You</b> <span class="muted">Nov 23, 09:58</span><div>Kickoff: Search v1 scope</div><div class="muted" style="font-size:12px">${svg.thread.replace('class="icon"', 'class="icon" style="width:12px;height:12px"')} 4 replies</div></div></div>
+        <div class="msg"><div class="avatar">FM</div><div><b>Foreman</b> <span class="muted">Nov 23, 10:10</span><div>The release checklist covers historical messages and thread reply targets.</div></div></div>
+      </div>
+      <div class="thread" id="thread"><div class="chead"><h1 style="flex:1">Thread</h1><span class="muted">×</span></div>
+        <div class="msg"><div class="avatar">DK</div><div><b>You</b> <span class="muted">09:58</span><div>Kickoff: Search v1 scope</div></div></div>
+        <div class="msg"><div class="avatar">FM</div><div><b>Foreman</b> <span class="muted">10:02</span><div>Board tasks drafted.</div></div></div>
+        <div class="msg target" id="target"><div class="avatar">CW</div><div><b>Coworker</b> <span class="muted">10:18</span><div>Opening a release result must reveal the exact reply, not the latest message.</div></div></div>
+        <div class="msg"><div class="avatar">VV</div><div><b>Verifier</b> <span class="muted">10:25</span><div>Agreed.</div></div></div>
+      </div></main></div>`;
+  notes = [["magnifier", 1, -10, -10], ["topsearch", 2, -8, -10], ["target", 3, -4, -12]];
+  legend = [
+    "<b>Search this Conversation</b> — magnifier in the Conversation header; also <b>⌘F / Ctrl+F</b> while a Conversation view is active (not in modal dialogs).",
+    "It scopes the <b>same top-bar field</b> to the parent Conversation (also from a thread) and focuses it; no navigation until Enter.",
+    "<b>Exact destination</b> — opening a reply result opens the real thread on its root and highlights/focuses the exact reply.",
+  ];
+}
+document.getElementById("app").innerHTML = html;
+for (const [id, n, dx, dy] of notes) {
+  const el = document.getElementById(id); if (!el) continue;
+  el.classList.add("ring");
+  const r = el.getBoundingClientRect();
+  const badge = document.createElement("div");
+  badge.className = "note"; badge.textContent = n;
+  badge.style.left = `${r.left + dx}px`; badge.style.top = `${r.top + window.scrollY + dy}px`;
+  document.body.appendChild(badge);
+}
+const box = document.createElement("div");
+box.className = "legend";
+box.innerHTML = `<h2>Placement annotations · mockup</h2><ol>${legend.map(l => `<li>${l}</li>`).join("")}</ol>`;
+document.body.appendChild(box);
+</script>
+</body>
+</html>

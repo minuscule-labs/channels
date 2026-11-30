@@ -235,6 +235,19 @@ export async function createConversationHttpServer(
         json(response, 200, await service.listActivity(actor, url.searchParams.get("before") ?? undefined, url.searchParams.get("workspaceId") ?? undefined, url.searchParams.get("view") ?? undefined));
         return;
       }
+      const searchMatch = url.pathname.match(/^\/workspaces\/([^/]+)\/messages\/search$/);
+      if (searchMatch && request.method === "GET") {
+        response.setHeader("cache-control", "private, no-store");
+        if (!actor) { json(response, 403, { error: "Authenticated identity required" }); return; }
+        const conversationId = url.searchParams.get("conversationId"), cursor = url.searchParams.get("cursor");
+        const optional = (name: string) => { const value = url.searchParams.get(name); return value === null ? {} : { [name]: value }; };
+        json(response, 200, await service.searchMessages(actor, searchMatch[1]!, {
+          query: url.searchParams.get("q") ?? undefined,
+          ...(conversationId ? { conversationId } : {}), ...(cursor ? { cursor } : {}),
+          ...optional("participantId"), ...optional("since"), ...optional("until"),
+        }));
+        return;
+      }
       const readMatch = url.pathname.match(/^\/conversations\/([^/]+)\/read$/);
       if (readMatch && request.method === "POST") {
         if (!actor) { json(response, 403, { error: "Authenticated identity required" }); return; }

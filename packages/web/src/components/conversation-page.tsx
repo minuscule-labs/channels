@@ -3,7 +3,7 @@ import type { ConversationMessage, ConversationThread, Participant } from "@minu
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, RefreshCw, Users, X } from "lucide-react";
+import { AlertCircle, RefreshCw, Search, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { conversations, localControl } from "../lib/api";
 import { useLiveConversation } from "../lib/live-conversation";
@@ -28,6 +28,7 @@ import { MemberRoster } from "./member-roster";
 import { ParticipantDetailsDialog } from "./participant-details-dialog";
 import { Drawer } from "./ui/drawer";
 import { ErrorNotice } from "./ui/error-notice";
+import { isFindShortcut, isMacPlatform, useSearchLauncher } from "../lib/search";
 
 export function ConversationPage() {
   const { workspaceId, conversationId } = useParams({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
@@ -401,6 +402,13 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     if (focus) target?.focus({ preventScroll: true });
     return Boolean(target);
   };
+  // A brief visual marker for a linked/search target; it never affects read state.
+  const highlightMessage = (sequence: number) => {
+    const target = scrollRef.current?.querySelector<HTMLElement>(`[data-message-sequence="${sequence}"]`);
+    if (!target) return;
+    target.dataset.targetHighlight = "";
+    window.setTimeout(() => { delete target.dataset.targetHighlight; }, 2_500);
+  };
   const viewMessage = (sequence: number) => {
     // Called by the details dialog after its focus scope has closed. On mobile,
     // pass ownership to the outer drawer rather than racing its focus restoration.
@@ -429,6 +437,22 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       : "Active";
 
   const timelineReady = !metadata.isLoading && !messages.isLoading && !metadata.error && !messages.error && Boolean(metadata.data);
+  const searchLauncher = useSearchLauncher();
+  // Search always scopes to the parent Conversation, including from a thread.
+  const searchScopeId = metadata.data?.thread?.parentConversationId ?? conversationId;
+  const searchHere = !onCloseThread && searchLauncher ? (returnFocus?: HTMLElement | null) => searchLauncher.open({ conversationId: searchScopeId, returnFocus }) : undefined;
+  useEffect(() => {
+    if (!searchHere) return;
+    const mac = isMacPlatform();
+    const find = (event: KeyboardEvent) => {
+      // Leave browser find alone in modal dialogs; the non-modal thread panel still belongs to this view.
+      if (event.defaultPrevented || !isFindShortcut(event, mac) || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      event.preventDefault();
+      searchHere(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    };
+    window.addEventListener("keydown", find);
+    return () => window.removeEventListener("keydown", find);
+  });
 
   useLayoutEffect(() => {
     nearEndRef.current = !/^#?message-\d+$/.test(viewHash);
@@ -513,6 +537,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       nearEndRef.current = false;
       if (!focusMessage(Number(match[1]), !readBlocked)) return;
       focusedHash.current = viewHash;
+      highlightMessage(Number(match[1]));
       if (scrollRef.current) nearEndRef.current = isNearTimelineEnd(scrollRef.current);
       if (nearEndRef.current) setUnseenMessages(0);
       markRead();
@@ -548,7 +573,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       <section className="flex min-h-0 min-w-0 flex-1 flex-col"
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--panel)] px-4 pl-14 md:pl-5">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-semibold" title={metadata.data.name}>{focusedTask ? metadata.data.name : activeThread ? "Thread" : `#${metadata.data.name}`}</h1>
             <p className="truncate text-[11px] text-[var(--muted)]">Workspace: {workspace.data?.name ?? "Workspace"}</p>
@@ -563,6 +588,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           {!activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
             <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
           ) : null}
+          {searchHere ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            aria-label="Search this Conversation" aria-keyshortcuts={isMacPlatform() ? "Meta+F" : "Control+F"} title={`Search this Conversation (${isMacPlatform() ? "⌘F" : "Ctrl+F"})`}
+            onClick={event => searchHere(event.currentTarget)}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
           <Drawer
             open={rosterOpen}
             onOpenChange={setRosterOpen}

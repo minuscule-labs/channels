@@ -132,11 +132,14 @@ export const messages = sqliteTable(
     body: text("body").notNull(),
     replyTo: text("reply_to"),
     createdAt: text("created_at").notNull(),
+    /** foldSearchText(body), written with every insert; NULL only for rows awaiting the startup backfill. */
+    searchText: text("search_text"),
   },
   (table) => [
     uniqueIndex("messages_conversation_sequence_unique").on(table.conversationId, table.sequence),
     index("messages_conversation_sequence").on(table.conversationId, table.sequence),
     index("messages_activity_order").on(table.createdAt, table.id),
+    index("messages_search_text_pending").on(table.id).where(sql`${table.searchText} is null`),
   ],
 );
 
