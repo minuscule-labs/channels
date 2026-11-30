@@ -25,6 +25,10 @@ export const queryKeys = {
   conversationThreads: (conversationId: string) => ["conversation", conversationId, "threads"] as const,
   conversationMessages: (conversationId: string) => ["conversation", conversationId, "messages"] as const,
   localConversationAgents: (conversationId: string) => ["local", "conversation", conversationId, "agents"] as const,
+  /** Viewer-specific steering eligibility; never shared across identities or scopes. */
+  steeringEligibility: (conversationId: string, viewerId: string, participantId: string) => ["local", "conversation", conversationId, "steering-eligibility", viewerId, participantId] as const,
+  /** Viewer-specific pending/steering projection overlaid on public messages. */
+  messageDeliveries: (conversationId: string, viewerId: string) => ["local", "conversation", conversationId, "message-deliveries", viewerId] as const,
   localConversationTurnFailures: (conversationId: string, identityId?: string) => ["local", "conversation", conversationId, "turn-failures", identityId] as const,
   localConversationLifecycle: (conversationId: string) => ["local", "conversation", conversationId, "lifecycle"] as const,
   conversationWorkingFolders: (conversationId: string) => ["local", "conversation", conversationId, "working-folders"] as const,

@@ -223,6 +223,19 @@ export async function createConversationHttpServer(
       const actor = authenticatedActor(request);
       const url = new URL(request.url ?? "/", "http://conversations.local");
 
+      const deliveryMatch = url.pathname.match(/^\/conversations\/([^/]+)\/delivery$/);
+      if (deliveryMatch && request.method === "POST") {
+        if (actor) { json(response, 403, { error: "Internal delivery only" }); return; }
+        json(response, 200, await service.deliveryOperation(deliveryMatch[1]!, await readJsonObject(request)));
+        return;
+      }
+      const messageAdmissionMatch = url.pathname.match(/^\/conversations\/([^/]+)\/message-admission$/);
+      if (messageAdmissionMatch && request.method === "POST") {
+        if (actor) { json(response, 403, { error: "Internal admission only" }); return; }
+        json(response, 200, { admitted: await service.admitMessageContext(messageAdmissionMatch[1]!, await readJsonObject(request)) });
+        return;
+      }
+
       if (url.pathname === "/identities/me/inbox" && request.method === "GET") {
         response.setHeader("cache-control", "private, no-store");
         if (!actor) { json(response, 403, { error: "Authenticated identity required" }); return; }

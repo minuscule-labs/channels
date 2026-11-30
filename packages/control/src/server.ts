@@ -11,6 +11,7 @@ import { ConversationClientError, ConversationValidationError, resolveMessageTar
 import { threadDefaultRecipient } from "@minu/channels-core/mentions";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { SteeringControl, DeliveryControlError } from "./steering-control.ts";
 import { agentActionInput, LocalAgentActions } from "./agent-actions.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { promisify } from "node:util";
@@ -106,6 +107,7 @@ import {
 } from "./contracts.ts";
 
 export interface LocalControlConversationDirectory {
+  deliveryOperation?(conversationId: string, input: Record<string, unknown>): Promise<import("@minu/channels-core").DeliveryResult>;
   getConversation(conversationId: string): Promise<ConversationMetadata>;
   listMessages?(conversationId: string, options?: { limit?: number }): Promise<ConversationMessage[]>;
   postMessage?(conversationId: string, input: CreateMessageInput, options?: { idempotencyKey?: string }): Promise<ConversationMessage>;
@@ -132,6 +134,7 @@ export interface LocalControlBindingDirectory {
 }
 
 export interface LocalControlRuntimeSessionCapabilities {
+  exactTurnSteering?: boolean;
   version: 1;
   safeActivityEvents: boolean;
   interrupt: boolean;
@@ -158,6 +161,8 @@ export interface LocalControlRuntimePort {
 }
 
 export interface LocalControlAgentLifecyclePort {
+  steeringEligibility?(conversationId: string, participantId: string): Promise<import("@minu/channels-core").SteeringEligibility>;
+  steerReviewed?(conversationId: string, participantId: string, token: string, body: string): Promise<{ state: "accepted" | "not_delivered" | "uncertain"; reason?: "target_stale" | "target_unavailable" }>;
   createConversationTask?(conversationId: string, actorIdentityId: string, input: unknown): Promise<import("@minu/channels-core").ConversationThread>;
   closeConversationTask?(threadId: string, actorIdentityId: string): Promise<void>;
   readonly available: boolean;
@@ -363,6 +368,13 @@ export class LocalControlService {
   private readonly statusTimeoutMs: number;
   private readonly lifecycleTransitions = new Map<string, Promise<EffectiveConversationLifecycle>>();
   private readonly agentActions = new LocalAgentActions();
+  private steeringControl?: SteeringControl;
+  private delivery() { return this.steeringControl ??= new SteeringControl(this.options.conversations, this.options.lifecycle); }
+  conversationMessages(conversationId: string, actorId: string) { return this.delivery().messages(conversationId, actorId); }
+  mutatePendingMessage(conversationId: string, actorId: string, messageId: string, mutation: "edit" | "cancel", input: unknown) { return this.delivery().mutate(conversationId, actorId, messageId, mutation, input); }
+  steeringEligibility(conversationId: string, actorId: string, participantId: string) { return this.delivery().eligibility(conversationId, actorId, participantId); }
+  submitSteering(conversationId: string, actorId: string, input: unknown) { return this.delivery().submit(conversationId, actorId, input); }
+  readSteeringReceipt(conversationId: string, actorId: string, requestId: string) { return this.delivery().receipt(conversationId, actorId, requestId); }
   private readonly conversationSends = new Map<string, Promise<unknown>>();
 
   constructor(private readonly options: LocalControlServiceOptions) {
@@ -513,6 +525,10 @@ export class LocalControlService {
         agentSkills: Boolean(this.options.configuration),
         authoredContent: Boolean(this.options.configuration?.getConversationAuthoredContext && this.options.configuration?.createAuthoredDocument),
         authoredSkillPublication: this.authoredSkillPublicationEnabled,
+        ...(this.options.conversations.deliveryOperation ? {
+          messageSteering: Boolean(this.options.lifecycle?.available && this.options.lifecycle.steeringEligibility && this.options.lifecycle.steerReviewed),
+          pendingMessageEdits: true,
+        } : {}),
         agentStart: Boolean(this.options.lifecycle?.available),
         agentReplace: Boolean(this.options.lifecycle?.available),
         agentStop: Boolean(this.options.lifecycle?.available),
@@ -1657,6 +1673,7 @@ export async function createLocalControlHttpServer(
       /^\/local\/conversations\/[^/]+\/agents\/[^/]+\/(start|reconnect|replace|stop|cancel-current)$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/agents\/(start-all|stop-all)$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/agent-actions$/.test(requestPath)
+      || /^\/local\/conversations\/[^/]+\/(steering|messages\/[^/]+\/cancel)$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/skill-invocations$/.test(requestPath)
       || (publicationMatch !== null && options.service.authoredSkillPublicationEnabled)
       || /^\/local\/conversations\/[^/]+\/messages$/.test(requestPath)
@@ -1738,6 +1755,29 @@ export async function createLocalControlHttpServer(
         }
         json(response, 201, { message }, origin);
         return;
+      }
+      const pendingMutationMatch = path.match(/^\/local\/conversations\/([^/]+)\/messages\/([^/]+)(\/cancel)?$/);
+      const steeringEligibilityMatch = path.match(/^\/local\/conversations\/([^/]+)\/agents\/([^/]+)\/steering-eligibility$/);
+      const steeringMatch = path.match(/^\/local\/conversations\/([^/]+)\/steering(?:\/([^/]+))?$/);
+      const deliveryRoute = (threadSendMatch && request.method === "GET")
+        || (pendingMutationMatch && ((request.method === "PATCH" && !pendingMutationMatch[3]) || (request.method === "POST" && pendingMutationMatch[3])))
+        || (steeringEligibilityMatch && request.method === "GET")
+        || (steeringMatch && (request.method === "GET" && steeringMatch[2] || request.method === "POST" && !steeringMatch[2]));
+      if (deliveryRoute) {
+        response.setHeader("cache-control", "private, no-store");
+        if (!browserSession) { json(response, 401, { error: "Local browser session required" }, origin); return; }
+        const actorId = browserSession.identityId;
+        let value: unknown;
+        if (threadSendMatch) value = { messages: await options.service.conversationMessages(decodeURIComponent(threadSendMatch[1]!), actorId) };
+        else if (pendingMutationMatch) value = { message: await options.service.mutatePendingMessage(decodeURIComponent(pendingMutationMatch[1]!), actorId,
+          decodeURIComponent(pendingMutationMatch[2]!), pendingMutationMatch[3] ? "cancel" : "edit", await readJson(request)) };
+        else if (steeringEligibilityMatch) value = await options.service.steeringEligibility(decodeURIComponent(steeringEligibilityMatch[1]!), actorId, decodeURIComponent(steeringEligibilityMatch[2]!));
+        else if (steeringMatch) value = request.method === "POST"
+          ? await options.service.submitSteering(decodeURIComponent(steeringMatch[1]!), actorId, await readJson(request))
+          : await options.service.readSteeringReceipt(decodeURIComponent(steeringMatch[1]!), actorId, decodeURIComponent(steeringMatch[2]!));
+        const fresh = options.browserSessions?.authenticate(request.headers.cookie);
+        if (!fresh || fresh.identityId !== actorId || fresh.scope !== browserSession.scope) { json(response, 401, { error: "Local browser session required" }, origin); return; }
+        json(response, 200, value, origin); return;
       }
       const actionMatch = path.match(/^\/local\/conversations\/([^/]+)\/agent-actions(?:\/([^/]+))?$/);
       if (actionMatch && browserSession && (request.method === "GET" || (request.method === "POST" && !actionMatch[2]))) {
@@ -2264,6 +2304,10 @@ export async function createLocalControlHttpServer(
       }
       json(response, 404, { error: "Not found" }, origin);
     })().catch((error: unknown) => {
+      if (!response.headersSent && error instanceof DeliveryControlError) {
+        json(response, error.status, { error: error.message, ...error.detail }, origin);
+        return;
+      }
       if (!response.headersSent && error instanceof LocalConfigurationRequestError) {
         json(response, error.status, { error: error.message, ...(error.compositionOutcome ? { compositionOutcome: error.compositionOutcome } : {}) }, origin);
       } else if (!response.headersSent) {

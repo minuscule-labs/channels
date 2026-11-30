@@ -1,3 +1,6 @@
+import type { SteeringIntent, SteeringStorage, SteeringIntentResult } from "./steering-storage.ts";
+import type { SteeringSubmission } from "./message-delivery.ts";
+import type { MessageAdmissionStorage, MessageRevision, PendingMessageMutation } from "./message-delivery.ts";
 import { activityBoundary, activityCursor, activityKind, type ActivityPage, type ActivityItem, type ActivityView, type ConversationUnreadSummary } from "./inbox.ts";
 import { assertConversationLifecycle, normalizeConversationFolderName } from "./types.ts";
 import { messageMatchesFilters, messageMatchesTerms, type MessageSearchHit, type MessageSearchQuery } from "./search.ts";
@@ -79,7 +82,7 @@ export interface ConversationRosterUpdateResult {
   removedParticipantIds: string[];
 }
 
-export interface ConversationStorage extends ConversationCursorStore {
+export interface ConversationStorage extends ConversationCursorStore, MessageAdmissionStorage, SteeringStorage {
   listInbox(identityId: string): Promise<ConversationUnreadSummary[]>;
   listActivity(identityId: string, before?: string, workspaceId?: string, view?: ActivityView): Promise<ActivityPage>;
   /** Read-only. Persisted message rows only (never thread context snapshots), newest first by (createdAt, id). */
@@ -162,6 +165,7 @@ function copyMessage(message: ConversationMessage): ConversationMessage {
     ...message,
     to: [...message.to],
     ...(message.attachments ? { attachments: message.attachments.map((attachment) => ({ ...attachment })) } : {}),
+    ...(message.delivery ? { delivery: structuredClone(message.delivery) } : {}),
   };
 }
 
@@ -169,13 +173,107 @@ function copyConversation(conversation: Conversation): Conversation {
   return {
     ...conversation,
     folderId: conversation.folderId ?? null,
-    ...(conversation.thread ? { thread: structuredClone(conversation.thread) } : {}),
+    ...(conversation.thread ? { thread: { ...structuredClone(conversation.thread), context: conversation.thread.context.map(message => ({ ...copyMessage(message),
+      ...(message.delivery ? { delivery: { ...structuredClone(message.delivery), state: "sealed" as const, editable: false } } : {}) })) } } : {}),
     participants: conversation.participants.map((participant) => ({ ...participant })),
     messages: conversation.messages.map(copyMessage),
   };
 }
 
 export class InMemoryConversationStorage implements ConversationStorage, ConversationCursorStore {
+  private mutableDeliveryActor(conversationId: string, actorId: string): boolean {
+    const child = this.conversations.get(conversationId);
+    const parent = child?.thread ? this.conversations.get(child.thread.parentConversationId) : child;
+    const actor = this.identities.get(actorId);
+    return Boolean(child && parent && !child.thread?.task?.closedAt && child.workspaceId === parent.workspaceId
+      && this.workspaces.get(parent.workspaceId)?.status === "active" && this.lifecycles.get(parent.id)?.state !== "settled"
+      && actor?.type === "human" && actor.status === "active"
+      && parent.participants.some(p => p.id === actorId && p.type === "human" && p.status !== "disabled")
+      && this.workspaceMembers.get(`${parent.workspaceId}:${actorId}`)?.status === "active");
+  }
+
+  private messageRevision(reference: MessageRevision): ConversationMessage | undefined {
+    return this.conversations.get(reference.conversationId)?.messages.find(message => message.id === reference.messageId);
+  }
+
+  private admitMessagesNow(references: MessageRevision[]): boolean {
+    if (references.some(reference => !Number.isSafeInteger(reference.revision) || reference.revision < 1)) return false;
+    const messages = references.map(reference => this.messageRevision(reference));
+    if (messages.some((message, index) => !message || (message.delivery?.revision ?? 1) !== references[index]!.revision
+      || (message.delivery && (message.delivery.kind !== "queued" || !["pending", "sealed"].includes(message.delivery.state))))) return false;
+    for (const message of messages) if (message!.delivery) message!.delivery = { ...message!.delivery!, state: "sealed", editable: false };
+    return true;
+  }
+
+  async admitMessages(references: MessageRevision[]): Promise<boolean> {
+    return this.admitMessagesNow(references);
+  }
+
+  async mutatePendingMessage(reference: MessageRevision, authorId: string, mutation: PendingMessageMutation): Promise<boolean> {
+    const message = this.messageRevision(reference);
+    if (!this.mutableDeliveryActor(reference.conversationId, authorId) || !Number.isSafeInteger(reference.revision) || reference.revision < 1 || reference.revision >= Number.MAX_SAFE_INTEGER
+      || !message || message.participantId !== authorId || message.authoredInvocationId || message.authoredSkill
+      || message.delivery?.revision !== reference.revision || message.delivery.state !== "pending" || message.delivery.kind !== "queued") return false;
+    if (mutation.type === "edit") message.body = mutation.body;
+    message.delivery = { ...message.delivery, revision: reference.revision + 1,
+      state: mutation.type === "cancel" ? "canceled" : "pending", editable: false };
+    return true;
+  }
+
+  private sealThreadContext(parentId: string, context: ConversationMessage[]): void {
+    if (context.some(snapshot => snapshot.conversationId !== parentId
+      || this.conversations.get(parentId)?.messages.find(message => message.id === snapshot.id)?.body !== snapshot.body)
+      || !this.admitMessagesNow(context.map(message => ({ conversationId: parentId, messageId: message.id, revision: message.delivery?.revision ?? 1 })))) {
+      throw new ConversationThreadUnavailableError("Thread context changed before capture");
+    }
+  }
+
+  private readonly steeringIntents = new Map<string, SteeringIntent>();
+  private steeringKey(conversationId: string, actorId: string, requestId: string) { return JSON.stringify([conversationId, actorId, requestId]); }
+  async getSteeringIntent(conversationId: string, actorId: string, requestId: string): Promise<SteeringIntent | undefined> {
+    const intent = this.steeringIntents.get(this.steeringKey(conversationId, actorId, requestId));
+    return intent && structuredClone(intent);
+  }
+  async getMessageSteeringIntent(messageId: string): Promise<SteeringIntent | undefined> {
+    const intent = [...this.steeringIntents.values()].find(value => value.messageId === messageId);
+    return intent && structuredClone(intent);
+  }
+  async createSteeringIntent(intent: SteeringIntent, pending?: SteeringSubmission["pendingMessage"]): Promise<SteeringIntentResult> {
+    if (!this.mutableDeliveryActor(intent.conversationId, intent.actorId)) return { error: { code: "forbidden" } };
+    const key = this.steeringKey(intent.conversationId, intent.actorId, intent.requestId);
+    const prior = this.steeringIntents.get(key);
+    if (prior) return prior.fingerprint === intent.fingerprint ? { intent: structuredClone(prior), created: false } : { error: { code: "request_id_conflict" } };
+    const conversation = this.conversations.get(intent.conversationId);
+    if (!conversation || conversation.thread?.task?.closedAt) throw new ConversationThreadUnavailableError();
+    if (pending) {
+      const message = conversation.messages.find(message => message.id === pending.messageId);
+      if (!message || message.participantId !== intent.actorId) return { error: { code: "forbidden" } };
+      const current = { revision: message.delivery?.revision ?? 1, state: message.delivery?.state ?? "sealed" as const };
+      if (current.revision !== pending.expectedRevision || message.body !== intent.body) return { error: { code: "revision_conflict", current } };
+      if (JSON.stringify(message.to) !== JSON.stringify([intent.participantId])) return { error: { code: "target_unavailable", current } };
+      if (current.state !== "pending" || message.authoredInvocationId || message.authoredSkill) return { error: { code: "sealed", current } };
+      if (message.attachments?.length) return { error: { code: "attachments_unsupported", current } };
+      intent = { ...intent, messageId: message.id };
+      message.delivery = { revision: current.revision + 1, state: "sealed", kind: "steering", editable: false };
+    } else {
+      if ([...this.conversations.values()].some(value => value.messages.some(message => message.id === intent.messageId))) throw new ConversationMessageIdConflictError();
+      conversation.messages.push({ id: intent.messageId, conversationId: intent.conversationId,
+        sequence: (conversation.messages.at(-1)?.sequence ?? 0) + 1, participantId: intent.actorId, to: [intent.participantId], body: intent.body,
+        createdAt: new Date().toISOString(), attachments: [], delivery: { revision: 1, state: "sealed", kind: "steering", editable: false } });
+    }
+    this.steeringIntents.set(key, structuredClone(intent));
+    return { intent: structuredClone(intent), created: true };
+  }
+  async claimSteeringIntent(conversationId: string, actorId: string, requestId: string): Promise<boolean> {
+    const intent = this.steeringIntents.get(this.steeringKey(conversationId, actorId, requestId));
+    if (!intent || intent.phase !== "pending" || !this.mutableDeliveryActor(conversationId, actorId)) return false;
+    intent.phase = "dispatching"; return true;
+  }
+  async settleSteeringIntent(conversationId: string, actorId: string, requestId: string, phase: "accepted" | "not_delivered" | "uncertain", reason?: SteeringIntent["reason"]): Promise<void> {
+    const intent = this.steeringIntents.get(this.steeringKey(conversationId, actorId, requestId));
+    if (intent && ["pending", "dispatching"].includes(intent.phase)) { intent.phase = phase; intent.reason = reason; }
+  }
+
   private readonly identities = new Map<string, Identity>();
   private readonly workspaces = new Map<string, Workspace>();
   private readonly workspaceMembers = new Map<string, WorkspaceMember>();
@@ -462,6 +560,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
       && existing.thread.rootMessageId === conversation.thread!.rootMessageId && !existing.thread.task)) {
       throw new Error("Thread already exists for this root message");
     }
+    if (conversation.thread) this.sealThreadContext(conversation.thread.parentConversationId, conversation.thread.context);
     this.conversations.set(conversation.id, copyConversation(conversation));
     return copyConversation(conversation);
   }
@@ -488,6 +587,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     if (existing) return { conversation: copyConversation(existing), created: false };
     if (this.conversations.has(candidate.id)) throw new ConversationThreadUnavailableError("Thread id is unavailable");
     const attributed = { ...candidate, thread: { ...origin!, createdBy: { identityId: actor.id, source: admission ? "api" as const : "human" as const } } };
+    this.sealThreadContext(origin!.parentConversationId, origin!.context);
     this.conversations.set(candidate.id, copyConversation(attributed));
     return { conversation: copyConversation(attributed), created: true };
   }
@@ -526,6 +626,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     if (this.conversations.has(candidate.id)) throw new ThreadTaskConflictError();
     const stored = copyConversation({ ...candidate, participants: parent.participants, rosterRevision: parent.rosterRevision,
       messages: [{ ...seed, sequence: 1 }] });
+    this.sealThreadContext(candidate.thread.parentConversationId, candidate.thread.context);
     this.conversations.set(stored.id, stored); this.taskRequests.set(requestKey, { threadId: stored.id, fingerprint });
     return { conversation: copyConversation(stored), seed: copyMessage(stored.messages[0]), created: true };
   }
@@ -777,7 +878,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     const existing = this.messageRequests.get(requestKey);
     if (!existing) throw new Error("Idempotency record is missing its message");
     return {
-      message: copyMessage(existing.message),
+      message: copyMessage(this.conversations.get(existing.message.conversationId)?.messages.find(message => message.id === existing.message.id) ?? existing.message),
       outcome: existing.requestFingerprint === requestFingerprint ? "replayed" : "conflict",
     };
   }

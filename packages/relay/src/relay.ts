@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { SteeringEligibility } from "@minu/channels-core";
 import type { ConversationCursorStore, ConversationMessage, ConversationMetadata, Participant } from "@minu/channels-core";
 import { ConversationClient, ConversationClientError } from "@minu/channels-core";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES, validateImageBytes } from "@minu/channels-core/image-validation";
@@ -58,6 +60,9 @@ export interface AgentRuntimePort {
   inputCapabilities?(sessionId: string): Promise<{ version: 1; images: boolean }>;
   turn?(sessionId: string, turnId: string): Promise<RuntimePortTurn | undefined>;
   steer?(sessionId: string, input: string): Promise<void>;
+  steerTurn?(sessionId: string, expectedTurnId: string, input: string): Promise<void>;
+  sessionCapabilities?(sessionId: string): Promise<{ version: 1; safeActivityEvents: boolean; interrupt: boolean;
+    reconnectExisting: boolean; interactiveAttach: boolean; openDiagnostic: boolean; liveSkillVerification: boolean; exactTurnSteering?: boolean }>;
   interrupt?(sessionId: string): Promise<void>;
   status(sessionId: string): Promise<"idle" | "working" | "offline">;
   activityEvents?(
@@ -379,6 +384,7 @@ function shouldWake(
   binding: AgentConversationBinding,
   participants: Participant[],
 ): boolean {
+  if (message.delivery?.kind === "steering" || message.delivery?.state === "canceled") return false;
   if (message.participantId === binding.participantId) return false;
   const sender = participants.find(({ id }) => id === message.participantId);
   // Agent handoffs require an explicit recipient. Unaddressed generated replies
@@ -442,7 +448,7 @@ function contextEnvelope(
   imageIndices: ReadonlyMap<string, number> = new Map(),
 ): { text: string; selected: ConversationMessage[] } {
   const unseen = messages
-    .filter((message) => message.sequence <= trigger.sequence
+    .filter((message) => message.delivery?.kind !== "steering" && message.delivery?.state !== "canceled" && message.sequence <= trigger.sequence
       && (contextSequenceFloor === undefined || message.sequence > contextSequenceFloor))
     .slice(-maxMessages);
   const messageText = (message: ConversationMessage, rendering = false) => `${message.body}${(message.attachments ?? []).map((image) =>
@@ -560,6 +566,7 @@ function isPermanentDeliveryStatus(status: number): boolean {
 
 export class ConversationRuntimeRelay {
   private readonly states: BindingState[];
+  private readonly steeringTargets = new Map<string, { token: string; state: BindingState; triggerId: string; sessionId: string }>();
   private controller: AbortController | undefined;
   private task: Promise<void> | undefined;
   private roster: ConversationMetadata | undefined;
@@ -887,6 +894,52 @@ export class ConversationRuntimeRelay {
         && state.knownThroughSequence >= state.observedHighWaterSequence,
       ...(state.phase === "retrying" && state.retryAttempt ? { retryAttempt: state.retryAttempt } : {}),
     };
+  }
+
+  async steeringEligibility(participantId: string): Promise<SteeringEligibility> {
+    const base = { participantId, turnScope: this.options.conversationId };
+    const state = this.states.find(candidate => candidate.binding.participantId === participantId);
+    if (!state || !this.isActiveParticipant(participantId) || this.quiescing || !this.controller || this.controller.signal.aborted)
+      return { ...base, canSteer: false, reason: "unavailable" };
+    const triggerId = state.activeTrigger?.id, sessionId = state.binding.sessionId;
+    if (!triggerId || !state.runtimeTurnAccepted || state.phase === "canceling" || state.stopRequested)
+      return { ...base, canSteer: false, reason: "not_working" };
+    if (!state.binding.runtime.steerTurn) return { ...base, canSteer: false, reason: "unsupported" };
+    if (!state.binding.verifyLease) return { ...base, canSteer: false, reason: "unverified" };
+    try {
+      if (state.binding.verifyLease && !await state.binding.verifyLease()) return { ...base, canSteer: false, reason: "unavailable" };
+      if ((await state.binding.runtime.sessionCapabilities?.(sessionId))?.exactTurnSteering !== true)
+        return { ...base, canSteer: false, reason: "unverified" };
+      if (await state.binding.runtime.status(sessionId) !== "working" || state.activeTrigger?.id !== triggerId || state.binding.sessionId !== sessionId || state.stopRequested)
+        return { ...base, canSteer: false, reason: "not_working" };
+    } catch { return { ...base, canSteer: false, reason: "unavailable" }; }
+    let target = this.steeringTargets.get(participantId);
+    if (!target || target.state !== state || target.triggerId !== triggerId || target.sessionId !== sessionId) {
+      target = { token: randomUUID(), state, triggerId, sessionId };
+      this.steeringTargets.set(participantId, target);
+    }
+    return { ...base, canSteer: true, targetToken: target.token, triggerSequence: state.activeTrigger?.sequence };
+  }
+
+  async steerReviewed(participantId: string, token: string, input: string): Promise<{ state: "accepted" | "not_delivered" | "uncertain"; reason?: "target_stale" | "target_unavailable" }> {
+    const target = this.steeringTargets.get(participantId);
+    if (!target || target.token !== token) return { state: "not_delivered", reason: "target_stale" };
+    const current = await this.steeringEligibility(participantId);
+    if (!current.canSteer || current.targetToken !== token || target.state.activeTrigger?.id !== target.triggerId)
+      return { state: "not_delivered", reason: "target_stale" };
+    const binding = target.state.binding;
+    try {
+      if (binding.verifyLease && !await binding.verifyLease()) return { state: "not_delivered", reason: "target_unavailable" };
+      if (binding.sessionId !== target.sessionId || target.state.activeTrigger?.id !== target.triggerId || target.state.stopRequested || this.quiescing)
+        return { state: "not_delivered", reason: "target_stale" };
+    } catch { return { state: "not_delivered", reason: "target_unavailable" }; }
+    try {
+      await binding.runtime.steerTurn!(target.sessionId, `conversation:${this.options.conversationId}:${participantId}:${target.triggerId}`, input);
+      return { state: "accepted" };
+    } catch (error) {
+      return error && typeof error === "object" && (error as { steeringOutcome?: string }).steeringOutcome === "not_delivered"
+        ? { state: "not_delivered", reason: "target_stale" } : { state: "uncertain" };
+    }
   }
 
   async steer(participantId: string, actorId: string, input: string): Promise<void> {
@@ -1844,6 +1897,12 @@ export class ConversationRuntimeRelay {
       beforeSequence: trigger.sequence + 1,
       limit: binding.maxMessages ?? 20,
     });
+    const currentTrigger = conversationMessages.find(message => message.id === trigger.id);
+    if (currentTrigger?.delivery?.state === "canceled" || currentTrigger?.delivery?.kind === "steering") {
+      await this.markProcessed(state, trigger.sequence, deadline);
+      return;
+    }
+    if (currentTrigger) trigger = currentTrigger;
     const conversation = this.roster ?? await this.options.client.getConversation(this.options.conversationId);
     this.roster = conversation;
     const context = (imageIndices?: ReadonlyMap<string, number>) => contextEnvelope(
@@ -1858,6 +1917,19 @@ export class ConversationRuntimeRelay {
       imageIndices,
     );
     const selectedContext = context();
+    const admitContext = async () => {
+      const selected = selectedContext.selected;
+      // Include the canonical trigger even if future context limits omit it.
+      const currentTrigger = conversationMessages.find(message => message.id === trigger.id);
+      if (!currentTrigger) throw new Error("Trigger changed before context admission");
+      const messages = selected.some(message => message.id === trigger.id) ? selected : [...selected, currentTrigger];
+      const admitted = await this.awaitRuntime(this.options.client.admitMessageContext(this.options.conversationId,
+        messages.map(message => ({ messageId: message.id, revision: message.delivery?.revision ?? 1 }))),
+      "seal Runtime context", undefined, deadline);
+      // Nothing reached Runtime: retry preparation from current storage, never the
+      // captured stale prompt. Admission failure is not an ambiguous Runtime send.
+      if (!admitted) throw new Error("Message revisions changed before context admission");
+    };
     let prompt = selectedContext.text;
     const prepareImages = async () => {
       const prepared = await this.prepareImages(binding, selectedContext.selected, deadline);
@@ -1900,6 +1972,7 @@ export class ConversationRuntimeRelay {
           await this.completeCancellation(state, trigger, deadline);
           return;
         }
+        await admitContext();
         // Resolve privately only AFTER all waits and image/context work. A prepared
         // input is not a cached grant; every not-yet-accepted Runtime attempt repeats this.
         let authoredInput: string | undefined;
@@ -2002,6 +2075,11 @@ export class ConversationRuntimeRelay {
         return;
       }
       await this.assertThreadTurnCurrent(state, trigger);
+      if (this.isCanceling(state)) {
+        await this.completeCancellation(state, trigger, deadline);
+        return;
+      }
+      await admitContext();
       if (this.isCanceling(state)) {
         await this.completeCancellation(state, trigger, deadline);
         return;

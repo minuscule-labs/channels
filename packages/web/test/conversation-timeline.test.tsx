@@ -2,7 +2,10 @@ import type { LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, Participant } from "@minu/channels-core/types";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ConversationTimeline } from "../src/components/conversation-timeline";
+import { MessageDeliveryControls, type MessageDeliveryContext } from "../src/components/steering-controls";
+import type { DeliveredMessage } from "../src/lib/steering-contract";
 
 const human: Participant = { id: "human-id", type: "human", handle: "owner", displayName: "Owner", status: "active" };
 const builder: Participant = { id: "builder-id", type: "agent", handle: "builder", displayName: "Builder", status: "active" };
@@ -123,5 +126,46 @@ describe("Thread unread discovery", () => {
     expect(show(0)).not.toContain('aria-describedby=');
     expect(show()).not.toContain('unread replies');
     expect(show()).not.toContain('aria-describedby=');
+  });
+});
+
+describe("Message delivery controls", () => {
+  const viewer = human.id;
+  const pending = { revision: 2, kind: "queued" as const, state: "pending" as const, editable: true };
+  const control = { editPendingMessage: async () => messages[1]!, cancelPendingMessage: async () => messages[1]!, conversationMessages: async () => [] };
+  const row = (message: DeliveredMessage, pendingControl: typeof control | null = control) => {
+    const context: MessageDeliveryContext = { viewerId: viewer, conversationId: "conversation-id", participants: [human, builder], pending: pendingControl ?? undefined, projectionReady: true, onMessage() {} };
+    return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+      <ConversationTimeline messages={[message]} participants={[human, builder]}
+        renderMessageDelivery={(item) => <MessageDeliveryControls message={item} context={context} />} />
+    </QueryClientProvider>);
+  };
+  const base: DeliveredMessage = { ...messages[1]!, id: "queued", sequence: 4, to: [builder.id], delivery: pending };
+
+  it("shows author Edit/Cancel inline for ordinary pending messages only with real mutation routes", () => {
+    const html = row(base);
+    expect(html).toContain("Queued");
+    expect(html).toContain('aria-label="Edit queued message 4"');
+    expect(html).toContain('aria-label="Cancel queued message 4"');
+    // No working agent / no steering route: Steer now is not offered.
+    expect(html).not.toContain("Steer now");
+    expect(row(base, null)).not.toContain("Edit queued message");
+  });
+
+  it("states the authored-skill limit instead of offering mutations", () => {
+    const html = row({ ...base, authoredInvocationId: "invocation", authoredSkill: { name: "Playbook", documentId: "doc", source: "workspace", revision: 1 } });
+    expect(html).toContain("Skill requests can’t be edited or steered yet.");
+    expect(html).not.toContain("Edit queued message");
+  });
+
+  it("keeps canceled records visible and labels steering receipts honestly", () => {
+    const canceled = row({ ...base, delivery: { ...pending, state: "canceled", editable: false } });
+    expect(canceled).toContain('data-delivery-state="canceled"');
+    expect(canceled).toContain("Canceled");
+    expect(canceled).not.toContain("Queued");
+    const accepted = row({ ...base, delivery: { revision: 3, kind: "steering", state: "sealed", editable: false,
+      receipt: { requestId: "r", messageId: "queued", participantId: builder.id, state: "accepted" } } });
+    expect(accepted).toContain("Accepted by Runtime");
+    expect(accepted).toContain("The agent decides how to apply it.");
   });
 });

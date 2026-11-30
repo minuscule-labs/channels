@@ -118,6 +118,8 @@ export interface MessageAuthoredSkill {
 
 export interface ConversationMessage {
   id: string;
+  /** Absent means immutable/unverified. Viewer-specific HTTP projection only. */
+  delivery?: import("./message-delivery.ts").ConversationMessageDelivery;
   /** Public correlation only; private Relay linkage is required for skill delivery. */
   authoredInvocationId?: string;
   authoredSkill?: MessageAuthoredSkill;

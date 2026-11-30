@@ -27,6 +27,11 @@ export {
   ConversationValidationError,
   resolveMessageTargets,
 } from "./conversation-service.ts";
+export { steeringReceipt } from "./steering-storage.ts";
+export type { SteeringIntent, SteeringStorage, SteeringIntentResult, DeliveryResult } from "./steering-storage.ts";
+export type { MessageRevision, MessageDelivery, MessageDeliveryState, PendingMessageMutation, MessageAdmissionStorage,
+  SteeringEligibility, SteeringUnavailableReason, SteeringReceipt, SteeringSubmission,
+  ConversationMessageDelivery, MessageMutationError, MessageMutationErrorCode } from "./message-delivery.ts";
 export {
   ConversationMessageIdConflictError,
   ConversationAttachmentUnavailableError,

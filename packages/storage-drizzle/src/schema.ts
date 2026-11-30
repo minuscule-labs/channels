@@ -2,6 +2,14 @@ import { sql } from "drizzle-orm";
 import type { ConversationMessage } from "@minu/channels-core";
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
+export const steeringIntents = sqliteTable("steering_intents", {
+  conversationId: text("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  actorId: text("actor_id").notNull(),
+  requestId: text("request_id").notNull(),
+  messageId: text("message_id").notNull().references(() => messages.id),
+  recordJson: text("record_json").notNull(),
+}, table => [primaryKey({ columns: [table.conversationId, table.actorId, table.requestId] }), uniqueIndex("steering_message_unique").on(table.messageId)]);
+
 export const identities = sqliteTable("identities", {
   id: text("id").primaryKey(),
   type: text("type", { enum: ["human", "agent", "service"] }).notNull(),
@@ -125,6 +133,9 @@ export const messages = sqliteTable(
       .notNull()
       .references(() => conversations.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull(),
+    // Legacy/new ordinary messages remain sealed until the guarded delivery flow opts in.
+    deliveryRevision: integer("delivery_revision").notNull().default(1),
+    deliveryState: text("delivery_state", { enum: ["pending", "sealed", "canceled", "steering"] }).notNull().default("sealed"),
     authoredInvocationId: text("authored_invocation_id"),
     authoredSkill: text("authored_skill_json", { mode: "json" }).$type<NonNullable<ConversationMessage["authoredSkill"]>>(),
     participantId: text("participant_id").notNull(),

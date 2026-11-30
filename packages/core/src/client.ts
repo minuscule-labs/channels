@@ -365,6 +365,22 @@ export class ConversationClient {
     return (await response.json()) as ResponseResult;
   }
 
+  /** Private control transport. Browser callers use authenticated /local routes. */
+  async deliveryOperation(conversationId: string, input: Record<string, unknown>): Promise<import("./steering-storage.ts").DeliveryResult> {
+    const response = await this.request(`/conversations/${encodeURIComponent(conversationId)}/delivery`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+    });
+    return await response.json() as import("./steering-storage.ts").DeliveryResult;
+  }
+
+  /** Internal agent-host operation. Does not dispatch Runtime work. */
+  async admitMessageContext(conversationId: string, messages: Array<{ messageId: string; revision: number }>, options: { signal?: AbortSignal } = {}): Promise<boolean> {
+    const response = await this.request(`/conversations/${encodeURIComponent(conversationId)}/message-admission`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages }), signal: options.signal,
+    });
+    return ((await response.json()) as { admitted: boolean }).admitted;
+  }
+
   async listMessages(conversationId: string, options: ClientMessageListOptions = {}): Promise<ConversationMessage[]> {
     const query = new URLSearchParams();
     if (options.afterSequence !== undefined) query.set("afterSequence", String(options.afterSequence));

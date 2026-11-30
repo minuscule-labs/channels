@@ -22,6 +22,11 @@ import { messageRecipients, readRecipient, readRecipientOverride, recipientStora
 import { ErrorNotice } from "./ui/error-notice";
 import { SkillPicker } from "./skill-picker";
 import { createSkillRequest, inspectSkillRequest, publishSkillRequest, readSkillChoice, readSkillRequest, skillAvailability, skillPickerEntries, skillsCommand, submitSkillRequest, type SkillChoice, type SkillRequest } from "../lib/skills";
+import { participantHandle } from "../lib/participants";
+import { isMacPlatform } from "../lib/search";
+import { attemptUnresolved, composerEnterAction, composerSteering, parseSteeringAttempt, steerShortcutLabel, steeringBlockMessage, workingTarget, type AgentActivityState, type SteeringAttempt } from "../lib/steering";
+import { lookupSteering, performSteering, type SteeringControl } from "../lib/steering-control";
+import { lookupFeedback, receiptFeedback, SendSplitControl, SteeringFeedbackNotice, steeringFeedback, useSteeringEligibility, type SteeringFeedback } from "./steering-controls";
 
 interface MentionSuggestion {
   id: string;
@@ -45,19 +50,23 @@ export function ConversationComposer({
   readOnlyReason,
   thread = false,
   defaultRecipientId,
+  steering,
 }: {
   participants: Participant[];
   workspaceId: string;
   conversationId: string;
   currentHumanIdentityId?: string;
   identityStatus: "loading" | "ready" | "unavailable";
-  agents?: ReadonlyArray<{ identityId: string; state: string }>;
+  agents?: ReadonlyArray<AgentActivityState>;
   activity?: ReactNode;
   readOnlyReason?: string;
   thread?: boolean;
   defaultRecipientId?: string;
+  /** Present only when real durable steering routes are verified by the control server. */
+  steering?: SteeringControl;
 }) {
   const queryClient = useQueryClient();
+  const mac = useMemo(() => isMacPlatform(), []);
   const mentionListId = `${conversationId}-mention-suggestions`;
   const skillListId = `${conversationId}-skill-suggestions`;
   const currentHuman = participants.find((participant) =>
@@ -129,6 +138,28 @@ export function ConversationComposer({
   const publicationEnabled = capabilities.data?.features.authoredSkillPublication === true;
   const recipientInvalid = recipients.invalid.length > 0 || targets.some((id) => id !== "@conversation"
     && !participants.some((participant) => participant.id === id && participant.status !== "disabled"));
+  const steeringKey = `${storageKey}.steering`;
+  const currentSteeringKey = useRef(steeringKey);
+  currentSteeringKey.current = steeringKey;
+  const [steeringAttempt, setSteeringAttempt] = useState<SteeringAttempt | undefined>(() => parseSteeringAttempt(localStorage.getItem(steeringKey), conversationId));
+  const [steeringNotice, setSteeringNotice] = useState<SteeringFeedback>();
+  const [steeringBusy, setSteeringBusy] = useState(false);
+  const steeringBusyRef = useRef(false);
+  useEffect(() => {
+    setSteeringAttempt(parseSteeringAttempt(localStorage.getItem(steeringKey), conversationId));
+    setSteeringNotice(undefined);
+  }, [steeringKey, conversationId]);
+  const persistSteeringAttempt = (key: string, attempt: SteeringAttempt | undefined) => {
+    if (attempt) localStorage.setItem(key, JSON.stringify(attempt));
+    else localStorage.removeItem(key);
+    if (currentSteeringKey.current === key) setSteeringAttempt(attempt);
+  };
+  const steerParticipantId = steering ? workingTarget(targets, participants, agents) : undefined;
+  const steerAgent = agents?.find((agent) => agent.identityId === steerParticipantId);
+  const eligibility = useSteeringEligibility(steering, conversationId, activeAuthorId || undefined, steerParticipantId, steerAgent?.activity?.triggerSequence);
+  const steerHandle = steerParticipantId ? `@${participantHandle(participants.find(({ id }) => id === steerParticipantId), steerParticipantId)}` : "the agent";
+  // An unconfirmed steer must be resolved by lookup before the same text can be sent again.
+  const steeringBlocksSend = attemptUnresolved(steeringAttempt) && steeringAttempt?.body === body;
   const persistRecipient = (id: string) => {
     if (!activeAuthorId) return;
     writeRecipient(recipientKey, id);
@@ -313,7 +344,7 @@ export function ConversationComposer({
   };
   const showSkillPicker = pickerOpen && Boolean(skillCommand) && authorReady && canAttach;
   const unresolvedSkill = Boolean(skillRequest && skillRequest.publication?.status !== "observed");
-  const canSubmit = (Boolean(skill) || Boolean(body.trim()) || imageDraft.ids.length > 0) && imageDraft.ready && !bodyTooLarge && !recipientInvalid && canAttach
+  const canSubmit = (Boolean(skill) || Boolean(body.trim()) || imageDraft.ids.length > 0) && imageDraft.ready && !bodyTooLarge && !recipientInvalid && canAttach && !steeringBusy && !steeringBlocksSend
     && !skillCommand && (!skill || (skillStatus === "Ready" && publicationEnabled && !unresolvedSkill && !imageDraft.ids.length && !replyTo));
   const canPublishAccepted = canAttach && imageDraft.ready && !bodyTooLarge && !recipientInvalid && !skillCommand
     && skillStatus === "Ready" && publicationEnabled && !imageDraft.ids.length && !replyTo && skillRequest && requestMatchesDraft(skillRequest);
@@ -340,7 +371,81 @@ export function ConversationComposer({
     mutation.mutate(next);
   };
 
+  const steeringReadiness = composerSteering({
+    controlAvailable: Boolean(steering) && canAttach,
+    scope: conversationId,
+    targets,
+    participants,
+    agents,
+    eligibility: eligibility.state,
+    draft: {
+      unresolvedAttempt: attemptUnresolved(steeringAttempt),
+      skill: Boolean(skill || skillCommand),
+      images: imageDraft.images.length > 0,
+      reply: Boolean(replyTo),
+      empty: !body.trim(),
+      tooLarge: bodyTooLarge,
+      recipientInvalid,
+    },
+  });
+  const steer = async () => {
+    if (!steeringReadiness.ready || !steering) {
+      setSteeringNotice({ tone: "status", text: steeringBlockMessage(steeringReadiness.ready ? "control_unavailable" : steeringReadiness.reason, steerHandle) });
+      return;
+    }
+    if (steeringBusyRef.current) return;
+    steeringBusyRef.current = true; setSteeringBusy(true); setSteeringNotice(undefined);
+    const key = steeringKey;
+    const sentBody = body;
+    try {
+      const outcome = await performSteering(steering, {
+        conversationId,
+        participantId: steeringReadiness.participantId,
+        reviewedToken: steeringReadiness.targetToken,
+        body: sentBody,
+        refreshEligibility: eligibility.refresh,
+        persist: (attempt) => persistSteeringAttempt(key, attempt),
+      });
+      if (currentSteeringKey.current !== key) return;
+      setSteeringNotice(steeringFeedback(outcome, steerHandle));
+      if (outcome.kind === "blocked") void eligibility.invalidate();
+      // A recorded steering message replaces the draft; a rejection keeps it.
+      if (outcome.kind === "receipt" && outcome.receipt.state !== "not_delivered") clearSentDraft(sentBody);
+    } finally {
+      steeringBusyRef.current = false; setSteeringBusy(false);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
+    }
+  };
+  const lookupSteeringAttempt = async () => {
+    const attempt = steeringAttempt;
+    if (!attempt || !steering || steeringBusyRef.current) return;
+    steeringBusyRef.current = true; setSteeringBusy(true);
+    const key = steeringKey;
+    try {
+      const result = await lookupSteering(steering, conversationId, attempt.requestId);
+      if (currentSteeringKey.current !== key) return;
+      if (result.kind !== "receipt") { setSteeringNotice(lookupFeedback(result.kind)); return; }
+      const unresolved = result.receipt.state === "pending" || result.receipt.state === "uncertain";
+      persistSteeringAttempt(key, unresolved ? { ...attempt, receipt: result.receipt } : undefined);
+      setSteeringNotice(receiptFeedback(result.receipt, steerHandle));
+      if (result.receipt.state !== "not_delivered") clearSentDraft(attempt.body);
+    } finally {
+      steeringBusyRef.current = false; setSteeringBusy(false);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
+    }
+  };
+  const clearSentDraft = (sentBody: string) => {
+    if (draftRef.current.authorId !== activeAuthorId || draftRef.current.body !== sentBody) return;
+    setBody(""); setCursor(0);
+    setManualTargets(undefined);
+    writeRecipientOverride(`${storageKey}.recipients`, "");
+    localStorage.removeItem(draftStorageKey(workspaceId, conversationId, activeAuthorId));
+  };
+
   const updateBody = (nextBody: string, nextCursor: number) => {
+    // Informational steering notices expire with the draft; alerts and unresolved outcomes stay until handled.
+    if (steeringNotice?.tone === "status" && !steeringNotice.lookup) setSteeringNotice(undefined);
     setBody(nextBody);
     setCursor(nextCursor);
     setDismissedMention(undefined);
@@ -405,6 +510,12 @@ export function ConversationComposer({
             }}>New request</button>
         </div> : null}
         {skillError ? <span role="alert" className="mb-2 block text-xs text-[var(--danger)]">{skillError}</span> : null}
+        {steeringNotice || attemptUnresolved(steeringAttempt) ? <SteeringFeedbackNotice
+          feedback={steeringNotice ?? { tone: "warning", text: `An earlier steer to ${steerHandle} is unconfirmed.`, detail: "It won’t be resent.", lookup: true }}
+          busy={steeringBusy}
+          onLookup={steeringAttempt && steering ? () => void lookupSteeringAttempt() : undefined}
+          onDismiss={steeringNotice ? () => setSteeringNotice(undefined) : undefined}
+          onForget={attemptUnresolved(steeringAttempt) ? () => { persistSteeringAttempt(steeringKey, undefined); setSteeringNotice(undefined); } : undefined} /> : null}
         {suggestions.length ? (
           <div
             id={mentionListId}
@@ -524,12 +635,19 @@ export function ConversationComposer({
                   return;
                 }
               }
-              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+              const enterAction = composerEnterAction(event);
+              // Steering is classified before Cmd/Ctrl+Enter; an unavailable steer inserts nothing.
+              if (enterAction === "steer") {
+                event.preventDefault();
+                void steer();
+                return;
+              }
+              if (enterAction === "newline") {
                 event.preventDefault();
                 insertLineBreak();
                 return;
               }
-              if (event.key === "Enter" && !event.shiftKey && canSubmit) {
+              if (enterAction === "submit" && canSubmit) {
                 event.preventDefault();
                 submit();
               }
@@ -550,8 +668,9 @@ export function ConversationComposer({
                   ? "Relaunch MinuChannels to restore your browser identity."
                   : "You are not an active human participant in this Conversation.")}
             disabled={Boolean(readOnlyReason) || !activeAuthorId || !authorReady}
-            readOnly={mutation.isPending || skillMutation.isPending}
-            aria-busy={mutation.isPending || skillMutation.isPending}
+            readOnly={mutation.isPending || skillMutation.isPending || steeringBusy}
+            aria-busy={mutation.isPending || skillMutation.isPending || steeringBusy}
+            aria-keyshortcuts={steeringReadiness.offered ? "Meta+Shift+Enter Control+Shift+Enter" : undefined}
             className="block w-full resize-none overflow-y-hidden bg-transparent px-3 py-2.5 text-sm leading-5 outline-none placeholder:text-[var(--muted)]"
           />
           </div>
@@ -569,18 +688,30 @@ export function ConversationComposer({
                   {Math.ceil(bodyBytes / 1024)} KB of {MAX_MESSAGE_BYTES / 1024} KB
                 </span>
               ) : null}
-              <button
-                className="button-primary composer-send-button"
-                type="button"
-                aria-label={skill ? skillMutation.isPending ? "Submitting skill" : "Send skill" : mutation.isPending ? "Sending message" : "Send message"}
-                title={skill ? "Send skill" : mutation.isPending ? "Sending message" : "Send message"}
-                disabled={!canSubmit}
-                onClick={() => submit()}
-              >
-                {mutation.isPending
-                  ? <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                  : <Send aria-hidden="true" className="h-3.5 w-3.5" />}
-              </button>
+              {steeringReadiness.offered && steeringReadiness.ready ? <span className="hidden text-[11px] text-[var(--muted)] sm:inline">
+                {steerShortcutLabel(mac)} steers {steerHandle}
+              </span> : null}
+              <SendSplitControl
+                readiness={steeringReadiness}
+                handle={steerHandle}
+                turnSequence={eligibility.state.status === "success" ? eligibility.state.data.triggerSequence ?? steerAgent?.activity?.triggerSequence : steerAgent?.activity?.triggerSequence}
+                mac={mac}
+                canQueue={canSubmit}
+                onQueue={() => submit()}
+                onSteer={() => void steer()}
+                sendButton={<button
+                  className="button-primary composer-send-button"
+                  type="button"
+                  aria-label={skill ? skillMutation.isPending ? "Submitting skill" : "Send skill" : mutation.isPending ? "Sending message" : "Send message"}
+                  title={skill ? "Send skill" : mutation.isPending ? "Sending message" : "Send message"}
+                  disabled={!canSubmit}
+                  onClick={() => submit()}
+                >
+                  {mutation.isPending
+                    ? <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                    : <Send aria-hidden="true" className="h-3.5 w-3.5" />}
+                </button>}
+              />
             </div>
           </div>
         </div>

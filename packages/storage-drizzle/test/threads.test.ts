@@ -113,7 +113,9 @@ test("delegated thread commit revalidates authority atomically, races safely and
     assert.equal(processes.filter(result => result.created).length, 1);
     await storage.close(); storage = await DrizzleLibSqlConversationStorage.open({ url });
     assert.equal((await storage.commitHumanThread(candidate, options)).conversation.id, recovered.conversation.id);
-    assert.deepEqual((await storage.getConversation(recovered.conversation.id))?.thread?.context, [root]);
+    // Capture preserves the message content but seals its delivery revision.
+    assert.deepEqual((await storage.getConversation(recovered.conversation.id))?.thread?.context,
+      [{ ...root, delivery: { ...root.delivery!, state: "sealed" } }]);
     assert.deepEqual((await storage.getConversation(recovered.conversation.id))?.thread?.createdBy, { identityId: admin.id, source: "api" });
     // Demotion is current at commit, including an otherwise identical replay.
     await other.updateWorkspaceMember({ ...(await other.getWorkspaceMember(workspace.id, admin.id))!, accessRole: "member", updatedAt: new Date().toISOString() },
