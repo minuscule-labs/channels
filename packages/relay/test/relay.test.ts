@@ -1526,7 +1526,7 @@ test("an absolute retry budget bounds a stalled Runtime attempt while peer work 
     ],
     cursorStore: recoveryStore,
     turnRetryBudgetMs: 30,
-    resolveTurnTimeoutMs: async () => 120 * 60_000,
+    resolveTurnTimeoutMs: async () => 0,
     runtimeRequestTimeoutMs: 1_000,
     terminalOutcomeTimeoutMs: 100,
   });
@@ -3223,6 +3223,30 @@ test("all-messages policy admits human work but ignores unaddressed generated re
 });
 
 
+for (const policy of ["resolved", "direct"] as const) test(`indefinite ${policy} turn policy completes beyond two hours without resetting its budget`, { timeout: 10000 }, async () => {
+  const server=await createConversationHttpServer();
+  const client=new ConversationClient(server.endpoint,{serviceToken:server.serviceToken});
+  const runtime=new RecoverableRuntime();
+  const conversation=await client.createConversation({participants:[{id:"user",type:"human"},{id:"agent-a",type:"agent"}]});
+  let elapsed=0, policyReads=0;
+  const errors:Error[]=[];
+  const relay=new ConversationRuntimeRelay({client,conversationId:conversation.id,
+    bindings:[{participantId:"agent-a",sessionId:"session-a",runtime}],turnPollIntervalMs:5,
+    monotonicNow:()=>elapsed,
+    ...(policy==="resolved"?{resolveTurnTimeoutMs:async()=>{policyReads++;return 0;}}:{turnTimeoutMs:0}),
+    onError(_binding,error){errors.push(error);}});
+  try{
+    await relay.start();
+    await client.postMessage(conversation.id,{participantId:"user",body:"@agent-a long review"});
+    await waitUntil(async()=>runtime.startCount===1);
+    elapsed=180*60_000;
+    runtime.complete("Long review completed");
+    await waitUntil(async()=>(await client.listMessages(conversation.id)).some(m=>m.body==="Long review completed"));
+    assert.equal(errors.length,0);assert.equal(runtime.startCount,1);
+    assert.equal(policyReads,policy==="resolved"?1:0);
+  }finally{await relay.stop();await server.close();}
+});
+
 test("relay resolves Conversation timeout policy once and applies it to the turn retry budget", async () => {
   const server = await createConversationHttpServer();
   const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
@@ -3264,4 +3288,45 @@ test("relay resolves Conversation timeout policy once and applies it to the turn
     await relay.stop();
     await server.close();
   }
+});
+
+test("indefinite legacy send completes beyond two hours without an overflowing timer", { timeout: 10000 }, async () => {
+  const server=await createConversationHttpServer();
+  const client=new ConversationClient(server.endpoint,{serviceToken:server.serviceToken});
+  const runtime=new FakeRuntime(()=>"Legacy review completed");
+  const send=runtime.send.bind(runtime);
+  let release!:()=>void, entered=false, elapsed=0;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  runtime.send=async(sessionId,input)=>{entered=true;await gate;await send(sessionId,input);};
+  const conversation=await client.createConversation({participants:[{id:"user",type:"human"},{id:"agent-a",type:"agent"}]});
+  const errors:Error[]=[];
+  const relay=new ConversationRuntimeRelay({client,conversationId:conversation.id,
+    bindings:[{participantId:"agent-a",sessionId:"session-a",runtime}],turnTimeoutMs:0,
+    monotonicNow:()=>elapsed,onError(_binding,error){errors.push(error);}});
+  try{
+    await relay.start();await client.postMessage(conversation.id,{participantId:"user",body:"@agent-a long legacy review"});
+    await waitUntil(async()=>entered);
+    elapsed=180*60_000;release();
+    await waitUntil(async()=>(await client.listMessages(conversation.id)).some(m=>m.body==="Legacy review completed"));
+    assert.equal(errors.length,0);
+  }finally{release();await relay.stop();await server.close();}
+});
+
+test("indefinite turn policy still bounds a stalled Runtime read", { timeout: 10000 }, async () => {
+  const server=await createConversationHttpServer();
+  const client=new ConversationClient(server.endpoint,{serviceToken:server.serviceToken});
+  let reads=0;
+  const runtime:AgentRuntimePort={async send(){},async status(){return "idle";},async messages(){return [];},
+    async turn(){reads++;return await new Promise<RuntimePortTurn|undefined>(()=>{});},
+    async startTurn(){throw new Error("Must not replay after uncertain read");}};
+  const conversation=await client.createConversation({participants:[{id:"user",type:"human"},{id:"agent-a",type:"agent"}]});
+  const errors:Error[]=[];
+  const relay=new ConversationRuntimeRelay({client,conversationId:conversation.id,
+    bindings:[{participantId:"agent-a",sessionId:"session-a",runtime}],turnTimeoutMs:0,
+    runtimeRequestTimeoutMs:50,onError(_binding,error){errors.push(error);}});
+  try{
+    await relay.start();await client.postMessage(conversation.id,{participantId:"user",body:"@agent-a stalled read"});
+    await waitUntil(async()=>errors.length>0);
+    assert.ok(reads>0);assert.match(errors[0].message,/Runtime request timed out/);
+  }finally{await relay.stop();await server.close();}
 });

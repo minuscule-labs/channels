@@ -42,7 +42,7 @@ test("account workspace preset CRUD and reviewed workspace composition create in
   await agent.getByLabel("Display name", { exact: true }).fill("Reviewer");
   await agent.getByLabel("Mention handle", { exact: true }).fill("reviewer");
   await editor.getByLabel("Workspace instructions", { exact: true }).fill("WORKSPACE_PRESET_DEFAULTS");
-  await editor.getByLabel("Turn timeout", { exact: true }).selectOption("7200000");
+  await editor.getByLabel("Turn timeout", { exact: true }).selectOption("0");
   await editor.getByRole("button", { name: "Add conversation preset", exact: true }).click();
   const conversation = editor.getByRole("region", { name: "Conversation preset 1", exact: true });
   await conversation.getByLabel("Preset name", { exact: true }).fill("Review");
@@ -56,6 +56,7 @@ test("account workspace preset CRUD and reviewed workspace composition create in
   await expect(editor.getByRole("status")).toHaveText("Saved");
   await page.reload();
   await expect(editor.getByLabel("Description", { exact: true })).toHaveValue("Edited reusable setup");
+  await expect(editor.getByLabel("Turn timeout", { exact: true })).toHaveValue("0");
   const { dialog, review } = await openCreation(page, presetId, "Composed browser workspace");
   await review.getByLabel("Workspace instructions", { exact: true }).fill("CUSTOM_WORKSPACE_BEFORE_CREATE");
   const starter = review.getByRole("region", { name: "Starter agent 1", exact: true });

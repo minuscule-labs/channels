@@ -2,6 +2,7 @@ import { ConversationClient } from "@minu/channels-core/client";
 import type { ConversationMessage, ConversationMetadata, Participant } from "@minu/channels-core";
 import {
   ConversationRuntimeRelay,
+  DEFAULT_TURN_TIMEOUT_MS,
   conversationAgentConfiguration,
   captureAuthoredContext,
   captureSelectedSkills,
@@ -65,7 +66,7 @@ export interface ManagedRuntimeStartConfig {
   model?: { provider: string; id: string };
   reasoningLevel?: LocalReasoningLevel;
   skillIds?: string[];
-  hostTools?: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
+  hostTools?: Array<{ name: string; description: string; inputSchema: Record<string, unknown>; timeoutMs?: number }>;
 }
 
 export interface ManagedRuntimeSession {
@@ -2122,15 +2123,17 @@ export class LocalAgentHost {
           || fresh.runtimeOwnerId !== owned.runtimeOwnerId) throw new Error("Task binding changed");
       };
       await current();
+      // Pin the workspace's normal turn budget for this execution, just as Relay does.
+      const timeoutMs = (await this.workspaceTimeoutPolicy(child.workspaceId))?.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
       let turn = await this.withTimeout(worker.turn!(owned.runtimeSessionId,turnId),5000,"Task observation timed out");
       if (!turn) {
         if (task.state !== "pending") throw new Error("Task dispatch is uncertain; work was not repeated");
         await current();
         turn = await this.withTimeout(worker.startTurn!(owned.runtimeSessionId,turnId,taskSeed(task.brief)),10000,"Task dispatch uncertain");
       }
-      const deadline = Date.now()+210000;
+      const deadline = timeoutMs === 0 ? Infinity : performance.now()+timeoutMs;
       while (turn.status === "running") {
-        await current(); if (Date.now() >= deadline) throw new Error("Task time budget elapsed");
+        await current(); if (performance.now() >= deadline) throw new Error("Task time budget elapsed");
         await new Promise(resolve => setTimeout(resolve,250));
         const observed = await this.withTimeout(worker.turn!(owned.runtimeSessionId,turnId),5000,"Task observation timed out");
         if (!observed) throw new Error("Task turn unavailable"); turn = observed;
@@ -2149,8 +2152,12 @@ export class LocalAgentHost {
       if (binding?.runtimeOwnerId && runtime?.forceStopManaged) {
         await runtime.forceStopManaged(binding.runtimeSessionId,binding.runtimeOwnerId).then(async () => {
           const current = await this.options.store.getBinding(binding!.id);
-          if (current?.generation === binding!.generation && current.runtimeSessionId === binding!.runtimeSessionId)
-            await this.options.store.putBinding({...current,state:"paused",updatedAt:this.now().toISOString()});
+          if (current?.generation === binding!.generation && current.runtimeSessionId === binding!.runtimeSessionId
+            && current.runtimeOwnerId === binding!.runtimeOwnerId) {
+            const cursor = await this.options.store.getCursor(child.id,task.agentIdentityId);
+            if (!await this.options.store.pauseBinding(current.id,current.generation,cursor,this.now().toISOString()))
+              throw new Error("Task binding changed during cleanup");
+          }
         }).catch(() => { stopUnconfirmed = true; });
       }
       result = { outcome:"blocked",summary:"The focused task could not produce a confirmed result.",testedState:"Not verified",

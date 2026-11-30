@@ -167,6 +167,7 @@ export interface ConversationRuntimeRelayOptions {
   bindings: AgentConversationBinding[];
   cursorStore?: RelayCursorStore;
   turnPollIntervalMs?: number;
+  /** Zero removes the overall turn deadline; short Runtime requests stay bounded. */
   turnTimeoutMs?: number;
   /** Resolved once for each turn; edits never shorten a turn already in progress. */
   resolveTurnTimeoutMs?(): Promise<number | undefined>;
@@ -541,9 +542,9 @@ const ACTIVITY_STREAM_DIAGNOSTIC_INTERVAL_MS = 30_000;
 const CATCH_UP_RETRY_BACKOFF_MS = [250, 500, 1_000, 2_000, 5_000] as const;
 const CATCH_UP_DIAGNOSTIC_INTERVAL_MS = 30_000;
 const DEFAULT_CATCH_UP_PAGE_SIZE = 100;
-// Pi allows a control turn to run for 30 minutes. Use that same deadline for
-// healthy Relay work; transient Runtime calls remain individually bounded below.
-const DEFAULT_TURN_TIMEOUT_MS = 60 * 60_000;
+// Shared default for normal turns and focused tasks. Transient Runtime calls
+// remain individually bounded below.
+export const DEFAULT_TURN_TIMEOUT_MS = 60 * 60_000;
 const DEFAULT_TURN_RETRY_BUDGET_MS = DEFAULT_TURN_TIMEOUT_MS;
 const DEFAULT_RUNTIME_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_TERMINAL_OUTCOME_TIMEOUT_MS = 15_000;
@@ -568,7 +569,7 @@ export class ConversationRuntimeRelay {
 
   constructor(private readonly options: ConversationRuntimeRelayOptions) {
     validatePositiveMilliseconds("turnPollIntervalMs", options.turnPollIntervalMs);
-    validatePositiveMilliseconds("turnTimeoutMs", options.turnTimeoutMs);
+    if (options.turnTimeoutMs !== 0) validatePositiveMilliseconds("turnTimeoutMs", options.turnTimeoutMs);
     validatePositiveMilliseconds("runtimeRequestTimeoutMs", options.runtimeRequestTimeoutMs);
     validatePositiveMilliseconds("turnRetryBudgetMs", options.turnRetryBudgetMs);
     validatePositiveMilliseconds("terminalOutcomeTimeoutMs", options.terminalOutcomeTimeoutMs);
@@ -1568,10 +1569,10 @@ export class ConversationRuntimeRelay {
         if (state.turnTimeoutMs === undefined) {
           const configured = this.options.resolveTurnTimeoutMs
             ? await this.awaitRuntime(this.options.resolveTurnTimeoutMs(), "read turn timeout", undefined, deadline) : undefined;
-          validatePositiveMilliseconds("turnTimeoutMs", configured);
+          if (configured !== 0) validatePositiveMilliseconds("turnTimeoutMs", configured);
           state.turnTimeoutMs = configured ?? this.options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
           if (this.options.turnRetryBudgetMs === undefined) {
-            deadline = started + state.turnTimeoutMs;
+            deadline = state.turnTimeoutMs === 0 ? Infinity : started + state.turnTimeoutMs;
             state.retryDeadline = deadline;
           }
         }
@@ -2012,7 +2013,7 @@ export class ConversationRuntimeRelay {
         await this.awaitRuntime(
           binding.runtime.send(binding.sessionId, prompt, images),
           `send to ${binding.participantId}`,
-          state.turnTimeoutMs ?? this.options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS,
+          this.turnTimeoutFor(binding),
           deadline,
         );
       } catch (error) {
@@ -2310,8 +2311,9 @@ export class ConversationRuntimeRelay {
   }
 
   private turnTimeoutFor(binding: AgentConversationBinding): number {
-    return this.states.find((state) => state.binding === binding)?.turnTimeoutMs
+    const configured = this.states.find((state) => state.binding === binding)?.turnTimeoutMs
       ?? this.options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
+    return configured === 0 ? Infinity : configured;
   }
 
   private async waitForTurn(
@@ -2447,9 +2449,9 @@ export class ConversationRuntimeRelay {
         signal?.removeEventListener("abort", abort);
         callback();
       };
-      const timer = setTimeout(() => finish(() => reject(deadlineLimited
+      const timer = Number.isFinite(effectiveTimeout) ? setTimeout(() => finish(() => reject(deadlineLimited
         ? new TurnTimeoutError(`Operation deadline expired: ${label}`)
-        : new RuntimeRequestTimeoutError(`Runtime request timed out: ${label}`))), effectiveTimeout);
+        : new RuntimeRequestTimeoutError(`Runtime request timed out: ${label}`))), effectiveTimeout) : undefined;
       const abort = () => finish(() => reject(new Error(`Runtime request cancelled: ${label}`)));
       signal?.addEventListener("abort", abort, { once: true });
       operation.then(
