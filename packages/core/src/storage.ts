@@ -33,7 +33,21 @@ export interface ThreadReportCommitContext {
 export interface HumanThreadCommitOptions {
   actorIdentityId: string;
   expectedRosterRevision: number;
-  administratorAdmission?: { workspaceId: string; expiresAt: string };
+  administratorAdmission?: import("./types.ts").ThreadAdministratorAdmission;
+}
+
+/** Canonicalize trusted service attribution independently of caller-supplied candidate metadata. */
+export function threadCreationAttribution(actorIdentityId: string, admission?: import("./types.ts").ThreadAdministratorAdmission): import("./types.ts").ThreadCreationAttribution {
+  if (!admission?.externalAgent) return { identityId: actorIdentityId, source: admission ? "api" : "human" };
+  const agent = admission.externalAgent;
+  if (typeof agent !== "object" || !/^external_agent_[a-f0-9]{24}$/.test(agent.id)
+    || typeof agent.displayName !== "string" || !agent.displayName.trim() || agent.displayName !== agent.displayName.trim()
+    || agent.displayName.length > 100 || /[\u0000-\u001f\u007f]/.test(agent.displayName)
+    || (admission.transport !== undefined && !["api", "mcp"].includes(admission.transport))) {
+    throw new ConversationThreadUnavailableError("Invalid external agent attribution");
+  }
+  return { identityId: agent.id, source: "api", externalAgent: { id: agent.id, displayName: agent.displayName },
+    authorizedByIdentityId: actorIdentityId, transport: admission.transport ?? "api" };
 }
 
 export interface ConversationAttachmentRecord {
@@ -487,7 +501,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     // No yield between the current authority check and publication in this adapter.
     if (existing) return { conversation: copyConversation(existing), created: false };
     if (this.conversations.has(candidate.id)) throw new ConversationThreadUnavailableError("Thread id is unavailable");
-    const attributed = { ...candidate, thread: { ...origin!, createdBy: { identityId: actor.id, source: admission ? "api" as const : "human" as const } } };
+    const attributed = { ...candidate, thread: { ...origin!, createdBy: threadCreationAttribution(actor.id, admission) } };
     this.conversations.set(candidate.id, copyConversation(attributed));
     return { conversation: copyConversation(attributed), created: true };
   }

@@ -74,7 +74,7 @@ function requestOperation(config: AgentMcpConfiguration, input: Record<string, u
     if (signal.aborted) { abort(); return; }
     request = httpRequest(config.apiOrigin + path, {
       method: "POST", agent: false,
-      headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
+      headers: { "x-channels-client": "mcp", authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
     }, incoming => {
       response = incoming;
       if (settled) { incoming.destroy(); return; }
@@ -116,7 +116,7 @@ export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpS
   const lifetime = new AbortController();
   let active = 0;
   const server = new McpServer({ name: "minu-channels", version: "1.2.0" }, {
-    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. Thread creation requires conversation.thread.create and the key owner’s active participation. It creates/reopens one existing message thread without starting workers. A failed write may have committed: retry the same parent/root. No posting or agent lifecycle actions.",
+    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. Thread creation requires conversation.thread.create and the key owner’s active participation. It creates/reopens one existing message thread without starting workers. New threads are attributed to the key’s external-agent identity; the human key owner authorizes access. A failed write may have committed: retry the same parent/root. No posting or agent lifecycle actions.",
     maxToolInputElements: 8,
   });
   server.server.onclose = () => lifetime.abort();
@@ -161,7 +161,7 @@ export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpS
     inputSchema: agentSearchInputSchema, annotations,
   }, (input, extra) => run(input, extra.signal, AGENT_MESSAGE_SEARCH_PATH, agentMessagesResultSchema, AGENT_MESSAGES_BOUNDS.responseBytes, "messages_unavailable"));
   server.registerTool(AGENT_MCP_CREATE_THREAD_TOOL, {
-    title: "Create a Channels message thread", description: "Create or reopen the existing human thread for one message in a permitted top-level Conversation. Requires conversation.thread.create and the key owner’s current owner/admin role and active parent participation. Returns only the thread ID, captures normal public parent background, and starts no agents. A failure/disconnect may follow a committed write: retry the exact same conversationId/rootMessageId; one parent/root always identifies the same thread. Read access needs its own permission and scope.",
+    title: "Create a Channels message thread", description: "Create or reopen the existing message thread for one message in a permitted top-level Conversation. Requires conversation.thread.create and the key owner’s current owner/admin role and active parent participation. Returns only the thread ID, captures normal public parent background, and starts no agents. A failure/disconnect may follow a committed write: retry the exact same conversationId/rootMessageId; one parent/root always identifies the same thread. Read access needs its own permission and scope.",
     inputSchema: agentThreadInputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, (input, extra) => run(input, extra.signal, AGENT_THREAD_CREATE_PATH, agentThreadResultSchema, AGENT_THREAD_BOUNDS.responseBytes, "thread_create_unavailable"));

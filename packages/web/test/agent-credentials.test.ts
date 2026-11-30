@@ -48,6 +48,19 @@ describe("agent credential targets", () => {
 });
 
 describe("agent credential drafts", () => {
+  it("keeps the public external-agent name separate from the private key label across edits", () => {
+    const named = { ...credential, externalAgent: { id: "external_agent_" + "a".repeat(24), displayName: "Codex" } };
+    const draft = draftFromCredential(named);
+    expect(draft.externalAgentName).toBe("Codex");
+    expect(buildCreateInput({ ...newDraft(), name: "Private key", externalAgentName: "Codex", grants: [{ conversationId: "conv_general", includeThreads: false }] }, "ui_request_000002", now).input?.externalAgentName).toBe("Codex");
+    expect(buildUpdateInput({ ...draft, name: "New private key name" }, named, 3, now).input).toEqual({ expectedRevision: 3, name: "New private key name" });
+    expect(buildUpdateInput({ ...draft, externalAgentName: "Reviewer" }, named, 3, now).input).toEqual({ expectedRevision: 3, externalAgentName: "Reviewer" });
+    expect(buildUpdateInput({ ...draft, externalAgentName: "" }, named, 3, now).input?.externalAgentName).toBe("External agent");
+    expect(buildUpdateInput({ ...draft, externalAgentName: "a".repeat(101) }, named, 3, now).error).toMatch(/100 characters/);
+    const current = { ...named, revision: 4, externalAgent: { ...named.externalAgent, displayName: "Claude" } };
+    expect(rebaseDraft({ ...draft, name: "Renamed key" }, named, current).draft.externalAgentName).toBe("Claude");
+  });
+
   it("keeps message access opt-in and preserves independently changed permissions during review", () => {
     const draft = draftFromCredential(credential);
     expect(newDraft().read).toBe(false);

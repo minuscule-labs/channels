@@ -11,6 +11,7 @@ export interface AgentCredentialRecord {
   id: string;
   workspaceId: string;
   principalIdentityId: string;
+  externalAgent?: { id: string; displayName: string };
   requestId: string;
   name: string;
   capabilities: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create">;

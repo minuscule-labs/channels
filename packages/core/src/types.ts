@@ -177,6 +177,23 @@ export function assertConversationLifecycle(lifecycle: ConversationLifecycle): v
   }
 }
 
+/** Public attribution identity for an external integration, not a managed Runtime participant. */
+export interface ExternalAgentIdentity { id: string; displayName: string }
+export interface ThreadCreationAttribution {
+  identityId: string;
+  source: "human" | "api";
+  externalAgent?: ExternalAgentIdentity;
+  authorizedByIdentityId?: string;
+  /** Client-reported transport; never authority or model verification. */
+  transport?: "api" | "mcp";
+}
+export interface ThreadAdministratorAdmission {
+  workspaceId: string;
+  expiresAt: string;
+  externalAgent?: ExternalAgentIdentity;
+  transport?: "api" | "mcp";
+}
+
 /** A thread is a message scope with independent agent sessions and inherited administration. */
 export interface ConversationThreadOrigin {
   parentConversationId: string;
@@ -185,14 +202,14 @@ export interface ConversationThreadOrigin {
   context: ConversationMessage[];
   task?: import("./thread-tasks.ts").FocusedThreadTask;
   /** Omitted on legacy threads; never inferred from the root message author. */
-  createdBy?: { identityId: string; source: "human" | "api" };
+  createdBy?: ThreadCreationAttribution;
 }
 
 export interface CreateThreadInput {
   actorIdentityId: string;
   rootMessageId: string;
   /** Trusted service admission for a delegated owner/admin write. Never a model-selected actor. */
-  administratorAdmission?: { workspaceId: string; expiresAt: string };
+  administratorAdmission?: ThreadAdministratorAdmission;
 }
 
 export interface ReportThreadInput {

@@ -40,7 +40,7 @@ export async function handleAgentThreadHttp(request: IncomingMessage, response: 
     const match = typeof request.headers.authorization === "string" ? /^Bearer (chak_[a-f0-9]{32}_[A-Za-z0-9_-]{43})$/.exec(request.headers.authorization) : undefined;
     if (fields.length !== 1 || !match) throw new AgentCredentialError(401, "unauthenticated");
     await options.threads.create(match[1]!, signal => body(request, signal),
-      value => respond(response, 200, value, options.origin), { signal: disconnected.signal });
+      value => respond(response, 200, value, options.origin), { signal: disconnected.signal, transport: request.headers["x-channels-client"] === "mcp" ? "mcp" : "api" });
   } catch (error) {
     if (!request.complete && !response.headersSent && !response.destroyed) response.setHeader("connection", "close");
     const safe = error instanceof AgentCredentialError && ({ 400: "invalid_request", 401: "unauthenticated", 404: "target_unavailable" } as Record<number, string>)[error.status] === error.code;

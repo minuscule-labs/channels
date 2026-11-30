@@ -24,6 +24,7 @@ export const queryKeys = {
   conversation: (conversationId: string) => ["conversation", conversationId] as const,
   conversationThreads: (conversationId: string) => ["conversation", conversationId, "threads"] as const,
   conversationMessages: (conversationId: string) => ["conversation", conversationId, "messages"] as const,
+  localConversationAgentProfiles: (conversationId: string, identityId?: string) => ["local", "conversation", conversationId, "agent-profiles", identityId] as const,
   localConversationAgents: (conversationId: string) => ["local", "conversation", conversationId, "agents"] as const,
   localConversationTurnFailures: (conversationId: string, identityId?: string) => ["local", "conversation", conversationId, "turn-failures", identityId] as const,
   localConversationLifecycle: (conversationId: string) => ["local", "conversation", conversationId, "lifecycle"] as const,

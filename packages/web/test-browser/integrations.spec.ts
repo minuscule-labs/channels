@@ -244,34 +244,47 @@ test("API keys: explicitly grant message reads without enabling inspection", asy
   await expect(settings.getByRole("row").filter({ hasText: "Context reader" })).toContainText("Read messages · 1 target");
 });
 
-test("API keys: explicitly grant thread creation without enabling reads or inspection", async ({ page, request }) => {
+test("API keys: attribute MCP thread creation to an external agent without changing grants", async ({ page, request }, testInfo) => {
   const { workspace, conversation, owner } = await integrationsWorkspace(request, "keys-thread-create");
   const settings = await launch(page, request, workspace.id);
   await settings.getByRole("button", { name: "Create key" }).click();
   const dialog = page.getByRole("dialog", { name: "Create API key" });
   await dialog.getByLabel("Key name").fill("Thread creator");
+  await dialog.getByLabel("Agent name", { exact: true }).fill("Codex");
   await expect(dialog.getByLabel("Create threads", { exact: true })).not.toBeChecked();
   await dialog.getByLabel("Create threads", { exact: true }).check();
   await dialog.getByLabel("Inspect status", { exact: true }).uncheck();
   await dialog.getByLabel("Search Conversations and threads").fill("keys-parent");
   await dialog.getByRole("button", { name: "Add #keys-parent", exact: true }).click();
   const created = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith(`/workspaces/${workspace.id}/agent-credentials`));
+  await dialog.evaluate(node => { node.scrollTop = 0; });
+  await dialog.screenshot({ path: testInfo.outputPath("channels-external-agent-settings.png") });
   await dialog.getByRole("button", { name: "Create key", exact: true }).click();
-  expect((await created).postDataJSON()).toMatchObject({ capabilities: ["conversation.thread.create"], scope: { grants: [{ conversationId: conversation.id, includeThreads: false }] } });
+  expect((await created).postDataJSON()).toMatchObject({ externalAgentName: "Codex", capabilities: ["conversation.thread.create"], scope: { grants: [{ conversationId: conversation.id, includeThreads: false }] } });
   const secret = await secretText(page);
   await page.getByRole("dialog", { name: "API key created" }).getByRole("button", { name: "Done", exact: true }).click();
   await expect(settings.getByRole("row").filter({ hasText: "Thread creator" })).toContainText("Create threads · 1 target");
   const { message } = await (await request.post(`${api}/conversations/${conversation.id}/messages`, { headers,
     data: { participantId: owner.identityId, body: "A topic opened through the API", to: [] } })).json();
   const createdThread = await request.post(`http://127.0.0.1:${process.env.MINU_TEST_CONTROL_PORT ?? 58411}/api/agent/v1/conversation/threads/create`, {
-    headers: { authorization: `Bearer ${secret}` }, data: { conversationId: conversation.id, rootMessageId: message.id },
+    headers: { authorization: `Bearer ${secret}`, "x-channels-client": "mcp" }, data: { conversationId: conversation.id, rootMessageId: message.id },
   });
   expect(createdThread.status()).toBe(200);
   const { threadId } = await createdThread.json();
   await page.goto(new URL(`/app/workspaces/${workspace.id}/conversations/${conversation.id}?threadId=${threadId}`, page.url()).href);
   const panel = page.getByRole("dialog", { name: "Thread", exact: true });
-  await expect(panel.getByLabel("Thread creation")).toContainText("via API");
+  await expect(panel.getByLabel("Thread creation")).toContainText("Started by Codex via MCP");
   await expect(panel.getByRole("article", { name: "Thread root" })).toContainText("A topic opened through the API");
+  await expect(panel.getByLabel("Thread creation")).not.toContainText("Access authorized");
+  await expect(panel.getByLabel("Thread creation").locator("summary")).toHaveCount(0);
+  await panel.screenshot({ path: testInfo.outputPath("channels-mcp-attribution.png") });
+  await panel.getByRole("button", { name: "Show participants", exact: true }).click();
+  const participantsPanel = page.getByRole("dialog", { name: "Participants", exact: true });
+  await participantsPanel.locator("summary").filter({ hasText: "Thread origin" }).click();
+  await expect(participantsPanel).toContainText("Access authorized by David Kennedy");
+  await expect(participantsPanel).toContainText("Agent: Codex");
+  await expect(participantsPanel).not.toContainText("Thread creator");
+  await participantsPanel.getByRole("button", { name: "Close participants", exact: true }).click();
   await page.reload();
-  await expect(panel.getByLabel("Thread creation")).toContainText("via API");
+  await expect(panel.getByLabel("Thread creation")).toContainText("Started by Codex via MCP");
 });

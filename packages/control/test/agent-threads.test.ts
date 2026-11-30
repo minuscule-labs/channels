@@ -38,7 +38,7 @@ test("thread API: explicit write permission, one parent/root, safe response and 
   assert.equal((await f.client.listThreads(f.conversation.id)).length, 1);
   const thread = await f.client.getConversation(value.threadId);
   assert.deepEqual(thread.thread?.context.map(m => m.body), ["Private root context"]);
-  assert.deepEqual(thread.thread?.createdBy, { identityId: f.owner.id, source: "api" });
+  assert.deepEqual(thread.thread?.createdBy, { identityId: f.issue.credential.externalAgent!.id, source: "api", externalAgent: f.issue.credential.externalAgent, authorizedByIdentityId: f.owner.id, transport: "api" });
   assert.deepEqual(await f.client.listMessages(value.threadId), []);
   assert.deepEqual(await f.store.listConversationBindings(value.threadId), []);
   for (const path of ["/api/agent/v1/conversation/inspect", "/api/agent/v1/conversation/messages/list"]) {
@@ -145,7 +145,10 @@ test("thread MCP: actual SDK stdio caller creates one durable message thread and
   const first = await call(), second = await call();
   assert.notEqual(first.isError, true); assert.deepEqual(second.structuredContent, first.structuredContent);
   assert.equal((await f.client.listThreads(f.conversation.id)).length, 1);
-  assert.deepEqual(await f.client.listMessages(agentThreadResultSchema.parse(first.structuredContent).threadId), []);
+  const created = await f.client.getConversation(agentThreadResultSchema.parse(first.structuredContent).threadId);
+  assert.deepEqual(created.thread?.createdBy, { identityId: f.issue.credential.externalAgent!.id, source: "api",
+    externalAgent: f.issue.credential.externalAgent, authorizedByIdentityId: f.owner.id, transport: "mcp" });
+  assert.deepEqual(await f.client.listMessages(created.id), []);
   const invalid = await client.callTool({ name: tool.name, arguments: { ...input, actorIdentityId: f.agent.id } });
   assert.equal(invalid.isError, true);
   await f.revoke(); assert.equal((await call()).isError, true);

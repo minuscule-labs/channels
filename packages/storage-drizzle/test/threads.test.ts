@@ -79,7 +79,8 @@ test("delegated thread commit revalidates authority atomically, races safely and
     const candidate = { ...parent, id: createResourceId("conversation"), name: "Thread #1", messages: [],
       thread: { parentConversationId: parent.id, rootMessageId: root.id, context: [root] } };
     const options = { actorIdentityId: admin.id, expectedRosterRevision: parent.rosterRevision,
-      administratorAdmission: { workspaceId: workspace.id, expiresAt: new Date(Date.now() + 60_000).toISOString() } };
+      administratorAdmission: { workspaceId: workspace.id, expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        externalAgent: { id: "external_agent_" + "a".repeat(24), displayName: "Codex" }, transport: "mcp" as const } };
     for (const invalid of [
       { ...options, expectedRosterRevision: 2 },
       { ...options, administratorAdmission: { ...options.administratorAdmission, workspaceId: "wrong" } },
@@ -114,7 +115,7 @@ test("delegated thread commit revalidates authority atomically, races safely and
     await storage.close(); storage = await DrizzleLibSqlConversationStorage.open({ url });
     assert.equal((await storage.commitHumanThread(candidate, options)).conversation.id, recovered.conversation.id);
     assert.deepEqual((await storage.getConversation(recovered.conversation.id))?.thread?.context, [root]);
-    assert.deepEqual((await storage.getConversation(recovered.conversation.id))?.thread?.createdBy, { identityId: admin.id, source: "api" });
+    assert.deepEqual((await storage.getConversation(recovered.conversation.id))?.thread?.createdBy, { identityId: options.administratorAdmission.externalAgent.id, source: "api", externalAgent: options.administratorAdmission.externalAgent, authorizedByIdentityId: admin.id, transport: "mcp" });
     // Demotion is current at commit, including an otherwise identical replay.
     await other.updateWorkspaceMember({ ...(await other.getWorkspaceMember(workspace.id, admin.id))!, accessRole: "member", updatedAt: new Date().toISOString() },
       { ...parent.participants.find(p => p.id === admin.id)! }, (await other.getWorkspaceMember(workspace.id, admin.id))!.updatedAt);
@@ -124,13 +125,13 @@ test("delegated thread commit revalidates authority atomically, races safely and
 });
 
 
-test("thread creator migration preserves legacy identity and snapshot without inventing attribution", async () => {
+for (const previousMigration of [14, 17]) test(`thread creator migration preserves legacy identity and snapshot after migration ${previousMigration}`, async () => {
   const directory = await mkdtemp(join(tmpdir(), "channels-thread-upgrade-"));
   const migrations = join(directory, "old-migrations");
   await mkdir(join(migrations, "meta"), { recursive: true });
   const source = fileURLToPath(new URL("../../drizzle/", import.meta.url));
   const journal = JSON.parse(await readFile(join(source, "meta/_journal.json"), "utf8"));
-  journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < 15);
+  journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx <= previousMigration);
   await writeFile(join(migrations, "meta/_journal.json"), JSON.stringify(journal));
   const oldFiles = new Set(journal.entries.map((entry: { tag: string }) => `${entry.tag}.sql`));
   for (const name of await readdir(source)) if (oldFiles.has(name)) await copyFile(join(source, name), join(migrations, name));

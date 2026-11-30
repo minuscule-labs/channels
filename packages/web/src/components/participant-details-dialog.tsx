@@ -1,3 +1,5 @@
+import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
+import { effortLabel } from "../lib/agent-profile";
 import type { LocalConversationAgent, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -10,11 +12,12 @@ import { activityLabel, elapsedLabel, runtimeStateLabel } from "../lib/participa
 import { queuedTurnsSummary } from "./conversation-activity-strip";
 
 export function ParticipantDetailsDialog({
-  participant, agent, messages, participants, localStatus, showDiagnostics,
+  participant, agent, profile, messages, participants, localStatus, showDiagnostics,
   open, onOpenChange, onCloseAutoFocus, actionError, actionUnconfirmed, onDismissError, pendingAction, diagnosticsSnapshot, diagnosticScope, onViewMessage, selectedIssue,
 }: {
   participant: Participant;
   agent?: LocalConversationAgent;
+  profile?: LocalAgentProfileSummary;
   messages: readonly ConversationMessage[];
   participants: readonly Participant[];
   localStatus: "loading" | "available" | "unavailable";
@@ -71,6 +74,20 @@ export function ParticipantDetailsDialog({
               {participant.role ? <p className="mt-2 font-medium">{participant.role}</p> : null}
               {participant.profile ? <p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--muted)]">{participant.profile}</p> : null}
             </section>
+            {showDiagnostics && (participant.type === "agent" || participant.type === "service") ? <section aria-label="Model and effort" className="space-y-2">
+              <h3 className="font-semibold">Model &amp; effort</h3>
+              <div>
+                <p className="font-medium">Observed session</p>
+                <p className="mt-1 break-words text-[var(--muted)]">Model: {profile?.running?.model.status === "verified" ? `${profile.running.model.provider}/${profile.running.model.id}` : "Not verified"}</p>
+                <p className="text-[var(--muted)]">Effort: {profile?.running?.reasoning.status === "verified" ? effortLabel(profile.running.reasoning.level) : "Not verified"}</p>
+                {profile?.running ? <p className="mt-1 text-[var(--muted)]">Observed {new Date(profile.capturedAt).toLocaleTimeString()}</p> : null}
+              </div>
+              <div>
+                <p className="font-medium">Launch settings for new sessions</p>
+                <p className="mt-1 break-words text-[var(--muted)]">Model: {profile?.saved ? profile.saved.model ? `${profile.saved.model.provider}/${profile.saved.model.id}` : "Adapter default" : "Unavailable"}</p>
+                <p className="text-[var(--muted)]">Effort: {profile?.saved ? effortLabel(profile.saved.reasoningLevel) : "Unavailable"}</p>
+              </div>
+            </section> : null}
             {pendingAction ? <section aria-label="Pending participant action">
               <h3 className="font-semibold">Pending: {pendingAction.label} · {elapsedLabel(new Date(pendingAction.requestedAt).toISOString(), now)}</h3>
             </section> : null}

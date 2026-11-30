@@ -136,10 +136,15 @@ test("in-memory delegated thread commit checks current authority and expiry on r
     const parent = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id] });
     const root = await client.postMessage(parent.id, { participantId: owner.id, body: "Root", to: [] });
     const candidate = { ...parent, id: "new-thread", name: "Thread #1", messages: [], thread: { parentConversationId: parent.id, rootMessageId: root.id, context: [root] } };
-    const options = { actorIdentityId: owner.id, expectedRosterRevision: 1, administratorAdmission: { workspaceId: workspace.id, expiresAt: new Date(Date.now() + 60_000).toISOString() } };
+    const options = { actorIdentityId: owner.id, expectedRosterRevision: 1, administratorAdmission: { workspaceId: workspace.id, expiresAt: new Date(Date.now() + 60_000).toISOString(), externalAgent: { id: "external_agent_" + "b".repeat(24), displayName: "Reviewer" }, transport: "mcp" as const } };
     await assert.rejects(storage.commitHumanThread(candidate, { ...options, expectedRosterRevision: 2 }), ConversationThreadUnavailableError);
-    assert.equal((await storage.commitHumanThread(candidate, options)).created, true);
-    assert.equal((await storage.commitHumanThread({ ...candidate, id: "another-thread" }, options)).created, false);
+    const created = await storage.commitHumanThread(candidate, options);
+    assert.equal(created.created, true);
+    assert.deepEqual(created.conversation.thread?.createdBy, { identityId: options.administratorAdmission.externalAgent.id, source: "api",
+      externalAgent: options.administratorAdmission.externalAgent, authorizedByIdentityId: owner.id, transport: "mcp" });
+    const replay = await storage.commitHumanThread({ ...candidate, id: "another-thread" }, { ...options, administratorAdmission: { ...options.administratorAdmission, externalAgent: { ...options.administratorAdmission.externalAgent, displayName: "Renamed" } } });
+    assert.equal(replay.created, false);
+    assert.deepEqual(replay.conversation.thread?.createdBy, created.conversation.thread?.createdBy);
     await assert.rejects(storage.commitHumanThread(candidate, { ...options, administratorAdmission: { workspaceId: workspace.id, expiresAt: new Date(0).toISOString() } }), ConversationThreadUnavailableError);
     await client.updateConversationLifecycle(parent.id, { actorIdentityId: owner.id, state: "settled" });
     await assert.rejects(storage.commitHumanThread(candidate, options), ConversationThreadUnavailableError);

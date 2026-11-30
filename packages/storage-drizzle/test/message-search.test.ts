@@ -409,7 +409,13 @@ test("SQLite search_text migration backfills history idempotently across upgrade
     const human = await service.createIdentity({ type: "human" });
     const workspace = await service.createWorkspace({ slug: "upgrade", name: "Upgrade" });
     await service.addWorkspaceMember(workspace.id, { identityId: human.id, mentionHandle: "owner", accessRole: "owner" });
-    const conversation = await service.createConversation({ workspaceId: workspace.id, participantIds: [human.id] });
+    // Seed the previous release's schema directly; current writers also reference newer attribution columns.
+    const conversation = { id: "conversation_legacy_search_upgrade" };
+    const createdAt = new Date().toISOString();
+    await client.execute({ sql: "INSERT INTO conversations (id, workspace_id, name, created_at, next_sequence, roster_revision) VALUES (?, ?, ?, ?, 1, 1)",
+      args: [conversation.id, workspace.id, "Upgrade", createdAt] });
+    await client.execute({ sql: "INSERT INTO participants (conversation_id, id, type, status, position) VALUES (?, ?, 'human', 'active', 0)",
+      args: [conversation.id, human.id] });
     // Pre-0017 rows, written as the previous release did (no search_text column yet).
     const now = Date.now();
     const bodies = ["ÉCOLE Historique", "ПРИВЕТ из прошлого", "ΟΔΟΣ old", "plain ascii OLD", "İSTANBUL old"];

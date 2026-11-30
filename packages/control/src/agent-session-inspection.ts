@@ -1,3 +1,4 @@
+import type { LocalConversationAgentProfiles } from "./contracts.ts";
 import type { ConversationClient } from "@minu/channels-core/client";
 import type { ConversationAgentBindingRecord, RelayBindingStore, RuntimeSessionHistoryRecord, WorkspaceAgentConfig } from "@minu/channels-relay";
 import { conversationAgentConfiguration } from "@minu/channels-relay";
@@ -77,7 +78,32 @@ export class LocalAgentSessionInspections {
     if (!access.canViewDiagnostics || !access.conversation.participants.some(value => value.id === identityId && (value.type === "agent" || value.type === "service"))) throw unavailable();
     return access.conversation;
   }
-  async read(conversationId: string, identityId: string, actor: string, options: { signal?: AbortSignal } = {}): Promise<LocalAgentSessionInspection> {
+  async profiles(conversationId: string, actor: string, signal?: AbortSignal): Promise<LocalConversationAgentProfiles> {
+    if (![conversationId, actor].every(value => /^[a-zA-Z0-9_-]{1,256}$/.test(value))) throw unavailable();
+    const before = await authorizeDiagnosticAccess(this.options.client, conversationId, actor);
+    if (!before.canViewDiagnostics) throw unavailable();
+    const agents: LocalConversationAgentProfiles["agents"] = [];
+    const participants = before.conversation.participants.filter(p => p.type === "agent" || p.type === "service");
+    // Keep below the per-process inspection limit. This is an on-demand read, not a status poll.
+    for (let offset = 0; offset < participants.length; offset += 4) {
+      signal?.throwIfAborted();
+      agents.push(...await Promise.all(participants.slice(offset, offset + 4).map(async participant => {
+        const value = await this.read(conversationId, participant.id, actor, { signal, profileOnly: true });
+        return { identityId: participant.id, capturedAt: value.capturedAt,
+          ...(value.running.status === "available" ? { running: { model: value.running.profile.model, reasoning: value.running.profile.reasoning } } : {}),
+          ...(value.saved.status === "available" ? { saved: {
+            ...(value.saved.profile.model ? { model: value.saved.profile.model } : {}),
+            ...(value.saved.profile.reasoningLevel ? { reasoningLevel: value.saved.profile.reasoningLevel } : {}),
+          } } : {}),
+        };
+      })));
+    }
+    const after = await authorizeDiagnosticAccess(this.options.client, conversationId, actor);
+    if (!after.canViewDiagnostics || after.conversation.workspaceId !== before.conversation.workspaceId
+      || after.conversation.rosterRevision !== before.conversation.rosterRevision) throw unavailable();
+    return { protocolVersion: LOCAL_CONTROL_PROTOCOL_VERSION, conversationId, agents };
+  }
+  async read(conversationId: string, identityId: string, actor: string, options: { signal?: AbortSignal; profileOnly?: boolean } = {}): Promise<LocalAgentSessionInspection> {
     const conversation = await this.authorize(conversationId, identityId, actor);
     const base = (): LocalAgentSessionInspection => ({ protocolVersion: LOCAL_CONTROL_PROTOCOL_VERSION, conversationId, participantIdentityId: identityId,
       capturedAt: this.now(), availability: "unavailable", running: { status: "not_verified" }, saved: { status: "unavailable" }, latestStart: "not_verified", lastStopBoundary: "not_recorded" });
@@ -131,7 +157,7 @@ export class LocalAgentSessionInspections {
               if (profile) result.running = { status: "available", profile };
             } catch { controller.signal.throwIfAborted(); }
           }
-          if (managed && ["connected", "paused"].includes(binding.state)) {
+          if (!options.profileOnly && managed && ["connected", "paused"].includes(binding.state)) {
             if (!runtime?.inspectSessionIntegrations) result.integrations = unsupportedSessionIntegrations(this.now());
             else try {
               const raw = await runtime.inspectSessionIntegrations(binding.runtimeSessionId, binding.runtimeOwnerId!, { signal: controller.signal });
