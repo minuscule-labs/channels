@@ -910,7 +910,7 @@ export class ConversationRuntimeRelay {
       if (state.binding.verifyLease && !await state.binding.verifyLease()) return { ...base, canSteer: false, reason: "unavailable" };
       if ((await state.binding.runtime.sessionCapabilities?.(sessionId))?.exactTurnSteering !== true)
         return { ...base, canSteer: false, reason: "unverified" };
-      if (await state.binding.runtime.status(sessionId) !== "working" || state.activeTrigger?.id !== triggerId || state.binding.sessionId !== sessionId || state.stopRequested)
+      if (await state.binding.runtime.status(sessionId) !== "working" || state.activeTrigger?.id !== triggerId || state.binding.sessionId !== sessionId || state.stopRequested || this.isCanceling(state))
         return { ...base, canSteer: false, reason: "not_working" };
     } catch { return { ...base, canSteer: false, reason: "unavailable" }; }
     let target = this.steeringTargets.get(participantId);
@@ -930,7 +930,7 @@ export class ConversationRuntimeRelay {
     const binding = target.state.binding;
     try {
       if (binding.verifyLease && !await binding.verifyLease()) return { state: "not_delivered", reason: "target_unavailable" };
-      if (binding.sessionId !== target.sessionId || target.state.activeTrigger?.id !== target.triggerId || target.state.stopRequested || this.quiescing)
+      if (binding.sessionId !== target.sessionId || target.state.activeTrigger?.id !== target.triggerId || target.state.stopRequested || this.isCanceling(target.state) || this.quiescing)
         return { state: "not_delivered", reason: "target_stale" };
     } catch { return { state: "not_delivered", reason: "target_unavailable" }; }
     try {
@@ -1292,6 +1292,11 @@ export class ConversationRuntimeRelay {
       onReady,
     })) {
       if (event.type === "roster.updated" || event.type === "conversation.updated") {
+        if (event.type === "conversation.updated") {
+          // Edits/cancellations do not advance sequence numbers. Refresh buffered
+          // work before considering it eligible for dispatch again.
+          for (const state of this.states) { state.needsHeadScan = true; this.startDrain(state); }
+        }
         if (event.type === "roster.updated") {
           // Observe invalidations immediately, even while startup or an earlier
           // metadata response is pending. Never block the event reader on them.

@@ -1461,6 +1461,12 @@ export class ConversationService {
         throw error;
       }
       if (changed) { this.notifyConversationUpdated(conversationId); await this.invalidateInbox(conversationId).catch(() => undefined); }
+      // Withhold viewer data if access changed while persistence was in flight.
+      try {
+        const current = await this.getConversationMetadata(conversationId);
+        if (!current.participants.some(p => p.id === input.actorId && p.type === "human" && p.status !== "disabled")) return { error: { code: "forbidden" } };
+        await this.assertActiveWorkspaceIdentity(conversation, input.actorId);
+      } catch { return { error: { code: "forbidden" } }; }
       return result;
     }));
   }
