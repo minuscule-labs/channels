@@ -8,6 +8,7 @@ export interface AgentCredentialIssue { credential: AgentCredentialSummary; secr
 export interface AgentCredentialCreate {
   requestId: string;
   name: string;
+  externalAgentName?: string;
   capabilities: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create">;
   scope: AgentCredentialScope;
   expiresAt?: string;
@@ -15,6 +16,7 @@ export interface AgentCredentialCreate {
 export interface AgentCredentialUpdate {
   expectedRevision: number;
   name?: string;
+  externalAgentName?: string;
   capabilities?: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create">;
   scope?: AgentCredentialScope;
   expiresAt?: string;
@@ -64,9 +66,15 @@ function scope(value: unknown): AgentCredentialScope {
   if (new Set(grants.map(item => item.conversationId)).size !== grants.length) invalid();
   return { mode: "generic", grants };
 }
+/** Deterministic fallback for old keys; never rewrites historical actions or creates a worker. */
+export function credentialExternalAgent(record: AgentCredentialRecord): import("@minu/channels-core/types").ExternalAgentIdentity {
+  return record.externalAgent ? { id: record.externalAgent.id, displayName: record.externalAgent.displayName }
+    : { id: `external_agent_${createHash("sha256").update(JSON.stringify([record.workspaceId, record.id])).digest("hex").slice(0, 24)}`, displayName: "External agent" };
+}
 function summary(record: AgentCredentialRecord): AgentCredentialSummary {
   // Explicit projection: do not let future private fields leak through object spread.
   return { id: record.id, workspaceId: record.workspaceId, principalIdentityId: record.principalIdentityId,
+    externalAgent: credentialExternalAgent(record),
     requestId: record.requestId, name: record.name, capabilities: [...record.capabilities],
     scope: structuredClone(record.scope), revision: record.revision, secretGeneration: record.secretGeneration,
     createdAt: record.createdAt, updatedAt: record.updatedAt, expiresAt: record.expiresAt,
@@ -139,7 +147,7 @@ export class AgentCredentialService {
 
   async create(workspaceId: string, actorIdentityId: string, value: unknown): Promise<AgentCredentialIssue> {
     await this.authorizeAdministrator(workspaceId, actorIdentityId);
-    const input = object(value, ["requestId", "name", "capabilities", "scope", "expiresAt"]);
+    const input = object(value, ["requestId", "name", "externalAgentName", "capabilities", "scope", "expiresAt"]);
     const requestId = text(input.requestId, 128);
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) invalid();
     const now = this.now();
@@ -149,6 +157,7 @@ export class AgentCredentialService {
       revision: 1, secretGeneration: 1, secretHash: "", createdAt: now.toISOString(), updatedAt: now.toISOString(),
       expiresAt: this.expiry(input.expiresAt, now),
     };
+    record.externalAgent = { ...credentialExternalAgent(record), displayName: input.externalAgentName === undefined ? "External agent" : text(input.externalAgentName, 100) };
     await this.validateTargets(workspaceId, record.scope);
     await this.authorizeAdministrator(workspaceId, actorIdentityId);
     const issued = issue(record.id);
@@ -177,16 +186,18 @@ export class AgentCredentialService {
     operation: "update" | "rotate" | "revoke", value: unknown): Promise<{ credential: AgentCredentialSummary; secret?: string }> {
     const record = await this.owned(workspaceId, actorIdentityId, id);
     const input = object(value, operation === "update"
-      ? ["expectedRevision", "name", "capabilities", "scope", "expiresAt"] : ["expectedRevision"]);
+      ? ["expectedRevision", "name", "externalAgentName", "capabilities", "scope", "expiresAt"] : ["expectedRevision"]);
     const expected = revision(input.expectedRevision);
     if (record.revision !== expected) throw new AgentCredentialError(409, "revision_conflict");
     const now = this.now();
     if (record.revokedAt || (operation !== "revoke" && Date.parse(record.expiresAt) <= now.getTime())) {
       throw new AgentCredentialError(409, "credential_inactive");
     }
+    record.externalAgent = credentialExternalAgent(record);
     let secret: string | undefined;
     if (operation === "update") {
       if (Object.keys(input).length === 1) invalid();
+      if ("externalAgentName" in input) record.externalAgent.displayName = text(input.externalAgentName, 100);
       if ("name" in input) record.name = text(input.name, 100);
       if ("capabilities" in input) record.capabilities = capabilities(input.capabilities);
       if ("scope" in input) record.scope = scope(input.scope);

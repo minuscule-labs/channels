@@ -1,3 +1,4 @@
+import { ThreadCreationInfo } from "./thread-creation-info";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -422,6 +423,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     } else focusMessage(sequence);
   };
   const participantFeedback = {
+    threadCreation: metadata.data?.thread?.createdBy,
     agentProfiles,
     diagnosticScope: canOpenDiagnostics ? { humanIdentityId: currentSession.data!.identityId, workspaceId, conversationId } : undefined,
     onViewMessage: viewMessage,
@@ -637,10 +639,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             This Conversation is archived and read-only. Reopen it to send messages, edit participants, or manage agents.
           </div>
         ) : null}
-        {activeThread && metadata.data.thread?.createdBy?.source === "api" ? <p aria-label="Thread creation" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)] sm:px-6">
-          Started by {metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.displayName
-            ?? metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.handle ?? "a former participant"} via API
-        </p> : null}
+        {activeThread ? <ThreadCreationInfo createdBy={metadata.data.thread?.createdBy} /> : null}
         {focusedTask?<div aria-label="Focused task status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
           <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"}</span>
           {focusedTask.result&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}

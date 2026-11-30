@@ -1,3 +1,4 @@
+import { ThreadCreationDetails } from "./thread-creation-info";
 import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
 import { agentProfileLabel } from "../lib/agent-profile";
 import type {
@@ -35,6 +36,7 @@ function bulkReasonLabel(reason: LocalBulkAgentLifecycleResult["reason"]): strin
 export function MemberRoster({
   participants,
   agentProfiles,
+  threadCreation,
   currentHumanIdentityId,
   messages = [],
   localAgents,
@@ -68,6 +70,7 @@ export function MemberRoster({
   onViewMessage,
 }: {
   participants: Participant[];
+  threadCreation?: import("@minu/channels-core/types").ThreadCreationAttribution;
   agentProfiles?: ReadonlyMap<string, LocalAgentProfileSummary>;
   currentHumanIdentityId?: string;
   messages?: readonly ConversationMessage[];
@@ -327,6 +330,7 @@ export function MemberRoster({
           }
         })}
       </ul>
+      {!minimized ? <ThreadCreationDetails createdBy={threadCreation} participants={participants} /> : null}
       {selectedParticipant ? <ParticipantDetailsDialog
         participant={selectedParticipant}
         profile={agentProfiles?.get(selectedParticipant.id)}

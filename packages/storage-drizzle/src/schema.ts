@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { ConversationMessage } from "@minu/channels-core";
+import type { ConversationMessage, ThreadCreationAttribution } from "@minu/channels-core";
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const identities = sqliteTable("identities", {
@@ -74,6 +74,7 @@ export const conversations = sqliteTable("conversations", {
   rootMessageId: text("root_message_id"),
   threadCreatorIdentityId: text("thread_creator_identity_id").references(() => identities.id),
   threadCreationSource: text("thread_creation_source", { enum: ["human", "api"] }),
+  threadCreationAttribution: text("thread_creation_attribution_json", { mode: "json" }).$type<ThreadCreationAttribution>(),
   threadContext: text("thread_context_json", { mode: "json" }).$type<ConversationMessage[]>(),
   agentTaskPolicy: text("agent_task_policy", { enum: ["approval_required", "allowed"] }).notNull().default("approval_required"),
   focusedTask: text("focused_task_json", { mode: "json" }).$type<import("@minu/channels-core").FocusedThreadTask>(),

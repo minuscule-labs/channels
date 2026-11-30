@@ -70,6 +70,42 @@ test("credentials: real persistence, one-time secrets, duplicate requests, expir
   await assert.rejects(f.service().mutate(f.workspace.id, f.owner.id, issued.credential.id, "rotate", { expectedRevision: 1 }), error(409));
 });
 
+test("credentials: external agent identity survives rename, rotation and reopen without exposing key labels", async t => {
+  const f = await fixture(t);
+  const issued = await f.service().create(f.workspace.id, f.owner.id, { ...f.input, externalAgentName: "Codex" });
+  const identity = issued.credential.externalAgent!;
+  assert.match(identity.id, /^external_agent_[a-f0-9]{24}$/);
+  assert.equal(identity.displayName, "Codex");
+  assert.notEqual(identity.id, f.owner.id);
+  const renamed = await f.service().mutate(f.workspace.id, f.owner.id, issued.credential.id, "update", { expectedRevision: 1, name: "Private key label" });
+  assert.deepEqual(renamed.credential.externalAgent, identity);
+  const rotated = await f.service().mutate(f.workspace.id, f.owner.id, issued.credential.id, "rotate", { expectedRevision: 2 });
+  assert.deepEqual(rotated.credential.externalAgent, identity);
+  await assert.rejects(f.service().authenticate(issued.secret), error(401));
+  await f.reopen();
+  assert.deepEqual((await f.service().authenticate(rotated.secret!)).externalAgent, identity);
+  const changed = await f.service().mutate(f.workspace.id, f.owner.id, issued.credential.id, "update", { expectedRevision: 3, externalAgentName: "Reviewer" });
+  assert.deepEqual(changed.credential.externalAgent, { ...identity, displayName: "Reviewer" });
+  await assert.rejects(f.service().mutate(f.workspace.id, f.owner.id, issued.credential.id, "update", { expectedRevision: 4, externalAgent: { id: f.owner.id } }), error(400));
+});
+
+test("credentials: legacy keys resolve a stable anonymous agent without publishing the private key label", async t => {
+  const f = await fixture(t);
+  const issued = await f.service().create(f.workspace.id, f.owner.id, f.input);
+  const record = (await f.store.agentCredentials.get(issued.credential.id))!;
+  delete record.externalAgent;
+  record.name = "Private administrative label";
+  record.revision++;
+  assert.ok(await f.store.agentCredentials.replace(record, 1));
+  const before = await f.service().get(f.workspace.id, f.owner.id, record.id);
+  assert.equal(before.externalAgent!.displayName, "External agent");
+  assert.deepEqual(before.externalAgent, issued.credential.externalAgent);
+  const rotated = await f.service().mutate(f.workspace.id, f.owner.id, record.id, "rotate", { expectedRevision: 2 });
+  await f.reopen();
+  assert.deepEqual((await f.service().get(f.workspace.id, f.owner.id, record.id)).externalAgent, before.externalAgent);
+  assert.deepEqual(rotated.credential.externalAgent, before.externalAgent);
+});
+
 test("credentials: current human/admin authority, ownership and malformed grants fail closed", async t => {
   const f = await fixture(t);
   for (const actor of [f.member.id, f.agent.id, "missing"]) {
@@ -77,7 +113,7 @@ test("credentials: current human/admin authority, ownership and malformed grants
     await assert.rejects(f.service().list(f.workspace.id, actor), error(403));
   }
   const malformed: unknown[] = [
-    { ...f.input, principalIdentityId: f.member.id }, { ...f.input, requestId: "short" },
+    { ...f.input, principalIdentityId: f.member.id }, { ...f.input, externalAgent: { id: f.owner.id } }, { ...f.input, externalAgentName: "" }, { ...f.input, externalAgentName: "a".repeat(101) }, { ...f.input, requestId: "short" },
     { ...f.input, capabilities: ["agent.start"] }, { ...f.input, capabilities: ["conversation.inspect", "conversation.inspect"] },
     { ...f.input, scope: { mode: "generic", grants: [] } },
     { ...f.input, scope: { mode: "locked", conversationId: f.conversation.id } },

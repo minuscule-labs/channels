@@ -364,6 +364,11 @@ export function ApiKeyAccessDialog({ workspaceId, credential, open, onOpenChange
     body = <>
       <input className="settings-input mt-4" aria-label="Key name" placeholder="Key name, e.g. Conversation foreman" maxLength={100}
         value={draft.name} disabled={saving} onChange={event => setDraft({ ...draft, name: event.target.value })} />
+      <label className="mt-4 block text-xs font-medium">Agent name
+        <input className="settings-input mt-1.5" aria-label="Agent name" placeholder="External agent, e.g. Codex" maxLength={100}
+          value={draft.externalAgentName ?? ""} disabled={saving} onChange={event => setDraft({ ...draft, externalAgentName: event.target.value })} />
+      </label>
+      <p className="mt-1 text-xs text-[var(--muted)]">Shown on actions performed with this key. The key name stays private. Access remains authorized by your account.</p>
       <IntegrationAccessForm draft={draft} onChange={setDraft} catalog={catalog} currentExpiresAt={base?.expiresAt} disabled={saving} />
       {rebased ? <div role="status" className="mt-4 rounded-md border border-[var(--warning)]/60 bg-[var(--warning)]/10 p-3 text-xs">
         <p>Your edits now apply to revision {rebased.revision}. Everything else matches the current version.</p>

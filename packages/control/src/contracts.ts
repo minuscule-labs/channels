@@ -100,6 +100,7 @@ export interface LocalAgentCredentialSummary {
   principalIdentityId: string;
   requestId: string;
   name: string;
+  externalAgent?: import("@minu/channels-core/types").ExternalAgentIdentity;
   capabilities: AgentCredentialCapability[];
   scope: AgentCredentialScopeInput;
   revision: number;
@@ -114,6 +115,7 @@ export interface LocalAgentCredentialIssue { credential: LocalAgentCredentialSum
 export interface CreateLocalAgentCredentialInput {
   requestId: string;
   name: string;
+  externalAgentName?: string;
   capabilities: AgentCredentialCapability[];
   scope: AgentCredentialScopeInput;
   expiresAt?: string;
@@ -121,6 +123,7 @@ export interface CreateLocalAgentCredentialInput {
 export interface UpdateLocalAgentCredentialInput {
   expectedRevision: number;
   name?: string;
+  externalAgentName?: string;
   capabilities?: AgentCredentialCapability[];
   scope?: AgentCredentialScopeInput;
   expiresAt?: string;
