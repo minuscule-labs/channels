@@ -1,3 +1,4 @@
+import { encodeBrowserId } from "@minu/channels-core/browser-urls";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
@@ -95,7 +96,7 @@ test("Search: contextual and Workspace search open exact historical messages and
     await expect(field).toHaveAccessibleName(`Search in #${s.planning.name}`);
     await field.fill("needle REPLY");
     await field.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`/app/workspaces/${s.main.id}/search\\?`));
+    await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(s.main.id, "workspace")}/search\\?`));
     const url = new URL(page.url());
     expect(url.searchParams.get("q")).toBe("needle REPLY");
     expect(url.searchParams.get("in")).toBe(s.planning.id);
@@ -121,7 +122,7 @@ test("Search: contextual and Workspace search open exact historical messages and
 
     // Thread reply destination: real parent, existing thread, exact reply focused and highlighted.
     await results.locator(`[data-search-result="${s.reply.id}"]`).click();
-    await expect(page).toHaveURL(new RegExp(`/conversations/${s.planning.id}\\?`));
+    await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(s.planning.id, "conversation")}\\?`));
     expect(new URL(page.url()).searchParams.get("threadId")).toBe(s.thread.id);
     const panel = page.getByRole("dialog", { name: "Thread", exact: true });
     await expect(panel.getByRole("article", { name: "Thread root", exact: true })).toContainText("Kickoff root for the thread");
