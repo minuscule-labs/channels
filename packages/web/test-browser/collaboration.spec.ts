@@ -576,6 +576,8 @@ test("hides identity-scoped notification preferences when session capability is 
 });
 
 test("summarizes Conversation-wide agent activity below the composer", async ({ page, request }) => {
+  // Seven sequential activity changes can each wait for the five-second Runtime poll.
+  test.setTimeout(60_000);
   const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json() as { workspaces: Array<{ id: string; name: string }> };
   const workspaceId = workspaces.find(({ name }) => name === "Browser Test")!.id;
   const { conversations } = await (await request.get(`${conversationsBase}/workspaces/${workspaceId}/conversations`)).json() as {

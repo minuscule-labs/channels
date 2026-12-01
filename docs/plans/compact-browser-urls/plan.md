@@ -33,3 +33,5 @@ This crosses a shared browser/server route contract and overlaps `/workspaces` A
 ## PR verification
 
 - PR #139 is ready for review. Initial CI passed macOS/Linux verification, package verification and browser shards 1/3. Shard 2 exposed four remaining old-URL selectors in two folder tests. Updated those selectors to use the shared encoder; both affected tests pass locally with one worker/no retries. Required CI must pass on the updated head before merge.
+
+- The corrected folder shard passed CI. A subsequent shard-1 run timed out in the existing activity-summary test: seven sequential five-second polls exceeded the default 30-second test budget (the earlier pass took 29.6 seconds). Give only that test a 60-second budget while retaining all assertions; isolated verification passed with one worker/no retries (30.3 seconds including fixture startup).
