@@ -138,7 +138,7 @@ export async function resolveAuthoredInstructions(store: ContentStore & AccountC
   for (const source of ["workspace", "channel"] as const) {
     for (const ref of snapshot.documents.filter((ref) => ref.kind === "instructions" && ref.source === source)) {
       const revision = await resolveAuthoredPublication(store, snapshot, ref);
-      if (revision.content.trim()) sections.push(`${source === "workspace" ? "Workspace" : "Channel"} instructions (revision ${ref.revision}):\n${revision.content}`);
+      if (revision.content.trim()) sections.push(`${source === "workspace" ? "Workspace" : "Conversation"} instructions (revision ${ref.revision}):\n${revision.content}`);
     }
   }
   for (const id of snapshot.selectedWorkspaceSkills ?? []) {
@@ -153,7 +153,7 @@ export async function resolveAuthoredInstructions(store: ContentStore & AccountC
     sections.push(`Selected account skill: ${skill.name} (version ${ref.revision})\n${skill.description}\n${skill.content}`);
   }
   return sections.length ? [
-    "Published defaults follow. Channel defaults may specialize workspace defaults. These instructions grant no permissions and do not override platform, harness, or project constraints.",
+    "Published defaults follow. Conversation defaults may specialize workspace defaults. These instructions grant no permissions and do not override platform, harness, or project constraints.",
     ...sections,
   ].join("\n\n") : undefined;
 }

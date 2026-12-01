@@ -52,7 +52,7 @@ export function pendingAgentInspection(identityId: string, pending: PendingAgent
 // Curated labels only: never render arbitrary transport errors or private server details.
 export function agentStatusRequestError(error: unknown): string {
   if (error instanceof LocalControlClientError) {
-    if (error.status === 401) return "Local browser session is missing or expired. Reopen Channels using its launch link.";
+    if (error.status === 401) return "Local browser session is missing or expired. Reopen MinuCrew using its launch link.";
     if (error.status === 403) return "This browser session is not authorized to read Runtime status.";
     return `Local control status request failed (HTTP ${error.status}).`;
   }

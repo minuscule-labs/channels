@@ -1,3 +1,4 @@
+import type { PendingMessageBatch } from "./message-batches.ts";
 import { createResourceId, type ConversationClient } from "@minu/channels-core";
 import { randomUUID } from "node:crypto";
 import { getManagedRuntimeSession, resumeManagedRuntimeSession } from "./managed-sessions.ts";
@@ -1011,6 +1012,21 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
     return copyBinding(binding);
   }
 
+  private readonly pendingMessageBatches = new Map<string, PendingMessageBatch>();
+  async getPendingMessageBatch(conversationId: string, participantId: string, scope: string) {
+    const value = this.pendingMessageBatches.get(JSON.stringify([conversationId, participantId, scope]));
+    return value && structuredClone(value);
+  }
+  async reservePendingMessageBatch(batch: PendingMessageBatch) {
+    const key = JSON.stringify([batch.conversationId, batch.participantId, batch.scope]);
+    if (!this.pendingMessageBatches.has(key)) this.pendingMessageBatches.set(key, structuredClone(batch));
+    return structuredClone(this.pendingMessageBatches.get(key)!);
+  }
+  async clearPendingMessageBatch(batch: PendingMessageBatch) {
+    const key = JSON.stringify([batch.conversationId, batch.participantId, batch.scope]);
+    if (this.pendingMessageBatches.get(key)?.triggerMessageId === batch.triggerMessageId) this.pendingMessageBatches.delete(key);
+  }
+
   async getCursor(conversationId: string, participantId: string): Promise<number> {
     return this.cursors.get(`${conversationId}:${participantId}`) ?? 0;
   }
@@ -1018,6 +1034,10 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
   async setCursor(conversationId: string, participantId: string, sequence: number): Promise<void> {
     const key = `${conversationId}:${participantId}`;
     this.cursors.set(key, Math.max(this.cursors.get(key) ?? 0, sequence));
+    for (const [batchKey, batch] of this.pendingMessageBatches) {
+      if (batch.conversationId === conversationId && batch.participantId === participantId
+        && batch.triggerSequence <= this.cursors.get(key)!) this.pendingMessageBatches.delete(batchKey);
+    }
   }
 
   async recordTurnFailure(input: TurnFailureDiagnosticInput): Promise<void> {

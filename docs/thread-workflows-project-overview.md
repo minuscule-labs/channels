@@ -1,8 +1,8 @@
-# Channels thread workflows project overview
+# MinuCrew thread workflows project overview
 
 Updated 29 November 2026 for the project lead.
 
-Channels now supports a complete local task workflow: an agent can create a focused task thread, do the work in a separate session, return a linked result, and continue the original conversation. People use ordinary threads and can copy a message or its link into the main conversation.
+MinuCrew now supports a complete local task workflow: an agent can create a focused task thread, do the work in a separate session, return a linked result, and continue the original conversation. People use ordinary threads and can copy a message or its link into the main conversation.
 
 Normal threads and focused tasks use the same saved public conversation context. The distinction is the assignment and return workflow. This delivery reuses the existing conversation model and keeps advanced scheduling, hosted access, and optional context modes outside v1.
 
@@ -34,7 +34,7 @@ At first creation, both thread types save the selected parent message and recent
 
 The snapshot stays fixed. Reopening a thread, retrying task creation, or continuing the main conversation does not refresh it. Each thread uses its own agent session; private main-session memory, private tool history, and sibling thread discussions are not copied.
 
-Focused tasks also receive an explicit brief: objective, constraints, selected decisions, acceptance criteria, and artifact references. They retain configured persona, published workspace/channel instructions, and working-folder guidance.
+Focused tasks also receive an explicit brief: objective, constraints, selected decisions, acceptance criteria, and artifact references. They retain configured persona, published workspace/conversation instructions, and working-folder guidance.
 
 There is no new brief-only setting in v1. A comment beside task creation records where a future creation-time opt-out could be added if actual usage demonstrates a need. Existing saved snapshots remain unchanged.
 
@@ -43,7 +43,7 @@ There is no new brief-only setting in v1. A comment beside task creation records
 ```mermaid
 sequenceDiagram
     participant Main as Main agent
-    participant Channels as Channels
+    participant Channels as MinuCrew
     participant Child as Child session
     participant Store as Database
     Main->>Channels: Delegate a task with an explicit brief
@@ -95,7 +95,7 @@ The feature extends the existing application layers. Most coordination sits in C
 | Runtime | Forward the native tool invocation from an owned Pi worker through a scoped local bridge | Runtime PR 35; Channels `runtime-source.json` |
 | Packaging | Include the native extension in the installed application bundle | `scripts/build-release-package.mjs` |
 
-The native tool is `channels_delegate_task`. Channels derives the caller, parent conversation and current execution scope from the running session. The model supplies the assignment; it does not receive an administrator API key or choose arbitrary posting destinations.
+The native tool is `channels_delegate_task`. MinuCrew derives the caller, parent conversation and current execution scope from the running session. The model supplies the assignment; it does not receive an administrator API key or choose arbitrary posting destinations.
 
 ## Database updates
 

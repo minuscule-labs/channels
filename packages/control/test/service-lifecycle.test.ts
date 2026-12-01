@@ -153,7 +153,7 @@ test("refuses to start beside a foreground owner instead of creating a crash loo
     await prepareConversationsDataDirectory(data);
     const lock = await acquireConversationsDataDirectoryLock(data);
     try {
-      await assert.rejects(service.start(), /already running/);
+      await assert.rejects(service.start(), /MinuCrew is already running for this data directory/);
       assert.equal(calls.some(([command]) => command === "bootstrap" || command === "kickstart"), false);
     } finally { await lock.release(); }
   } finally { await rm(root, { recursive: true, force: true }); }
