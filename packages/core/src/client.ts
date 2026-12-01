@@ -32,6 +32,7 @@ import type {
 } from "./types.ts";
 import type { MessageListOptions } from "./storage.ts";
 import type { ActivityPage, ActivityView, ConversationUnreadSummary } from "./inbox.ts";
+import type { MessageSearchPage } from "./search.ts";
 import { MAX_IMAGE_BYTES } from "./image-validation.ts";
 
 export interface ConversationEventOptions {
@@ -364,6 +365,22 @@ export class ConversationClient {
     return (await response.json()) as ResponseResult;
   }
 
+  /** Private control transport. Browser callers use authenticated /local routes. */
+  async deliveryOperation(conversationId: string, input: Record<string, unknown>): Promise<import("./steering-storage.ts").DeliveryResult> {
+    const response = await this.request(`/conversations/${encodeURIComponent(conversationId)}/delivery`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+    });
+    return await response.json() as import("./steering-storage.ts").DeliveryResult;
+  }
+
+  /** Internal agent-host operation. Does not dispatch Runtime work. */
+  async admitMessageContext(conversationId: string, messages: Array<{ messageId: string; revision: number }>, options: { signal?: AbortSignal } = {}): Promise<boolean> {
+    const response = await this.request(`/conversations/${encodeURIComponent(conversationId)}/message-admission`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages }), signal: options.signal,
+    });
+    return ((await response.json()) as { admitted: boolean }).admitted;
+  }
+
   async listMessages(conversationId: string, options: ClientMessageListOptions = {}): Promise<ConversationMessage[]> {
     const query = new URLSearchParams();
     if (options.afterSequence !== undefined) query.set("afterSequence", String(options.afterSequence));
@@ -386,6 +403,15 @@ export class ConversationClient {
     if (workspaceId !== undefined) query.set("workspaceId", workspaceId);
     if (view !== undefined) query.set("view", view);
     return (await (await this.request(`/identities/me/activity${query.size ? `?${query}` : ""}`)).json()) as ActivityPage;
+  }
+
+  async searchMessages(workspaceId: string, options: {
+    query: string; conversationId?: string; participantId?: string; since?: string; until?: string; cursor?: string; signal?: AbortSignal;
+  }): Promise<MessageSearchPage> {
+    const query = new URLSearchParams({ q: options.query });
+    for (const name of ["conversationId", "participantId", "since", "until"] as const) if (options[name]) query.set(name, options[name]);
+    if (options.cursor) query.set("cursor", options.cursor);
+    return (await (await this.request(`/workspaces/${encodeURIComponent(workspaceId)}/messages/search?${query}`, { signal: options.signal })).json()) as MessageSearchPage;
   }
 
   async acknowledgeRead(conversationId: string, sequence: number): Promise<number> {

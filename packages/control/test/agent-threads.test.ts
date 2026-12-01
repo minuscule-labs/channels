@@ -38,7 +38,7 @@ test("thread API: explicit write permission, one parent/root, safe response and 
   assert.equal((await f.client.listThreads(f.conversation.id)).length, 1);
   const thread = await f.client.getConversation(value.threadId);
   assert.deepEqual(thread.thread?.context.map(m => m.body), ["Private root context"]);
-  assert.deepEqual(thread.thread?.createdBy, { identityId: f.owner.id, source: "api" });
+  assert.deepEqual(thread.thread?.createdBy, { identityId: f.issue.credential.externalAgent!.id, source: "api", externalAgent: f.issue.credential.externalAgent, authorizedByIdentityId: f.owner.id, transport: "api" });
   assert.deepEqual(await f.client.listMessages(value.threadId), []);
   assert.deepEqual(await f.store.listConversationBindings(value.threadId), []);
   for (const path of ["/api/agent/v1/conversation/inspect", "/api/agent/v1/conversation/messages/list"]) {
@@ -49,7 +49,11 @@ test("thread API: explicit write permission, one parent/root, safe response and 
   const read = await keys.create(f.workspace.id, f.owner.id, { requestId: randomUUID(), name: "Read only", capabilities: ["conversation.inspect", "conversation.read"], scope: f.issue.credential.scope });
   assert.equal((await call(f.apiOrigin, read.secret, input)).status, 404);
   for (const conversationId of [f.denied.id, value.threadId, "unavailable"]) assert.equal((await call(f.apiOrigin, f.issue.secret, { ...input, conversationId })).status, 404);
-  assert.deepEqual({ messages: await f.client.listMessages(f.conversation.id), cursor: await f.client.getCursor(f.conversation.id, f.agent.id), bindings: await f.store.listConversationBindings(f.conversation.id) }, before);
+  assert.deepEqual({ messages: await f.client.listMessages(f.conversation.id), cursor: await f.client.getCursor(f.conversation.id, f.agent.id), bindings: await f.store.listConversationBindings(f.conversation.id) }, {
+    ...before, messages: before.messages.map(message => ({ ...message,
+      delivery: { ...message.delivery!, state: "sealed", editable: false } })),
+  });
+  assert.equal(before.messages[0]?.delivery?.state, "pending", "Thread capture seals its source revision");
   assert.ok(!JSON.stringify(value).includes(f.issue.secret));
   await f.revoke(); assert.equal((await call(f.apiOrigin, f.issue.secret, input)).status, 401);
 });
@@ -145,7 +149,10 @@ test("thread MCP: actual SDK stdio caller creates one durable message thread and
   const first = await call(), second = await call();
   assert.notEqual(first.isError, true); assert.deepEqual(second.structuredContent, first.structuredContent);
   assert.equal((await f.client.listThreads(f.conversation.id)).length, 1);
-  assert.deepEqual(await f.client.listMessages(agentThreadResultSchema.parse(first.structuredContent).threadId), []);
+  const created = await f.client.getConversation(agentThreadResultSchema.parse(first.structuredContent).threadId);
+  assert.deepEqual(created.thread?.createdBy, { identityId: f.issue.credential.externalAgent!.id, source: "api",
+    externalAgent: f.issue.credential.externalAgent, authorizedByIdentityId: f.owner.id, transport: "mcp" });
+  assert.deepEqual(await f.client.listMessages(created.id), []);
   const invalid = await client.callTool({ name: tool.name, arguments: { ...input, actorIdentityId: f.agent.id } });
   assert.equal(invalid.isError, true);
   await f.revoke(); assert.equal((await call()).isError, true);

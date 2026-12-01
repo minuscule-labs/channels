@@ -2,15 +2,36 @@ import type { LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import { hasChannelMentionCollision } from "@minu/channels-core/mentions";
 import { AlertCircle, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
-import { useMemo, useRef } from "react";
+import { useId, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { shortId } from "../lib/messages";
 import { participantHandle, participantLabel } from "../lib/participants";
 import { projectTimeline, type TimelineRow } from "../lib/timeline";
 import { MessageImages } from "./message-images";
 import { MessageMarkdown } from "./message-markdown";
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "./ui/dropdown-menu";
+import type { DeliveredMessage } from "../lib/steering-contract";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 
 type BroadcastTargetLabel = "@channel" | "@conversation";
+
+/** Viewer-specific slots a delivery wrapper may fill; the row owns their placement. */
+export interface MessageRowParts {
+  /** Small delivery state beside the actions button, e.g. Queued. */
+  status?: ReactNode;
+  /** Extra items for the existing message actions menu. */
+  menuItems?: ReactNode;
+  /** Replaces the message body while it is edited inline. */
+  editor?: ReactNode;
+  /** Feedback and contextual actions under the body. */
+  footer?: ReactNode;
+}
+
+export interface MessageRowSlots {
+  actionsTrigger: RefObject<HTMLButtonElement | null>;
+  /** Call from a menu item that moves focus into the row; `then` runs once the closing menu has released focus. */
+  keepFocusAfterMenu(then: () => void): void;
+  render(parts: MessageRowParts): ReactNode;
+}
 
 function MessageRow({
   message,
@@ -18,11 +39,15 @@ function MessageRow({
   continuation,
   broadcastTargetLabel,
   thread,
+  threadUnread,
   onOpenThread,
   onCopy,
   canStartThread,
+  renderMessageDelivery,
 }: {
+  renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
   thread?: ConversationThread;
+  threadUnread?: number;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
@@ -32,17 +57,22 @@ function MessageRow({
   broadcastTargetLabel: BroadcastTargetLabel;
 }) {
   const actionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const unreadId = useId();
   const openingThread = useRef(false);
+  const afterMenu = useRef<() => void>(undefined);
   const author = participants.find(({ id }) => id === message.participantId);
   const targets = message.to.map((id) =>
     id === "@conversation" ? broadcastTargetLabel
       : `@${participantHandle(participants.find((participant) => participant.id === id), id)}`,
   );
   const timestamp = new Date(message.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const shortTime = new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const canceled = (message as DeliveredMessage).delivery?.state === "canceled";
 
-  return (
+  const render = ({ status, menuItems, editor, footer }: MessageRowParts) => (
     <article
       data-message-sequence={message.sequence}
+      data-delivery-state={(message as DeliveredMessage).delivery?.state}
       tabIndex={-1}
       className={`group px-4 sm:px-6 ${continuation ? "py-2" : "border-t border-[var(--border-subtle)] py-4 first:border-t-0"}`}
       aria-label={`Message ${message.sequence} from ${participantLabel(author, message.participantId)}`}
@@ -54,7 +84,7 @@ function MessageRow({
             dateTime={message.createdAt}
             title={timestamp}
           >
-            {new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            {shortTime}
           </time>
         ) : (
           <span className="avatar mt-0.5 shrink-0" aria-hidden="true">
@@ -70,62 +100,80 @@ function MessageRow({
             </div>
           ) : null}
           {targets.length ? <p className={`${continuation ? "" : "mt-1"} text-[11px] text-[var(--muted)]`}>to {targets.join(", ")}</p> : null}
-          <div className={continuation || targets.length ? "mt-1" : "mt-2"}>
+          <div className={`${continuation || targets.length ? "mt-1" : "mt-2"}${canceled ? " opacity-60" : ""}`}>
             {message.authoredSkill ? <span aria-label="Attached skill" className="mb-1 inline-flex max-w-full rounded border border-[var(--border)] bg-[var(--panel)] px-2 py-0.5 text-xs font-medium">
               <span className="truncate">{message.authoredSkill.name}</span>
             </span> : null}
-            <MessageMarkdown body={message.body} />
+            {editor ?? <MessageMarkdown body={message.body} />}
             <MessageImages attachments={message.attachments ?? []} conversationId={message.conversationId} />
           </div>
+          {footer}
           {onOpenThread && thread ? <button
             data-thread-navigation
             type="button"
-            className="mt-2 inline-flex items-center gap-1.5 rounded text-xs text-[var(--accent)] hover:underline"
+            className="mt-2 inline-flex items-center gap-2 rounded hover:underline"
             onClick={(event) => onOpenThread(message, event.currentTarget)}
             aria-label={`Open thread for message ${message.sequence}: ${thread.replyCount} replies`}
+            aria-describedby={threadUnread ? unreadId : undefined}
           >
-            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5" />
-            {thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}
+            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            <span className="text-xs leading-5 text-[var(--accent)]">{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
+            <ThreadUnreadBadge id={unreadId} count={threadUnread} />
           </button> : null}
         </div>
-        {onOpenThread || onCopy ? <DropdownMenu onOpenChange={(open) => { if (open) openingThread.current = false; }}>
-          <DropdownMenuTrigger asChild>
-            <button
-              ref={actionsTriggerRef}
-              data-thread-navigation
-              type="button"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-              aria-label={`Open actions for message ${message.sequence}`}
-              title="Message actions"
-            >
-              <EllipsisVertical aria-hidden="true" className="h-4 w-4" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
-            if (openingThread.current) event.preventDefault();
-            openingThread.current = false;
-          }}>
-            {onCopy ? <>
-              <DropdownMenuItem onSelect={() => onCopy(message, "link")}>Copy link</DropdownMenuItem>
-              <DropdownMenuItem disabled={!message.body.trim()} onSelect={() => onCopy(message, "message")}>Copy message</DropdownMenuItem>
-            </> : null}
-            {onOpenThread ? <DropdownMenuItem disabled={!thread && !canStartThread} onSelect={() => {
-              if (!actionsTriggerRef.current) return;
-              // New threads open asynchronously; keep focus recoverable if creation fails.
-              openingThread.current = Boolean(thread);
-              onOpenThread(message, actionsTriggerRef.current);
+        {status || onOpenThread || onCopy || menuItems ? <div data-message-controls className="flex shrink-0 items-start gap-1 self-start">
+          {status ? <div className="flex h-9 items-center whitespace-nowrap text-[11px]">{status}</div> : null}
+          {onOpenThread || onCopy || menuItems ? <DropdownMenu onOpenChange={(open) => { if (open) openingThread.current = false; }}>
+            <DropdownMenuTrigger asChild>
+              <button
+                ref={actionsTriggerRef}
+                data-thread-navigation
+                type="button"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center self-start rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                aria-label={`Open actions for message ${message.sequence}`}
+                title="Message actions"
+              >
+                <EllipsisVertical aria-hidden="true" className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+              if (openingThread.current) event.preventDefault();
+              openingThread.current = false;
+              const then = afterMenu.current;
+              afterMenu.current = undefined;
+              then?.();
             }}>
-              {thread ? "Open thread" : "Start thread"}
-            </DropdownMenuItem> : null}
-          </DropdownMenuContent>
-        </DropdownMenu> : null}
+              {onOpenThread ? <DropdownMenuItem disabled={!thread && !canStartThread} onSelect={() => {
+                if (!actionsTriggerRef.current) return;
+                // New threads open asynchronously; keep focus recoverable if creation fails.
+                openingThread.current = Boolean(thread);
+                onOpenThread(message, actionsTriggerRef.current);
+              }}>
+                {thread ? "Open thread" : "Start thread"}
+              </DropdownMenuItem> : null}
+              {onCopy ? <>
+                <DropdownMenuItem onSelect={() => onCopy(message, "link")}>Copy link</DropdownMenuItem>
+                <DropdownMenuItem disabled={!message.body.trim()} onSelect={() => onCopy(message, "message")}>Copy message</DropdownMenuItem>
+              </> : null}
+              {menuItems ? <>{onOpenThread || onCopy ? <DropdownMenuSeparator /> : null}{menuItems}</> : null}
+            </DropdownMenuContent>
+          </DropdownMenu> : null}
+        </div> : null}
       </div>
     </article>
   );
+
+  return renderMessageDelivery?.(message, {
+    actionsTrigger: actionsTriggerRef,
+    keepFocusAfterMenu: (then) => { openingThread.current = true; afterMenu.current = then; },
+    render,
+  }) ?? render({});
 }
 
-function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOpenThread, onCopy, canStartThread }: {
+function TimelineRowView({ row, participants, broadcastTargetLabel, thread, threadUnread, onOpenThread, onCopy, canStartThread, renderMessageDelivery }: {
+  renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
   thread?: ConversationThread;
+  threadUnread?: number;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
@@ -144,7 +192,7 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, thread, onOp
       </div>
     );
   }
-  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />;
+  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />;
 }
 
 function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
@@ -183,12 +231,17 @@ export function ConversationTimeline({
   canOpenIssueDetails = false,
   onViewIssueDetails,
   threads = [],
+  threadUnread,
   onOpenThread,
   onCopy,
   canStartThread = false,
   hideEmptyState = false,
+  renderMessageDelivery,
 }: {
+  /** Wraps a row with viewer-specific pending/steering state and author actions; return null to render it unchanged. */
+  renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
   threads?: ConversationThread[];
+  threadUnread?: ReadonlyMap<string, { count: number }>;
   onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
@@ -247,7 +300,8 @@ export function ConversationTimeline({
       {timelineItems.map((item) => item.kind === "row"
         ? <TimelineRowView key={item.row.id} row={item.row} participants={attributionParticipants} broadcastTargetLabel={broadcastTargetLabel}
           thread={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
-          onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} />
+          threadUnread={item.row.kind === "message" ? threadUnread?.get(threadsByRoot.get(item.row.message.id)?.id ?? "")?.count : undefined}
+          onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />
         : <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}
           notice={item.notice}

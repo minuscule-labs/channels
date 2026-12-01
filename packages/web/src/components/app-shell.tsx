@@ -1,6 +1,6 @@
 import type { ConversationMessage, ConversationMetadata, EffectiveConversationLifecycle } from "@minu/channels-core/types";
 import { useMutation, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
-import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { conversations, localControl } from "../lib/api";
@@ -13,15 +13,26 @@ import { announceLifecycleChange, listenForLifecycleChanges, snoozeRefetchInterv
 import { playNotificationSound } from "../lib/notification-sound";
 import { readSequence, readSound, writeSound, type NotificationSound } from "../lib/conversation-notifications";
 import { inboxKey, activityKey, useInbox } from "../lib/inbox";
+import { navigationUnread, recentConversations } from "../lib/conversation-discovery";
 import { Drawer } from "./ui/drawer";
 import { NavigationSidebar, type WorkspaceNavigationItem } from "./navigation-sidebar";
 import { NotificationPreferencesContext } from "./notification-preferences";
 import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsSidebar } from "./workspace-settings-sidebar";
+import { SearchTopBar } from "./search-top-bar";
+import { SearchLauncherContext, type SearchLauncher } from "../lib/search";
 
 export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const href = useRouterState({ select: (state) => state.location.href });
+  const searchBar = useRef<SearchLauncher>(null);
+  const searchLauncher = useMemo<SearchLauncher>(() => ({ open: options => searchBar.current?.open(options) }), []);
+  // Escape from results returns to the view that opened search.
+  const returnHref = useRef<string | undefined>(undefined);
+  const onSearchResults = /^\/app\/workspaces\/[^/]+\/search$/.test(pathname);
+  useEffect(() => { if (!onSearchResults) returnHref.current = href; }, [href, onSearchResults]);
   const activityView = useRouterState({ select: state => state.location.search.view });
+  const routeParams = useParams({ strict: false });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -38,8 +49,8 @@ export function AppShell() {
     setCollapsedFolders(current => current[key] === collapsed ? current : { ...current, [key]: collapsed });
   }, []);
   const workspaces = useQuery({ queryKey: queryKeys.workspaces(), queryFn: () => conversations.listWorkspaces() });
-  const routeWorkspaceId = pathname.match(/\/app\/workspaces\/([^/]+)/)?.[1];
-  const settingsWorkspaceId = pathname.match(/^\/app\/workspaces\/([^/]+)\/(?:settings|agents)(?:\/|$)/)?.[1];
+  const routeWorkspaceId = routeParams.workspaceId;
+  const settingsWorkspaceId = /^\/app\/workspaces\/[^/]+\/(?:settings|agents)(?:\/|$)/.test(pathname) ? routeWorkspaceId : undefined;
   const selectedWorkspaceId = routeWorkspaceId
     ?? (workspaces.data ?? []).find((workspace) => workspace.id === localStorage.getItem("minu-channels:last-workspace"))?.id
     ?? workspaces.data?.[0]?.id;
@@ -130,7 +141,7 @@ export function AppShell() {
     lifecycleAction.reset();
     lifecycleAction.mutate({ conversationId, ...input });
   };
-  const routeConversationId = pathname.match(/\/conversations\/([^/]+)/)?.[1];
+  const routeConversationId = routeParams.conversationId;
   const selectedConversationId = routeConversationId === "new" ? undefined : routeConversationId;
   const activeConversationId = /\/conversations\/[^/]+\/?$/.test(pathname) ? selectedConversationId : undefined;
   const observedConversations = useMemo(() => {
@@ -148,12 +159,16 @@ export function AppShell() {
   useQueries({
     queries: observedConversations.map((conversation) => ({
       queryKey: queryKeys.conversationMessages(conversation.id),
-      queryFn: () => conversations.listMessages(conversation.id, { limit: 100 }),
+      queryFn: async () => {
+        const incoming = await conversations.listMessages(conversation.id, { limit: 100 });
+        // A bounded background refresh must retain history already loaded by the open chat.
+        return mergeMessages(queryClient.getQueryData<ConversationMessage[]>(queryKeys.conversationMessages(conversation.id)), incoming);
+      },
       enabled: Boolean(currentSession.data?.identityId),
       staleTime: Infinity,
     })),
   });
-  const activeAgentsWorkspaceId = pathname.match(/\/workspaces\/([^/]+)\/agents(?:\/|$)/)?.[1];
+  const activeAgentsWorkspaceId = /\/workspaces\/[^/]+\/agents(?:\/|$)/.test(pathname) ? routeWorkspaceId : undefined;
   const inbox = useInbox(currentSession.data?.identityId);
   const allUnread = useMemo(() => new Map((inbox.data ?? []).map(summary => [summary.conversationId, summary])), [inbox.data]);
   useEffect(() => {
@@ -171,10 +186,7 @@ export function AppShell() {
       }).catch(() => { importedReadCursors.current.delete(key); });
     }
   }, [inbox.data, currentSession.data?.identityId, queryClient]);
-  const unread = useMemo(() => new Map((selectedConversations.data ?? []).map((conversation) => [
-    conversation.id,
-    allUnread.get(conversation.id) ?? { count: 0, mentionCount: 0 },
-  ])), [allUnread, selectedConversations.data]);
+  const unread = useMemo(() => navigationUnread(inbox.data ?? []), [inbox.data]);
   const unreadTotal = [...allUnread.values()].reduce((sum, value) => sum + value.count, 0);
   const activityUnread = [...allUnread.values()].filter(value => value.workspaceId === selectedWorkspaceId)
     .reduce((sum, value) => sum + (value.activityCount ?? 0), 0);
@@ -190,12 +202,12 @@ export function AppShell() {
   ])), [conversationLifecycleQueries, selectedConversations.data]);
   const navigationItems = useMemo<WorkspaceNavigationItem[]>(() => selectedWorkspace ? [{
     workspace: selectedWorkspace,
-    conversations: selectedConversations.data ?? [],
+    conversations: inbox.data ? recentConversations(selectedConversations.data ?? [], inbox.data) : selectedConversations.data ?? [],
     folders: workspaceFolders.data ?? [],
     loading: selectedConversations.isLoading,
     lifecycle: conversationLifecycles,
     unread,
-  }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread]);
+  }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread, inbox.data]);
 
   const selectWorkspace = async (workspaceId: string, returnToWorkspace = false) => {
     const workspace = (workspaces.data ?? []).find((candidate) => candidate.id === workspaceId);
@@ -441,47 +453,7 @@ export function AppShell() {
     );
   }
 
-  return (
-    <div className="flex h-screen min-h-0 overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      {lifecycleAction.error ? (
-        <div className="fixed inset-x-4 top-3 z-50 flex items-center justify-between gap-3 rounded-md border border-[var(--danger)]/40 bg-[var(--panel)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg" role="alert">
-          <span>{lifecycleAction.error.message}</span>
-          <button className="icon-button inline-flex" type="button" aria-label="Dismiss lifecycle error" onClick={() => lifecycleAction.reset()}>×</button>
-        </div>
-      ) : null}
-      {workspaceFolders.error ? (
-        <div role="alert" className="fixed right-4 top-3 z-50 rounded-md border border-[var(--danger)] bg-[var(--panel)] p-3 text-xs">
-          {workspaceFolders.error.message}
-          <button className="ml-2 underline" type="button" onClick={() => void workspaceFolders.refetch()}>Retry folders</button>
-        </div>
-      ) : null}
-      <div className="hidden md:block">
-        {settingsWorkspaceId ? <WorkspaceSettingsSidebar
-          key={settingsWorkspaceId}
-          workspaceId={settingsWorkspaceId}
-          pathname={pathname}
-          onBack={() => selectWorkspace(settingsWorkspaceId, true)}
-        /> : <NavigationSidebar
-          items={navigationItems}
-          identityId={currentSession.data?.identityId}
-          actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}
-          collapsedFolders={collapsedFolders}
-          onFolderCollapseChange={changeFolderCollapse}
-          activeConversationId={selectedConversationId}
-          activeAgentsWorkspaceId={activeAgentsWorkspaceId}
-          workspaces={workspaces.data ?? []}
-          selectedWorkspaceId={selectedWorkspaceId}
-          onSelectWorkspace={(workspaceId) => void selectWorkspace(workspaceId)}
-          workspaceUnread={workspaceUnread}
-          activityUnread={activityUnread}
-          sound={sound}
-          onSoundChange={currentSession.isSuccess ? changeSound : undefined}
-          onLifecycleChange={canAdministerLifecycle ? runLifecycleChange : undefined}
-          pendingLifecycleConversationId={lifecycleAction.isPending ? lifecycleAction.variables.conversationId : undefined}
-        />}
-      </div>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
+  const navigationDrawer = (
         <Drawer
           open={navigationOpen}
           onOpenChange={setNavigationOpen}
@@ -491,7 +463,7 @@ export function AppShell() {
           trigger={(
             <button
               type="button"
-              className="icon-button fixed top-2.5 left-3 z-40 inline-flex md:hidden"
+              className="icon-button inline-flex shrink-0 md:hidden"
               aria-label="Open navigation"
             >
               <Menu className="h-4 w-4" />
@@ -526,8 +498,57 @@ export function AppShell() {
             onClose={() => setNavigationOpen(false)}
           />}
         </Drawer>
+  );
+  return (
+    <SearchLauncherContext.Provider value={selectedWorkspace ? searchLauncher : null}>
+    <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+      {lifecycleAction.error ? (
+        <div className="fixed inset-x-4 top-3 z-50 flex items-center justify-between gap-3 rounded-md border border-[var(--danger)]/40 bg-[var(--panel)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg" role="alert">
+          <span>{lifecycleAction.error.message}</span>
+          <button className="icon-button inline-flex" type="button" aria-label="Dismiss lifecycle error" onClick={() => lifecycleAction.reset()}>×</button>
+        </div>
+      ) : null}
+      {workspaceFolders.error ? (
+        <div role="alert" className="fixed right-4 top-3 z-50 rounded-md border border-[var(--danger)] bg-[var(--panel)] p-3 text-xs">
+          {workspaceFolders.error.message}
+          <button className="ml-2 underline" type="button" onClick={() => void workspaceFolders.refetch()}>Retry folders</button>
+        </div>
+      ) : null}
+      {selectedWorkspace ? <SearchTopBar ref={searchBar} workspace={selectedWorkspace} navigation={navigationDrawer}
+        conversations={selectedConversations.data ?? []} returnHref={onSearchResults ? returnHref.current : undefined} />
+        : <header className="flex h-12 shrink-0 items-center border-b border-[var(--border)] px-3 md:hidden">{navigationDrawer}</header>}
+      <div className="flex min-h-0 flex-1">
+      <div className="hidden md:block">
+        {settingsWorkspaceId ? <WorkspaceSettingsSidebar
+          key={settingsWorkspaceId}
+          workspaceId={settingsWorkspaceId}
+          pathname={pathname}
+          onBack={() => selectWorkspace(settingsWorkspaceId, true)}
+        /> : <NavigationSidebar
+          items={navigationItems}
+          identityId={currentSession.data?.identityId}
+          actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}
+          collapsedFolders={collapsedFolders}
+          onFolderCollapseChange={changeFolderCollapse}
+          activeConversationId={selectedConversationId}
+          activeAgentsWorkspaceId={activeAgentsWorkspaceId}
+          workspaces={workspaces.data ?? []}
+          selectedWorkspaceId={selectedWorkspaceId}
+          onSelectWorkspace={(workspaceId) => void selectWorkspace(workspaceId)}
+          workspaceUnread={workspaceUnread}
+          activityUnread={activityUnread}
+          sound={sound}
+          onSoundChange={currentSession.isSuccess ? changeSound : undefined}
+          onLifecycleChange={canAdministerLifecycle ? runLifecycleChange : undefined}
+          pendingLifecycleConversationId={lifecycleAction.isPending ? lifecycleAction.variables.conversationId : undefined}
+        />}
+      </div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
         <NotificationPreferencesContext.Provider value={currentSession.data ? { sound, onSoundChange: changeSound } : null}><Outlet /></NotificationPreferencesContext.Provider>
       </div>
+      </div>
     </div>
+    </SearchLauncherContext.Provider>
   );
 }

@@ -147,6 +147,8 @@ test("split-view read ownership follows parent/thread interaction without acknow
     await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}: 3 replies`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
     await threadComposer.click();
+    // Opening the earlier thread root can scroll the parent away from its end once badges add height.
+    await parentLog.evaluate(element => { const scroll = element.closest<HTMLElement>(".minu-scroll")!; scroll.scrollTop = scroll.scrollHeight; });
     await post(parent.id, "PANE_PARENT_BEFORE_CLOSE");
     await expect(parentLog.getByText("PANE_PARENT_BEFORE_CLOSE", { exact: true })).toBeInViewport();
     await painted();

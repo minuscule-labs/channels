@@ -53,6 +53,7 @@ export interface LocalWorkspaceConfig {
   notesFolderId?: string;
   /** Undefined means no automatic sleep for this Workspace. */
   idleSleepTimeoutMs?: number;
+  /** Zero means indefinite; omission uses the standard turn timeout. */
   turnTimeoutMs?: number;
   runtimeModelPolicies?: Record<string, RuntimeModelRef[]>;
   createdAt: string;

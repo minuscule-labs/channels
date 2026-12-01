@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { activityBoundary, type ActivityView } from "./inbox.ts";
+import { MESSAGE_SEARCH_LIMITS, normalizeSearchFilters, normalizeSearchTerms, projectSearchHit, searchCursor, searchCursorBoundary, searchFingerprint, type MessageSearchPage } from "./search.ts";
 import {
   InMemoryAttachmentContentStore,
   type AttachmentContentStore,
@@ -10,12 +11,15 @@ import {
   validateImageBytes,
 } from "./image-validation.ts";
 import { createResourceId, isResourceId } from "./ids.ts";
+import { performDeliveryOperation } from "./delivery-service.ts";
+import type { DeliveryResult } from "./steering-storage.ts";
 import { isReservedMentionHandle, mentionHandles } from "./mentions.ts";
 import {
   ConversationMessageIdConflictError,
   ConversationAttachmentUnavailableError,
   ConversationFolderConflictError,
   ConversationThreadUnavailableError,
+  threadCreationAttribution,
   ConversationResponseRetiredError,
   InMemoryConversationStorage,
   type ConversationAttachmentRecord,
@@ -74,14 +78,14 @@ type EventListener = (event: ConversationEvent) => void;
 const LEGACY_WORKSPACE_ID = "legacy-default-workspace";
 
 function threadContext(parent: Conversation, rootMessageId: string): ConversationMessage[] {
-  const root = parent.messages.find(message => message.id === rootMessageId);
+  const root = parent.messages.find(message => message.id === rootMessageId && message.delivery?.state !== "canceled" && message.delivery?.kind !== "steering");
   if (!root) throw new ConversationValidationError("Root message is not in this Conversation");
   // Capture the public parent at first creation, reserving the root even
   // when it is older than the recent window or larger than the background budget.
   const context: ConversationMessage[] = [structuredClone(root)];
   let characters = root.body.length;
   for (const message of [...parent.messages].reverse()) {
-    if (message.id === root.id) continue;
+    if (message.id === root.id || message.delivery?.state === "canceled" || message.delivery?.kind === "steering") continue;
     if (context.length >= 20 || characters + message.body.length > 16_000) break;
     context.push(structuredClone(message));
     characters += message.body.length;
@@ -274,6 +278,37 @@ export class ConversationService {
       throw new ConversationValidationError("Invalid Activity view");
     }
     return this.storage.listActivity(identityId, before, workspaceId, view as ActivityView | undefined);
+  }
+
+  /** Read-only product search for an active human Workspace member. Never changes lifecycle, read state or delivery. */
+  async searchMessages(identityId: string, workspaceId: string, input: {
+    query?: unknown; conversationId?: string; participantId?: unknown; since?: unknown; until?: unknown; cursor?: string;
+  }): Promise<MessageSearchPage> {
+    await this.assertInboxHuman(identityId);
+    let terms: string[];
+    let filters: ReturnType<typeof normalizeSearchFilters>;
+    try { terms = normalizeSearchTerms(input.query); filters = normalizeSearchFilters(input); }
+    catch (error) { throw new ConversationValidationError(error instanceof Error ? error.message : "Invalid search query"); }
+    if ((await this.storage.getWorkspaceMember(workspaceId, identityId))?.status !== "active") {
+      throw new ConversationNotFoundError(`Workspace not found: ${workspaceId}`);
+    }
+    const { conversationId } = input;
+    if (conversationId !== undefined) {
+      const scope = await this.storage.getConversationMetadata(conversationId);
+      if (!scope || scope.workspaceId !== workspaceId) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
+      if (scope.thread) throw new ConversationValidationError("Search scope must be a top-level Conversation");
+    }
+    const scope = { ...(conversationId === undefined ? {} : { conversationId }), ...filters };
+    const fingerprint = searchFingerprint(workspaceId, scope, terms);
+    let before: { createdAt: string; id: string } | undefined;
+    try { before = searchCursorBoundary(input.cursor, fingerprint); }
+    catch { throw new ConversationValidationError("Invalid search cursor"); }
+    const size = MESSAGE_SEARCH_LIMITS.pageSize;
+    const hits = await this.storage.searchMessages({ workspaceId, ...scope, terms,
+      ...(before ? { before } : {}), limit: size + 1 });
+    const now = Date.now();
+    const items = hits.slice(0, size).map(hit => projectSearchHit(hit, terms, now));
+    return { items, ...(hits.length > size ? { nextCursor: searchCursor(fingerprint, items.at(-1)!) } : {}) };
   }
 
   async acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number> {
@@ -826,7 +861,7 @@ export class ConversationService {
         createdAt: new Date().toISOString(),
         messages: [],
         thread: { parentConversationId: conversationId, rootMessageId: root.id, context,
-          createdBy: { identityId: actor.id, source: input.administratorAdmission ? "api" : "human" } },
+          createdBy: threadCreationAttribution(actor.id, input.administratorAdmission) },
       }, { actorIdentityId: actor.id, expectedRosterRevision: parent.rosterRevision,
         administratorAdmission: input.administratorAdmission }).catch(error => {
         if (error instanceof ConversationThreadUnavailableError) throw new ConversationConflictError("Thread target changed or is unavailable");
@@ -1404,6 +1439,53 @@ export class ConversationService {
     return this.storage.getCursor(conversationId, participantId);
   }
 
+  /** Authenticated control invokes this through its service-token-only transport. */
+  async deliveryOperation(conversationId: string, input: Record<string, unknown>): Promise<DeliveryResult> {
+    return this.withConversationMessageAdmission(conversationId, () => this.serializeConversation(conversationId, async () => {
+      if (typeof input.actorId !== "string" || !["authorize", "list", "mutate", "create", "read", "claim", "settle", "recoverMessage"].includes(String(input.operation))
+        || Object.keys(input).some(key => !["actorId", "operation", "messageId", "expectedRevision", "mutation", "body", "requestId", "participantId", "targetToken", "pendingMessage", "phase", "reason", "recover"].includes(key)))
+        throw new ConversationValidationError("Invalid delivery operation");
+      const conversation = await this.getConversation(conversationId);
+      if (!conversation.participants.some(p => p.id === input.actorId && p.type === "human" && p.status !== "disabled"))
+        return { error: { code: "forbidden" } };
+      try { await this.assertActiveWorkspaceIdentity(conversation, input.actorId); }
+      catch { return { error: { code: "forbidden" } }; }
+      if (["mutate", "create", "claim"].includes(String(input.operation))) {
+        try { await this.assertConversationMutable(conversationId); }
+        catch { return { error: { code: "sealed" } }; }
+      }
+      let changed = false;
+      let result: DeliveryResult;
+      try { result = await performDeliveryOperation(this.storage, conversation, input.actorId, input, () => { changed = true; }); }
+      catch (error) {
+        if (error instanceof Error && /^Invalid /.test(error.message)) throw new ConversationValidationError(error.message);
+        throw error;
+      }
+      if (changed) { this.notifyConversationUpdated(conversationId); await this.invalidateInbox(conversationId).catch(() => undefined); }
+      // Withhold viewer data if access changed while persistence was in flight.
+      try {
+        const current = await this.getConversationMetadata(conversationId);
+        if (!current.participants.some(p => p.id === input.actorId && p.type === "human" && p.status !== "disabled")) return { error: { code: "forbidden" } };
+        await this.assertActiveWorkspaceIdentity(conversation, input.actorId);
+      } catch { return { error: { code: "forbidden" } }; }
+      return result;
+    }));
+  }
+
+  /** Internal agent-host read-set admission; browser authorship must not call this. */
+  async admitMessageContext(conversationId: string, input: unknown): Promise<boolean> {
+    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "messages"))
+      throw new ConversationValidationError("Invalid message admission");
+    const messages = (input as { messages?: unknown }).messages;
+    if (!Array.isArray(messages) || messages.length > 1000 || messages.some(message => !message || typeof message !== "object"
+      || Array.isArray(message) || Object.keys(message).some(key => !["messageId", "revision"].includes(key))
+      || typeof message.messageId !== "string" || !message.messageId || message.messageId.length > 200
+      || !Number.isSafeInteger(message.revision) || message.revision < 1))
+      throw new ConversationValidationError("Invalid message admission");
+    await this.getConversationMetadata(conversationId);
+    return this.storage.admitMessages(messages.map(message => ({ conversationId, messageId: message.messageId as string, revision: message.revision as number })));
+  }
+
   async listMessages(conversationId: string, options: MessageListOptions = {}): Promise<ConversationMessage[]> {
     if (options.afterSequence !== undefined && options.beforeSequence !== undefined) {
       throw new ConversationValidationError("afterSequence and beforeSequence cannot be combined");
@@ -1510,6 +1592,9 @@ export class ConversationService {
       id: input.id ?? createResourceId("message"),
       ...(input.authoredInvocationId !== undefined ? { authoredInvocationId: input.authoredInvocationId } : {}),
       ...(input.authoredSkill !== undefined ? { authoredSkill: { ...input.authoredSkill } } : {}),
+      ...(!input.authoredInvocationId && !input.authoredSkill
+        && conversation.participants.some(participant => participant.id === participantId && participant.type === "human")
+        ? { delivery: { revision: 1, kind: "queued" as const, state: "pending" as const, editable: false } } : {}),
       conversationId,
       participantId,
       to,

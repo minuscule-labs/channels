@@ -266,7 +266,7 @@ test("folder storage migration preserves a populated 0010 database and stays usa
       const rows = (await client.execute(`SELECT ${columns} FROM "${String(name).replaceAll('"', '""')}" ORDER BY rowid`)).rows;
       result[String(name)] = rows.map(row => {
         const { folder_id: _folderId, thread_creator_identity_id: _creator, thread_creation_source: _source,
-          agent_task_policy: _taskPolicy, focused_task_json: _task, task_request_key: _taskKey, task_fingerprint: _taskFingerprint, ...original } = row;
+          thread_creation_attribution_json: _attribution, agent_task_policy: _taskPolicy, focused_task_json: _task, task_request_key: _taskKey, task_fingerprint: _taskFingerprint, ...original } = row;
         return original;
       });
     }
@@ -303,11 +303,11 @@ test("folder storage migration preserves a populated 0010 database and stays usa
   try {
     const after = createClient({ url: legacy.url });
     try {
-      assert.deepEqual(await snapshot(after), { ...before, human_read_cursors: [] });
+      assert.deepEqual(await snapshot(after), { ...before, human_read_cursors: [], steering_intents: [] });
       assert.ok((await after.execute("SELECT agent_task_policy, focused_task_json, task_request_key, task_fingerprint FROM conversations")).rows
         .every(row => row.agent_task_policy === "approval_required" && row.focused_task_json === null && row.task_request_key === null && row.task_fingerprint === null));
-      assert.ok((await after.execute("SELECT thread_creator_identity_id, thread_creation_source FROM conversations")).rows
-        .every(row => row.thread_creator_identity_id === null && row.thread_creation_source === null));
+      assert.ok((await after.execute("SELECT thread_creator_identity_id, thread_creation_source, thread_creation_attribution_json FROM conversations")).rows
+        .every(row => row.thread_creator_identity_id === null && row.thread_creation_source === null && row.thread_creation_attribution_json === null));
       assert.ok((await after.execute("SELECT authored_invocation_id FROM messages")).rows.every(row => row.authored_invocation_id === null));
       const assignment = (await after.execute("PRAGMA table_info(conversations)")).rows.find(row => row.name === "folder_id");
       assert.equal(assignment?.notnull, 0);

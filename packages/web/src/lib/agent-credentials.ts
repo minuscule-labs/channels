@@ -83,6 +83,7 @@ export type ExpiryChoice = { kind: "keep" } | { kind: "days"; days: number } | {
 
 export interface AccessDraft {
   name: string;
+  externalAgentName?: string;
   mode: AgentCredentialScopeInput["mode"];
   /** Grants are kept across mode switches and when their target is not currently loaded. */
   grants: AgentCredentialGrant[];
@@ -93,12 +94,13 @@ export interface AccessDraft {
 }
 
 export function newDraft(): AccessDraft {
-  return { name: "", mode: "generic", grants: [], inspect: true, read: false, createThreads: false, expiry: { kind: "days", days: DEFAULT_EXPIRY_DAYS } };
+  return { name: "", externalAgentName: "", mode: "generic", grants: [], inspect: true, read: false, createThreads: false, expiry: { kind: "days", days: DEFAULT_EXPIRY_DAYS } };
 }
 
 export function draftFromCredential(credential: LocalAgentCredentialSummary): AccessDraft {
   return {
     name: credential.name,
+    externalAgentName: credential.externalAgent?.displayName ?? "External agent",
     mode: credential.scope.mode,
     grants: scopeGrants(credential.scope).map(grant => ({ ...grant })),
     inspect: credential.capabilities.includes("conversation.inspect"),
@@ -174,10 +176,13 @@ export function buildCreateInput(draft: AccessDraft, requestId: string, now: num
   const name = draftName(draft);
   const scope = draftScope(draft);
   const expiry = resolveExpiry(draft.expiry, now, true);
-  const error = name.error ?? scope.error ?? expiry.error;
+  const error = name.error ?? scope.error ?? expiry.error
+    ?? ((draft.externalAgentName?.trim().length ?? 0) > 100 ? "Agent names can be at most 100 characters." : undefined);
   if (error) return { error };
   return { input: {
-    requestId, name: name.name!, capabilities: draftCapabilities(draft), scope: scope.scope!,
+    requestId, name: name.name!,
+    ...(draft.externalAgentName?.trim() ? { externalAgentName: draft.externalAgentName.trim() } : {}),
+    capabilities: draftCapabilities(draft), scope: scope.scope!,
     ...(expiry.expiresAt ? { expiresAt: expiry.expiresAt } : {}),
   } };
 }
@@ -212,6 +217,7 @@ export function rebaseDraft(draft: AccessDraft, opened: LocalAgentCredentialSumm
   const latest = draftFromCredential(current);
   const rebased: AccessDraft = {
     name: draft.name.trim() !== base.name ? draft.name : latest.name,
+    externalAgentName: draft.externalAgentName !== base.externalAgentName ? draft.externalAgentName : latest.externalAgentName,
     inspect: draft.inspect !== base.inspect ? draft.inspect : latest.inspect,
     read: draft.read !== base.read ? draft.read : latest.read,
     createThreads: draft.createThreads !== base.createThreads ? draft.createThreads : latest.createThreads,
@@ -246,10 +252,13 @@ export function buildUpdateInput(draft: AccessDraft, credential: LocalAgentCrede
   const name = draftName(draft);
   const scope = draftScope(draft);
   const expiry = resolveExpiry(draft.expiry, now, false);
-  const error = name.error ?? scope.error ?? expiry.error;
+  const error = name.error ?? scope.error ?? expiry.error
+    ?? ((draft.externalAgentName?.trim().length ?? 0) > 100 ? "Agent names can be at most 100 characters." : undefined);
   if (error) return { error };
   const input: UpdateLocalAgentCredentialInput = { expectedRevision };
   if (name.name !== credential.name) input.name = name.name;
+  const externalName = draft.externalAgentName === undefined ? undefined : draft.externalAgentName.trim() || "External agent";
+  if (externalName !== undefined && externalName !== (credential.externalAgent?.displayName ?? "External agent")) input.externalAgentName = externalName;
   const inspect = credential.capabilities.includes("conversation.inspect");
   if (draft.inspect !== inspect || draft.read !== credential.capabilities.includes("conversation.read")
     || draft.createThreads !== credential.capabilities.includes("conversation.thread.create")) input.capabilities = draftCapabilities(draft);

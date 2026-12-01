@@ -68,7 +68,7 @@ describe("Conversation event reduction", () => {
       type: "conversation.updated",
       conversationId: "conversation",
       createdAt: "2026-08-28T12:01:00.000Z",
-    }, 4)).toEqual({ type: "refresh-metadata" });
+    }, 4)).toEqual({ type: "refresh-metadata", content: true });
   });
 });
 

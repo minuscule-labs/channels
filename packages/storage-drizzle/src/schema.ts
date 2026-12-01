@@ -1,6 +1,14 @@
 import { sql } from "drizzle-orm";
-import type { ConversationMessage } from "@minu/channels-core";
+import type { ConversationMessage, ThreadCreationAttribution } from "@minu/channels-core";
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const steeringIntents = sqliteTable("steering_intents", {
+  conversationId: text("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  actorId: text("actor_id").notNull(),
+  requestId: text("request_id").notNull(),
+  messageId: text("message_id").notNull().references(() => messages.id),
+  recordJson: text("record_json").notNull(),
+}, table => [primaryKey({ columns: [table.conversationId, table.actorId, table.requestId] }), uniqueIndex("steering_message_unique").on(table.messageId)]);
 
 export const identities = sqliteTable("identities", {
   id: text("id").primaryKey(),
@@ -74,6 +82,7 @@ export const conversations = sqliteTable("conversations", {
   rootMessageId: text("root_message_id"),
   threadCreatorIdentityId: text("thread_creator_identity_id").references(() => identities.id),
   threadCreationSource: text("thread_creation_source", { enum: ["human", "api"] }),
+  threadCreationAttribution: text("thread_creation_attribution_json", { mode: "json" }).$type<ThreadCreationAttribution>(),
   threadContext: text("thread_context_json", { mode: "json" }).$type<ConversationMessage[]>(),
   agentTaskPolicy: text("agent_task_policy", { enum: ["approval_required", "allowed"] }).notNull().default("approval_required"),
   focusedTask: text("focused_task_json", { mode: "json" }).$type<import("@minu/channels-core").FocusedThreadTask>(),
@@ -125,6 +134,9 @@ export const messages = sqliteTable(
       .notNull()
       .references(() => conversations.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull(),
+    // Legacy/new ordinary messages remain sealed until the guarded delivery flow opts in.
+    deliveryRevision: integer("delivery_revision").notNull().default(1),
+    deliveryState: text("delivery_state", { enum: ["pending", "sealed", "canceled", "steering"] }).notNull().default("sealed"),
     authoredInvocationId: text("authored_invocation_id"),
     authoredSkill: text("authored_skill_json", { mode: "json" }).$type<NonNullable<ConversationMessage["authoredSkill"]>>(),
     participantId: text("participant_id").notNull(),
@@ -132,11 +144,14 @@ export const messages = sqliteTable(
     body: text("body").notNull(),
     replyTo: text("reply_to"),
     createdAt: text("created_at").notNull(),
+    /** foldSearchText(body), written with every insert; NULL only for rows awaiting the startup backfill. */
+    searchText: text("search_text"),
   },
   (table) => [
     uniqueIndex("messages_conversation_sequence_unique").on(table.conversationId, table.sequence),
     index("messages_conversation_sequence").on(table.conversationId, table.sequence),
     index("messages_activity_order").on(table.createdAt, table.id),
+    index("messages_search_text_pending").on(table.id).where(sql`${table.searchText} is null`),
   ],
 );
 

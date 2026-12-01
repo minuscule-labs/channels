@@ -12,9 +12,17 @@
       "types": "./dist/src/client.d.ts",
       "default": "./dist/src/client.js"
     },
+    "./browser-urls": {
+      "types": "./dist/src/browser-urls.d.ts",
+      "default": "./dist/src/browser-urls.js"
+    },
     "./ids": {
       "types": "./dist/src/ids.d.ts",
       "default": "./dist/src/ids.js"
+    },
+    "./search": {
+      "types": "./dist/src/search.d.ts",
+      "default": "./dist/src/search.js"
     },
     "./mentions": {
       "types": "./dist/src/mentions.d.ts",

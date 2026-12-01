@@ -1,3 +1,4 @@
+import type { LocalConversationAgentProfiles } from "./contracts.ts";
 import type {
   ConversationMetadata,
   EffectiveConversationLifecycle,
@@ -62,6 +63,7 @@ export class LocalControlClientError extends Error {
     message: string,
     readonly status: number,
     readonly compositionOutcome?: "rejected-before-reservation",
+    readonly delivery?: import("@minu/channels-core").MessageMutationError,
   ) {
     super(message);
     this.name = "LocalControlClientError";
@@ -81,6 +83,25 @@ export class LocalControlClient {
     if (!Number.isSafeInteger(this.lifecycleTimeoutMs) || this.lifecycleTimeoutMs < 1) {
       throw new RangeError("lifecycleTimeoutMs must be a positive integer");
     }
+  }
+
+  async conversationMessages(conversationId: string): Promise<import("@minu/channels-core").ConversationMessage[]> {
+    return (await this.get<{ messages: import("@minu/channels-core").ConversationMessage[] }>(`/local/conversations/${encodeURIComponent(conversationId)}/messages`)).messages;
+  }
+  async editPendingMessage(conversationId: string, messageId: string, input: { expectedRevision: number; body: string }) {
+    return (await this.request<{ message: import("@minu/channels-core").ConversationMessage }>(`/local/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`, { method: "PATCH", body: JSON.stringify(input) })).message;
+  }
+  async cancelPendingMessage(conversationId: string, messageId: string, expectedRevision: number) {
+    return (await this.request<{ message: import("@minu/channels-core").ConversationMessage }>(`/local/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/cancel`, { method: "POST", body: JSON.stringify({ expectedRevision }) })).message;
+  }
+  steeringEligibility(conversationId: string, participantId: string): Promise<import("@minu/channels-core").SteeringEligibility> {
+    return this.get(`/local/conversations/${encodeURIComponent(conversationId)}/agents/${encodeURIComponent(participantId)}/steering-eligibility`);
+  }
+  submitSteering(conversationId: string, input: import("@minu/channels-core").SteeringSubmission): Promise<import("@minu/channels-core").SteeringReceipt> {
+    return this.request(`/local/conversations/${encodeURIComponent(conversationId)}/steering`, { method: "POST", body: JSON.stringify(input) });
+  }
+  steeringReceipt(conversationId: string, requestId: string): Promise<import("@minu/channels-core").SteeringReceipt> {
+    return this.get(`/local/conversations/${encodeURIComponent(conversationId)}/steering/${encodeURIComponent(requestId)}`);
   }
 
   async health(): Promise<LocalControlHealth> {
@@ -184,6 +205,10 @@ export class LocalControlClient {
     return this.get<LocalConversationTurnFailuresResponse>(
       `/local/conversations/${encodeURIComponent(conversationId)}/turn-failures${search}`,
     );
+  }
+
+  async conversationAgentProfiles(conversationId: string, signal?: AbortSignal): Promise<LocalConversationAgentProfiles> {
+    return this.request(`/local/conversations/${encodeURIComponent(conversationId)}/agent-profiles`, { signal });
   }
 
   async agentSessionInspection(conversationId: string, identityId: string, signal?: AbortSignal): Promise<LocalAgentSessionInspection> {
@@ -554,9 +579,10 @@ export class LocalControlClient {
         signal: controller.signal,
       });
       if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string; compositionOutcome?: string };
+        const body = (await response.json().catch(() => ({}))) as { error?: string; compositionOutcome?: string; code?: import("@minu/channels-core").MessageMutationErrorCode; current?: import("@minu/channels-core").MessageMutationError["current"] };
         throw new LocalControlClientError(body.error ?? `Local control request failed (${response.status})`, response.status,
-          body.compositionOutcome === "rejected-before-reservation" ? body.compositionOutcome : undefined);
+          body.compositionOutcome === "rejected-before-reservation" ? body.compositionOutcome : undefined,
+          body.code ? { code: body.code, current: body.current } : undefined);
       }
       if (response.status === 204) return undefined as T;
       return await response.json() as T;

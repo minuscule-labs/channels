@@ -1637,6 +1637,12 @@
           "expiresAt": {
             "$ref": "#/components/schemas/ExpiresAt",
             "description": "Optional on creation; omission selects 30 days from creation. Explicit expiry follows ExpiresAt's 90-day maximum."
+          },
+          "externalAgentName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Public external-agent name for future actions. Separate from the private key name; defaults to External agent on creation."
           }
         }
       },
@@ -1662,6 +1668,12 @@
           "expiresAt": {
             "$ref": "#/components/schemas/ExpiresAt",
             "description": "Optional; omission leaves expiry unchanged. An active credential may receive a reviewed future expiry up to 90 days from this update. Expired/revoked credentials cannot be reactivated."
+          },
+          "externalAgentName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Public external-agent name for future actions. Separate from the private key name; defaults to External agent on creation."
           }
         },
         "minProperties": 2,
@@ -1747,6 +1759,9 @@
             "type": "string",
             "format": "date-time",
             "description": "Present only after revocation; not null."
+          },
+          "externalAgent": {
+            "$ref": "#/components/schemas/ExternalAgentIdentity"
           }
         },
         "description": "Allowlisted metadata only. Never includes secretHash or a raw secret. GET/list can include expired or revoked credentials."
@@ -2271,6 +2286,26 @@
             "$ref": "#/components/schemas/ConversationSelector"
           }
         }
+      },
+      "ExternalAgentIdentity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "displayName"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^external_agent_[a-f0-9]{24}$"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "description": "Stable external actor identity. It does not confer permissions or identify a managed Runtime worker."
       }
     }
   }

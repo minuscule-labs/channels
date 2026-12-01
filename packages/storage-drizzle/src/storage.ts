@@ -1,9 +1,18 @@
+import { mutableDeliveryActor } from "./delivery-authority.ts";
+import { createIntent, readIntent, claimIntent, settleIntent } from "./steering.ts";
+import type { SteeringIntent, SteeringSubmission } from "@minu/channels-core";
+import { threadCreationAttribution } from "@minu/channels-core";
+
 import { listInbox, listActivity } from "./inbox.ts";
+import { backfillMessageSearchText, searchMessages } from "./search.ts";
 import { createClient, LibsqlError, type Client } from "@libsql/client";
-import { assertConversationLifecycle, ConversationMessageIdConflictError, ConversationAttachmentUnavailableError, ConversationFolderConflictError, ConversationThreadUnavailableError, ConversationResponseRetiredError, normalizeConversationFolderName } from "@minu/channels-core";
+import { assertConversationLifecycle, foldSearchText, ConversationMessageIdConflictError, ConversationAttachmentUnavailableError, ConversationFolderConflictError, ConversationThreadUnavailableError, ConversationResponseRetiredError, normalizeConversationFolderName } from "@minu/channels-core";
 import { chmod, mkdir } from "node:fs/promises";
 import type {
   Conversation,
+  MessageRevision,
+  PendingMessageMutation,
+  MessageAdmissionStorage,
   ConversationAttachmentRecord,
   ConversationCursorStore,
   ConversationFolder,
@@ -38,6 +47,23 @@ import { ThreadTaskUnavailableError, ThreadTaskConflictError, taskTerminal,
   type FocusedTaskCommit, type FocusedTaskReceipt, type FocusedTaskTransition, type FocusedThreadTask } from "@minu/channels-core";
 import type { Transaction } from "@libsql/client";
 
+function storedMessageDelivery(row: typeof schema.messages.$inferSelect): Pick<ConversationMessage, "delivery"> {
+  return { delivery: { revision: row.deliveryRevision, kind: row.deliveryState === "steering" ? "steering" : "queued",
+    state: row.deliveryState === "steering" ? "sealed" : row.deliveryState, editable: false } };
+}
+
+/** Sealing and the child insert share the caller\'s write transaction. */
+async function sealThreadContext(transaction: Transaction, parentId: string, context: ConversationMessage[]): Promise<void> {
+  for (const message of context) {
+    if (message.conversationId !== parentId) throw new ConversationThreadUnavailableError("Thread context scope changed");
+    const result = await transaction.execute({
+      sql: "UPDATE messages SET delivery_state = \'sealed\' WHERE id = ? AND conversation_id = ? AND body = ? AND delivery_revision = ? AND delivery_state IN (\'pending\', \'sealed\')",
+      args: [message.id, parentId, message.body, message.delivery?.revision ?? 1],
+    });
+    if (result.rowsAffected !== 1) throw new ConversationThreadUnavailableError("Thread context changed before capture");
+  }
+}
+
 function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<ConversationMetadata, "thread" | "agentTaskPolicy"> {
   return { ...(row.agentTaskPolicy === "allowed" ? { agentTaskPolicy: "allowed" as const } : {}), ...(row.parentConversationId && row.rootMessageId ? {
     thread: {
@@ -45,7 +71,7 @@ function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<Con
       rootMessageId: row.rootMessageId,
       context: row.threadContext ?? [],
       ...(row.focusedTask ? { task: row.focusedTask } : {}),
-      ...(row.threadCreatorIdentityId && row.threadCreationSource ? { createdBy: { identityId: row.threadCreatorIdentityId, source: row.threadCreationSource } } : {}),
+      ...(row.threadCreationAttribution ? { createdBy: row.threadCreationAttribution } : row.threadCreatorIdentityId && row.threadCreationSource ? { createdBy: { identityId: row.threadCreatorIdentityId, source: row.threadCreationSource } } : {}),
     },
   } : {}) };
 }
@@ -166,9 +192,90 @@ function messageAttachment(attachment: ConversationAttachmentRecord): MessageAtt
   };
 }
 
-export class DrizzleLibSqlConversationStorage implements ConversationStorage, ConversationCursorStore {
+// Avoid synchronous libSQL lock contention between local connections. The write
+// transaction/CAS, not this queue, is the authority across processes.
+const admissionWrites = new Map<string, Promise<unknown>>();
+async function admissionWrite<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const previous = admissionWrites.get(key) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(operation);
+  admissionWrites.set(key, current);
+  try { return await current; }
+  finally { if (admissionWrites.get(key) === current) admissionWrites.delete(key); }
+}
+
+export class DrizzleLibSqlConversationStorage implements ConversationStorage, ConversationCursorStore, MessageAdmissionStorage {
+  admitMessages(messages: MessageRevision[]): Promise<boolean> {
+    return admissionWrite(this.storageKey, () => this.admitMessagesOnce(messages));
+  }
+
+  private async admitMessagesOnce(messages: MessageRevision[]): Promise<boolean> {
+    if (messages.some(message => !Number.isSafeInteger(message.revision) || message.revision < 1)) return false;
+    const transaction = await this.client.transaction("write");
+    try {
+      // Validate the whole read set before changing anything. A sealed revision is
+      // reusable, but canceled/converted messages must force context reconstruction.
+      for (const message of messages) {
+        const found = await transaction.execute({
+          sql: "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND delivery_revision = ? AND delivery_state IN (\'pending\', \'sealed\')",
+          args: [message.messageId, message.conversationId, message.revision],
+        });
+        if (!found.rows.length) { await transaction.rollback(); return false; }
+      }
+      for (const message of messages) await transaction.execute({
+        sql: "UPDATE messages SET delivery_state = \'sealed\' WHERE id = ? AND conversation_id = ?",
+        args: [message.messageId, message.conversationId],
+      });
+      await transaction.commit();
+      return true;
+    } catch (error) {
+      await transaction.rollback().catch(() => undefined);
+      throw error;
+    } finally { transaction.close(); }
+  }
+
+  mutatePendingMessage(message: MessageRevision, authorId: string, mutation: PendingMessageMutation): Promise<boolean> {
+    return admissionWrite(this.storageKey, () => this.mutatePendingMessageOnce(message, authorId, mutation));
+  }
+
+  private async mutatePendingMessageOnce(message: MessageRevision, authorId: string, mutation: PendingMessageMutation): Promise<boolean> {
+    if (!Number.isSafeInteger(message.revision) || message.revision < 1 || message.revision >= Number.MAX_SAFE_INTEGER) return false;
+    // Skill invocation procedure text/linkage cannot be rewritten as ordinary chat.
+    // Service-level eligibility and input validation are required before calling this.
+    const transaction = await this.client.transaction("write");
+    try {
+      if (!await mutableDeliveryActor(transaction, message.conversationId, authorId)) { await transaction.rollback(); return false; }
+      const result = await transaction.execute({
+        sql: mutation.type === "edit"
+          ? "UPDATE messages SET body = ?, search_text = ?, delivery_revision = delivery_revision + 1 WHERE id = ? AND conversation_id = ? AND participant_id = ? AND delivery_revision = ? AND delivery_state = 'pending' AND authored_invocation_id IS NULL AND authored_skill_json IS NULL"
+          : "UPDATE messages SET delivery_state = 'canceled', delivery_revision = delivery_revision + 1 WHERE id = ? AND conversation_id = ? AND participant_id = ? AND delivery_revision = ? AND delivery_state = 'pending' AND authored_invocation_id IS NULL AND authored_skill_json IS NULL",
+        args: [...(mutation.type === "edit" ? [mutation.body, foldSearchText(mutation.body)] : []), message.messageId, message.conversationId, authorId, message.revision],
+      });
+      await transaction.commit();
+      return result.rowsAffected === 1;
+    } catch (error) {
+      await transaction.rollback().catch(() => undefined);
+      throw error;
+    } finally { transaction.close(); }
+  }
+
+  createSteeringIntent(intent: SteeringIntent, pending?: SteeringSubmission["pendingMessage"]) {
+    return admissionWrite(this.storageKey, () => createIntent(this.client, intent, pending));
+  }
+  getSteeringIntent(conversationId: string, actorId: string, requestId: string) { return readIntent(this.client, conversationId, actorId, requestId); }
+  async getMessageSteeringIntent(messageId: string): Promise<SteeringIntent | undefined> {
+    const row = (await this.client.execute({ sql: "SELECT record_json FROM steering_intents WHERE message_id=?", args: [messageId] })).rows[0];
+    return row ? JSON.parse(String(row.record_json)) as SteeringIntent : undefined;
+  }
+  claimSteeringIntent(conversationId: string, actorId: string, requestId: string) {
+    return admissionWrite(this.storageKey, () => claimIntent(this.client, conversationId, actorId, requestId));
+  }
+  settleSteeringIntent(conversationId: string, actorId: string, requestId: string, phase: "accepted" | "not_delivered" | "uncertain", reason?: SteeringIntent["reason"]) {
+    return admissionWrite(this.storageKey, () => settleIntent(this.client, conversationId, actorId, requestId, phase, reason));
+  }
+
   listInbox(identityId: string) { return listInbox(this.client, identityId); }
   listActivity(identityId: string, before?: string, workspaceId?: string, view?: import("@minu/channels-core").ActivityView) { return listActivity(this.client, identityId, before, workspaceId, view); }
+  searchMessages(query: import("@minu/channels-core").MessageSearchQuery) { return searchMessages(this.client, query); }
   async acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number> {
     const rows = await this.database.insert(schema.humanReadCursors).values({ conversationId, identityId, sequence })
       .onConflictDoUpdate({ target: [schema.humanReadCursors.conversationId, schema.humanReadCursors.identityId],
@@ -192,6 +299,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     await migrate(database, {
       migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
     });
+    // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
+    await backfillMessageSearchText(client);
     return new DrizzleLibSqlConversationStorage(client, database, options.url);
   }
 
@@ -473,6 +582,15 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     const folderId = conversation.folderId ?? null;
     if (conversation.thread && folderId !== null) throw new Error("Threads cannot be independently filed");
     await this.database.transaction(async (transaction) => {
+      for (const message of conversation.thread?.context ?? []) {
+        if (message.conversationId !== conversation.thread!.parentConversationId) throw new ConversationThreadUnavailableError("Thread context scope changed");
+        const sealed = await transaction.update(schema.messages).set({ deliveryState: "sealed" }).where(and(
+          eq(schema.messages.id, message.id), eq(schema.messages.conversationId, message.conversationId),
+          eq(schema.messages.body, message.body), eq(schema.messages.deliveryRevision, message.delivery?.revision ?? 1),
+          inArray(schema.messages.deliveryState, ["pending", "sealed"]),
+        )).returning({ id: schema.messages.id });
+        if (!sealed.length) throw new ConversationThreadUnavailableError("Thread context changed before capture");
+      }
       if (folderId !== null) {
         const [folder] = await transaction.select({ id: schema.conversationFolders.id }).from(schema.conversationFolders)
           .where(and(eq(schema.conversationFolders.id, folderId),
@@ -489,9 +607,10 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         rosterRevision: conversation.rosterRevision,
         parentConversationId: conversation.thread?.parentConversationId,
         rootMessageId: conversation.thread?.rootMessageId,
-        threadCreatorIdentityId: conversation.thread?.createdBy?.identityId,
+        threadCreatorIdentityId: conversation.thread?.createdBy?.authorizedByIdentityId ?? conversation.thread?.createdBy?.identityId,
+        threadCreationAttribution: conversation.thread?.createdBy,
         threadCreationSource: conversation.thread?.createdBy?.source,
-        threadContext: conversation.thread?.context,
+        threadContext: conversation.thread?.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed" as const, editable: false } } : {}) })),
       });
       if (conversation.participants.length > 0) {
         await transaction.insert(schema.participants).values(
@@ -573,14 +692,15 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
           AND json_extract(focused_task_json,'$.initiator')='agent' AND json_extract(focused_task_json,'$.closedAt') IS NULL`, args: [parentId] })).rows[0];
         if (Number(count.n) >= 5) throw new ThreadTaskUnavailableError("Five agent-created tasks remain open");
       }
+      await sealThreadContext(transaction, parentId, candidate.thread!.context);
       await transaction.execute({ sql: `INSERT INTO conversations (id,workspace_id,name,created_at,next_sequence,roster_revision,
         parent_conversation_id,root_message_id,thread_context_json,focused_task_json,task_request_key,task_fingerprint)
         VALUES (?,?,?,?,2,?,?,?,?,?,?,?)`, args: [candidate.id,candidate.workspaceId,candidate.name,candidate.createdAt,
-          parent.roster_revision,parentId,candidate.thread!.rootMessageId,JSON.stringify(candidate.thread!.context),JSON.stringify(task),requestKey,fingerprint] });
+          parent.roster_revision,parentId,candidate.thread!.rootMessageId,JSON.stringify(candidate.thread!.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))),JSON.stringify(task),requestKey,fingerprint] });
       await transaction.execute({ sql: `INSERT INTO participants (conversation_id,id,handle,type,display_name,role,profile,status,position)
         SELECT ?,id,handle,type,display_name,role,profile,status,position FROM participants WHERE conversation_id=?`, args: [candidate.id,parentId] });
-      await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at)
-        VALUES (?,?,1,?,'[]',?,?)`, args: [seed.id,candidate.id,seed.participantId,seed.body,seed.createdAt] });
+      await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
+        VALUES (?,?,1,?,'[]',?,?,?)`, args: [seed.id,candidate.id,seed.participantId,seed.body,seed.createdAt,foldSearchText(seed.body)] });
       return { id: candidate.id, created: true };
     });
     const conversation = (await this.getConversation(outcome.id))!;
@@ -612,8 +732,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         const report = input.report;
         if (!input.result || report.conversationId !== parentId || report.participantId !== task.agentIdentityId || report.to.length) throw new ThreadTaskUnavailableError();
         const allocated = (await transaction.execute({ sql: "UPDATE conversations SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS n", args: [parentId] })).rows[0];
-        await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at)
-          VALUES (?,?,?,?,'[]',?,?)`, args: [report.id,parentId,allocated.n,report.participantId,report.body,report.createdAt] });
+        await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
+          VALUES (?,?,?,?,'[]',?,?,?)`, args: [report.id,parentId,allocated.n,report.participantId,report.body,report.createdAt,foldSearchText(report.body)] });
         next.reportMessageId = report.id;
       }
       if (input.closeAdmission && Date.parse(input.closeAdmission.expiresAt) <= Date.now()) throw new ThreadTaskUnavailableError();
@@ -656,6 +776,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         WHERE c.id = ?`, args: [options.actorIdentityId, origin.parentConversationId] });
       const parent = rows[0];
       const admission = options.administratorAdmission;
+      const attribution = threadCreationAttribution(options.actorIdentityId, admission);
       const expired = () => admission && (!Number.isFinite(Date.parse(admission.expiresAt)) || Date.parse(admission.expiresAt) <= Date.now());
       if (!parent || parent.workspace_id !== candidate.workspaceId || parent.parent_conversation_id !== null
         || parent.roster_revision !== options.expectedRosterRevision || parent.workspace_status !== "active"
@@ -673,10 +794,12 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         args: [origin.parentConversationId, origin.rootMessageId] })).rows[0];
       if (existing) threadId = String(existing.id);
       else {
+        await sealThreadContext(transaction, origin.parentConversationId, origin.context);
         await transaction.execute({ sql: `INSERT INTO conversations
-          (id, workspace_id, name, folder_id, created_at, next_sequence, roster_revision, parent_conversation_id, root_message_id, thread_context_json, thread_creator_identity_id, thread_creation_source)
-          VALUES (?, ?, ?, NULL, ?, 1, ?, ?, ?, ?, ?, ?)`, args: [candidate.id, candidate.workspaceId, candidate.name,
-          candidate.createdAt, candidate.rosterRevision, origin.parentConversationId, origin.rootMessageId, JSON.stringify(origin.context), options.actorIdentityId, admission ? "api" : "human"] });
+          (id, workspace_id, name, folder_id, created_at, next_sequence, roster_revision, parent_conversation_id, root_message_id, thread_context_json, thread_creator_identity_id, thread_creation_source, thread_creation_attribution_json)
+          VALUES (?, ?, ?, NULL, ?, 1, ?, ?, ?, ?, ?, ?, ?)`, args: [candidate.id, candidate.workspaceId, candidate.name,
+          candidate.createdAt, candidate.rosterRevision, origin.parentConversationId, origin.rootMessageId, JSON.stringify(origin.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))), options.actorIdentityId, admission ? "api" : "human", JSON.stringify(attribution)] });
+
         for (const [position, participant] of candidate.participants.entries()) await transaction.execute({ sql: `INSERT INTO participants
           (conversation_id, id, handle, type, display_name, role, profile, status, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [candidate.id, participant.id, participant.handle ?? null, participant.type, participant.displayName ?? null,
@@ -966,6 +1089,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         replyTo: message.replyTo ?? undefined,
         ...(message.authoredInvocationId !== null ? { authoredInvocationId: message.authoredInvocationId } : {}),
         ...(message.authoredSkill !== null ? { authoredSkill: message.authoredSkill } : {}),
+        ...storedMessageDelivery(message),
         createdAt: message.createdAt,
         attachments: attachmentsByMessage.get(message.id) ?? [],
       })),
@@ -1002,6 +1126,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       replyTo: message.replyTo ?? undefined,
       ...(message.authoredInvocationId !== null ? { authoredInvocationId: message.authoredInvocationId } : {}),
       ...(message.authoredSkill !== null ? { authoredSkill: message.authoredSkill } : {}),
+      ...storedMessageDelivery(message),
       createdAt: message.createdAt,
       attachments: attachmentsByMessage.get(message.id) ?? [],
     }));
@@ -1101,7 +1226,9 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         replyTo: message.replyTo,
         authoredInvocationId: message.authoredInvocationId,
         authoredSkill: message.authoredSkill,
+        deliveryState: message.delivery?.state ?? "sealed",
         createdAt: message.createdAt,
+        searchText: foldSearchText(message.body),
       });
       const attachments: MessageAttachment[] = [];
       for (const [position, attachmentId] of attachmentIds.entries()) {
@@ -1190,7 +1317,9 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     let lastError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
-        return await this.commitMessageOnce(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport);
+        const result = await this.commitMessageOnce(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport);
+        const current = (await this.listMessages(message.conversationId))?.find(candidate => candidate.id === result.message.id);
+        return current ? { ...result, message: current } : result;
       } catch (error) {
         lastError = error;
         const code = (error as { code?: string }).code;
@@ -1294,8 +1423,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         await transaction.execute({
           sql: `
             INSERT INTO messages
-              (id, conversation_id, sequence, participant_id, targets_json, body, reply_to, created_at, authored_invocation_id, authored_skill_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (id, conversation_id, sequence, participant_id, targets_json, body, reply_to, created_at, authored_invocation_id, authored_skill_json, search_text, delivery_state)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
           args: [
             message.id,
@@ -1308,6 +1437,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
             message.createdAt,
             message.authoredInvocationId ?? null,
             message.authoredSkill ? JSON.stringify(message.authoredSkill) : null,
+            foldSearchText(message.body),
+            message.delivery?.state ?? "sealed",
           ],
         });
         for (const [position, attachmentId] of attachmentIds.entries()) {
@@ -1476,6 +1607,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         body: message.body,
         replyTo: message.replyTo,
         createdAt: message.createdAt,
+        searchText: foldSearchText(message.body),
       });
       const updatedAt = new Date().toISOString();
       await transaction

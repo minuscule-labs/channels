@@ -223,6 +223,19 @@ export async function createConversationHttpServer(
       const actor = authenticatedActor(request);
       const url = new URL(request.url ?? "/", "http://conversations.local");
 
+      const deliveryMatch = url.pathname.match(/^\/conversations\/([^/]+)\/delivery$/);
+      if (deliveryMatch && request.method === "POST") {
+        if (actor) { json(response, 403, { error: "Internal delivery only" }); return; }
+        json(response, 200, await service.deliveryOperation(deliveryMatch[1]!, await readJsonObject(request)));
+        return;
+      }
+      const messageAdmissionMatch = url.pathname.match(/^\/conversations\/([^/]+)\/message-admission$/);
+      if (messageAdmissionMatch && request.method === "POST") {
+        if (actor) { json(response, 403, { error: "Internal admission only" }); return; }
+        json(response, 200, { admitted: await service.admitMessageContext(messageAdmissionMatch[1]!, await readJsonObject(request)) });
+        return;
+      }
+
       if (url.pathname === "/identities/me/inbox" && request.method === "GET") {
         response.setHeader("cache-control", "private, no-store");
         if (!actor) { json(response, 403, { error: "Authenticated identity required" }); return; }
@@ -233,6 +246,19 @@ export async function createConversationHttpServer(
         response.setHeader("cache-control", "private, no-store");
         if (!actor) { json(response, 403, { error: "Authenticated identity required" }); return; }
         json(response, 200, await service.listActivity(actor, url.searchParams.get("before") ?? undefined, url.searchParams.get("workspaceId") ?? undefined, url.searchParams.get("view") ?? undefined));
+        return;
+      }
+      const searchMatch = url.pathname.match(/^\/workspaces\/([^/]+)\/messages\/search$/);
+      if (searchMatch && request.method === "GET") {
+        response.setHeader("cache-control", "private, no-store");
+        if (!actor) { json(response, 403, { error: "Authenticated identity required" }); return; }
+        const conversationId = url.searchParams.get("conversationId"), cursor = url.searchParams.get("cursor");
+        const optional = (name: string) => { const value = url.searchParams.get(name); return value === null ? {} : { [name]: value }; };
+        json(response, 200, await service.searchMessages(actor, searchMatch[1]!, {
+          query: url.searchParams.get("q") ?? undefined,
+          ...(conversationId ? { conversationId } : {}), ...(cursor ? { cursor } : {}),
+          ...optional("participantId"), ...optional("since"), ...optional("until"),
+        }));
         return;
       }
       const readMatch = url.pathname.match(/^\/conversations\/([^/]+)\/read$/);

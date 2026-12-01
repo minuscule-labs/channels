@@ -88,6 +88,7 @@ function ApiKeysSection({ workspaceId }: { workspaceId: string }) {
                 <StatusBadge status={status} />
                 <ReviewBadge workspaceId={workspaceId} credentialId={credential.id} />
               </div>
+              <p className="mt-0.5 truncate text-xs text-[var(--muted)]">Acts as {credential.externalAgent?.displayName ?? "External agent"}</p>
               <p className="mt-0.5 truncate text-xs text-[var(--muted)]">{grantSummary(credential, byId)}</p>
             </div>
             <code role="cell" className="min-w-0 truncate text-xs text-[var(--muted)]" title={credential.id}>

@@ -4,6 +4,15 @@ Threads are side discussions attached to top-level messages. Choose **Start thre
 
 The browser remembers the open thread separately for each user and channel. Returning to that channel or reloading restores the panel; closing it (including Escape) clears that selection. Only the thread ID is stored locally, not its messages. Restoring a panel never starts an agent.
 
+Unread reply counts appear beside thread links. They use the same server read
+state as Activity, stay independent of the parent's read cursor, and contribute once to the parent's sidebar badge. Zero and loading counts
+have no badge; a failed read-state fetch shows one retry notice. Reading a preview
+does not mark replies read.
+
+Within each existing folder and lifecycle group, Conversations are ordered by the
+latest persisted parent or child message, including your own and already-read
+messages. Empty Conversations use their creation time. Folder order stays the same.
+
 ## Context and agents
 
 Each thread has its own message stream, drafts, retry keys, and per-agent Runtime sessions. Main conversations and threads share [participant targeting](participant-targeting.md), with separate per-user browser-local selections. Opening, reading or drafting in a thread does not start agents.

@@ -170,6 +170,20 @@ test("keeps the composer focused while Enter sends, on success, and on failure",
   await expect(composer).toBeFocused();
 });
 
+test("Cmd/Ctrl+Shift+Enter inserts nothing and explains why when steering is unavailable", async ({ page, request }) => {
+  const { workspaceId, primaryId } = await fixture(request);
+  await launch(page, request, workspaceId, primaryId);
+  const composer = page.getByRole("combobox", { name: "Conversation message" });
+  await composer.fill("Keep this draft");
+  await composer.press("ControlOrMeta+Shift+Enter");
+  await expect(composer).toHaveValue("Keep this draft");
+  // The fixture advertises no durable steering routes, so no live steering control is shown.
+  await expect(page.getByRole("status").filter({ hasText: /Steering isn’t available|No recipient agent is working/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /More send options/ })).toHaveCount(0);
+  await composer.press("ControlOrMeta+Enter");
+  await expect(composer).toHaveValue("Keep this draft\n");
+});
+
 test("lazily renders Mermaid, retains copyable source, and anchors through diagram resizing", async ({ page, request }) => {
   const { workspaceId, primaryId } = await fixture(request);
   await peer(request, "Diagram history", "&count=35");

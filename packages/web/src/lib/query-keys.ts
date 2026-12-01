@@ -24,7 +24,15 @@ export const queryKeys = {
   conversation: (conversationId: string) => ["conversation", conversationId] as const,
   conversationThreads: (conversationId: string) => ["conversation", conversationId, "threads"] as const,
   conversationMessages: (conversationId: string) => ["conversation", conversationId, "messages"] as const,
+  localConversationAgentProfiles: (conversationId: string, identityId?: string) => ["local", "conversation", conversationId, "agent-profiles", identityId] as const,
   localConversationAgents: (conversationId: string) => ["local", "conversation", conversationId, "agents"] as const,
+  /** Viewer-specific steering eligibility; never shared across identities or scopes. */
+  steeringEligibility: (conversationId: string, viewerId: string, participantId: string) => ["local", "conversation", conversationId, "steering-eligibility", viewerId, participantId] as const,
+  /** Viewer-specific pending/steering projection overlaid on public messages. */
+  messageDeliveries: (conversationId: string, viewerId: string) => ["local", "conversation", conversationId, "message-deliveries", viewerId] as const,
+  /** Prefixes covering every viewer/participant variant, for invalidation only. */
+  steeringEligibilityAll: (conversationId: string) => ["local", "conversation", conversationId, "steering-eligibility"] as const,
+  messageDeliveriesAll: (conversationId: string) => ["local", "conversation", conversationId, "message-deliveries"] as const,
   localConversationTurnFailures: (conversationId: string, identityId?: string) => ["local", "conversation", conversationId, "turn-failures", identityId] as const,
   localConversationLifecycle: (conversationId: string) => ["local", "conversation", conversationId, "lifecycle"] as const,
   conversationWorkingFolders: (conversationId: string) => ["local", "conversation", conversationId, "working-folders"] as const,

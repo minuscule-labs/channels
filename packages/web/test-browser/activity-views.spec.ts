@@ -1,3 +1,4 @@
+import { canonicalBrowserPath, encodeBrowserId } from "@minu/channels-core/browser-urls";
 import { expect, test } from "@playwright/test";
 
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
@@ -44,7 +45,7 @@ test("Activity tabs group replies without changing notification counts, read sco
     await post(parent.id, "GROUPED_BROADCAST", bob.id, ["@conversation"]);
     await post(parent.id, "Ordinary unread is not Activity");
     await post(foreignParent.id, "Foreign mention", other.id, [human.id]);
-    const path = `/app/workspaces/${workspace.id}/activity`;
+    const path = canonicalBrowserPath(`/app/workspaces/${workspace.id}/activity`);
     const { launchUrl } = await (await request.get(`${fixture}/control-launch?actor=member&destination=${encodeURIComponent(path)}`)).json();
     const parentReads: string[] = [];
     page.on("request", req => { if (req.method() === "POST" && new URL(req.url()).pathname === `/conversations/${parent.id}/read`) parentReads.push(req.url()); });
@@ -86,6 +87,8 @@ test("Activity tabs group replies without changing notification counts, read sco
     await grouped.getByRole("link").click();
     const panel = page.getByRole("dialog", { name: "Thread", exact: true });
     await expect(panel.getByRole("log").locator(`[data-message-sequence="${mention.sequence}"]`)).toBeFocused();
+    // Delivery badges can put the latest reply below the linked message. Read it explicitly.
+    await panel.getByRole("log").locator("article").last().scrollIntoViewIfNeeded();
     await expect.poll(async () => (await summary(thread.id))?.count).toBe(0);
     await expect(badge()).toHaveText("3");
     expect((await summary(parent.id))?.readSequence).toBeUndefined();
@@ -98,7 +101,7 @@ test("Activity tabs group replies without changing notification counts, read sco
     await page.reload();
     await expect(tab("Threads")).toHaveAttribute("aria-selected", "true");
     await page.getByLabel("Selected Workspace", { exact: true }).selectOption(foreign.id);
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${foreign.id}/activity\\?view=threads$`));
+    await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(foreign.id, "workspace")}/activity\\?view=threads$`));
     await expect(tab("Threads")).toHaveAttribute("aria-selected", "true");
     await expect(rows).toHaveCount(0);
     await expect(badge()).toHaveText("1"); // complete All count, not filtered row count

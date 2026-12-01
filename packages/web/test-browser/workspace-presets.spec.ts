@@ -1,3 +1,4 @@
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
@@ -42,7 +43,7 @@ test("account workspace preset CRUD and reviewed workspace composition create in
   await agent.getByLabel("Display name", { exact: true }).fill("Reviewer");
   await agent.getByLabel("Mention handle", { exact: true }).fill("reviewer");
   await editor.getByLabel("Workspace instructions", { exact: true }).fill("WORKSPACE_PRESET_DEFAULTS");
-  await editor.getByLabel("Turn timeout", { exact: true }).selectOption("7200000");
+  await editor.getByLabel("Turn timeout", { exact: true }).selectOption("0");
   await editor.getByRole("button", { name: "Add conversation preset", exact: true }).click();
   const conversation = editor.getByRole("region", { name: "Conversation preset 1", exact: true });
   await conversation.getByLabel("Preset name", { exact: true }).fill("Review");
@@ -56,6 +57,7 @@ test("account workspace preset CRUD and reviewed workspace composition create in
   await expect(editor.getByRole("status")).toHaveText("Saved");
   await page.reload();
   await expect(editor.getByLabel("Description", { exact: true })).toHaveValue("Edited reusable setup");
+  await expect(editor.getByLabel("Turn timeout", { exact: true })).toHaveValue("0");
   const { dialog, review } = await openCreation(page, presetId, "Composed browser workspace");
   await review.getByLabel("Workspace instructions", { exact: true }).fill("CUSTOM_WORKSPACE_BEFORE_CREATE");
   const starter = review.getByRole("region", { name: "Starter agent 1", exact: true });
@@ -66,7 +68,7 @@ test("account workspace preset CRUD and reviewed workspace composition create in
   const submitted = page.waitForRequest(req => req.url().endsWith("/local/workspace-compositions") && req.method() === "POST");
   await dialog.getByRole("button", { name: "Create Workspace", exact: true }).click();
   const payload = (await submitted).postDataJSON();
-  await expect(page).toHaveURL(/\/workspaces\/workspace_[a-f0-9]+\/conversations\/conversation_[a-f0-9]+$/);
+  await expect(page).toHaveURL(/\/workspaces\/[a-f0-9]{32}\/conversations\/[a-f0-9]{32}$/);
   const receipt = (await call(page, `/local/workspace-compositions/${payload.requestId}`)).body;
   const config = (await call(page, `/local/workspaces/${receipt.workspaceId}/agents/${receipt.agents[0].identityId}/config`)).body;
   expect(config.instructions.text).toBe("CUSTOM_AGENT_BEFORE_CREATE");
@@ -119,7 +121,7 @@ test("partial workspace creation resumes from its durable receipt after reload a
   await expect(dialog.getByLabel("Workspace creation status", { exact: true })).toHaveText("pending");
   await expect(dialog.getByLabel("Workspace preset", { exact: true }).getByRole("option", { name: `${f.content.name} (Archived)`, exact: true })).toBeAttached();
   await dialog.getByRole("button", { name: "Retry workspace creation", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/workspaces/${original.workspaceId}/conversations/${original.conversationId}$`));
+  await expect(page).toHaveURL(new RegExp(`${conversationBrowserPath(original.workspaceId, original.conversationId)}$`));
   const final = (await call(page, `/local/workspace-compositions/${input.requestId}`)).body;
   expect(final.agents).toEqual(original.agents);
   expect(final.state).toBe("complete");
@@ -157,7 +159,7 @@ test("timeout before reservation retains the exact intent through receipt 404 an
     await request.post(`${fixture}/release-composition-reservation`);
     await expect.poll(async () => (await call(page, `/local/workspace-compositions/${id}`)).body.state).toBe("complete");
     await dialog.getByRole("button", { name: "Retry workspace creation", exact: true }).click();
-    await expect(page).toHaveURL(/\/workspaces\/workspace_[a-f0-9]+\/conversations\/conversation_[a-f0-9]+$/);
+    await expect(page).toHaveURL(/\/workspaces\/[a-f0-9]{32}\/conversations\/[a-f0-9]{32}$/);
     expect(payloads).toHaveLength(3);
     expect(payloads[2]).toEqual(payloads[0]);
     expect((await (await request.get(`${api}/workspaces`)).json()).workspaces.length).toBe(before + 1);
@@ -197,7 +199,7 @@ test("reload before reservation preserves recovery identity without persisting t
     await dialog.getByRole("button", { name: "Inspect creation", exact: true }).click();
     await expect(dialog.getByLabel("Workspace instructions", { exact: true })).toHaveValue("PRIVATE_REVIEW_PLAN_NEVER_IN_STORAGE");
     await dialog.getByRole("button", { name: "Retry workspace creation", exact: true }).click();
-    await expect(page).toHaveURL(/\/workspaces\/workspace_[a-f0-9]+\/conversations\/conversation_[a-f0-9]+$/);
+    await expect(page).toHaveURL(/\/workspaces\/[a-f0-9]{32}\/conversations\/[a-f0-9]{32}$/);
     expect(payloads).toHaveLength(2);
     expect(payloads[1]!.requestId).toBe(id);
     expect(payloads[1]!.plan).toEqual(payloads[0]!.plan);
@@ -239,7 +241,7 @@ test("an initial definitive pre-reservation rejection unlocks explicit re-review
   await dialog.getByRole("button", { name: "Review preset again", exact: true }).click();
   await expect(dialog.getByRole("status", { name: "" }).filter({ hasText: "Loading workspace preset" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Create Workspace", exact: true }).click();
-  await expect(page).toHaveURL(/\/workspaces\/workspace_[a-f0-9]+\/conversations\/conversation_[a-f0-9]+$/);
+  await expect(page).toHaveURL(/\/workspaces\/[a-f0-9]{32}\/conversations\/[a-f0-9]{32}$/);
 });
 
 test("lost composition responses freeze the intent and explicit inspect/retry cannot duplicate resources", async ({ page, request }) => {
@@ -267,7 +269,7 @@ test("lost composition responses freeze the intent and explicit inspect/retry ca
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: "Add Workspace", exact: true }).click();
   await dialog.getByRole("button", { name: "Retry workspace creation", exact: true }).click();
-  await expect(page).toHaveURL(/\/workspaces\/workspace_[a-f0-9]+\/conversations\/conversation_[a-f0-9]+$/);
+  await expect(page).toHaveURL(/\/workspaces\/[a-f0-9]{32}\/conversations\/[a-f0-9]{32}$/);
   expect(payloads).toHaveLength(2);
   expect(payloads[0]!.requestId).toBe(payloads[1]!.requestId);
   expect(payloads[0]!.plan).toEqual(payloads[1]!.plan);

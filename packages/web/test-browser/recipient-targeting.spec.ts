@@ -111,7 +111,7 @@ test("targeting: main followups stay selected; human mentions switch; broadcasts
 test("targeting: menus offer copy and thread actions; mentions keep main and thread selections independent", async ({ page, request }, info) => {
   const f = await setup(page, request);
   await f.messageMenu();
-  await expect(page.getByRole("menuitem")).toHaveText(["Copy link", "Copy message", "Start thread"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Copy link", "Copy message"]);
   await expect(page.getByRole("menuitem", { name: "Start thread", exact: true })).toBeEnabled();
   await expect(page.getByRole("menuitem", { name: "Reply", exact: true })).toHaveCount(0);
   await page.getByRole("menu").screenshot({ path: info.outputPath("message-actions.png") });
@@ -135,7 +135,7 @@ test("targeting: menus offer copy and thread actions; mentions keep main and thr
   await page.reload();
   expect((await f.send("Main selection after reload")).to).toEqual([f.peer.id]);
   await f.messageMenu();
-  await expect(page.getByRole("menuitem")).toHaveText(["Copy link", "Copy message", "Open thread"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Open thread", "Copy link", "Copy message"]);
   await expect(page.getByRole("menuitem", { name: "Open thread", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
   await f.openThread();

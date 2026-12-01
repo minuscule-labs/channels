@@ -1086,7 +1086,7 @@ export class LocalAgentHostConfiguration {
     const idleSleepTimeoutMs = input.idleSleepTimeoutMs;
     const turnTimeoutMs = input.turnTimeoutMs;
     if (idleSleepTimeoutMs !== undefined && (typeof idleSleepTimeoutMs !== "number" || ![15, 30, 60, 240, 1440].includes(idleSleepTimeoutMs / 60_000))) throw new LocalConfigurationRequestError("Invalid idle sleep default", 400, "invalid");
-    if (turnTimeoutMs !== undefined && (typeof turnTimeoutMs !== "number" || ![30, 60, 120].includes(turnTimeoutMs / 60_000))) throw new LocalConfigurationRequestError("Invalid turn timeout default", 400, "invalid");
+    if (turnTimeoutMs !== undefined && (typeof turnTimeoutMs !== "number" || ![0, 30, 60, 120].includes(turnTimeoutMs / 60_000))) throw new LocalConfigurationRequestError("Invalid turn timeout default", 400, "invalid");
     const definition = { agents, conversationPresets, instructions: input.instructions,
       ...(idleSleepTimeoutMs !== undefined ? { idleSleepTimeoutMs: idleSleepTimeoutMs as number } : {}), ...(turnTimeoutMs !== undefined ? { turnTimeoutMs: turnTimeoutMs as number } : {}) };
     if (resolved) return { ...definition, presetId: requiredString(input.presetId, "Preset id", 100), presetVersion: input.presetVersion as number } as WorkspaceCompositionPlan;
@@ -1355,6 +1355,8 @@ export class LocalAgentHostConfiguration {
           personaConfigured: Boolean(config?.personaPrompt || config?.personaRef),
           runtimeConfigured: Boolean(config?.runtimeAdapter),
           ...(config?.runtimeAdapter ? { runtimeAdapter: config.runtimeAdapter } : {}),
+          ...(config?.modelProvider && config.modelId ? { model: { provider: config.modelProvider, id: config.modelId } } : {}),
+          ...(config?.reasoningLevel ? { reasoningLevel: config.reasoningLevel } : {}),
           modelConfigured: Boolean(config?.modelProvider && config?.modelId),
           reasoningConfigured: Boolean(config?.reasoningLevel),
           skillsConfigured: config?.skillIds !== undefined || config?.accountSkills !== undefined || config?.workspaceSkillIds !== undefined,
@@ -1650,7 +1652,7 @@ export class LocalAgentHostConfiguration {
       }
       const turnTimeoutMs = input.turnTimeoutMs;
       if (turnTimeoutMs !== undefined && turnTimeoutMs !== null
-        && (typeof turnTimeoutMs !== "number" || ![30, 60, 120].includes(turnTimeoutMs / 60_000))) {
+        && (typeof turnTimeoutMs !== "number" || ![0, 30, 60, 120].includes(turnTimeoutMs / 60_000))) {
         throw new LocalConfigurationRequestError("Unsupported turn timeout", 400, "invalid");
       }
       const notesFolderId = optionalNullableString(

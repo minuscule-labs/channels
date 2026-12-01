@@ -1,3 +1,4 @@
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import {expect,test} from '@playwright/test';
 const api=`http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT??58410}`;
 const fixture=`http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT??58413}`;
@@ -12,13 +13,13 @@ test('human message menus copy text and exact message links in main and threads'
   const {conversation}=await(await request.post(`${api}/conversations`,{headers,data:{workspaceId:workspace.id,name:'Copy actions',participantIds:[owner.identityId]}})).json();
   const body='Main request **with Markdown**.';
   await request.post(`${api}/conversations/${conversation.id}/messages`,{headers,data:{participantId:owner.identityId,body,to:[]}});
-  const destination=`/app/workspaces/${workspace.id}/conversations/${conversation.id}`;
+  const destination=conversationBrowserPath(workspace.id, conversation.id);
   const {launchUrl}=await(await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.context().grantPermissions(['clipboard-read','clipboard-write']);
   await page.goto(launchUrl);
   const rootActions=page.getByRole('button',{name:'Open actions for message 1',exact:true});
   await rootActions.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Copy link','Copy message','Start thread']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Start thread','Copy link','Copy message']);
   await page.screenshot({path:info.outputPath('main-message-actions.png')});
   await page.getByRole('menuitem',{name:'Copy message',exact:true}).click();
   await expect(page.getByRole('status').filter({hasText:'Message copied.'})).toBeVisible();

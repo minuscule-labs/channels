@@ -2,6 +2,7 @@ import { ConversationClient } from "@minu/channels-core/client";
 import type { ConversationMessage, ConversationMetadata, Participant } from "@minu/channels-core";
 import {
   ConversationRuntimeRelay,
+  DEFAULT_TURN_TIMEOUT_MS,
   conversationAgentConfiguration,
   captureAuthoredContext,
   captureSelectedSkills,
@@ -65,7 +66,7 @@ export interface ManagedRuntimeStartConfig {
   model?: { provider: string; id: string };
   reasoningLevel?: LocalReasoningLevel;
   skillIds?: string[];
-  hostTools?: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
+  hostTools?: Array<{ name: string; description: string; inputSchema: Record<string, unknown>; timeoutMs?: number }>;
 }
 
 export interface ManagedRuntimeSession {
@@ -333,6 +334,7 @@ function publicConversationHandoffSource(
   const selected: ConversationMessage[] = [];
   let characters = 0;
   for (const message of [...messages].reverse()) {
+    if (message.delivery?.state === "canceled" || message.delivery?.kind === "steering") continue;
     const lineLength = message.body.length + 80;
     if (selected.length > 0 && characters + lineLength > HANDOFF_SOURCE_TOKEN_LIMIT * 4) break;
     selected.push(message);
@@ -1253,6 +1255,20 @@ export class LocalAgentHost {
     });
   }
 
+  async steeringEligibility(conversationId: string, participantId: string): Promise<import("@minu/channels-core").SteeringEligibility> {
+    const relay = this.runners.get(conversationId)?.relay;
+    return relay ? relay.steeringEligibility(participantId) : { participantId, turnScope: conversationId, canSteer: false, reason: "unavailable" };
+  }
+
+  async steerReviewed(conversationId: string, participantId: string, token: string, input: string) {
+    return this.exclusive(this.bindingKey(conversationId, participantId), async () => {
+      const relay = this.runners.get(conversationId)?.relay;
+      if (!relay || this.conversationAdmissionFences.has(conversationId) || this.closed || this.quiescing)
+        return { state: "not_delivered" as const, reason: "target_unavailable" as const };
+      return relay.steerReviewed(participantId, token, input);
+    });
+  }
+
   activity(conversationId: string, agentIdentityId: string): RelayAgentActivity | undefined {
     return this.runners.get(conversationId)?.relay.activity(agentIdentityId);
   }
@@ -1692,7 +1708,9 @@ export class LocalAgentHost {
     const floor = activation.contextMode === "fresh" ? activation.conversationSequenceAtActivation! : 0;
     const maxMessages = context.agentConfig.recentContextMessages ?? 50;
     const budget = Math.min(context.agentConfig.recentContextTokens ?? 8_000, HANDOFF_SOURCE_TOKEN_LIMIT) * 4;
-    const eligible = maxMessages > 0 ? messages.filter(message => message.sequence > floor).slice(-maxMessages) : [];
+    const eligible = maxMessages > 0 ? messages.filter(message => message.sequence > floor && message.delivery?.kind !== "steering" && message.delivery?.state !== "canceled").slice(-Math.min(maxMessages, 1000)) : [];
+    if (budget > 0 && eligible.length && !await this.options.client.admitMessageContext(conversationId, eligible.map(message => ({ messageId: message.id, revision: message.delivery?.revision ?? 1 }))))
+      throw new LocalConfigurationRequestError("Recovery context changed before admission", 409, "unavailable");
     const handoff = budget > 0 && eligible.length > 0
       ? `The previous agent session could not resume. Its worker has been stopped. This is a bounded recovery snapshot, not a complete private memory. Do not repeat prior actions merely because they appear here; wait for new Conversation work.\n\n${publicConversationHandoffSource(eligible, context.conversation.participants).slice(-budget)}`
       : undefined;
@@ -2122,15 +2140,17 @@ export class LocalAgentHost {
           || fresh.runtimeOwnerId !== owned.runtimeOwnerId) throw new Error("Task binding changed");
       };
       await current();
+      // Pin the workspace's normal turn budget for this execution, just as Relay does.
+      const timeoutMs = (await this.workspaceTimeoutPolicy(child.workspaceId))?.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
       let turn = await this.withTimeout(worker.turn!(owned.runtimeSessionId,turnId),5000,"Task observation timed out");
       if (!turn) {
         if (task.state !== "pending") throw new Error("Task dispatch is uncertain; work was not repeated");
         await current();
         turn = await this.withTimeout(worker.startTurn!(owned.runtimeSessionId,turnId,taskSeed(task.brief)),10000,"Task dispatch uncertain");
       }
-      const deadline = Date.now()+210000;
+      const deadline = timeoutMs === 0 ? Infinity : performance.now()+timeoutMs;
       while (turn.status === "running") {
-        await current(); if (Date.now() >= deadline) throw new Error("Task time budget elapsed");
+        await current(); if (performance.now() >= deadline) throw new Error("Task time budget elapsed");
         await new Promise(resolve => setTimeout(resolve,250));
         const observed = await this.withTimeout(worker.turn!(owned.runtimeSessionId,turnId),5000,"Task observation timed out");
         if (!observed) throw new Error("Task turn unavailable"); turn = observed;
@@ -2149,8 +2169,12 @@ export class LocalAgentHost {
       if (binding?.runtimeOwnerId && runtime?.forceStopManaged) {
         await runtime.forceStopManaged(binding.runtimeSessionId,binding.runtimeOwnerId).then(async () => {
           const current = await this.options.store.getBinding(binding!.id);
-          if (current?.generation === binding!.generation && current.runtimeSessionId === binding!.runtimeSessionId)
-            await this.options.store.putBinding({...current,state:"paused",updatedAt:this.now().toISOString()});
+          if (current?.generation === binding!.generation && current.runtimeSessionId === binding!.runtimeSessionId
+            && current.runtimeOwnerId === binding!.runtimeOwnerId) {
+            const cursor = await this.options.store.getCursor(child.id,task.agentIdentityId);
+            if (!await this.options.store.pauseBinding(current.id,current.generation,cursor,this.now().toISOString()))
+              throw new Error("Task binding changed during cleanup");
+          }
         }).catch(() => { stopUnconfirmed = true; });
       }
       result = { outcome:"blocked",summary:"The focused task could not produce a confirmed result.",testedState:"Not verified",
@@ -2481,6 +2505,13 @@ export class LocalAgentHost {
     };
   }
 
+  private async admittedPublicMessages(conversationId: string): Promise<ConversationMessage[]> {
+    const messages = (await this.options.client.listMessages(conversationId)).filter(message => message.delivery?.state !== "canceled" && message.delivery?.kind !== "steering").slice(-1000);
+    if (!await this.options.client.admitMessageContext(conversationId, messages.map(message => ({ messageId: message.id, revision: message.delivery?.revision ?? 1 }))))
+      throw new LocalConfigurationRequestError("Conversation context changed before admission; retry explicitly", 409, "unavailable");
+    return messages;
+  }
+
   private async authoredLaunchContext(
     conversation: ConversationMetadata,
     agentConfig: WorkspaceAgentConfig,
@@ -2541,7 +2572,7 @@ export class LocalAgentHost {
     const limit = agentConfig.handoffSummaryTokens ?? 4_000;
     if (limit === 0) return undefined;
     const source = publicConversationHandoffSource(
-      await this.options.client.listMessages(conversationId),
+      await this.admittedPublicMessages(conversationId),
       participants,
     );
     if (source === "Public Conversation transcript for handoff summarization:") return undefined;

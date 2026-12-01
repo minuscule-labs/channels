@@ -304,7 +304,7 @@ test("legacy channel handles stay direct and removing them restores roster-scope
   const suggestions = page.getByRole("listbox", { name: "Mention suggestions", exact: true });
   const option = suggestions.getByRole("option", { name: /@channel/ });
   await expect(option).toHaveCount(1);
-  await expect(option).toContainText(data.agent.displayName!);
+  await expect(option.locator("[title]")).toHaveAttribute("title", new RegExp(data.agent.displayName!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   await composer.press("Enter");
   await composer.pressSequentially("Direct legacy agent");
   await composer.press("Enter");

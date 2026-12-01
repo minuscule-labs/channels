@@ -6,12 +6,16 @@ import { sharedConversationEvents } from "./shared-conversation-events";
 export const inboxKey = (identityId?: string) => ["inbox", identityId] as const;
 export const activityKey = (identityId?: string) => ["activity", identityId] as const;
 
-export function useInbox(identityId?: string) {
-  const client = useQueryClient();
-  const query = useQuery({
+export function useInboxQuery(identityId?: string) {
+  return useQuery({
     queryKey: inboxKey(identityId), queryFn: () => conversations.listInbox(), enabled: Boolean(identityId),
     refetchOnWindowFocus: "always", refetchOnReconnect: "always", refetchInterval: 30_000, retry: false,
   });
+}
+
+export function useInbox(identityId?: string) {
+  const client = useQueryClient();
+  const query = useInboxQuery(identityId);
   useEffect(() => {
     if (!identityId) return;
     const controller = new AbortController();

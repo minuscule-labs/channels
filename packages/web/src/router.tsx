@@ -1,4 +1,5 @@
-import { createRootRoute, createRoute, createRouter, useNavigate, useParams } from "@tanstack/react-router";
+import { canonicalBrowserPath, toInternalBrowserPath, toPublicBrowserPath } from "@minu/channels-core/browser-urls";
+import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { MessageSquare } from "lucide-react";
 import type * as AgentManagementModule from "./components/agent-management-page";
@@ -7,6 +8,8 @@ import { ConversationPage } from "./components/conversation-page";
 import { ActivityPage } from "./components/activity-page";
 import { conversationThreadSearch } from "./lib/thread-selection";
 import { activitySearch } from "./lib/activity";
+import { messageSearchRoute } from "./lib/search";
+import { SearchPage } from "./components/search-page";
 
 const rootRoute = createRootRoute({ component: AppShell });
 type AgentPageExport = "AgentManagementPage" | "AgentCreatePage" | "AgentDetailPage";
@@ -120,30 +123,13 @@ const activityRoute = createRoute({ getParentRoute: () => rootRoute, path: "/app
 // AppShell resolves old bookmarks using its existing workspace selection.
 const legacyActivityRoute = createRoute({ getParentRoute: () => rootRoute, path: "/app/activity", validateSearch: activitySearch, component: () => null });
 
+const searchRoute = createRoute({ getParentRoute: () => rootRoute, path: "/app/workspaces/$workspaceId/search", validateSearch: messageSearchRoute, component: SearchPage });
+
 const conversationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/app/workspaces/$workspaceId/conversations/$conversationId",
   validateSearch: conversationThreadSearch,
   component: ConversationPage,
-});
-
-function LegacyConversationRedirect() {
-  const { workspaceId, conversationId } = useParams({ from: "/app/workspaces/$workspaceId/channels/$conversationId" });
-  const navigate = useNavigate();
-  useEffect(() => {
-    void navigate({
-      to: "/app/workspaces/$workspaceId/conversations/$conversationId",
-      params: { workspaceId, conversationId },
-      replace: true,
-    });
-  }, [conversationId, navigate, workspaceId]);
-  return null;
-}
-
-const legacyConversationRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/app/workspaces/$workspaceId/channels/$conversationId",
-  component: LegacyConversationRedirect,
 });
 
 const AccountLibraryPage = lazy(() => import("./components/account-library-page").then(module => ({ default: module.AccountLibraryPage })));
@@ -181,8 +167,22 @@ const settingsRoutes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/app/workspaces/$workspaceId/conversations/$conversationId/settings", component: () => <Suspense fallback={<ContentRoutePending />}><ConversationSettingsPage /></Suspense> }),
 ];
 
-const routeTree = rootRoute.addChildren([...settingsRoutes, indexRoute, activityRoute, legacyActivityRoute, agentManagementRoute, agentCreateRoute, agentDetailRoute, conversationRoute, participantDiagnosticsRoute, legacyConversationRoute]);
-export const router = createRouter({ routeTree });
+const routeTree = rootRoute.addChildren([...settingsRoutes, indexRoute, activityRoute, legacyActivityRoute, searchRoute, agentManagementRoute, agentCreateRoute, agentDetailRoute, conversationRoute, participantDiagnosticsRoute]);
+// Replace old copied/bookmarked URLs before the first route load, retaining the
+// exact query, fragment and history state. Router rewrites handle all later links.
+if (typeof window !== "undefined") {
+  const path = canonicalBrowserPath(window.location.pathname);
+  if (path !== window.location.pathname) {
+    window.history.replaceState(window.history.state, "", path + window.location.search + window.location.hash);
+  }
+}
+export const router = createRouter({
+  routeTree,
+  rewrite: {
+    input: ({ url }) => { url.pathname = toInternalBrowserPath(url.pathname); return url; },
+    output: ({ url }) => { url.pathname = toPublicBrowserPath(url.pathname); return url; },
+  },
+});
 
 declare module "@tanstack/react-router" {
   interface Register {

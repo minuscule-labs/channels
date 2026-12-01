@@ -24,7 +24,7 @@ export function WorkspaceSettingsLayout({ children }: { children: ReactNode }) {
   const { workspaceId } = useParams({ strict: false });
   const pathname = useRouterState({ select: state => state.location.pathname.replace(/\/$/, "") });
   const selected = workspaceSettingsSections.find(({ to, suffix }) => {
-    const target = to.replace("$workspaceId", workspaceId ?? "");
+    const target = to.replace("$workspaceId", encodeURIComponent(workspaceId ?? ""));
     return pathname === target || (suffix !== "" && pathname.startsWith(`${target}/`));
   }) ?? workspaceSettingsSections[0];
   return <div className="workspace-settings flex min-h-0 min-w-0 flex-1 flex-col pt-9 md:pt-0">
@@ -49,8 +49,9 @@ function WorkspaceTurnTimeoutForm({ workspaceId, summary }: { workspaceId: strin
   return <form className="rounded-lg border border-[var(--border)] p-5" onSubmit={(event) => { event.preventDefault(); mutation.mutate(); }}>
     <h2 className="text-sm font-semibold">Turn timeout</h2>
     <label className="mt-4 block text-xs font-medium">Turn timeout<select aria-label="Turn timeout" className="settings-input mt-1.5" value={value} onChange={(event) => setValue(Number(event.target.value))}>
-      {![30, 60, 120].includes(value / 60_000) ? <option value={value} disabled>{value / 60_000} minutes</option> : null}
+      {![0, 30, 60, 120].includes(value / 60_000) ? <option value={value} disabled>{value / 60_000} minutes</option> : null}
       {[30, 60, 120].map((minutes) => <option key={minutes} value={minutes * 60_000}>{minutes === 30 ? "30 minutes" : minutes === 60 ? "1 hour (default)" : "2 hours"}</option>)}
+      <option value={0}>Indefinite</option>
     </select></label>
     <div className="mt-4 flex items-center justify-end gap-3">{mutation.error ? <ErrorNotice onDismiss={mutation.reset}>{mutation.error.message}</ErrorNotice> : null}{mutation.isSuccess && value === (summary.turnTimeoutMs ?? 60 * 60_000) ? <span role="status" className="mr-auto text-xs text-[var(--success)]">Saved</span> : null}<button className="button-primary" disabled={mutation.isPending || value === (summary.turnTimeoutMs ?? 60 * 60_000)}>Save turn timeout</button></div>
   </form>;

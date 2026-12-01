@@ -150,8 +150,12 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   request identity. The existing root uniqueness index becomes discussion-only,
   so focused children can share a real parent trigger without duplicating ordinary
   discussion threads. Only open agent-created tasks consume the five-slot quota.
-- Four tasks can execute concurrently in one controller; a task has a bounded
-  execution budget. No background parallel mode is added to the native caller.
+- Four tasks can execute concurrently in one controller. Each execution snapshots
+  the workspace's normal turn timeout (30, 60 or 120 minutes, or Indefinite; default 60 minutes),
+  rather than applying a separate short task limit. Short Runtime requests remain
+  individually bounded. Runtime's native tool connection delegates this deadline
+  to Control, while still cancelling on turn replacement, revocation or caller
+  cancellation. No background parallel mode is added to the native caller.
 - The child gets its explicit brief, the normal saved public parent snapshot,
   configured persona, published workspace/channel instructions and working-folder
   guidance. It does not get sibling history or main Runtime memory. The snapshot
@@ -183,3 +187,14 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
 The generic external API/MCP capability catalogue remains unchanged. Focused
 delegation is not an automatic upgrade to existing API keys. Hosted work remains
 a separate design. See [verification](verification/native-thread-workflow.md).
+
+## Follow-up: task state clarity
+
+Revisit how task outcome, worker execution and result delivery are presented.
+Today a Blocked result can coexist with Running when stopping the worker could
+not be confirmed. Preserve that uncertainty without presenting it as evidence of
+active work. Distinguish a review that found issues from an execution timeout,
+lost connection or unavailable result, and retain a bounded failure reason.
+Completion, verified worker cleanup, report delivery and Close need clear meanings
+so a person can tell whether it is safe to retry. This state redesign is separate
+from aligning the execution timeout with the workspace policy.

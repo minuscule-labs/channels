@@ -1,9 +1,11 @@
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
+import { ThreadCreationInfo } from "./thread-creation-info";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, RefreshCw, Users, X } from "lucide-react";
+import { AlertCircle, RefreshCw, Search, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { conversations, localControl } from "../lib/api";
 import { useLiveConversation } from "../lib/live-conversation";
@@ -13,6 +15,8 @@ import { agentStatusRequestError, pendingAgentInspection, type AgentDiagnosticsS
 import { useAgentActions } from "../lib/use-agent-actions";
 import { actionIsPending } from "../lib/agent-actions";
 import { writeReadSequence } from "../lib/conversation-notifications";
+import { useInboxQuery } from "../lib/inbox";
+import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { isNearTimelineEnd } from "../lib/timeline";
 import { readThreadSelection, threadSelectionStorageKey, writeThreadSelection } from "../lib/thread-selection";
 import { ConversationActivityStrip } from "./conversation-activity-strip";
@@ -26,6 +30,11 @@ import { MemberRoster } from "./member-roster";
 import { ParticipantDetailsDialog } from "./participant-details-dialog";
 import { Drawer } from "./ui/drawer";
 import { ErrorNotice } from "./ui/error-notice";
+import { isFindShortcut, isMacPlatform, useSearchLauncher } from "../lib/search";
+import { mergeMessages } from "../lib/messages";
+import { latestEditablePendingMessage, withDeliveries } from "../lib/steering";
+import { resolvePendingMessageControl, resolveSteeringControl } from "../lib/steering-control";
+import { MessageDeliveryControls, type MessageDeliveryContext } from "./steering-controls";
 
 export function ConversationPage() {
   const { workspaceId, conversationId } = useParams({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
@@ -112,6 +121,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     retry: false,
     refetchInterval: 60_000,
   });
+  const inbox = useInboxQuery(currentSession.data?.identityId);
+  const threadUnread = useMemo(() => new Map(inbox.isError ? [] : (inbox.data ?? []).map(summary => [summary.conversationId, summary])), [inbox.data, inbox.isError]);
   const threadSelectionKey = currentSession.isSuccess && !activeThread
     ? threadSelectionStorageKey(workspaceId, conversationId, currentSession.data.identityId) : undefined;
   const linkedThread = linkedThreadId ? threads.data?.find(candidate => candidate.id === linkedThreadId
@@ -197,6 +208,25 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     retry: false,
     refetchInterval: (query) => query.state.status === "error" ? 30_000 : 5_000,
   });
+  // Live steering/editing exists only behind verified durable control routes; otherwise rows stay immutable.
+  const steeringControl = useMemo(() => resolveSteeringControl(localControl, localCapabilities.data), [localCapabilities.data]);
+  const pendingControl = useMemo(() => resolvePendingMessageControl(localControl, localCapabilities.data), [localCapabilities.data]);
+  const viewerId = currentSession.isSuccess ? currentSession.data.identityId : undefined;
+  const deliveriesKey = queryKeys.messageDeliveries(conversationId, viewerId ?? "");
+  const deliveries = useQuery({
+    queryKey: deliveriesKey,
+    queryFn: async () => new Map((await pendingControl!.conversationMessages(conversationId))
+      .flatMap((message) => message.delivery ? [[message.id, message.delivery] as const] : [])),
+    enabled: Boolean(pendingControl && viewerId),
+    retry: false,
+    refetchInterval: 5_000,
+  });
+  useEffect(() => {
+    if (pendingControl && viewerId) void queryClient.invalidateQueries({ queryKey: deliveriesKey, exact: true });
+  }, [messages.dataUpdatedAt]);
+  // A failed projection read falls back to immutable rows rather than stale mutability.
+  const timelineMessages = useMemo(() => withDeliveries(messages.data ?? [], deliveries.isError ? undefined : deliveries.data),
+    [messages.data, deliveries.data, deliveries.isError]);
   const { connection, retry, reconciliationVersion } = useLiveConversation(conversationId, currentSession.data?.identityId, {
     suspended: Boolean(lifecycle.data && lifecycle.data.state !== "active"),
     parentId: metadata.data?.thread?.parentConversationId,
@@ -214,7 +244,42 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     && currentIdentity?.type === "human" && currentIdentity.status === "active" && currentMembership?.status === "active"
     && (currentMembership.accessRole === "owner" || currentMembership.accessRole === "admin");
   const canOpenDiagnostics = canViewTurnFailureNotices && canManageAgents;
+  const profiles = useQuery({
+    queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId),
+    queryFn: ({ signal }) => localControl.conversationAgentProfiles(conversationId, signal),
+    enabled: canOpenDiagnostics,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const agentProfiles = useMemo(() => canOpenDiagnostics && !profiles.isError
+    ? new Map(profiles.data?.agents.map(profile => [profile.identityId, profile])) : undefined,
+    [canOpenDiagnostics, profiles.data, profiles.isError]);
+  const [editRequest, setEditRequest] = useState<MessageDeliveryContext["editRequest"]>();
+  const editLatestPending = (composer: HTMLElement) => {
+    const latest = pendingControl ? latestEditablePendingMessage(timelineMessages, viewerId) : undefined;
+    if (!latest) return false;
+    setEditRequest((current) => ({ messageId: latest.id, nonce: (current?.nonce ?? 0) + 1, returnFocus: composer }));
+    return true;
+  };
+  const deliveryContext: MessageDeliveryContext = {
+    viewerId,
+    conversationId,
+    participants,
+    steering: steeringControl,
+    agents: localAgents.isError ? undefined : localAgents.data?.agents,
+    pending: pendingControl,
+    projectionReady: Boolean(pendingControl) && deliveries.isSuccess && !deliveries.isError,
+    editRequest,
+    onMessage: (message) => {
+      if (message) queryClient.setQueryData<ConversationMessage[]>(queryKeys.conversationMessages(conversationId), (current) => mergeMessages(current, [message]));
+      void queryClient.invalidateQueries({ queryKey: deliveriesKey, exact: true });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
+    },
+  };
+
   const refreshAgentState = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceConfiguration(workspaceId) });
@@ -320,7 +385,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     return () => {
       // Purge privileged Phase 1 projections on observed access/identity loss and navigation.
       // New history/detail/report data never enters this shared cache.
-      for (const queryKey of [queryKeys.localConversationTurnFailures(conversationId, humanId), queryKeys.localConversationAgents(conversationId)]) {
+      for (const queryKey of [queryKeys.localConversationTurnFailures(conversationId, humanId), queryKeys.localConversationAgents(conversationId), queryKeys.localConversationAgentProfiles(conversationId, humanId)]) {
         void queryClient.cancelQueries({ queryKey, exact: true });
         queryClient.removeQueries({ queryKey, exact: true });
       }
@@ -353,6 +418,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const [refreshingParticipants, setRefreshingParticipants] = useState<ReadonlySet<string>>(new Set());
   const [participantSnapshots, setParticipantSnapshots] = useState<ReadonlyMap<string, { receivedAt: number; attemptedAt: number; refreshFailed: boolean; refreshError?: string }>>(new Map());
   const refreshParticipant = async (identityId: string) => {
+    void profiles.refetch();
     if (refreshingParticipants.has(identityId)) return;
     setRefreshingParticipants(current => new Set(current).add(identityId));
     try {
@@ -397,6 +463,13 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     if (focus) target?.focus({ preventScroll: true });
     return Boolean(target);
   };
+  // A brief visual marker for a linked/search target; it never affects read state.
+  const highlightMessage = (sequence: number) => {
+    const target = scrollRef.current?.querySelector<HTMLElement>(`[data-message-sequence="${sequence}"]`);
+    if (!target) return;
+    target.dataset.targetHighlight = "";
+    window.setTimeout(() => { delete target.dataset.targetHighlight; }, 2_500);
+  };
   const viewMessage = (sequence: number) => {
     // Called by the details dialog after its focus scope has closed. On mobile,
     // pass ownership to the outer drawer rather than racing its focus restoration.
@@ -406,6 +479,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     } else focusMessage(sequence);
   };
   const participantFeedback = {
+    threadCreation: metadata.data?.thread?.createdBy,
+    agentProfiles,
     diagnosticScope: canOpenDiagnostics ? { humanIdentityId: currentSession.data!.identityId, workspaceId, conversationId } : undefined,
     onViewMessage: viewMessage,
     pendingActions,
@@ -425,6 +500,22 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       : "Active";
 
   const timelineReady = !metadata.isLoading && !messages.isLoading && !metadata.error && !messages.error && Boolean(metadata.data);
+  const searchLauncher = useSearchLauncher();
+  // Search always scopes to the parent Conversation, including from a thread.
+  const searchScopeId = metadata.data?.thread?.parentConversationId ?? conversationId;
+  const searchHere = !onCloseThread && searchLauncher ? (returnFocus?: HTMLElement | null) => searchLauncher.open({ conversationId: searchScopeId, returnFocus }) : undefined;
+  useEffect(() => {
+    if (!searchHere) return;
+    const mac = isMacPlatform();
+    const find = (event: KeyboardEvent) => {
+      // Leave browser find alone in modal dialogs; the non-modal thread panel still belongs to this view.
+      if (event.defaultPrevented || !isFindShortcut(event, mac) || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      event.preventDefault();
+      searchHere(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    };
+    window.addEventListener("keydown", find);
+    return () => window.removeEventListener("keydown", find);
+  });
 
   useLayoutEffect(() => {
     nearEndRef.current = !/^#?message-\d+$/.test(viewHash);
@@ -509,6 +600,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       nearEndRef.current = false;
       if (!focusMessage(Number(match[1]), !readBlocked)) return;
       focusedHash.current = viewHash;
+      highlightMessage(Number(match[1]));
       if (scrollRef.current) nearEndRef.current = isNearTimelineEnd(scrollRef.current);
       if (nearEndRef.current) setUnseenMessages(0);
       markRead();
@@ -544,7 +636,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       <section className="flex min-h-0 min-w-0 flex-1 flex-col"
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--panel)] px-4 pl-14 md:pl-5">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-semibold" title={metadata.data.name}>{focusedTask ? metadata.data.name : activeThread ? "Thread" : `#${metadata.data.name}`}</h1>
             <p className="truncate text-[11px] text-[var(--muted)]">Workspace: {workspace.data?.name ?? "Workspace"}</p>
@@ -559,6 +651,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           {!activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
             <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
           ) : null}
+          {searchHere ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            aria-label="Search this Conversation" aria-keyshortcuts={isMacPlatform() ? "Meta+F" : "Control+F"} title={`Search this Conversation (${isMacPlatform() ? "⌘F" : "Ctrl+F"})`}
+            onClick={event => searchHere(event.currentTarget)}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
           <Drawer
             open={rosterOpen}
             onOpenChange={setRosterOpen}
@@ -620,10 +715,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             This Conversation is archived and read-only. Reopen it to send messages, edit participants, or manage agents.
           </div>
         ) : null}
-        {activeThread && metadata.data.thread?.createdBy?.source === "api" ? <p aria-label="Thread creation" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)] sm:px-6">
-          Started by {metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.displayName
-            ?? metadata.data.participants.find(p => p.id === metadata.data.thread?.createdBy?.identityId)?.handle ?? "a former participant"} via API
-        </p> : null}
+        {activeThread ? <ThreadCreationInfo createdBy={metadata.data.thread?.createdBy} /> : null}
         {focusedTask?<div aria-label="Focused task status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
           <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"}</span>
           {focusedTask.result&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
@@ -639,6 +731,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         {linkedThreadId && threads.isSuccess && !threads.isFetching && !linkedThread ? <ErrorNotice
           className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Close thread" onDismiss={() => selectThread()}>Thread is unavailable.</ErrorNotice> : null}
         {threads.error && !activeThread ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Retry threads" onDismiss={() => { void threads.refetch(); }}>{threads.error.message}</ErrorNotice> : null}
+        {inbox.isError && !activeThread && Boolean(threads.data?.length) ? <div role="status" className="flex items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">
+          <span>Unread counts unavailable.</span>
+          <button type="button" className="underline underline-offset-2" onClick={() => { void inbox.refetch(); }}>Retry unread counts</button>
+        </div> : null}
         {bulkActionError ? <ErrorNotice className="border-b border-[var(--danger)]/30 bg-[var(--panel)] px-4 py-2" dismissLabel="Dismiss bulk action error" onDismiss={dismissBulkError}>{bulkActionError}</ErrorNotice> : null}
         {[
           { name: "Conversation status", mutation: lifecycleAction },
@@ -677,8 +773,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             <div>
             {!activeThread&&threads.data?.some(thread=>thread.thread.task)?<section aria-label="Task threads" className="border-b border-[var(--border)] px-4 py-3 sm:px-6">
               <h2 className="mb-2 text-xs font-medium text-[var(--muted)]">Task threads</h2><div className="flex flex-wrap gap-2">
-                {threads.data.filter(thread=>thread.thread.task).map(thread=><button key={thread.id} type="button" className="button-secondary max-w-full text-left" onClick={()=>selectThread(thread)}>
+                {threads.data.filter(thread=>thread.thread.task).map(thread=><button key={thread.id} data-thread-navigation type="button" className="button-secondary max-w-full text-left" onClick={event=>{threadTriggerRef.current=event.currentTarget;selectThread(thread);}}>
                   <span className="truncate">{thread.name}</span><span className="text-xs text-[var(--muted)]">{thread.thread.task?.closedAt?"Closed":thread.thread.task?.state}</span>
+                  <ThreadUnreadBadge count={threadUnread.get(thread.id)?.count} />
                 </button>)}
               </div></section>:null}
             {threadRoot ? <article aria-label="Thread root" className="border-b border-[var(--border)] px-4 py-4 sm:px-6">
@@ -686,15 +783,18 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               <div className="mt-2"><MessageMarkdown body={threadRoot.body} /><MessageImages attachments={threadRoot.attachments ?? []} conversationId={threadRoot.conversationId} /></div>
             </article> : null}
             <ConversationTimeline
-              messages={messages.data ?? []}
+              messages={timelineMessages}
+              renderMessageDelivery={(message, row) => "delivery" in message || (pendingControl && viewerId && message.participantId === viewerId)
+                ? <MessageDeliveryControls key={`${message.id}:${viewerId ?? ""}`} message={message} context={deliveryContext} row={row} /> : null}
               threads={threads.data?.filter(thread=>!thread.thread.task)}
+              threadUnread={threadUnread}
               hideEmptyState={activeThread}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
               onCopy={async(message,kind)=>{
                 let text=message.body;
                 if(kind==="link"){
                   const thread=metadata.data.thread;
-                  const link=new URL(`/app/workspaces/${encodeURIComponent(workspaceId)}/conversations/${encodeURIComponent(thread?.parentConversationId??conversationId)}`,window.location.origin);
+                  const link=new URL(conversationBrowserPath(workspaceId, thread?.parentConversationId??conversationId),window.location.origin);
                   if(thread){link.searchParams.set("threadId",conversationId);link.searchParams.set("threadMessage",String(message.sequence));}
                   else link.hash=`message-${message.sequence}`;
                   text=link.href;
@@ -742,11 +842,14 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           participants={participants}
           workspaceId={workspaceId}
           conversationId={conversationId}
+          agentProfiles={agentProfiles}
           currentHumanIdentityId={currentSession.isSuccess ? currentSession.data.identityId : undefined}
           identityStatus={currentSession.isPending ? "loading" : currentSession.isError ? "unavailable" : "ready"}
           thread={activeThread}
           defaultRecipientId={threadDefaultRecipient(metadata.data)}
           agents={localAgents.isError ? undefined : localAgents.data?.agents}
+          steering={steeringControl}
+          onEditLatestPending={editLatestPending}
           activity={<ConversationActivityStrip agents={localAgents.data?.agents ?? []} participants={participants} />}
           readOnlyReason={taskClosed ? "This focused task is closed." : taskBusy ? "The focused task is running. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />
@@ -788,6 +891,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         aria-describedby={undefined}
         onOpenAutoFocus={event => { if (linkedThreadMessage !== undefined) event.preventDefault(); }}
         onInteractOutside={(event) => event.preventDefault()}
+        // Escape in an inline message editor ends that edit, not the thread.
+        onEscapeKeyDown={(event) => { if (event.target instanceof Element && event.target.closest("[data-message-editor]")) event.preventDefault(); }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const root = selectedThread.thread.context.find((message) => message.id === selectedThread.thread.rootMessageId);
@@ -810,6 +915,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         />
       </Dialog.Content> : null}
       {issueDialogParticipant ? <ParticipantDetailsDialog
+        profile={agentProfiles?.get(issueDialogParticipant.id)}
         participant={issueDialogParticipant}
         agent={localAgentMap?.get(issueDialogParticipant.id)}
         messages={messages.data ?? []}
