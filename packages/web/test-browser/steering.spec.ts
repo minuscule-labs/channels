@@ -241,9 +241,17 @@ test("edits and cancels pending messages and preserves an edit when dispatch win
   await expect(conflict.getByRole("status")).toContainText("Delivery began before your edit");
   await expect(edit).toHaveValue("Keep this edit after dispatch begins");
   await expect(composer).toHaveValue("Independent composer draft");
+});
 
+test("keeps pending thread edits and unavailable steering in the thread pane", async ({ page, request }, info) => {
+  const data = await open(page, request);
+  const rootResponse = await request.post(`${api}/conversations/${data.conversationId}/messages`, {
+    data: { participantId: data.authorId, to: [], body: "Thread editing context" },
+  });
+  expect(rootResponse.ok()).toBe(true);
+  const root = (await rootResponse.json()).message as { id: string };
   const threadResponse = await request.post(`${api}/conversations/${data.conversationId}/threads`, {
-    data: { actorIdentityId: data.authorId, rootMessageId: racing.id },
+    data: { actorIdentityId: data.authorId, rootMessageId: root.id },
   });
   expect(threadResponse.ok()).toBe(true);
   const threadData = await threadResponse.json();

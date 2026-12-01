@@ -13,7 +13,7 @@ Release overview: [Search, steering and clearer agent context](docs/releases/v0.
 - Attribute new external API/MCP threads to a stable public Agent name while retaining the authorizing human separately. Keep private key names private and existing credential permissions unchanged.
 - Show aggregate thread unread counts and order Conversations by recent activity. Simplify human thread actions to discussion and copy workflows; focused task creation/reporting remains an agent workflow.
 - Make focused tasks inherit the Workspace turn limit and add Indefinite turns while retaining bounded Runtime requests and cancellation. Isolate development browser-session cookies by port so installed and development apps can coexist.
-- Add public migrations `0017_message_search_text` through `0020_steering_intents`, preserving existing messages and snapshots. Pin Runtime `8bc7b75bc5bfa54d0f8d94e0fd987579bfde9340`. Stabilize the timeout-policy test with a controlled clock and accept the platform-specific steering shortcut in browser coverage.
+- Add public migrations `0017_message_search_text` through `0020_steering_intents`, preserving existing messages and snapshots. Pin Runtime `8bc7b75bc5bfa54d0f8d94e0fd987579bfde9340`. Stabilize the timeout-policy test with a controlled clock, accept the platform-specific steering shortcut and separate thread-pane browser checks from long-history setup.
 
 ## 0.0.49
 
