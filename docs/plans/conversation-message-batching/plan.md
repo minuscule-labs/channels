@@ -17,3 +17,10 @@ One group is bounded by configured context count/token budget. Required pending 
 Focused checks passed: 13 new Relay batching/race/recovery checks; three memory/SQLite reservation, migration and reopen checks; 101 existing Relay/context/thread checks; 14 control delivery/native-task/steering checks; 69 authored-invocation delivery/recovery checks; and three activity-strip checks. The 20 existing queue/wake/cancellation checks were rerun after the queue-accounting fix. `pnpm exec tsc -b packages/control` and `pnpm web:check` passed. `git diff --check` passed.
 
 Required CI remains the broad integration gate. No release, packaging, real-provider acceptance, or running-service upgrade was performed.
+
+## CI follow-up — 2026-12-01
+
+- [x] Update the two legacy migration fixtures to remove the new batching table before rewinding migration markers. Production migration SQL is unchanged.
+- [x] Align activity-strip and participant-sidebar browser expectations with pending-message labels; always reset the shared activity fixture after the activity test.
+- [x] Compile Control/dependencies; run nine affected storage/migration tests, three activity-strip unit tests, web typechecking, and the four browser cases that failed in CI (one worker). All passed.
+- [ ] Push the correction and pass required combined CI before merge.
