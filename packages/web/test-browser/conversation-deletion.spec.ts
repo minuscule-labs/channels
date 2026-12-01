@@ -1,3 +1,4 @@
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { expect, test } from "@playwright/test";
 
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
@@ -18,10 +19,11 @@ test("confirm or cancel permanent deletion, then remove the conversation and its
   const { thread } = await (await request.post(`${api}/conversations/${conversation.id}/threads`, {
     data: { actorIdentityId: owner, rootMessageId: message.id },
   })).json();
-  const destination = `/app/workspaces/${workspace.id}/conversations/${conversation.id}`;
+  const destination = conversationBrowserPath(workspace.id, conversation.id);
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.goto(launchUrl);
   await expect(page.getByText("Delete this scratchpad", { exact: true })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(destination);
   const openDelete = async () => {
     await page.getByRole("button", { name: "Conversation actions for Disposable conversation", exact: true }).click();
     await page.getByRole("button", { name: "Delete conversation…", exact: true }).click();
@@ -46,7 +48,7 @@ test("confirm or cancel permanent deletion, then remove the conversation and its
   await page.screenshot({ path: info.outputPath("delete-confirmation-mobile.png"), fullPage: true });
   await confirm.click();
   await expect(dialog).toHaveCount(0);
-  await expect(page).not.toHaveURL(new RegExp(conversation.id));
+  await expect.poll(() => new URL(page.url()).pathname).not.toBe(destination);
   await expect(page.getByRole("button", { name: "Conversation actions for Disposable conversation", exact: true })).toHaveCount(0);
   expect((await request.get(`${api}/conversations/${conversation.id}`)).status()).toBe(410);
   expect((await request.get(`${api}/conversations/${thread.id}`)).status()).toBe(410);
