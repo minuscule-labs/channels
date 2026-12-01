@@ -1,3 +1,4 @@
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { ThreadCreationInfo } from "./thread-creation-info";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
@@ -793,7 +794,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
                 let text=message.body;
                 if(kind==="link"){
                   const thread=metadata.data.thread;
-                  const link=new URL(`/app/workspaces/${encodeURIComponent(workspaceId)}/conversations/${encodeURIComponent(thread?.parentConversationId??conversationId)}`,window.location.origin);
+                  const link=new URL(conversationBrowserPath(workspaceId, thread?.parentConversationId??conversationId),window.location.origin);
                   if(thread){link.searchParams.set("threadId",conversationId);link.searchParams.set("threadMessage",String(message.sequence));}
                   else link.hash=`message-${message.sequence}`;
                   text=link.href;
