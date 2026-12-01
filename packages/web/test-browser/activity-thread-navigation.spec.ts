@@ -1,3 +1,4 @@
+import { canonicalBrowserPath, conversationBrowserPath, encodeBrowserId } from "@minu/channels-core/browser-urls";
 import { expect, test } from "@playwright/test";
 
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
@@ -44,7 +45,7 @@ for (const mobile of [false, true]) {
     for (let index = 0; index < 51; index++) await post(filler.id, `Feed history ${index}`, other.id, [human.id]);
     const storageKey = `minu.conversations.open-thread.${workspace.id}.${conversation.id}.${human.id}`;
     await page.addInitScript(({ key, id }) => localStorage.setItem(key, id), { key: storageKey, id: wrong.id });
-    const destination = `/app/workspaces/${workspace.id}/activity`;
+    const destination = canonicalBrowserPath(`/app/workspaces/${workspace.id}/activity`);
     const { launchUrl } = await (await request.get(`${fixture}/control-launch?actor=member&destination=${encodeURIComponent(destination)}`)).json();
     const parentReads: string[] = [];
     page.on("request", req => {
@@ -77,7 +78,7 @@ for (const mobile of [false, true]) {
       releaseThreads();
       await released;
       await page.unroute(threadList);
-      await expect(page).toHaveURL(new RegExp(`/conversations/${conversation.id}\\?`));
+      await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}\\?`));
       expect(new URL(page.url()).searchParams.get("threadId")).toBe(thread.id);
       const panel = page.getByRole("dialog", { name: "Thread", exact: true });
       await expect(panel).toBeVisible();
@@ -107,7 +108,7 @@ for (const mobile of [false, true]) {
       await panel.getByRole("button", { name: "Close thread", exact: true }).click();
       await expect(panel).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Open actions for message 1", exact: true })).toBeFocused();
-      expect(new URL(page.url()).pathname).toBe(`/app/workspaces/${workspace.id}/conversations/${conversation.id}`);
+      expect(new URL(page.url()).pathname).toBe(conversationBrowserPath(workspace.id, conversation.id));
       await page.goBack();
       await expect(page).toHaveURL(new RegExp(`${destination}$`));
       await page.evaluate(({ key, id }) => localStorage.setItem(key, id), { key: storageKey, id: wrong.id });
