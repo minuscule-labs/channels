@@ -220,6 +220,28 @@ export class ConversationClient {
     return (await response.json() as { folder: ConversationFolder }).folder;
   }
 
+  async authorizeConversationDeletion(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<ConversationMetadata | undefined> {
+    const response = await this.request(`/internal/conversations/${encodeURIComponent(conversationId)}/deletion`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ actorIdentityId, confirmedName }),
+    });
+    return (await response.json() as { conversation?: ConversationMetadata }).conversation;
+  }
+
+  async deleteConversation(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<void> {
+    await this.request(`/internal/conversations/${encodeURIComponent(conversationId)}`, {
+      method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ actorIdentityId, confirmedName }),
+    });
+  }
+
+  async listPendingConversationDeletions(): Promise<string[]> {
+    const response = await this.request("/internal/conversation-deletions");
+    return (await response.json() as { conversationIds: string[] }).conversationIds;
+  }
+
+  async retryConversationDeletion(conversationId: string): Promise<void> {
+    await this.request(`/internal/conversations/${encodeURIComponent(conversationId)}/deletion/retry`, { method: "POST" });
+  }
+
   async assignConversationFolder(conversationId: string, input: AssignConversationFolderInput): Promise<ConversationMetadata> {
     const response = await this.request(`/conversations/${encodeURIComponent(conversationId)}/folder`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(input),

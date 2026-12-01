@@ -1,3 +1,4 @@
+import { DeleteConversationDialog } from "./delete-conversation-dialog";
 import type { ConversationFolder, ConversationLifecycleState, ConversationMetadata, Workspace } from "@minu/channels-core/types";
 import { Link } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
@@ -82,6 +83,7 @@ function ConversationNavigationLink({
   const [menuOpen, setMenuOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const actionsRef = useRef<HTMLButtonElement>(null);
   const evening = upcomingEvening();
   const snoozePresets: ReadonlyArray<readonly [string, string]> = [
@@ -174,10 +176,12 @@ function ConversationNavigationLink({
                   </button>
                 </div>
               ) : null}
+              <div className="mt-1 border-t border-[var(--border)] pt-1"><button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--hover)]" disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); setDeleteOpen(true); }}>Delete conversation…</button></div>
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
       ) : null}
+      {deleteOpen ? <DeleteConversationDialog conversation={conversation} onClose={() => setDeleteOpen(false)} onCloseAutoFocus={event => { event.preventDefault(); actionsRef.current?.focus(); }} /> : null}
       {onLifecycleChange && lifecycleState !== "settled" ? (
         <EditConversationParticipantsDialog
           conversation={conversation}

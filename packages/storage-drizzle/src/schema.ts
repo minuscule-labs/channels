@@ -70,7 +70,13 @@ export const conversationFolders = sqliteTable("conversation_folders", {
   check("conversation_folders_name_length", sql`length(${table.name}) between 1 and 100`),
 ]);
 
+export const deletedConversations = sqliteTable("deleted_conversations", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull(),
+});
+
 export const conversations = sqliteTable("conversations", {
+  deletionPending: integer("deletion_pending", { mode: "boolean" }).notNull().default(false),
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id").references(() => workspaces.id),
   name: text("name").notNull().default("Untitled Conversation"),
@@ -92,6 +98,7 @@ export const conversations = sqliteTable("conversations", {
   uniqueIndex("conversations_thread_root_unique").on(table.parentConversationId, table.rootMessageId).where(sql`${table.focusedTask} is null`),
   uniqueIndex("conversations_task_request_unique").on(table.taskRequestKey),
   index("conversations_workspace_folder_idx").on(table.workspaceId, table.folderId),
+  check("conversations_deletion_pending_check", sql`${table.deletionPending} IN (0, 1)`),
 ]);
 
 export const conversationLifecycles = sqliteTable("conversation_lifecycles", {

@@ -4,7 +4,9 @@ A Conversation is always in one effective lifecycle state:
 
 - **Active** — normal collaboration and managed-agent admission are enabled.
 - **Snoozed** — hidden from the normal sidebar list until its scheduled time. Managed-agent admission is blocked while it is snoozed.
-- **Archived** (stored as `settled`) — retained indefinitely, hidden in **Archive**, and frozen until an authorized user explicitly reopens it.
+- **Archived** (stored as `settled`) — retained until explicitly deleted, hidden in **Archive**, and frozen until an authorized user explicitly reopens it.
+
+[Permanent deletion](conversation-deletion.md) is a separate, explicitly confirmed operation. It can delete an archived Conversation without reopening it; Archive alone retains the Conversation and its sessions.
 
 Lifecycle state belongs to the public MinuChannels collaboration database (`channels.db`). Relay and Runtime binding storage do not store or decide lifecycle state.
 
