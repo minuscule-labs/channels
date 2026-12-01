@@ -1,0 +1,74 @@
+{
+  "status": "passed",
+  "root": "/private/var/folders/zj/n25yyvfj3bj_1zmclw1lqh340000gn/T/channels-codex-task-acceptance-FDxUPo",
+  "adapter": "codex",
+  "parentRuntimeSessionId": "48ac6621-4427-4a70-9468-7526ca9134f3",
+  "childRuntimeSessionId": "58d69bd6-16d3-4d3c-b0d7-db1ce1deae09",
+  "taskId": "conversation_01a2337e3b027376a8c2c17bf51d0684",
+  "reportMessageId": "message_01a2337e6d24723eafc00b288d1fab64",
+  "result": {
+    "outcome": "passed",
+    "summary": "The one arithmetic test passed; Node exited with code 0.",
+    "testedState": "Tested check.test.cjs as present in /private/var/folders/zj/n25yyvfj3bj_1zmclw1lqh340000gn/T/channels-codex-task-acceptance-FDxUPo. No files were edited. Revision and file hashes were not collected.",
+    "checks": [
+      "node --test check.test.cjs \u2014 1 passed, 0 failed, 0 skipped"
+    ],
+    "artifacts": [
+      "check.test.cjs"
+    ],
+    "limits": [
+      "No other checks were run; revision, file hashes, and concurrent workspace changes were not inspected."
+    ]
+  },
+  "source": "Uncommitted focused-task-harnesses Channels/Runtime worktrees; genuine installed Codex/model call",
+  "nativeEvidence": [
+    {
+      "runtimeSessionId": "58d69bd6-16d3-4d3c-b0d7-db1ce1deae09",
+      "nativeThreadId": "01a2337e-411c-7ec3-909e-bb03c0997a44",
+      "history": "/Users/davidkennedy/.codex/sessions/2026/12/01/rollout-2026-12-01T16-24-01-01a2337e-411c-7ec3-909e-bb03c0997a44.jsonl",
+      "turns": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        }
+      ],
+      "toolCalls": [
+        {
+          "name": "exec",
+          "callId": "call_87e449ce93064eb39088479dd735a832",
+          "input": "text(await tools.exec_command({cmd:\"node --test check.test.cjs\",workdir:\"/private/var/folders/zj/n25yyvfj3bj_1zmclw1lqh340000gn/T/channels-codex-task-acceptance-FDxUPo\",max_output_tokens:2000}));\n"
+        }
+      ],
+      "checkOutput": "Script completed\nWall time 0.1 seconds\nOutput:\n\n{\"chunk_id\":\"5ad920\",\"wall_time_seconds\":0.000013792,\"exit_code\":0,\"original_token_count\":64,\"output\":\"TAP version 13\\n# Subtest: disposable acceptance arithmetic\\nok 1 - disposable acceptance arithmetic\\n  ---\\n  duration_ms: 0.388834\\n  type: 'test'\\n  ...\\n1..1\\n# tests 1\\n# suites 0\\n# pass 1\\n# fail 0\\n# cancelled 0\\n# skipped 0\\n# todo 0\\n# duration_ms 37.619708\\n\"}"
+    },
+    {
+      "runtimeSessionId": "48ac6621-4427-4a70-9468-7526ca9134f3",
+      "nativeThreadId": "01a2337e-2630-7a43-9da5-889b6423e64d",
+      "history": "/Users/davidkennedy/.codex/sessions/2026/12/01/rollout-2026-12-01T16-23-55-01a2337e-2630-7a43-9da5-889b6423e64d.jsonl",
+      "turns": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "high"
+        }
+      ],
+      "toolCalls": [
+        {
+          "name": "exec",
+          "callId": "call_3c6e66cc5cc84aa0b3f230d4a3fda0ca",
+          "input": "const result = await tools.channels_delegate_task({requestId:\"acceptance-focused-task-0001\",title:\"Arithmetic acceptance\",objective:\"Run node --test check.test.cjs in the assigned working folder and report the actual check result\",constraints:[\"Do not edit any files or run unrelated commands\"],decisions:[],acceptanceCriteria:[\"The one arithmetic test passes\"],artifacts:[\"check.test.cjs\"]}); text(result);\n"
+        }
+      ]
+    }
+  ],
+  "checkSha256": "6eeca4e8666b81ee673f78722d5cc8153ee4cdfe00e9d588dcb59ca20f008004",
+  "nativeVersions": {
+    "codex": "0.167.0",
+    "node": "22.23.0"
+  },
+  "launcherSha256": "94f4303115df0e46c23d96e30a6ec960b3c9edce2f2857f617de0b879c492b66",
+  "scopeNote": "Genuine workflow acceptance preceded the final stale-native-ID tombstone hardening, which has focused regression coverage. This is not exact packaged-artifact acceptance.",
+  "baselines": {
+    "channels": "bf27f52ec404b6e2b6e42a3a53aa2c444f34e27b",
+    "runtime": "8bc7b75bc5bfa54d0f8d94e0fd987579bfde9340"
+  }
+}

@@ -12,6 +12,10 @@ continue. Both use the normal saved public parent context by default. This works
 natively inside Channels. External MCP/API access remains another entry point; it is not a prerequisite for native use.
 
 For a project-lead overview, see [thread workflows](thread-workflows-project-overview.md).
+Codex and Claude Code delegation is implemented in isolated working source; see
+the [other-harness plan](plans/focused-tasks-other-harnesses/plan.md) and
+[verification](verification/focused-tasks-other-harnesses.md). It is not yet in the
+merged consumer Runtime pin or an installed release.
 
 ## User workflow
 
@@ -132,10 +136,14 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
 
 ## Implemented entry points and limits
 
-- Newly started/replaced owned Pi main sessions register `channels_delegate_task`.
+- The merged/pinned baseline registers `channels_delegate_task` on newly
+  started/replaced owned Pi main sessions. Isolated working source extends this
+  to Codex and Claude Code; see the verification link above.
   Existing workers are not silently replaced; start a new session explicitly to
   adopt the tool. Native callers delegate to a separate session of the same agent.
-  Other Runtime adapters do not yet expose native caller tools.
+  Codex and Claude Code support requires the new Runtime source and explicit
+  new-session adoption. Claude has a native maximum of about 24.9 days per tool
+  call; Workspace Indefinite does not remove that native ceiling.
 - The native tool accepts a retry ID and explicit title/objective/constraints/
   decisions/acceptance criteria/artifact references. Channels derives the parent,
   agent, trigger and current binding from its Relay admission; Runtime supplies

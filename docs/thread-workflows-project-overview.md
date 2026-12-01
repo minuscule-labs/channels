@@ -138,3 +138,13 @@ A genuine Pi run using GPT-6.1-Sol verified native delegation and continuation b
 The next delivery step is a packaged release following [the release process](releasing.md), including acceptance of the exact installed artifact. Focus that acceptance on delegation from a newly started Pi main session, a visible child with public background, one linked result, continuation in main, copying message text/links, and safe Close. Keep brief-only context, hosted MCP, advanced recovery and background scheduling deferred until a demonstrated product need.
 
 For implementation details, see [normal threads](conversation-threads.md), [native task behavior](native-thread-workflow.md), and [verification](verification/native-thread-workflow.md).
+
+## Other-harness implementation update
+
+Codex and Claude Code focused-task delegation now has isolated working-source
+implementation and genuine model/task/report/continuation evidence. Both reuse the
+same Channels permission and coordinator. Claude's native tool wait has an
+approved maximum of about 24.9 days even when the Workspace is Indefinite; that
+limit is stated in its tool description. This work is not yet in the merged
+Runtime pin or an installed release. See the [plan](plans/focused-tasks-other-harnesses/plan.md)
+and [verification](verification/focused-tasks-other-harnesses.md).

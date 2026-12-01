@@ -85,3 +85,17 @@ connection failure were retained under `/tmp/minu-codex-channels-*`. Full worksp
 release/tarball installation, real-model/tool and production acceptance are not
 claimed. Existing historical gates and all required Runtime capabilities remain
 open until their respective evidence is complete.
+
+## Focused-task delegation source update
+
+The isolated [focused-task implementation](plans/focused-tasks-other-harnesses/plan.md)
+adds the native `channels_delegate_task` tool through app-server dynamic tools.
+It is present on new owned main sessions independently of the conversation
+checkbox; current conversation permission is checked when called. The child is a
+separate session of the same agent/harness, and its result returns to the original
+main turn. Explicit New session with context/Fresh session adopts the declaration;
+ordinary restart/resume preserves existing declarations. Children receive no tool.
+
+The source passed a genuine installed-Codex/model task/report/continuation check
+and controlled managed reconnect/cold-resume tests. The merged Runtime pin and
+installed release do not include this work yet; see the [verification record](verification/focused-tasks-other-harnesses.md).
