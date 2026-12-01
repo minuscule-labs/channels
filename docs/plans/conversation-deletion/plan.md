@@ -31,3 +31,7 @@ The branch is `codex/conversation-deletion`. The existing worktree directory kee
 - [x] Check navigation against the canonical compact path before and after deletion, avoiding a vacuous full-ID URL assertion.
 - [x] Recompile affected backend dependencies, run all 14 deletion safety/recovery cases, then rerun the three affected private-session/cleanup cases after the batching integration. Web typechecking and the representative Chromium confirmation/cancel/delete flow pass (one worker, isolated fixture).
 - [ ] Pass required CI and merge only after prerequisite PR #138 is merged. Release and installation remain separate.
+
+### CI migration-fixture correction
+
+The existing folder-upgrade regression compared a raw legacy snapshot without the new deletion column/table. Its expected upgrade shape now includes an empty `deleted_conversations` table and explicitly checks that every upgraded `deletion_pending` value is zero while preserving the original rows. The focused folder/deletion migration and durable-reopen checks pass. Production SQL is unchanged.
