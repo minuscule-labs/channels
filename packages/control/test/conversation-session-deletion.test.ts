@@ -83,6 +83,9 @@ test("working or unavailable owned sessions defer deletion, block reuse and reco
 test("private definitions and foreign-key invocation records are removed without changing other scopes", async t => {
   const f = await fixture(t);
   for (const scope of ["parent", "permanent"]) {
+    await f.store.reservePendingMessageBatch({ conversationId: scope, participantId: "agent", scope: "session-generation",
+      afterSequence: 0, triggerMessageId: "trigger", triggerSequence: 1, contextThroughSequence: 1,
+      requestIds: ["trigger"], maxMessages: 20, maxTokens: 4000 });
     await f.store.putConversationCreationSetup({ workspaceId: "workspace", conversationId: scope, actorIdentityId: "human", name: scope, participants: [] });
     await f.store.putConversationSettings({ workspaceId: "workspace", conversationId: scope, revision: 1, participants: [], guidance: scope }, 0);
     await f.store.createAuthoredDocument({ id: scope, workspaceId: "workspace", conversationId: scope, kind: "skill", name: scope,
@@ -96,6 +99,8 @@ test("private definitions and foreign-key invocation records are removed without
   assert.ok(invocation);
   await f.store.reserveAuthoredInvocationMessageLink({ invocationId: invocation.id, messageId: "message" });
   await f.store.purgeConversationData(["parent"]);
+  assert.equal(await f.store.getPendingMessageBatch("parent", "agent", "session-generation"), undefined);
+  assert.ok(await f.store.getPendingMessageBatch("permanent", "agent", "session-generation"));
   assert.equal(await f.store.getConversationCreationSetup("workspace", "parent"), undefined);
   assert.equal(await f.store.getConversationSettings("workspace", "parent"), undefined);
   assert.equal(await f.store.getAuthoredDocument("workspace", "parent"), undefined);

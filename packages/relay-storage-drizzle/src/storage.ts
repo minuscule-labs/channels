@@ -378,6 +378,7 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
       await tx.delete(schema.conversationSettings).where(inArray(schema.conversationSettings.conversationId, conversationIds));
       await tx.delete(schema.conversationWorkingFolders).where(inArray(schema.conversationWorkingFolders.conversationId, conversationIds));
       await tx.delete(schema.agentHostCursors).where(inArray(schema.agentHostCursors.conversationId, conversationIds));
+      await tx.delete(schema.pendingMessageBatches).where(inArray(schema.pendingMessageBatches.conversationId, conversationIds));
       await tx.delete(schema.turnFailureDiagnostics).where(inArray(schema.turnFailureDiagnostics.conversationId, conversationIds));
       await tx.delete(schema.turnFailureFinalizationTombstones).where(inArray(schema.turnFailureFinalizationTombstones.conversationId, conversationIds));
       await tx.delete(schema.deliveryDeadLetters).where(inArray(schema.deliveryDeadLetters.conversationId, conversationIds));

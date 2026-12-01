@@ -23,3 +23,11 @@ Affected files: core types/storage/service/client/HTTP server; public storage sc
 Total: 27 distinct backend tests and one browser test. These are focused local checks; broad integration/browser regression and release gates remain for required CI. No release packaging checks ran.
 
 The branch is `codex/conversation-deletion`. The existing worktree directory keeps its original name. Screenshots of the new confirmation are saved under `screenshots/`.
+
+## Integration follow-up — 2026-12-01
+
+- [x] Preserve the implementation and evidence on `codex/conversation-deletion-review`, leaving its original worktree unchanged.
+- [x] Integrate current main and PR #138. Purge private pending-message batches for deleted conversations while retaining other scopes; extend the existing private-cleanup regression.
+- [x] Check navigation against the canonical compact path before and after deletion, avoiding a vacuous full-ID URL assertion.
+- [x] Recompile affected backend dependencies, run all 14 deletion safety/recovery cases, then rerun the three affected private-session/cleanup cases after the batching integration. Web typechecking and the representative Chromium confirmation/cancel/delete flow pass (one worker, isolated fixture).
+- [ ] Pass required CI and merge only after prerequisite PR #138 is merged. Release and installation remain separate.
