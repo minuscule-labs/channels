@@ -1,6 +1,7 @@
 import { createClient, type Client, type ResultSet } from "@libsql/client";
 import { randomUUID } from "node:crypto";
 import type {
+  PendingMessageBatch,
   ConversationSettings,
   ConversationPreset,
   ConversationCreationSetup,
@@ -1210,6 +1211,38 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     });
   }
 
+  async getPendingMessageBatch(
+    conversationId: string, participantId: string, scope: string,
+  ): Promise<PendingMessageBatch | undefined> {
+    const [row] = await this.database.select().from(schema.pendingMessageBatches).where(and(
+      eq(schema.pendingMessageBatches.conversationId, conversationId),
+      eq(schema.pendingMessageBatches.participantId, participantId),
+      eq(schema.pendingMessageBatches.scope, scope),
+    ));
+    return row?.definition;
+  }
+
+  async reservePendingMessageBatch(batch: PendingMessageBatch): Promise<PendingMessageBatch> {
+    await this.database.insert(schema.pendingMessageBatches).values({
+      conversationId: batch.conversationId,
+      participantId: batch.participantId,
+      scope: batch.scope,
+      definition: batch,
+    }).onConflictDoNothing();
+    const saved = await this.getPendingMessageBatch(batch.conversationId, batch.participantId, batch.scope);
+    if (!saved) throw new Error("Message group reservation unavailable");
+    return saved;
+  }
+
+  async clearPendingMessageBatch(batch: PendingMessageBatch): Promise<void> {
+    await this.database.delete(schema.pendingMessageBatches).where(and(
+      eq(schema.pendingMessageBatches.conversationId, batch.conversationId),
+      eq(schema.pendingMessageBatches.participantId, batch.participantId),
+      eq(schema.pendingMessageBatches.scope, batch.scope),
+      sql`json_extract(${schema.pendingMessageBatches.definition}, '$.triggerMessageId') = ${batch.triggerMessageId}`,
+    ));
+  }
+
   async getCursor(conversationId: string, participantId: string): Promise<number> {
     const row = await this.database.query.agentHostCursors.findFirst({
       where: and(
@@ -1221,17 +1254,24 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
   }
 
   async setCursor(conversationId: string, participantId: string, sequence: number): Promise<void> {
-    await this.database.insert(schema.agentHostCursors).values({
-      conversationId: conversationId,
-      participantId,
-      lastProcessedSequence: sequence,
-      updatedAt: new Date().toISOString(),
-    }).onConflictDoUpdate({
-      target: [schema.agentHostCursors.conversationId, schema.agentHostCursors.participantId],
-      set: {
-        lastProcessedSequence: sql`max(${schema.agentHostCursors.lastProcessedSequence}, ${sequence})`,
+    await this.database.transaction(async (transaction) => {
+      await transaction.insert(schema.agentHostCursors).values({
+        conversationId,
+        participantId,
+        lastProcessedSequence: sequence,
         updatedAt: new Date().toISOString(),
-      },
+      }).onConflictDoUpdate({
+        target: [schema.agentHostCursors.conversationId, schema.agentHostCursors.participantId],
+        set: {
+          lastProcessedSequence: sql`max(${schema.agentHostCursors.lastProcessedSequence}, ${sequence})`,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      await transaction.delete(schema.pendingMessageBatches).where(and(
+        eq(schema.pendingMessageBatches.conversationId, conversationId),
+        eq(schema.pendingMessageBatches.participantId, participantId),
+        sql`json_extract(${schema.pendingMessageBatches.definition}, '$.triggerSequence') <= ${sequence}`,
+      ));
     });
   }
 

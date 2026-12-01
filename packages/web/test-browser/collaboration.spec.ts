@@ -585,28 +585,31 @@ test("summarizes Conversation-wide agent activity below the composer", async ({ 
   };
   const conversationId = conversations.find(({ name }) => name === "browser-collaboration")!.id;
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversationId}`);
-  await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2`);
   const strip = page.getByRole("region", { name: "Conversation agent activity" });
-  await expect(strip).toContainText(/@builder is working · 1m \d+s · 2 queued/, { timeout: 10_000 });
-  await expect(page.getByTitle("Runtime: Working · activity unavailable")).toBeVisible();
-  await expect(strip).not.toContainText(/Verify the browser collaboration flow|message_|tool|prompt|error/i);
-  expect((await strip.boundingBox())!.y).toBeGreaterThan((await page.getByRole("combobox", { name: "Conversation message" }).boundingBox())!.y);
+  try {
+    await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2`);
+    await expect(strip).toContainText(/@builder is working · 1m \d+s · 2 pending messages/, { timeout: 10_000 });
+    await expect(page.getByTitle("Runtime: Working · activity unavailable")).toBeVisible();
+    await expect(strip).not.toContainText(/Verify the browser collaboration flow|message_|tool|prompt|error/i);
+    expect((await strip.boundingBox())!.y).toBeGreaterThan((await page.getByRole("combobox", { name: "Conversation message" }).boundingBox())!.y);
 
-  await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2&exact=false`);
-  await expect(strip).toContainText("At least 2 queued", { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=running&queued=0&exact=false`);
-  await expect(strip).toContainText("Checking backlog", { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=using_tools&queued=1`);
-  await expect(strip).toContainText(/@builder is using tools.*1 queued/, { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=responding&queued=1`);
-  await expect(strip).toContainText(/@builder is responding.*1 queued/, { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=retrying&queued=1`);
-  await expect(strip).toContainText(/@builder is retrying \(attempt 2\).*1 queued/, { timeout: 10_000 });
-  await openParticipantActions(page, "Builder Agent");
-  await openParticipantSection(page, "Agent");
-  await page.getByRole("menuitem", { name: "Cancel current", exact: true }).click();
-  await expect(strip).toContainText("@builder is canceling", { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=idle`);
+    await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2&exact=false`);
+    await expect(strip).toContainText("At least 2 pending messages", { timeout: 10_000 });
+    await request.post(`${fixtureBase}/agent-activity?phase=running&queued=0&exact=false`);
+    await expect(strip).toContainText("Checking backlog", { timeout: 10_000 });
+    await request.post(`${fixtureBase}/agent-activity?phase=using_tools&queued=1`);
+    await expect(strip).toContainText(/@builder is using tools.*1 pending message/, { timeout: 10_000 });
+    await request.post(`${fixtureBase}/agent-activity?phase=responding&queued=1`);
+    await expect(strip).toContainText(/@builder is responding.*1 pending message/, { timeout: 10_000 });
+    await request.post(`${fixtureBase}/agent-activity?phase=retrying&queued=1`);
+    await expect(strip).toContainText(/@builder is retrying \(attempt 2\).*1 pending message/, { timeout: 10_000 });
+    await openParticipantActions(page, "Builder Agent");
+    await openParticipantSection(page, "Agent");
+    await page.getByRole("menuitem", { name: "Cancel current", exact: true }).click();
+    await expect(strip).toContainText("@builder is canceling", { timeout: 10_000 });
+  } finally {
+    await request.post(`${fixtureBase}/agent-activity?phase=idle`);
+  }
   await expect(strip).toHaveCount(0, { timeout: 10_000 });
 });
 
