@@ -2,6 +2,12 @@
 
 Date: 2026-12-01 UTC. Foreman coordination summary, not additional independent execution.
 
+## PR integration follow-up
+
+The reviewed patch was copied byte-for-byte into `codex/minucrew-naming-review` without changing the original working tree. Commit `421e707` preserves that implementation and evidence. Current main was then merged; the sole conflict in the production-web test retains all compact-URL navigation/API assertions with the MinuCrew label.
+
+Affected Control/dependency compilation, web typechecking and the production-web routing test passed. Two representative Chromium cases (durable unread/title and Conversation creation/rosters) passed with one worker on separate fixture ports. The original independently attributed checks below remain applicable to the unchanged naming implementation. Required CI remains the broad gate; no release or installed-service change is included.
+
 ## Exact reviewable state
 
 - Checkout: `/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/minucrew-hosted`
