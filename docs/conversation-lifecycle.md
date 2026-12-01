@@ -8,7 +8,7 @@ A Conversation is always in one effective lifecycle state:
 
 [Permanent deletion](conversation-deletion.md) is a separate, explicitly confirmed operation. It can delete an archived Conversation without reopening it; Archive alone retains the Conversation and its sessions.
 
-Lifecycle state belongs to the public MinuChannels collaboration database (`channels.db`). Relay and Runtime binding storage do not store or decide lifecycle state.
+Lifecycle state belongs to the public MinuCrew collaboration database (`channels.db`). Relay and Runtime binding storage do not store or decide lifecycle state.
 
 ## Using the browser
 
@@ -27,9 +27,9 @@ Archived Conversations show an **Archived** status and are read-only. Sending me
 
 ## Managed work safety
 
-Snooze and Archive are conservative operations. Before committing either change, MinuChannels fences new managed-agent admission and requires every managed agent to be idle or stopped. It rejects the operation when an agent is working, queued, starting, disconnected, offline, uncertain, or being replaced. Idle bindings are retired before lifecycle state is persisted.
+Snooze and Archive are conservative operations. Before committing either change, MinuCrew fences new managed-agent admission and requires every managed agent to be idle or stopped. It rejects the operation when an agent is working, queued, starting, disconnected, offline, uncertain, or being replaced. Idle bindings are retired before lifecycle state is persisted.
 
-This avoids silently interrupting accepted work. If MinuChannels reports that a managed agent must be idle or stopped, let the work finish or use the relevant safe session control, then retry the lifecycle action.
+This avoids silently interrupting accepted work. If MinuCrew reports that a managed agent must be idle or stopped, let the work finish or use the relevant safe session control, then retry the lifecycle action.
 
 ## Archive integrity
 
@@ -39,6 +39,6 @@ Archived Conversation transcripts and rosters are stable records. In addition to
 
 Lifecycle records are stored in the `conversation_lifecycles` table introduced by public collaboration migration `0008_conversation_lifecycles.sql`. Existing Conversations with no row are Active, so the migration does not rewrite messages, sequences, participants, or Runtime bindings.
 
-Normal product startup and update flows apply pending migrations automatically. For a local file-backed data directory, MinuChannels snapshots its public and private databases before a pending update migration. Keep an ordinary backup of `~/.minu/channels` before upgrading, verify the product after the update, and retain that backup until satisfied. Do not hand-edit `channels.db` or run the migration against real local data outside the product’s update path.
+Normal product startup and update flows apply pending migrations automatically. For a local file-backed data directory, MinuCrew snapshots its public and private databases before a pending update migration. Keep an ordinary backup of `~/.minu/channels` before upgrading, verify the product after the update, and retain that backup until satisfied. Do not hand-edit `channels.db` or run the migration against real local data outside the product’s update path.
 
 See [local release operations](local-release.md) for upgrade and restore guidance.

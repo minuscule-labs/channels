@@ -3,9 +3,9 @@
  * ever displayed). Keep in step with HARNESS_SETUP_MESSAGES in the control package's configuration.ts. */
 const SETUP_MESSAGES: ReadonlySet<string> = new Set([
   "Claude Code is not logged in; run `claude` to sign in",
-  "Claude Code is not installed; install `claude` and restart Channels",
+  "Claude Code is not installed; install `claude` and restart MinuCrew",
   "This Claude Code version is not supported; update `claude`",
-  "Codex is not installed; install `codex` and restart Channels",
+  "Codex is not installed; install `codex` and restart MinuCrew",
   "Codex is not logged in; run `codex login`",
 ]);
 

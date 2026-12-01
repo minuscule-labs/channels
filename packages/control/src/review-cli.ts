@@ -15,7 +15,7 @@ import { createLocalReviewApp, type LocalReviewManagedRuntime } from "./review.t
 const DEFAULT_DEVELOPMENT_CHANNELS_PORT = 47_510;
 const DEFAULT_DEVELOPMENT_CONTROL_PORT = 47_511;
 const DEFAULT_DEVELOPMENT_WEB_PORT = 47_512;
-const PERSONA = "You are the implementation agent for this MinuChannels Workspace. Follow the human's Conversation requests, inspect the configured repository carefully, make only requested changes, verify your work, and report concise concrete results. Never expose private Runtime configuration or credentials in Conversation responses.";
+const PERSONA = "You are the implementation agent for this MinuCrew Workspace. Follow the human's Conversation requests, inspect the configured repository carefully, make only requested changes, verify your work, and report concise concrete results. Never expose private Runtime configuration or credentials in Conversation responses.";
 
 function port(value: string | undefined, fallback: number, name: string): number {
   const parsed = value === undefined ? fallback : Number(value);
@@ -237,7 +237,7 @@ async function main(): Promise<void> {
     // socket while retaining the product hostname for the browser launch URL.
     await waitForWeb(`http://127.0.0.1:${webPort}/`, vite, () => viteSpawnError);
     const launchUrl = app.issueBrowserLaunchUrl();
-    console.log(`\nMinuChannels ${persistent ? "local app" : "review app"} is ready`);
+    console.log(`\nMinuCrew ${persistent ? "local app" : "review app"} is ready`);
     console.log(`  Web:      ${webUrl}`);
     console.log(`  Conversations: ${app.conversationsEndpoint}`);
     console.log(`  Control:  ${app.controlEndpoint}`);

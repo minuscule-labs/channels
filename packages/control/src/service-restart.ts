@@ -165,7 +165,7 @@ export async function requestServiceRestart(
         if (record.token !== token || !validResult(record)) throw new Error("Invalid service restart response");
         if (action === "stop_for_update" && record.status === "ready") {
           if (performance.now() >= deadline) {
-            throw new Error("MinuChannels did not become ready to restart in time");
+            throw new Error("MinuCrew did not become ready to restart in time");
           }
           // Transfer recovery ownership before allowing the service to exit successfully.
           // If this process times out after claiming the stop, its caller must wait for
@@ -184,7 +184,7 @@ export async function requestServiceRestart(
           }
           try {
             await lstat(request);
-            throw new Error("MinuChannels did not accept update shutdown in time");
+            throw new Error("MinuCrew did not accept update shutdown in time");
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
           }
@@ -201,7 +201,7 @@ export async function requestServiceRestart(
       }
       await delay(intervalMs);
     }
-    throw new Error("MinuChannels did not become ready to restart in time");
+    throw new Error("MinuCrew did not become ready to restart in time");
   } finally {
     await Promise.all([
       rm(request, { force: true }),

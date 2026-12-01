@@ -23,6 +23,8 @@ test("authored context selects published scoped revisions, not drafts or whole p
   let guidance = await resolveAuthoredInstructions(store, snapshot);
   assert.match(guidance!, /WORKSPACE_V1/);
   assert.match(guidance!, /CHANNEL_V1/);
+  assert.match(guidance!, /Conversation instructions \(revision 1\)/);
+  assert.match(guidance!, /Conversation defaults may specialize workspace defaults/);
   assert.ok(guidance!.indexOf("WORKSPACE_V1") < guidance!.indexOf("CHANNEL_V1"));
   assert.doesNotMatch(guidance!, /SIBLING_ONLY|FOREIGN_ONLY|PROCEDURE_NOT/);
   await store.mutateAuthoredDocument("W1", "workspace", { action: "save", expectedVersion: 2, name: "workspace", description: "", content: "UNPUBLISHED_DRAFT", actorIdentityId: "owner", timestamp: now });

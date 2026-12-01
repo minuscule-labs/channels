@@ -1,0 +1,482 @@
+{
+  "projectFolderId": "folder_01a23218eb72716e9766905ebd8596fb",
+  "boardFolderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+  "guideFolderId": "folder_01a23219226b702ebd27d4c75c4a8fb0",
+  "hub": {
+    "id": "note_01a2321c5d08774cb82403d7c1b16e62",
+    "folderId": "folder_01a23219226b702ebd27d4c75c4a8fb0",
+    "title": "MinuCrew \u2014 Project hub and engineering operating agreement",
+    "documentType": "markdown",
+    "type": "note",
+    "createdAt": "2026-12-01T14:57:29.355Z",
+    "updatedAt": "2026-12-01T14:57:29.355Z"
+  },
+  "spec": {
+    "id": "note_01a2321c68af71fcaf649b03e05c15ad",
+    "folderId": "folder_01a23219226b702ebd27d4c75c4a8fb0",
+    "title": "MinuCrew \u2014 Product and application specification",
+    "documentType": "markdown",
+    "type": "note",
+    "createdAt": "2026-12-01T14:57:32.335Z",
+    "updatedAt": "2026-12-01T14:57:32.335Z"
+  },
+  "plan": {
+    "id": "note_01a2321c62bc73da9070277812002351",
+    "folderId": "folder_01a23219226b702ebd27d4c75c4a8fb0",
+    "title": "MinuCrew \u2014 Implementation plan",
+    "documentType": "markdown",
+    "type": "note",
+    "createdAt": "2026-12-01T14:57:30.812Z",
+    "updatedAt": "2026-12-01T14:57:30.812Z"
+  },
+  "parent": {
+    "id": "note_01a2321edbc572a0bafa3715ed0676c9",
+    "folderId": "folder_a209f5bda7ec46788ffa3d0fe833347a",
+    "title": "MinuCrew \u2014 Hosted team workspaces and connected agents",
+    "documentType": "markdown",
+    "type": "note",
+    "createdAt": "2026-12-01T15:00:12.869Z",
+    "updatedAt": "2026-12-01T15:00:12.869Z"
+  },
+  "log": {
+    "id": "note_01a2321ee1e976e0a61924fd1c13b680",
+    "folderId": "folder_01a23219226b702ebd27d4c75c4a8fb0",
+    "title": "MinuCrew \u2014 Delivery updates and engineering evidence",
+    "documentType": "markdown",
+    "type": "note",
+    "createdAt": "2026-12-01T15:00:14.441Z",
+    "updatedAt": "2026-12-01T15:00:14.441Z"
+  },
+  "tasks": [
+    {
+      "id": "note_01a2321d8fa9741ea83caad7f96c82fe",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-01 \u2014 MinuCrew product branding",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:47.853Z",
+      "updatedAt": "2026-12-01T14:58:47.853Z",
+      "code": "MC-01",
+      "status": "In Review",
+      "deps": []
+    },
+    {
+      "id": "note_01a2321d958f74cda5734ac9b049d81f",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-02 \u2014 Compatible minu-crew command",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:49.359Z",
+      "updatedAt": "2026-12-01T14:58:49.359Z",
+      "code": "MC-02",
+      "status": "Backlog",
+      "deps": [
+        "MC-01"
+      ]
+    },
+    {
+      "id": "note_01a2321d9a7b7118906215b810da3652",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-03 \u2014 Conversations terminology throughout the UI",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:50.619Z",
+      "updatedAt": "2026-12-01T14:58:50.619Z",
+      "code": "MC-03",
+      "status": "In Review",
+      "deps": []
+    },
+    {
+      "id": "note_01a2321da0b17649be5523c9a4ba4971",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-04 \u2014 Evaluate optional conv_ identifiers",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:52.209Z",
+      "updatedAt": "2026-12-01T14:58:52.209Z",
+      "code": "MC-04",
+      "status": "Backlog",
+      "deps": [
+        "MC-03"
+      ]
+    },
+    {
+      "id": "note_01a2321da526750bb85bf9950557ffbc",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-05 \u2014 Authenticated principal and service identity",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:53.350Z",
+      "updatedAt": "2026-12-01T14:58:53.350Z",
+      "code": "MC-05",
+      "status": "Backlog",
+      "deps": []
+    },
+    {
+      "id": "note_01a2321da9f5717ba1db606205c8874e",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-06 \u2014 Sign-in, invitations and team membership",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:54.581Z",
+      "updatedAt": "2026-12-01T14:58:54.581Z",
+      "code": "MC-06",
+      "status": "Backlog",
+      "deps": [
+        "MC-05"
+      ]
+    },
+    {
+      "id": "note_01a2321db0c673bc920b686170670589",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-07 \u2014 Closed hosted ingress and resource authorization",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:56.365Z",
+      "updatedAt": "2026-12-01T14:58:56.365Z",
+      "code": "MC-07",
+      "status": "Backlog",
+      "deps": [
+        "MC-05",
+        "MC-06"
+      ]
+    },
+    {
+      "id": "note_01a2321db617708f8870535d66bbc82f",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-08 \u2014 Trusted shared-agent execution policy",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:57.687Z",
+      "updatedAt": "2026-12-01T14:58:57.687Z",
+      "code": "MC-08",
+      "status": "Backlog",
+      "deps": [
+        "MC-07"
+      ]
+    },
+    {
+      "id": "note_01a2321dbb7a76268f0317fe2de53147",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-09 \u2014 Hosted composition and same-server pilot",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:58:59.066Z",
+      "updatedAt": "2026-12-01T14:58:59.066Z",
+      "code": "MC-09",
+      "status": "Backlog",
+      "deps": [
+        "MC-07",
+        "MC-08"
+      ]
+    },
+    {
+      "id": "note_01a2321dc005730c84465cf765e04a2e",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-10 \u2014 Consistent backup, restore and recovery",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:00.229Z",
+      "updatedAt": "2026-12-01T14:59:00.229Z",
+      "code": "MC-10",
+      "status": "Backlog",
+      "deps": [
+        "MC-09"
+      ]
+    },
+    {
+      "id": "note_01a2321dc47b756caf9f155ae6444ad9",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-11 \u2014 Connection-scoped clients and caches",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:01.372Z",
+      "updatedAt": "2026-12-01T14:59:01.372Z",
+      "code": "MC-11",
+      "status": "Backlog",
+      "deps": [
+        "MC-05"
+      ]
+    },
+    {
+      "id": "note_01a2321dca5171cea2e32d9457b67fde",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-12 \u2014 Local and hosted workspace switcher",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:02.866Z",
+      "updatedAt": "2026-12-01T14:59:02.866Z",
+      "code": "MC-12",
+      "status": "Backlog",
+      "deps": [
+        "MC-09",
+        "MC-11"
+      ]
+    },
+    {
+      "id": "note_01a2321dcfd17766a65777eea18405df",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-13 \u2014 Personal libraries and shared workspace ownership",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:04.273Z",
+      "updatedAt": "2026-12-01T14:59:04.273Z",
+      "code": "MC-13",
+      "status": "Backlog",
+      "deps": [
+        "MC-05",
+        "MC-07"
+      ]
+    },
+    {
+      "id": "note_01a2321dd43d714c940b3f5cae4e0b20",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-14 \u2014 Explicit cross-service library transfer",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:05.406Z",
+      "updatedAt": "2026-12-01T14:59:05.406Z",
+      "code": "MC-14",
+      "status": "Backlog",
+      "deps": [
+        "MC-11",
+        "MC-13"
+      ]
+    },
+    {
+      "id": "note_01a2321dd90377be9ad49acf6b23c9c0",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-15 \u2014 Shared operation catalog and intake policy",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:06.627Z",
+      "updatedAt": "2026-12-01T14:59:06.627Z",
+      "code": "MC-15",
+      "status": "Backlog",
+      "deps": [
+        "MC-07"
+      ]
+    },
+    {
+      "id": "note_01a2321dde1974e9a193f1c1fde99de5",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-16 \u2014 Scoped external message submission",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:07.929Z",
+      "updatedAt": "2026-12-01T14:59:07.929Z",
+      "code": "MC-16",
+      "status": "Backlog",
+      "deps": [
+        "MC-15"
+      ]
+    },
+    {
+      "id": "note_01a2321de315743680dcc6ebb6691118",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-17 \u2014 Work request receipts and bounded execution",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:09.205Z",
+      "updatedAt": "2026-12-01T14:59:09.205Z",
+      "code": "MC-17",
+      "status": "Backlog",
+      "deps": [
+        "MC-15",
+        "MC-16"
+      ]
+    },
+    {
+      "id": "note_01a2321de79a714a9da6610aaeb3e00d",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-18 \u2014 Authorized work events, results and follow-up",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:10.362Z",
+      "updatedAt": "2026-12-01T14:59:10.362Z",
+      "code": "MC-18",
+      "status": "Backlog",
+      "deps": [
+        "MC-17"
+      ]
+    },
+    {
+      "id": "note_01a2321dec6972b3983faa45aa8c2a75",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-19 \u2014 Origin links and controlled engineering escalation",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:11.594Z",
+      "updatedAt": "2026-12-01T14:59:11.594Z",
+      "code": "MC-19",
+      "status": "Backlog",
+      "deps": [
+        "MC-17",
+        "MC-18"
+      ]
+    },
+    {
+      "id": "note_01a2321df2a5735c9069e614b76aba5d",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-20 \u2014 Execution-host operation boundary",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:13.189Z",
+      "updatedAt": "2026-12-01T14:59:13.189Z",
+      "code": "MC-20",
+      "status": "Backlog",
+      "deps": [
+        "MC-08"
+      ]
+    },
+    {
+      "id": "note_01a2321df707721ab1a1bc998b168739",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-21 \u2014 Host enrollment, approval and revocation",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:14.311Z",
+      "updatedAt": "2026-12-01T14:59:14.311Z",
+      "code": "MC-21",
+      "status": "Backlog",
+      "deps": [
+        "MC-07",
+        "MC-20"
+      ]
+    },
+    {
+      "id": "note_01a2321dfb0373838e8dd1b5dd987751",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-22 \u2014 Outbound host connection and durable delivery",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:15.331Z",
+      "updatedAt": "2026-12-01T14:59:15.331Z",
+      "code": "MC-22",
+      "status": "Backlog",
+      "deps": [
+        "MC-21"
+      ]
+    },
+    {
+      "id": "note_01a2321dffd57089803f26108f72df71",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-23 \u2014 Host assignment and offline-state UI",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:16.565Z",
+      "updatedAt": "2026-12-01T14:59:16.565Z",
+      "code": "MC-23",
+      "status": "Backlog",
+      "deps": [
+        "MC-22",
+        "MC-11"
+      ]
+    },
+    {
+      "id": "note_01a2321e0542706eaafa245ba4727674",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-24 \u2014 Three-machine multi-agent coordination acceptance",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:17.954Z",
+      "updatedAt": "2026-12-01T14:59:17.954Z",
+      "code": "MC-24",
+      "status": "Backlog",
+      "deps": [
+        "MC-22",
+        "MC-23"
+      ]
+    },
+    {
+      "id": "note_01a2321e094d7404a42c5e184330bb01",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-25 \u2014 First external hosted agent service",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:18.989Z",
+      "updatedAt": "2026-12-01T14:59:18.989Z",
+      "code": "MC-25",
+      "status": "Backlog",
+      "deps": [
+        "MC-18",
+        "MC-19"
+      ]
+    },
+    {
+      "id": "note_01a2321e0e4d762c91462507f2fdb551",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-26 \u2014 Slack connector pilot",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:20.269Z",
+      "updatedAt": "2026-12-01T14:59:20.269Z",
+      "code": "MC-26",
+      "status": "Backlog",
+      "deps": [
+        "MC-18",
+        "MC-19"
+      ]
+    },
+    {
+      "id": "note_01a2321e12bd76819b780723a603076c",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-27 \u2014 Integrated experience, diagnostics and operator guide",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:21.405Z",
+      "updatedAt": "2026-12-01T14:59:21.405Z",
+      "code": "MC-27",
+      "status": "Backlog",
+      "deps": [
+        "MC-09",
+        "MC-18",
+        "MC-23"
+      ]
+    },
+    {
+      "id": "note_01a2321e17c1747c8a2f5a52b72d18cd",
+      "folderId": "folder_01a232191d8d76edaa4dd38b55c517f9",
+      "title": "MC-28 \u2014 Combined CI and pilot release acceptance",
+      "documentType": "markdown",
+      "type": "note",
+      "createdAt": "2026-12-01T14:59:22.689Z",
+      "updatedAt": "2026-12-01T14:59:22.689Z",
+      "code": "MC-28",
+      "status": "Backlog",
+      "deps": [
+        "MC-10",
+        "MC-12",
+        "MC-24",
+        "MC-27"
+      ]
+    }
+  ],
+  "worktree": "/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/minucrew-hosted",
+  "branch": "codex/minucrew-hosted",
+  "workspaceId": "workspace_01a2321f546175bb9396eacb41c39ab5",
+  "conversationId": "conversation_01a2321f54717088a454b08f1f339636",
+  "ownerIdentityId": "d1c39842-5f5d-444a-8fd6-4a2052a7915c",
+  "agents": [
+    {
+      "role": "foreman",
+      "id": "identity_a6730294b7b54c188f67bfc7189002e2",
+      "adapter": "pi"
+    },
+    {
+      "role": "builder",
+      "id": "identity_04d1ad2ff1e7440780df67cc6a3edf13",
+      "adapter": "codex"
+    },
+    {
+      "role": "reviewer",
+      "id": "identity_11902c7a924e4bff84727ee3ce391d75",
+      "adapter": "codex"
+    },
+    {
+      "role": "verifier",
+      "id": "identity_056a0e9d11e24423aac27653ff9f7ed9",
+      "adapter": "pi"
+    }
+  ]
+}
