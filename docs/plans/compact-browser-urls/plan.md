@@ -29,3 +29,7 @@ This crosses a shared browser/server route contract and overlaps `/workspaces` A
 - `pnpm web:check` — passed.
 - Package Playwright runner, one worker/no retries, isolated ports 59410–59414: `browser-urls.spec.ts` — 3 passed (v7, v4, legacy channel IDs); selected Activity tabs, contextual Search and main/thread copy-link cases — 3 passed.
 - `git diff --check` — passed. No dependencies, lockfiles, database IDs or API routes changed. Local checks are focused evidence, not the full-suite or release-package gate.
+
+## PR verification
+
+- PR #139 is ready for review. Initial CI passed macOS/Linux verification, package verification and browser shards 1/3. Shard 2 exposed four remaining old-URL selectors in two folder tests. Updated those selectors to use the shared encoder; both affected tests pass locally with one worker/no retries. Required CI must pass on the updated head before merge.
