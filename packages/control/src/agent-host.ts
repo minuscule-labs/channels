@@ -1542,7 +1542,9 @@ export class LocalAgentHost {
       let leaseLost = false;
       try {
         if (this.closed || this.quiescing) throw new LocalConfigurationRequestError("Agent host is unavailable", 409, "unavailable");
-        await this.assertConversationAdmission(conversationId);
+        // Stopping must remain available while a focused task owns execution.
+        // Restart still requires the normal admission check before any effects.
+        await this.assertConversationAdmission(conversationId, { allowRunningTask: !restart });
         const context = await this.baseContext(conversationId, agentIdentityId, actorIdentityId);
         workspaceId = context.conversation.workspaceId;
         const matches = context.bindings.filter(binding => binding.agentIdentityId === agentIdentityId);
@@ -3330,9 +3332,9 @@ export class LocalAgentHost {
     await relayToStop?.stop();
   }
 
-  private async assertConversationAdmission(conversationId: string): Promise<void> {
+  private async assertConversationAdmission(conversationId: string, options: { allowRunningTask?: boolean } = {}): Promise<void> {
     const conversation = await this.options.client.getConversation(conversationId);
-    if (conversation.thread?.task && (conversation.thread.task.closedAt || !taskTerminal(conversation.thread.task))) {
+    if (conversation.thread?.task && (conversation.thread.task.closedAt || (!options.allowRunningTask && !taskTerminal(conversation.thread.task)))) {
       throw new LocalConfigurationRequestError("Focused task is running or closed", 409, "unavailable");
     }
     if (this.conversationAdmissionFences.has(conversationId)
