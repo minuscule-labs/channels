@@ -10,6 +10,6 @@ The private record stores message IDs, sequence bounds, context limits and sessi
 
 Steering, authored Skill invocations and focused task execution retain their existing dispatch paths. A Skill or steering message ends an ordinary group. Wake policies remain in force: unaddressed peer replies are context and cannot independently wake agents. Bindings need a recoverable Runtime and group-capable private cursor store; legacy ports and custom stores without these optional methods retain sequential delivery. Built-in memory and SQLite Relay stores support grouping, with an additive SQLite migration.
 
-The activity strip describes counts as pending messages. Counts continue to use the existing exact/lower-bound contract and show Checking backlog when the remaining count is unknown. The API field name `queuedTurns` is retained for compatibility.
+The activity strip describes counts as pending messages. Counts use the existing exact/lower-bound contract. An inexact zero count adds no queue label, preserving the actual active phase and elapsed time without implying a backlog scan. The API field name `queuedTurns` is retained for compatibility.
 
 Focused implementation and verification evidence is recorded in the [plan](plans/conversation-message-batching/plan.md). Full integration CI and release acceptance remain separate gates.
