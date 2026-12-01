@@ -58,6 +58,8 @@ interface LocalInitializationState extends LegacyLocalProfile {
 
 export interface LocalProductAppOptions {
   dataDirectory?: string;
+  /** Copied-data UI preview: no executable Runtime adapters or authored Skill publication. */
+  uiPreview?: boolean;
   workspaceRoot?: string;
   workspaceName?: string;
   selectWorkspaceRoot?: boolean;
@@ -393,6 +395,22 @@ export async function createLocalProductApp(
   options: LocalProductAppOptions,
 ): Promise<LocalProductApp> {
   const dataDirectory = resolveConversationsDataDirectory({ explicit: options.dataDirectory });
+  let previewMarker: unknown;
+  try { previewMarker = JSON.parse(await readFile(join(dataDirectory, "preview.json"), "utf8")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  if (options.uiPreview) {
+    const marker = previewMarker as { kind?: string; version?: number; sourceDirectory?: string } | undefined;
+    if (marker?.kind !== "channels-ui-preview" || marker.version !== 1 || !marker.sourceDirectory) {
+      throw new Error("UI preview requires data created by pnpm dev:snapshot");
+    }
+    const canonicalData = await realpath(dataDirectory);
+    const canonicalSource = await realpath(marker.sourceDirectory);
+    if (canonicalData === canonicalSource || canonicalData.startsWith(canonicalSource + "/")) {
+      throw new Error("UI preview cannot use the source data directory");
+    }
+  } else if (previewMarker !== undefined) {
+    throw new Error("Copied preview data must be opened with pnpm dev:preview; live agents are disabled");
+  }
   let workspaceRoot: string | undefined;
   if (options.workspaceRoot !== undefined) {
     const requestedWorkspaceRoot = resolve(options.workspaceRoot);
@@ -519,9 +537,10 @@ export async function createLocalProductApp(
       sessionKeyPath: join(dataDirectory, "browser-session.key"),
       webUrl: options.webUrl ?? localConversationsUrl(DEFAULT_WEB_PORT),
       port: options.controlPort ?? DEFAULT_CONTROL_PORT,
-      runtimes: { ...options.runtimes, [options.runtimeAdapter]: options.runtime },
-      autoResumeOfflineAgents: true,
-      authoredSkillPublicationEnabled: options.authoredSkillPublicationEnabled,
+      // Preview never registers real adapters, even if a caller supplies one.
+      runtimes: options.uiPreview ? {} : { ...options.runtimes, [options.runtimeAdapter]: options.runtime },
+      autoResumeOfflineAgents: !options.uiPreview,
+      authoredSkillPublicationEnabled: options.uiPreview ? false : options.authoredSkillPublicationEnabled,
       onAudit: options.onAudit,
       onDiagnostic: options.onDiagnostic,
     });

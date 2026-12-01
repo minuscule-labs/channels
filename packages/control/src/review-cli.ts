@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn, type ChildProcess } from "node:child_process";
 import { parseArgs } from "node:util";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { LocalManagedRuntimePort } from "./agent-host.ts";
@@ -140,6 +141,7 @@ async function main(): Promise<void> {
       "no-open": { type: "boolean", default: false },
       "live-pi": { type: "boolean", default: false },
       local: { type: "boolean", default: false },
+      preview: { type: "boolean", default: false },
       "data-dir": { type: "string" },
       "pi-module": { type: "string" },
       "codex-module": { type: "string" },
@@ -148,7 +150,7 @@ async function main(): Promise<void> {
     strict: true,
   });
   if (values.help) {
-    console.log(`Usage: pnpm dev [-- options]\n       pnpm local [-- options]\n\nOptions:\n  --conversations-port <port>  Conversations API port (default 47510)\n  --control-port <port>   local control port (default 47511)\n  --web-port <port>       web client port (default 47512)\n  --cwd <path>            private Workspace root\n  --local                  use persistent local data and per-agent runtimes\n  --data-dir <path>        persistent local data directory (default ~/.minu/channels)\n  --live-pi               enable startable live Pi execution in disposable review mode\n  --pi-module <module>    Pi Runtime module (defaults to sibling runtime build)\n  --codex-module <module> Codex Runtime module for persistent local mode\n  --no-open               print launch URL instead of opening a browser\n  -h, --help              show help`);
+    console.log(`Usage: pnpm dev [-- options]\n       pnpm local [-- options]\n\nOptions:\n  --conversations-port <port>  Conversations API port (default 47510)\n  --control-port <port>   local control port (default 47511)\n  --web-port <port>       web client port (default 47512)\n  --cwd <path>            private Workspace root\n  --preview                use copied preview data with all agent execution disabled\n  --local                  use persistent local data and per-agent runtimes\n  --data-dir <path>        persistent local data directory (default ~/.minu/channels)\n  --live-pi               enable startable live Pi execution in disposable review mode\n  --pi-module <module>    Pi Runtime module (defaults to sibling runtime build)\n  --codex-module <module> Codex Runtime module for persistent local mode\n  --no-open               print launch URL instead of opening a browser\n  -h, --help              show help`);
     return;
   }
 
@@ -158,11 +160,14 @@ async function main(): Promise<void> {
   if (new Set([conversationsPort, controlPort, webPort]).size !== 3) {
     throw new Error("Review service ports must be distinct");
   }
-  const webUrl = localConversationsUrl(webPort);
-  const persistent = values.local;
-  const runtimes = persistent ? await loadLocalRuntimes({ pi: values["pi-module"], codex: values["codex-module"] }) : undefined;
+  if (values.preview && (values.local || values["live-pi"] || values["pi-module"] || values["codex-module"])) {
+    throw new Error("Preview cannot enable live Runtime adapters");
+  }
+  const webUrl = values.preview ? `http://localhost:${webPort}/` : localConversationsUrl(webPort);
+  const persistent = values.local || values.preview;
+  const runtimes = persistent && !values.preview ? await loadLocalRuntimes({ pi: values["pi-module"], codex: values["codex-module"] }) : undefined;
   const managedRuntime: LocalReviewManagedRuntime | undefined = persistent
-    ? { adapter: "pi", runtime: runtimes!.pi, personaPrompt: PERSONA }
+    ? { adapter: "pi", runtime: values.preview ? { async status() { return "offline" as const; } } : runtimes!.pi, personaPrompt: PERSONA }
     : values["live-pi"] ? await loadPiRuntime(values["pi-module"]) : undefined;
   const onAudit = (event: LocalControlAuditEvent) => {
     process.stderr.write(`${JSON.stringify({ source: persistent ? "minu-channels-local" : "minu-channels-review", ...event })}\n`);
@@ -173,7 +178,8 @@ async function main(): Promise<void> {
       controlPort,
       webUrl,
       workspaceRoot: values.cwd,
-      dataDirectory: values["data-dir"],
+      dataDirectory: values["data-dir"] ?? (values.preview ? resolve(homedir(), ".minu/channels-preview") : undefined),
+      uiPreview: values.preview,
       runtimeAdapter: managedRuntime!.adapter,
       runtime: managedRuntime!.runtime,
       runtimes,
@@ -201,6 +207,7 @@ async function main(): Promise<void> {
       detached: process.platform !== "win32",
       env: {
         ...process.env,
+        VITE_CHANNELS_PREVIEW: values.preview ? "1" : "0",
         VITE_CHANNELS_PROXY_TARGET: gateway.endpoint,
         MINU_CHANNELS_SERVICE_TOKEN: app.conversationsServiceToken,
         VITE_CHANNELS_CONTROL_PROXY_TARGET: app.controlEndpoint,
@@ -237,12 +244,13 @@ async function main(): Promise<void> {
     // socket while retaining the product hostname for the browser launch URL.
     await waitForWeb(`http://127.0.0.1:${webPort}/`, vite, () => viteSpawnError);
     const launchUrl = app.issueBrowserLaunchUrl();
+    if (values.preview) console.log("UI PREVIEW — copied data, agents disabled, production unchanged.");
     console.log(`\nMinuCrew ${persistent ? "local app" : "review app"} is ready`);
     console.log(`  Web:      ${webUrl}`);
     console.log(`  Conversations: ${app.conversationsEndpoint}`);
     console.log(`  Control:  ${app.controlEndpoint}`);
     console.log(`  Handles:  ${persistent ? "@you, @builder" : "@you, @builder, @reviewer"}`);
-    console.log(managedRuntime
+    console.log(values.preview ? "  Agent:    all execution disabled; copied sessions cannot resume" : managedRuntime
       ? persistent
         ? "  Agent:    previously active agents resume idle; click Start for a new agent, then mention it for a response"
         : "  Agent:    click Start for @builder, then mention it for a live Pi response"
@@ -254,7 +262,7 @@ async function main(): Promise<void> {
     if (persistent && "initialized" in app) {
       console.log(`  Setup:    ${app.initialized ? "created a fresh local Workspace" : "reopened existing local data"}`);
     }
-    console.log(`  Runtime:  ${managedRuntime
+    console.log(`  Runtime:  ${values.preview ? "disabled (UI preview only)" : managedRuntime
       ? persistent ? "Pi/Codex (resumes previously active sessions on startup)" : "live Pi (starts only on explicit click)"
       : "deterministic simulation"}`);
     if (values["no-open"]) {

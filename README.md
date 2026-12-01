@@ -84,6 +84,15 @@ pnpm local
 
 Normal launch opens browser onboarding when no Workspace exists. Passing a path remains a non-interactive shortcut that creates the initial Workspace and Builder agent. Use `.` for the current directory, `--workspace-name` to override the inferred name, `--no-open` to print the one-time browser URL, or `--data-dir` for an independent installation.
 
+For UI review against a copy of your current conversations, without stopping or upgrading production:
+
+```bash
+pnpm dev:snapshot
+pnpm dev:preview
+```
+
+This uses separate data and ports, live UI refresh, and disables all agent execution. See [local development alongside production](docs/local-development.md) for setup, refreshing the copy and isolation details.
+
 For a persistent development app rooted in this checkout:
 
 ```bash
