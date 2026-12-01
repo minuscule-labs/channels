@@ -77,7 +77,7 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
   await expect(page.getByRole("menuitem")).toHaveText([/Queue message/, /Steer @builder now/]);
   await expect(page.getByRole("menuitem", { name: /Steer @builder now/ })).toBeEnabled();
   // A healthy menu holds only its two actions and shortcuts, no explanatory text.
-  await expect(page.getByRole("menu")).toHaveText(/^Queue message↵Steer @builder now(⌘|Ctrl)⇧↵$/);
+  await expect(page.getByRole("menu")).toHaveText(/^Queue message↵Steer @builder now(⌘⇧↵|Ctrl\+Shift\+Enter)$/);
   await page.screenshot({ path: info.outputPath("composer-steering-menu.png") });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);

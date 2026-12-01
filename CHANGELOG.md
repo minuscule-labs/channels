@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.0.50
+
+Release overview: [Search, steering and clearer agent context](docs/releases/v0.0.50.md).
+
+- Add Workspace message search, Conversation-name lookup and In/From/When filters. Search includes thread replies, opens the exact matching message and retains filter state through Back and refresh. Backfill searchable text for existing messages on startup.
+- Add explicit steering for verified active Codex turns, with reviewed turn targets, durable receipts and lookup after uncertain responses. Queue remains the default; unsupported adapters, images and authored-skill mutations remain unavailable for steering.
+- Let authors edit or cancel eligible pending messages from the message menu, use Up from an empty composer to edit the latest pending message, and convert an eligible queued message through its Queued delivery popup. Seal revisions before any Runtime context admission and preserve drafts, loaded history and message identity across conflicts.
+- Show observed model/effort separately from saved launch settings across agent settings, mentions and participant details. Preserve saved model choices when discovery fails, without starting a worker to inspect its profile.
+- Attribute new external API/MCP threads to a stable public Agent name while retaining the authorizing human separately. Keep private key names private and existing credential permissions unchanged.
+- Show aggregate thread unread counts and order Conversations by recent activity. Simplify human thread actions to discussion and copy workflows; focused task creation/reporting remains an agent workflow.
+- Make focused tasks inherit the Workspace turn limit and add Indefinite turns while retaining bounded Runtime requests and cancellation. Isolate development browser-session cookies by port so installed and development apps can coexist.
+- Add public migrations `0017_message_search_text` through `0020_steering_intents`, preserving existing messages and snapshots. Pin Runtime `8bc7b75bc5bfa54d0f8d94e0fd987579bfde9340`. Stabilize the timeout-policy test with a controlled clock and accept the platform-specific steering shortcut in browser coverage.
+
 ## 0.0.49
 
 Release overview: [Local MCP and focused task threads](docs/releases/v0.0.49.md).
