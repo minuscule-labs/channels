@@ -9,7 +9,7 @@ import { BoundedServiceLog } from "../src/service-log.ts";
 import { requestServiceBrowserLaunchUrl, startServiceOpenBroker } from "../src/service-open.ts";
 import { requestServiceRestart, startServiceRestartBroker } from "../src/service-restart.ts";
 
-async function fixture(options: { ready?: boolean } = {}) {
+async function fixture(options: { ready?: boolean; lifecycleTimeoutMs?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), "minu-channels-service-"));
   const home = join(root, "home");
   const data = join(root, "data & private");
@@ -51,7 +51,8 @@ async function fixture(options: { ready?: boolean } = {}) {
     platform: "darwin",
     runCommand,
     environmentPath: "/opt/homebrew/bin:/usr/bin:/bin & tools",
-    lifecycleTimeoutMs: 25,
+    // Successful readiness writes use real filesystem I/O under shared CI load.
+    lifecycleTimeoutMs: options.lifecycleTimeoutMs ?? 2_000,
     pollIntervalMs: 1,
   });
   return {
@@ -138,7 +139,7 @@ test("waits for the selected launchd process to stop before updating", async () 
 });
 
 test("does not report a launchd process as started before product readiness", async () => {
-  const { root, service } = await fixture({ ready: false });
+  const { root, service } = await fixture({ ready: false, lifecycleTimeoutMs: 25 });
   try {
     await assert.rejects(service.start(), /did not start in time/);
     const status = await service.status();
