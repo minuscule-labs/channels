@@ -77,7 +77,7 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
   await expect(page.getByRole("menuitem")).toHaveText([/Queue message/, /Steer @builder now/]);
   await expect(page.getByRole("menuitem", { name: /Steer @builder now/ })).toBeEnabled();
   // A healthy menu holds only its two actions and shortcuts, no explanatory text.
-  await expect(page.getByRole("menu")).toHaveText(/^Queue message↵Steer @builder now(⌘|Ctrl)⇧↵$/);
+  await expect(page.getByRole("menu")).toHaveText(/^Queue message↵Steer @builder now(⌘⇧↵|Ctrl\+Shift\+Enter)$/);
   await page.screenshot({ path: info.outputPath("composer-steering-menu.png") });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -241,9 +241,17 @@ test("edits and cancels pending messages and preserves an edit when dispatch win
   await expect(conflict.getByRole("status")).toContainText("Delivery began before your edit");
   await expect(edit).toHaveValue("Keep this edit after dispatch begins");
   await expect(composer).toHaveValue("Independent composer draft");
+});
 
+test("keeps pending thread edits and unavailable steering in the thread pane", async ({ page, request }, info) => {
+  const data = await open(page, request);
+  const rootResponse = await request.post(`${api}/conversations/${data.conversationId}/messages`, {
+    data: { participantId: data.authorId, to: [], body: "Thread editing context" },
+  });
+  expect(rootResponse.ok()).toBe(true);
+  const root = (await rootResponse.json()).message as { id: string };
   const threadResponse = await request.post(`${api}/conversations/${data.conversationId}/threads`, {
-    data: { actorIdentityId: data.authorId, rootMessageId: racing.id },
+    data: { actorIdentityId: data.authorId, rootMessageId: root.id },
   });
   expect(threadResponse.ok()).toBe(true);
   const threadData = await threadResponse.json();

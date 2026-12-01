@@ -3292,10 +3292,12 @@ test("relay resolves Conversation timeout policy once and applies it to the turn
   };
   const errors: Error[] = [];
   let policyReads = 0;
+  let elapsed = 0;
   const relay = new ConversationRuntimeRelay({
     ...baseOptions,
     turnPollIntervalMs: 5,
-    resolveTurnTimeoutMs: async () => { policyReads++; return 30; },
+    monotonicNow: () => elapsed,
+    resolveTurnTimeoutMs: async () => { policyReads++; return 60_000; },
     onError(_binding, error) {
       errors.push(error);
     },
@@ -3306,6 +3308,8 @@ test("relay resolves Conversation timeout policy once and applies it to the turn
       participantId: "user",
       body: "@agent-a deliberately never complete",
     });
+    await waitUntil(async () => runtime.startCount === 1);
+    elapsed = 60_001;
     await waitUntil(async () => errors.length > 0);
     assert.match(errors[0]!.message, /Timed out waiting for agent turn|Agent turn retry deadline expired|Operation deadline expired/);
     assert.equal(runtime.startCount, 1);
