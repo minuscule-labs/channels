@@ -1,4 +1,4 @@
-# MinuChannels Web Client — MVP
+# MinuCrew Web Client — MVP
 
 **Status:** Reviewable collaboration, Workspace agent creation, private configuration, Conversation administration, and explicit managed-session lifecycle UI
 
@@ -8,7 +8,7 @@ Provide a responsive local-first human collaboration client for discovering Work
 
 ## Architecture
 
-MinuChannels is one product with modular internals:
+MinuCrew is one product with modular internals:
 
 ```text
 Browser ⇄ Conversations HTTP/SSE ⇄ internal agent host ⇄ MinuRuntime sessions
@@ -37,7 +37,7 @@ The browser must never open private storage, receive Runtime credentials/session
 - Owner/admin agent creation on the Workspace Agents page, with agent type fixed by the UI and display-name-derived handles. General, Skills, and Runtime tabs configure the agent before creation; identity details remain editable afterward.
 - Conversation participant dialogs choose existing Workspace agents rather than create identities. The current human is included automatically, and existing human/service participants stay editable so saved rosters are not silently changed.
 - Named Conversation creation from selected active Workspace members.
-- Existing-Conversation participant administration with optimistic roster revisions and conflict recovery. Owner/admin channel sidebar popups offer Settings as their last item, opening the same name, participants, and working-folder modal without navigating away. This replaces the header cog without changing the modal's save behavior. Settled Conversations must be reopened before editing.
+- Existing-Conversation participant administration with optimistic roster revisions and conflict recovery. Owner/admin Conversation sidebar popups offer Settings as their last item, opening the same name, participants, and working-folder modal without navigating away. This replaces the header cog without changing the modal's save behavior. Settled Conversations must be reopened before editing.
 - Individual session actions live exclusively in each agent's popup in both roster layouts, not as inline row buttons. **Start agent** starts an unbound agent or resumes an intentionally stopped current session; **Reconnect** remains distinct for detached sessions. **New session with context** and **Fresh session** create separate Runtime sessions, with the latter excluding Conversation messages through its activation boundary. Bulk **Start eligible agents** intentionally includes stopped sessions and resumes them explicitly; it does not reconnect detached sessions. Capabilities, pending guards, and archived read-only state remain authoritative. Pending operations disable conflicting lifecycle actions, not participant inspection: **Details & diagnostics** remains reachable for the affected and other participants. Busy individual/bulk confirmations offer **Close** and **View diagnostics** without canceling the underlying operation; local request timing does not claim host acceptance. Details distinguish snapshot receipt from binding verification, warn on stale/failed status refreshes, and offer read-only refresh through the existing status query.
 - Explicit Start, both new-session modes, Reconnect, and Stop actions with confirmation, bounded pending/error state, and redacted status refresh. Stop interrupts active work, fences and discards queued work through the stop boundary, preserves the current Runtime session, and waits for explicit Start before processing later messages. Transient action errors in chat, participant administration, agent configuration, and Workspace forms have dismiss controls; dismissal does not erase drafts, persisted diagnostics, or availability/authorization state.
 - Bulk-agent results can be collapsed, restored, or dismissed. New bulk operations show fresh expanded results. Conversation-local feedback and drawers reset on navigation, and late lifecycle callbacks retain their original Conversation's cache keys rather than affecting the newly opened chat.

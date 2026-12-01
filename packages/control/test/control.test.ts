@@ -1399,7 +1399,7 @@ test("review app seeds a disposable Workspace and authenticated presentation sta
     const workspaces = await client.listWorkspaces();
     assert.deepEqual(workspaces.map(({ id, name }) => ({ id, name })), [{
       id: app.workspaceId,
-      name: "MinuChannels Review",
+      name: "MinuCrew Review",
     }]);
     assert.equal((await client.listWorkspaceConversations(app.workspaceId))[0]?.name, "product-review");
     const messages = await client.listMessages(app.conversationId);
@@ -1461,7 +1461,7 @@ test("local production web server serves the SPA and proxies product APIs", asyn
   const webDirectory = await mkdtemp(join(tmpdir(), "minu-local-web-"));
   await mkdir(join(webDirectory, "assets"));
   await Promise.all([
-    writeFile(join(webDirectory, "index.html"), "<main>MinuChannels production</main>"),
+    writeFile(join(webDirectory, "index.html"), "<main>MinuCrew production</main>"),
     writeFile(join(webDirectory, "assets", "app.js"), "console.log('minu')"),
   ]);
   const conversationsBackend = createNodeServer((request, response) => {
@@ -1506,7 +1506,7 @@ test("local production web server serves the SPA and proxies product APIs", asyn
     }), 200);
     const spa = await fetch(`${web.endpoint}/app/workspaces/workspace/conversations/conversation`);
     assert.equal(spa.status, 200);
-    assert.match(await spa.text(), /MinuChannels production/);
+    assert.match(await spa.text(), /MinuCrew production/);
     const asset = await fetch(`${web.endpoint}/assets/app.js`);
     assert.equal(asset.headers.get("cache-control"), "public, max-age=31536000, immutable");
     assert.match(await asset.text(), /console\.log/);
@@ -1528,7 +1528,7 @@ test("local production web server serves the SPA and proxies product APIs", asyn
     quiescing = true;
     const blocked = await fetch(`${web.endpoint}/identities`, { method: "POST" });
     assert.equal(blocked.status, 503);
-    assert.deepEqual(await blocked.json(), { error: "MinuChannels is restarting" });
+    assert.deepEqual(await blocked.json(), { error: "MinuCrew is restarting" });
     assert.equal((await fetch(`${web.endpoint}/local/workspaces/workspace/config`, { method: "PATCH" })).status, 503);
     assert.equal((await fetch(`${web.endpoint}/conversations/conversation/messages`, { method: "POST" })).status, 200);
     assert.equal((await fetch(`${web.endpoint}/identities`)).status, 200);
@@ -1895,9 +1895,9 @@ test("a harness that needs its own sign-in surfaces its fixed instruction; other
     await configuration.updateWorkspaceConfiguration(workspace.id, owner.id, { rootUri: root });
     await assert.rejects(configuration.getWorkspaceRuntimeOptions(workspace.id, "claude-code", owner.id),
       (error: Error & { status?: number }) => error.message === "Claude Code is not logged in; run `claude` to sign in" && error.status === 409);
-    for (const [adapter, text] of [["codex-missing", "Codex is not installed; install `codex` and restart Channels"],
+    for (const [adapter, text] of [["codex-missing", "Codex is not installed; install `codex` and restart MinuCrew"],
       ["codex-login", "Codex is not logged in; run `codex login`"],
-      ["claude-missing", "Claude Code is not installed; install `claude` and restart Channels"],
+      ["claude-missing", "Claude Code is not installed; install `claude` and restart MinuCrew"],
       ["claude-old", "This Claude Code version is not supported; update `claude`"]]) {
       await assert.rejects(configuration.getWorkspaceRuntimeOptions(workspace.id, adapter, owner.id),
         (error: Error & { status?: number }) => error.message === text && error.status === 409);

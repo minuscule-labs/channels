@@ -1,11 +1,11 @@
-# MinuChannels
+# MinuCrew
 
-MinuChannels is a local-first collaboration app where humans and coding agents work together in shared Conversations.
+MinuCrew is a local-first collaboration app where humans and coding agents work together in shared Conversations.
 
 It runs on one computer, stores product data locally, and uses [MinuRuntime](https://github.com/minuscule-labs/runtime) to execute isolated agent sessions through Pi.
 
 > [!IMPORTANT]
-> MinuChannels is currently a single-user, loopback-only alpha for macOS and Linux. Do not expose its ports to another machine or an untrusted local user.
+> MinuCrew is currently a single-user, loopback-only alpha for macOS and Linux. Do not expose its ports to another machine or an untrusted local user.
 
 ## What it includes
 
@@ -25,6 +25,8 @@ It runs on one computer, stores product data locally, and uses [MinuRuntime](htt
 - A self-contained release package with the web app, migrations, and pinned Runtime
 
 See [Product boundary](docs/product-boundary.md) for what belongs to the MVP and what remains future work. See the [web bundle performance backlog](docs/web-performance.md) for the deferred client-load optimization plan.
+
+Product branding is MinuCrew; existing `minu-channels` commands, package/artifact names, local data paths, service identities, and API/MCP contracts remain unchanged.
 
 ## Install a release
 
@@ -184,8 +186,8 @@ pnpm web:test
 pnpm web:test:browser
 ```
 
-Release maintainers should follow [Releasing MinuChannels](docs/releasing.md).
+Release maintainers should follow [Releasing MinuCrew](docs/releasing.md).
 
 ## License
 
-MinuChannels is licensed under the [Apache License 2.0](LICENSE).
+MinuCrew is licensed under the [Apache License 2.0](LICENSE).

@@ -68,7 +68,7 @@ export async function acquireConversationsDataDirectoryLock(
     // do not take the SQLite lock. Stop those installations before upgrading.
     const existing = await inspectLock(lockPath, ownerPath);
     if (existing.kind === "live" || existing.kind === "initializing") {
-      throw new Error(`MinuChannels is already using data directory: ${dataDirectory}`);
+      throw new Error(`MinuCrew is already using data directory: ${dataDirectory}`);
     }
     await rm(lockPath, { recursive: true, force: true });
     await mkdir(lockPath, { mode: 0o700 });
@@ -107,13 +107,13 @@ async function acquireLockDatabase(dataDirectory: string): Promise<() => void> {
   try {
     ({ DatabaseSync } = await import("node:sqlite"));
   } catch {
-    throw new Error("MinuChannels data-directory locking requires Node.js 22.13 or newer, or Node.js 22.5+ with --experimental-sqlite");
+    throw new Error("MinuCrew data-directory locking requires Node.js 22.13 or newer, or Node.js 22.5+ with --experimental-sqlite");
   }
   const databasePath = join(await realpath(join(dataDirectory, "run")), "instance-lock.sqlite");
   // Serialize same-process initialization too: closing a separate filesystem descriptor
   // for this inode could otherwise release that process's POSIX SQLite locks.
   if (heldLockDatabases.has(databasePath)) {
-    throw new Error(`MinuChannels is already using data directory: ${dataDirectory}`);
+    throw new Error(`MinuCrew is already using data directory: ${dataDirectory}`);
   }
   heldLockDatabases.add(databasePath);
   try {
@@ -126,7 +126,7 @@ async function acquireLockDatabase(dataDirectory: string): Promise<() => void> {
     const metadata = await lstat(databasePath);
     if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1
       || (typeof process.getuid === "function" && metadata.uid !== process.getuid())) {
-      throw new Error("MinuChannels data-directory lock database is redirected or not owned by this user");
+      throw new Error("MinuCrew data-directory lock database is redirected or not owned by this user");
     }
     if ((metadata.mode & 0o777) !== 0o600) await chmod(databasePath, 0o600);
     const database = new DatabaseSync(databasePath);
@@ -152,7 +152,7 @@ async function acquireLockDatabase(dataDirectory: string): Promise<() => void> {
     heldLockDatabases.delete(databasePath);
     const errcode = (error as { errcode?: unknown } | null)?.errcode;
     if (typeof errcode === "number" && (errcode & 0xff) === 5) {
-      throw new Error(`MinuChannels is already using data directory: ${dataDirectory}`);
+      throw new Error(`MinuCrew is already using data directory: ${dataDirectory}`);
     }
     throw error;
   }

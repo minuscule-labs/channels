@@ -33,7 +33,7 @@ async function chooseLocalFolder(): Promise<string | undefined> {
     try {
       const { stdout } = await execFileAsync("/usr/bin/osascript", [
         "-e",
-        "POSIX path of (choose folder with prompt \"Choose a MinuChannels Workspace source folder\")",
+        "POSIX path of (choose folder with prompt \"Choose a MinuCrew Workspace source folder\")",
       ], { signal });
       return normalizedSelectedPath(stdout);
     } catch (error) {
@@ -43,7 +43,7 @@ async function chooseLocalFolder(): Promise<string | undefined> {
   }
   if (process.platform === "linux") {
     try {
-      const { stdout } = await execFileAsync("zenity", ["--file-selection", "--directory", "--title=Choose a MinuChannels Workspace source folder"], { signal });
+      const { stdout } = await execFileAsync("zenity", ["--file-selection", "--directory", "--title=Choose a MinuCrew Workspace source folder"], { signal });
       return normalizedSelectedPath(stdout);
     } catch (error) {
       if ((error as { code?: unknown }).code === 1) return undefined;

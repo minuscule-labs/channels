@@ -216,7 +216,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
   const composer = page.getByRole("combobox", { name: "Conversation message" });
   await expect(composer).toHaveAttribute("rows", "2");
-  await expect(composer).toHaveAttribute("placeholder", "Message #Channel");
+  await expect(composer).toHaveAttribute("placeholder", "Message #Conversation");
   const sendButton = page.getByRole("button", { name: "Send message", exact: true });
   await expect(sendButton).toHaveText("");
   await expect(page.getByText(/@mention wakes an agent|Sending as @david/)).toHaveCount(0);
@@ -227,7 +227,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
     value: agent.identityId,
   });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(composer).toHaveAttribute("placeholder", "Message #Channel");
+  await expect(composer).toHaveAttribute("placeholder", "Message #Conversation");
   await expect(page.getByText("Sending as @david", { exact: true })).toHaveCount(0);
 
   const compactHeight = await composer.evaluate((element) => element.clientHeight);
@@ -348,7 +348,7 @@ test("tracks durable unread mentions and plays only opt-in contextual sound", as
   const unread = page.getByLabel(/1 unread message, 1 direct mention/).first();
   await expect(unread).toBeVisible({ timeout: 10_000 });
   await expect(page.getByLabel("Selected Workspace").first().locator("option:checked")).toContainText("1 unread");
-  await expect(page).toHaveTitle(/\(1\) MinuChannels/);
+  await expect(page).toHaveTitle(/\(1\) MinuCrew/);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __soundCount: number }).__soundCount)).toBe(0);
 
   await changeNotificationSound(page, workspace.name, "mentions");
@@ -359,7 +359,7 @@ test("tracks durable unread mentions and plays only opt-in contextual sound", as
   await page.getByRole("link", { name: /browser-collaboration/ }).first().click();
   await expect(page.getByText("Agent reply", { exact: true })).toBeVisible();
   await expect(page.getByLabel(/unread message/)).toHaveCount(0);
-  await expect(page).toHaveTitle("MinuChannels");
+  await expect(page).toHaveTitle("MinuCrew");
   await changeNotificationSound(page, workspace.name, "off");
   await page.getByRole("link", { name: /alternate-collaboration/ }).first().click();
   await request.post(`${fixtureBase}/peer-message?body=Muted%20agent%20reply`);
@@ -448,7 +448,7 @@ test("tracks an inactive visited Workspace incrementally with cursor-bounded req
   await request.post(`${fixtureBase}/peer-message?workspace=inactive&body=Subsequent%20live`);
   await expect(page.getByLabel("Selected Workspace").first().locator(`option[value="${secondary.id}"]`)).toContainText("2 unread", { timeout: 10_000 });
   await expect.poll(() => page.evaluate(() => (window as unknown as { __soundCount: number }).__soundCount)).toBe(2);
-  await expect(page).toHaveTitle(/\(2\) MinuChannels/);
+  await expect(page).toHaveTitle(/\(2\) MinuCrew/);
   await expect.poll(() => messageRequests.some((requestUrl) => {
     const url = new URL(requestUrl);
     return url.searchParams.has("afterSequence") && url.searchParams.get("limit") === "100";

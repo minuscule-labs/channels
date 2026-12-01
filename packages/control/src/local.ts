@@ -193,7 +193,7 @@ function parseProfile(value: string): LocalProfile {
       builderIdentityId: candidate.builderIdentityId as string,
     };
   }
-  throw new Error("Local MinuChannels profile is invalid or unsupported");
+  throw new Error("Local MinuCrew profile is invalid or unsupported");
 }
 
 async function readProfile(path: string): Promise<LocalProfile | undefined> {
@@ -215,7 +215,7 @@ async function writeProfile(path: string, profile: LocalProfile): Promise<void> 
 async function validateProfile(client: ConversationClient, profile: LocalProfile): Promise<void> {
   const human = await client.getIdentity(profile.currentHumanIdentityId);
   if (human.type !== "human") {
-    throw new Error("Local MinuChannels profile does not match the collaboration database");
+    throw new Error("Local MinuCrew profile does not match the collaboration database");
   }
   if (profile.version === PROFILE_VERSION) return;
   const [workspace, conversation, builder] = await Promise.all([
@@ -224,7 +224,7 @@ async function validateProfile(client: ConversationClient, profile: LocalProfile
     client.getIdentity(profile.builderIdentityId),
   ]);
   if (builder.type !== "agent" || conversation.workspaceId !== workspace.id) {
-    throw new Error("Local MinuChannels profile does not match the collaboration database");
+    throw new Error("Local MinuCrew profile does not match the collaboration database");
   }
 }
 
@@ -322,7 +322,7 @@ async function initializeProfile(
       id: state.workspaceId,
       slug: state.workspaceSlug,
       name: state.workspaceName,
-      description: "Local MinuChannels Workspace.",
+      description: "Local MinuCrew Workspace.",
     });
   }
   const members = new Set((await client.listWorkspaceMembers(state.workspaceId)).map(({ identityId }) => identityId));
@@ -494,7 +494,7 @@ export async function createLocalProductApp(
           }
         }
         if (matches.length === 0) {
-          throw new Error(`No existing Workspace uses source folder: ${workspaceRoot}. Add it from the MinuChannels navigation instead.`);
+          throw new Error(`No existing Workspace uses source folder: ${workspaceRoot}. Add it from the MinuCrew navigation instead.`);
         }
         if (matches.length > 1) {
           throw new Error(`More than one Workspace uses source folder: ${workspaceRoot}. Start without a directory and choose one in the app.`);

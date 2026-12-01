@@ -157,7 +157,7 @@ async function serveStatic(
   const path = await regularFile(requested) ? requested : resolve(webDirectory, "index.html");
   if (!(await regularFile(path))) {
     response.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
-    response.end("MinuChannels web assets are not built.\n");
+    response.end("MinuCrew web assets are not built.\n");
     return;
   }
   const file = await stat(path);
@@ -192,7 +192,7 @@ export async function createLocalWebServer(
   const webDirectory = resolve(options.webDirectory);
   const indexPath = resolve(webDirectory, "index.html");
   if (!(await regularFile(indexPath))) {
-    throw new Error(`MinuChannels production web assets are missing: ${indexPath}`);
+    throw new Error(`MinuCrew production web assets are missing: ${indexPath}`);
   }
   const sockets = new Set<Socket>();
   const server = createServer((request, response) => {
@@ -213,7 +213,7 @@ export async function createLocalWebServer(
         && /^\/conversations\/[^/]+\/messages$/.test(url.pathname);
       if (options.isQuiescing?.() && mutation && !durableConversationMessage) {
         response.writeHead(503, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-        response.end(`${JSON.stringify({ error: "MinuChannels is restarting" })}\n`);
+        response.end(`${JSON.stringify({ error: "MinuCrew is restarting" })}\n`);
         return;
       }
       const target = targetFor(url.pathname, options);

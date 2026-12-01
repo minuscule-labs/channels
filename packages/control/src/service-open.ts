@@ -121,7 +121,7 @@ export async function requestServiceBrowserLaunchUrl(
       }
       await delay(REQUEST_INTERVAL_MS);
     }
-    throw new Error("MinuChannels did not become ready in time");
+    throw new Error("MinuCrew did not become ready in time");
   } finally {
     await Promise.all([rm(request, { force: true }), rm(response, { force: true })]);
   }
