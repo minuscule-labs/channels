@@ -9,7 +9,7 @@
 - npm or pnpm; and
 - the Pi executable installed, authenticated, and available as `pi` on `PATH` for live agent execution.
 
-MinuChannels is a single-user, loopback-only local alpha. Do not expose its ports to another machine or an untrusted local user.
+MinuCrew is a single-user, loopback-only local alpha. Do not expose its ports to another machine or an untrusted local user.
 
 ## Install
 
@@ -34,13 +34,13 @@ Installing from a release tarball is supported. Installing directly from a Git b
 
 ## API access and service environment
 
-For an authorized API workflow, Skills can guide HTTP requests through the agent's existing shell tools. Required credentials must be available to the actual Channels service process; selecting a Skill does not provide credentials, and terminal exports do not automatically reach the background service. Do not store credentials in repository files or public configuration.
+For an authorized API workflow, Skills can guide HTTP requests through the agent's existing shell tools. Required credentials must be available to the actual MinuCrew service process; selecting a Skill does not provide credentials, and terminal exports do not automatically reach the background service. Do not store credentials in repository files or public configuration.
 
-Pi workers use Pi's own configured extensions and MCP servers, including its normal built-in integrations. Configure these in Pi rather than Channels; enable codemode through Pi's settings when wanted. The former `pi-runtime.json` configuration and `--pi-config` override remain unsupported; existing files are not read or deleted. Skills selection and inherited environment handling remain unchanged.
+Pi workers use Pi's own configured extensions and MCP servers, including its normal built-in integrations. Configure these in Pi rather than MinuCrew; enable codemode through Pi's settings when wanted. The former `pi-runtime.json` configuration and `--pi-config` override remain unsupported; existing files are not read or deleted. Skills selection and inherited environment handling remain unchanged.
 
 Configured extensions execute trusted code with the host's permissions and must support headless RPC; MCP servers may start processes or connect to external services. Runtime launches Pi with `--approve`, so project-local configuration in the worker's working folder is trusted as well. Capability discovery can also load these integrations. Disposable live review follows Pi's configuration too; use an isolated Pi configuration when reviewing an untrusted setup. This is not an integration sandbox or a credential grant.
 
-The actual service process must have the required integration credentials. Installing an update or restarting Channels does not reload already-live Runtime workers; start a new agent session, or suspend/resume an idle managed worker under the updated Runtime, to load the new configuration.
+The actual service process must have the required integration credentials. Installing an update or restarting MinuCrew does not reload already-live Runtime workers; start a new agent session, or suspend/resume an idle managed worker under the updated Runtime, to load the new configuration.
 
 ## Inspect the installation
 
@@ -81,9 +81,9 @@ The service uses the existing default data at `~/.minu/channels`; passing `--dat
 
 The built-in updater supports writable global npm installations. It downloads the release tarball and `SHA256SUMS` with bounded requests, verifies the exact artifact checksum, installs with lifecycle scripts disabled, and verifies the installed version. A selected running macOS service is quiesced only after verification, stopped without terminating Runtime workers, and restarted only after the installed version is verified. A selected service that was already stopped remains stopped. Foreground processes, other data-directory services, legacy or unverified live markers, source checkouts, unsupported package-manager layouts, and concurrent updates are refused. Interrupted update locks are recovered only after their owner process is confirmed dead.
 
-When an update has pending database migrations, MinuChannels snapshots both its public collaboration database and private Relay database before applying them. The Conversation lifecycle migration adds lifecycle records without rewriting existing messages, sequences, rosters, or Runtime bindings; Conversations with no record remain Active. Do not run migrations manually against `~/.minu/channels`. See [Conversation lifecycle](conversation-lifecycle.md) for lifecycle behavior and archive guarantees.
+When an update has pending database migrations, MinuCrew snapshots both its public collaboration database and private Relay database before applying them. The Conversation lifecycle migration adds lifecycle records without rewriting existing messages, sequences, rosters, or Runtime bindings; Conversations with no record remain Active. Do not run migrations manually against `~/.minu/channels`. See [Conversation lifecycle](conversation-lifecycle.md) for lifecycle behavior and archive guarantees.
 
-1. Stop any foreground MinuChannels process; a running selected macOS service may remain running.
+1. Stop any foreground MinuCrew process; a running selected macOS service may remain running.
 2. Back up the data directory.
 3. Run the updater and confirm installation.
 4. If the selected service was running, require the updater to report that it restarted successfully.
@@ -91,7 +91,7 @@ When an update has pending database migrations, MinuChannels snapshots both its 
 
 ```bash
 minu-channels update
-# MinuChannels will verify the release and safely coordinate any running background service.
+# MinuCrew will verify the release and safely coordinate any running background service.
 # Install this update? [y/N]
 
 # Open a restarted macOS service
@@ -108,7 +108,7 @@ The confirmation defaults to **No**. Use `minu-channels update --yes` for intent
 
 Emergency recovery builds such as `0.0.27-recovery.0` may reject their own prerelease version before checking for updates. To leave such a build, use the manual fallback with a checksum-verified release tarball: let active work settle, stop the app, back up the existing product data, install the verified tarball, then start the app and verify Conversations and agents. Preserve the existing data directory and Runtime resume material; do not reset them or edit the installed bundles in place.
 
-Database migrations run during startup. Before applying any pending local database migration, MinuChannels stops writers under its data-directory lock and creates owner-private, SQLite-consistent snapshots of every existing product database in `backups/before-migration-*/`. Migration backups also copy local image files from `attachments/` with owner-private permissions. These automatic snapshots supplement—not replace—the recommended complete stopped data-directory backup, which preserves the local profile, `attachments/`, and other product state. Restore that complete directory together so attachment metadata and bytes stay aligned. Downgrading an already-migrated data directory is unsupported; restore the pre-upgrade backup instead.
+Database migrations run during startup. Before applying any pending local database migration, MinuCrew stops writers under its data-directory lock and creates owner-private, SQLite-consistent snapshots of every existing product database in `backups/before-migration-*/`. Migration backups also copy local image files from `attachments/` with owner-private permissions. These automatic snapshots supplement—not replace—the recommended complete stopped data-directory backup, which preserves the local profile, `attachments/`, and other product state. Restore that complete directory together so attachment metadata and bytes stay aligned. Downgrading an already-migrated data directory is unsupported; restore the pre-upgrade backup instead.
 
 ### Channel-to-Conversation update
 
@@ -124,17 +124,17 @@ The default data directory is product-isolated from other Minu applications:
 
 Conversations never writes shared state directly beneath `~/.minu/`. Resolution order is `--data-dir`, `MINU_CHANNELS_HOME`, `$MINU_HOME/channels`, then the default above. The directory and its `run/` directory use owner-only permissions. A private `run/instance-lock.sqlite` holds a SQLite writer transaction for the full product lifetime, including recovery and removal of the compatibility `run/instance.lock/` owner marker. The OS releases the SQLite lock if the process exits or crashes. The lock database remains in place between launches; do not delete, replace or restore it while a process may still hold it. Live legacy markers and recent unfinished legacy markers remain protected. Stop older installations before upgrading: old versions do not participate in the SQLite lock, so simultaneous mixed-version launches are not supported. Use a distinct `--data-dir` for an independent concurrent installation.
 
-Stop MinuChannels before copying it so the collaboration and private execution databases represent one consistent checkpoint.
+Stop MinuCrew before copying it so the collaboration and private execution databases represent one consistent checkpoint.
 
 ```bash
 cp -a ~/.minu/channels ~/.minu/channels.backup
 ```
 
-To restore, stop MinuChannels, move the current directory aside, and copy the complete backup into its original location. Do not restore only one database: collaboration data, private agent-host state, and the local profile belong together.
+To restore, stop MinuCrew, move the current directory aside, and copy the complete backup into its original location. Do not restore only one database: collaboration data, private agent-host state, and the local profile belong together.
 
 ## Reset
 
-Stop MinuChannels and move the data directory rather than deleting it immediately:
+Stop MinuCrew and move the data directory rather than deleting it immediately:
 
 ```bash
 mv ~/.minu/channels ~/.minu/channels.previous

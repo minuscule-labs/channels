@@ -19,7 +19,7 @@ export function SkillPicker({ id, entries, selectedIndex, onHighlight, loading, 
         className={`flex w-full items-center justify-between gap-2 rounded px-2.5 py-2 text-left text-sm ${index === selectedIndex ? "bg-[var(--selected)]" : "hover:bg-[var(--hover)]"}`}
         onMouseDown={event => event.preventDefault()} onMouseMove={() => onHighlight(index)} onClick={() => onSelect(skill)}>
         <span className="min-w-0"><span className="block truncate font-medium">{skill.name}</span><span className="block truncate text-xs text-[var(--muted)]">{skill.description}</span></span>
-        <span className="shrink-0 text-xs">{skill.source === "channel" ? "Channel" : "Workspace"} · r{skill.revision}</span>
+        <span className="shrink-0 text-xs">{skill.source === "channel" ? "Conversation" : "Workspace"} · r{skill.revision}</span>
       </button>;
     })}
   </div>;

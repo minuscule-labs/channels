@@ -25,6 +25,7 @@ test("requires explicit update confirmation unless --yes is supplied", async () 
   output.isTTY = true;
   input.end("yes\n");
   assert.equal(await confirmConversationsUpdate({ assumeYes: false, json: false, input, output }), true);
+  assert.match(output.read()?.toString() ?? "", /MinuCrew will verify the release/);
 
   const declinedInput = new PassThrough() as PassThrough & { isTTY?: boolean };
   const declinedOutput = new PassThrough() as PassThrough & { isTTY?: boolean };
@@ -148,7 +149,7 @@ test("refuses an unrelated running service from the same installation", async ()
       runCommand: async (_command, args) => args.join(" ") === "root -g"
         ? { stdout: globalRoot, stderr: "" }
         : { stdout: "", stderr: "" },
-    }), /Another MinuChannels instance/);
+    }), /Another MinuCrew instance/);
   } finally {
     await instance.close();
     await rm(root, { recursive: true, force: true });
@@ -177,7 +178,7 @@ test("treats a live legacy installation marker as unverified", async () => {
       runCommand: async (_command, args) => args.join(" ") === "root -g"
         ? { stdout: globalRoot, stderr: "" }
         : { stdout: "", stderr: "" },
-    }), /Another MinuChannels instance/);
+    }), /Another MinuCrew instance/);
   } finally {
     await Promise.all([
       rm(coordination, { recursive: true, force: true }),
@@ -351,7 +352,7 @@ test("restarts after a claimed update stop even when the quiesce caller times ou
     },
     requestQuiesce: async (_directory, options) => {
       options.onUpdateStopClaimed?.();
-      throw new Error("MinuChannels did not accept update shutdown in time");
+      throw new Error("MinuCrew did not accept update shutdown in time");
     },
     install: async (_update, options) => {
       assert.ok(options);
@@ -383,7 +384,7 @@ test("reports the installed version when service restart fails", async () => {
       return { previousVersion: "1.2.2", version: "1.2.3" };
     },
   }), (error: unknown) => error instanceof Error
-    && error.message === "Updated MinuChannels to 1.2.3, but the background service did not restart. Run `minu-channels start`.");
+    && error.message === "Updated MinuCrew to 1.2.3, but the background service did not restart. Run `minu-channels start`.");
 });
 
 test("leaves a stopped service stopped after update", async () => {

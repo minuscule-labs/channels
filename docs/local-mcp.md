@@ -4,11 +4,11 @@ This delivery adds a local stdio adapter to the status API shipped in v0.0.48. I
 
 ## Setup
 
-Start Channels normally. In **Workspace Settings → Integrations**, create a key with **Inspect status**, **Read messages**, **Create threads**, or a combination, and explicit Conversation/thread targets. Read messages and Create threads are unchecked by default; existing keys gain no content access automatically. Copy the one-time value into your MCP client's private credential/environment configuration. Existing keys work unchanged; the API checks current owner/admin entitlement, grants, thread inclusion, expiry, rotation and revocation on every call.
+Start MinuCrew normally. In **Workspace Settings → Integrations**, create a key with **Inspect status**, **Read messages**, **Create threads**, or a combination, and explicit Conversation/thread targets. Read messages and Create threads are unchecked by default; existing keys gain no content access automatically. Copy the one-time value into your MCP client's private credential/environment configuration. Existing keys work unchanged; the API checks current owner/admin entitlement, grants, thread inclusion, expiry, rotation and revocation on every call.
 
 The MCP client starts `minu-channels mcp`. Supply `CHANNELS_API_KEY` privately. `CHANNELS_API_URL` is the numeric-loopback control origin, defaulting to `http://127.0.0.1:47411`. For a custom port, use the origin of the inspection URL shown in the Integrations Connection section. Do not use the web UI port, internal Conversations port or full inspection path. This first adapter accepts HTTP on literal `127.0.0.1` or `[::1]` only; it refuses remote origins, DNS names, userinfo, paths, queries, fragments and redirects.
 
-`minu-channels mcp --help` prints setup help. The stdio command prints protocol records only to stdout; diagnostics go to stderr. It does not start Channels, open a browser or read credentials from product databases. Closing stdin or terminating the adapter cancels its outstanding HTTP work without stopping Channels.
+`minu-channels mcp --help` prints setup help. The stdio command prints protocol records only to stdout; diagnostics go to stderr. It does not start MinuCrew, open a browser or read credentials from product databases. Closing stdin or terminating the adapter cancels its outstanding HTTP work without stopping MinuCrew.
 
 The packaged command and message/thread endpoints are included in v0.0.49. Upgrade both the application and adapter from v0.0.48 before using message or thread tools. Permissions use the existing private key definition; existing keys gain no content or write access automatically. Additive Conversation migration 0015 records creator/source for newly created discussion threads; legacy attribution stays unknown.
 
@@ -26,7 +26,7 @@ Merge this entry into your **private user-level** `mcp.json`, retaining existing
         "CHANNELS_API_URL": "http://127.0.0.1:47411",
         "CHANNELS_API_KEY": "${CHANNELS_API_KEY}"
       },
-      "description": "Use explicitly permitted Channels status, context and message threads",
+      "description": "Use explicitly permitted MinuCrew status, context and message threads",
       "exposure": "direct"
     }
   }
@@ -53,7 +53,7 @@ Inspection preserves the API's v1 snapshot: Conversation ID, sampling time, publ
 | `target_unavailable` | Missing, out-of-scope and no-longer-authorized targets are intentionally indistinguishable. Review grants and current principal authority. |
 | `invalid_request` | The API rejected the request. The MCP schema also rejects extra fields or unsafe IDs. |
 | `thread_create_unavailable` | Outcome may be unknown; retry the same parent/root once connectivity and authority are restored. |
-| `inspection_unavailable` / `messages_unavailable` | Check whether Channels is running, the origin/port, overload and the operation deadline. Invalid upstream responses also fail closed. |
+| `inspection_unavailable` / `messages_unavailable` | Check whether MinuCrew is running, the origin/port, overload and the operation deadline. Invalid upstream responses also fail closed. |
 
 Treat the MCP result's `isError` flag as failure. Upstream error bodies and raw network exceptions are never forwarded. Rotation/revocation during an inspection is enforced by the existing final server-side authority check. A successful snapshot reflects authority when the API released it; later revocation cannot recall delivered data.
 
