@@ -10,7 +10,7 @@ As explicitly scoped for this feature, deletion removes Channels data and exclus
 
 Cleanup considers both current bindings and historical activations across the parent and its threads. It calls Runtime's owner-scoped `destroy(sessionId, ownerId)` only when history proves that Channels started or forked that managed session and no other Conversation references it. Shared sessions, externally attached sessions and legacy/imported sessions without ownership proof are detached from the deleted Conversation; they are not destroyed.
 
-A durable private retention fence blocks session reuse before any Runtime call. Busy, unavailable or unverifiable sessions defer cleanup. Runtime absence is checked after destruction; a lost response can be recovered from authoritative absence without repeating a destructive operation. An unresolved physical destruction remains guarded against duplicate invocation. This feature never deletes native transcript paths directly or starts/resumes agents to finish cleanup.
+Ownerless legacy references are conservatively treated as external/shared references, including historical references. A durable private retention fence blocks session reuse, including ownerless legacy attachment, before any Runtime call. Busy, unavailable or unverifiable sessions defer cleanup. Runtime absence is checked after destruction; a lost response can be recovered from authoritative absence without repeating a destructive operation. An unresolved physical destruction remains guarded against duplicate invocation. This feature never deletes native transcript paths directly or starts/resumes agents to finish cleanup.
 
 ## Safety and recovery
 

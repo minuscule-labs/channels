@@ -732,12 +732,11 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
   }
 
   private assertManagedSessionReusable(binding: ConversationAgentBindingRecord): void {
-    if (binding.runtimeOwnerId === undefined) return;
     const retired = [...this.sessionHistory.values()].find((record) =>
       record.mapping === "managed"
       && record.state === "retired"
       && record.runtimeAdapter === binding.runtimeAdapter
-      && record.runtimeOwnerId === binding.runtimeOwnerId
+      && (binding.runtimeOwnerId === undefined || record.runtimeOwnerId === binding.runtimeOwnerId)
       && record.managedSessionId === binding.runtimeSessionId
       && (record.retentionStatus !== "retained"
         || record.cleanupStatus === "pending"

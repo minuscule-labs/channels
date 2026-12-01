@@ -35,3 +35,9 @@ The branch is `codex/conversation-deletion`. The existing worktree directory kee
 ### CI migration-fixture correction
 
 The existing folder-upgrade regression compared a raw legacy snapshot without the new deletion column/table. Its expected upgrade shape now includes an empty `deleted_conversations` table and explicitly checks that every upgraded `deletion_pending` value is zero while preserving the original rows. The focused folder/deletion migration and durable-reopen checks pass. Production SQL is unchanged.
+
+## Review: legacy session ownership
+
+The review reproduced two related defects: ownerless external binding/history references were omitted from exclusive-ownership checks, and ownerless attachments could bypass the managed cleanup fence. Cleanup now checks matching Runtime IDs across managed and legacy history/bindings and preserves sessions with legacy references. Both storage adapters apply the cleanup fence to ownerless attachments.
+
+Regression checks failed before the fix and pass afterward. Focused validation: `pnpm exec tsc -b packages/control --pretty false`; `node --test packages/control/dist/test/conversation-session-deletion.test.js packages/relay-storage-drizzle/dist/test/session-inspection.test.js` (10 passed); `git diff --check`. Ordinary owned destruction, cross-Conversation preservation, lost-reply recovery and both storage adapters remain covered. No frontend behavior changed in this fix; existing browser evidence remains applicable. Required CI is rerun on the combined PR revision.

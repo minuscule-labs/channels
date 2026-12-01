@@ -177,12 +177,11 @@ async function assertManagedSessionReusable(
   transaction: RelayStorageTransaction,
   record: ConversationAgentBindingRecord,
 ): Promise<void> {
-  if (!record.runtimeOwnerId) return;
   const blocked = await transaction.select({ id: schema.conversationAgentSessionHistory.id })
     .from(schema.conversationAgentSessionHistory)
     .where(and(
       eq(schema.conversationAgentSessionHistory.runtimeAdapter, record.runtimeAdapter),
-      eq(schema.conversationAgentSessionHistory.runtimeOwnerId, record.runtimeOwnerId),
+      record.runtimeOwnerId === undefined ? undefined : eq(schema.conversationAgentSessionHistory.runtimeOwnerId, record.runtimeOwnerId),
       eq(schema.conversationAgentSessionHistory.managedSessionId, record.runtimeSessionId),
       eq(schema.conversationAgentSessionHistory.mapping, "managed"),
       eq(schema.conversationAgentSessionHistory.state, "retired"),
@@ -339,13 +338,18 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
         if (rows.every(r => r.retentionStatus === "destroyed")) continue;
         // Imported/attached history is not proof that Channels created the session.
         if (rows.some(r => r.origin === "attached") || !rows.some(r => r.origin === "started" || r.origin === "forked")) continue;
-        const references = await tx.select({ conversationId: schema.conversationAgentSessionHistory.conversationId }).from(schema.conversationAgentSessionHistory).where(and(
-          eq(schema.conversationAgentSessionHistory.runtimeAdapter, row.runtimeAdapter), eq(schema.conversationAgentSessionHistory.runtimeOwnerId, row.runtimeOwnerId!),
-          eq(schema.conversationAgentSessionHistory.managedSessionId, row.managedSessionId!)));
+        // Legacy references use the same Runtime session IDs without an owner.
+        // Missing owner metadata cannot establish exclusive ownership.
+        const references = await tx.select({ conversationId: schema.conversationAgentSessionHistory.conversationId,
+          mapping: schema.conversationAgentSessionHistory.mapping }).from(schema.conversationAgentSessionHistory).where(and(
+          eq(schema.conversationAgentSessionHistory.runtimeAdapter, row.runtimeAdapter),
+          or(eq(schema.conversationAgentSessionHistory.managedSessionId, row.managedSessionId!),
+            eq(schema.conversationAgentSessionHistory.legacyRuntimeSessionRef, row.managedSessionId!))));
         const bindings = await tx.select({ conversationId: schema.conversationAgentBindings.conversationId, state: schema.conversationAgentBindings.state }).from(schema.conversationAgentBindings).where(and(
-          eq(schema.conversationAgentBindings.runtimeAdapter, row.runtimeAdapter), eq(schema.conversationAgentBindings.runtimeOwnerId, row.runtimeOwnerId!),
+          eq(schema.conversationAgentBindings.runtimeAdapter, row.runtimeAdapter),
           eq(schema.conversationAgentBindings.runtimeSessionId, row.managedSessionId!)));
-        if ([...references, ...bindings].some(ref => !conversationIds.includes(ref.conversationId))) continue;
+        if (references.some(ref => ref.mapping === "legacy_unmapped")
+          || [...references, ...bindings].some(ref => !conversationIds.includes(ref.conversationId))) continue;
         if (bindings.some(binding => !["paused", "disabled"].includes(binding.state))) throw new Error("Managed sessions must be stopped before deletion");
         await tx.update(schema.conversationAgentSessionHistory).set({ state: "retired", retiredAt: new Date().toISOString(), retirementReason: "conversation_retired", retentionStatus: "destroy_pending", cleanupAction: "none", cleanupStatus: "not_required" })
           .where(inArray(schema.conversationAgentSessionHistory.id, rows.map(r => r.id)));

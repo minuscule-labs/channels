@@ -30,6 +30,29 @@ async function fixture(t: test.TestContext) {
   return { store, binding, sessions, destroyed, runtime, addSession, now };
 }
 
+for (const reference of ["binding", "history", "same-scope"] as const) {
+  test(`legacy external ${reference} references preserve an otherwise owned managed session`, async t => {
+    const f = await fixture(t);
+    await f.binding("owned");
+    f.addSession("owned");
+    await f.store.deleteBinding("owned");
+    await f.store.recordSessionCleanupAttempt({ bindingId: "owned", bindingGeneration: 1, outcome: "succeeded", attemptedAt: f.now,
+      observedRuntimeStatus: "offline", cleanupAction: "suspend", retentionOutcome: "retained" });
+    const scope = reference === "same-scope" ? "parent" : "other-conversation";
+    await f.binding("legacy-external", scope, "owned", "attached", false);
+    if (reference === "history") await f.store.deleteBinding("legacy-external");
+
+    await deleteConversationSessions(f.store, { fake: f.runtime }, ["parent"]);
+
+    assert.deepEqual(f.destroyed, []);
+    assert.ok(f.sessions.has("owned"));
+    await f.store.purgeConversationData(["parent"]);
+    const preserved = await f.store.listSessionHistory(scope);
+    assert.equal(preserved.length, scope === "parent" ? 0 : 1);
+    if (scope !== "parent") assert.equal(preserved[0]!.legacyRuntimeSessionRef, "owned");
+  });
+}
+
 test("session deletion includes historical and child sessions, detaches shared/attached/legacy sessions and purges scoped history", async t => {
   const f = await fixture(t);
   for (const [id, scope, origin, managed] of [["current", "parent", "started", true], ["historical", "parent", "started", true],
@@ -66,6 +89,7 @@ test("working or unavailable owned sessions defer deletion, block reuse and reco
   assert.deepEqual(f.destroyed, []);
   await f.store.deleteBinding("owned");
   await assert.rejects(f.binding("reuse", "other", "owned", "resumed"), /retired|cleanup|reus|retention/i);
+  await assert.rejects(f.binding("legacy-reuse", "other", "owned", "attached", false), /retired|cleanup|reus|retention/i);
   assert.equal((await f.store.listSessionHistory("parent"))[0]!.retentionStatus, "destroy_pending");
   assert.deepEqual(await f.store.listPendingSessionCleanups(100), []);
   f.sessions.get("owned")!.state = "unavailable";
