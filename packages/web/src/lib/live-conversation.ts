@@ -95,6 +95,13 @@ export function useLiveConversation(conversationId: string, identityId: string |
           highestRosterRevisionSeen = Math.max(highestRosterRevisionSeen, action.rosterRevision);
         }
         void queryClient.invalidateQueries({ queryKey: queryKeys.conversation(conversationId), exact: true });
+        if (action.content) {
+          // Reconcile through mergeMessages so refreshing an edited body preserves
+          // any older history already loaded beyond the bounded result page.
+          reconcile();
+          void queryClient.invalidateQueries({ queryKey: queryKeys.messageDeliveriesAll(conversationId) });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.steeringEligibilityAll(conversationId) });
+        }
         if (current) {
           void queryClient.invalidateQueries({
             queryKey: queryKeys.workspaceConversations(current.workspaceId),

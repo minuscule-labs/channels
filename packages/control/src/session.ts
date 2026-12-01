@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { isLocalConversationsHostname } from "./local-host.ts";
+import { DEFAULT_WEB_PORT, isLocalConversationsHostname } from "./local-host.ts";
 
 const DEFAULT_LAUNCH_CODE_TTL_MS = 60_000;
 const DEFAULT_SESSION_TTL_MS = 8 * 60 * 60 * 1_000;
@@ -140,10 +140,14 @@ export class LocalControlBrowserSessions {
   private readonly launchCodes = new Map<string, LaunchCodeRecord>();
   private readonly sessions = new Map<string, BrowserSessionRecord>();
   private readonly sessionKey?: Buffer;
+  private readonly sessionCookie: string;
 
   constructor(private readonly options: LocalControlBrowserSessionsOptions) {
     this.browserUrl = loopbackBrowserUrl(options.browserUrl);
     this.browserOrigin = this.browserUrl.origin;
+    // Cookies share a host across ports. Keep dev/custom instances from replacing the installed app's cookie.
+    const browserPort = this.browserUrl.port || "80";
+    this.sessionCookie = browserPort === String(DEFAULT_WEB_PORT) ? SESSION_COOKIE : `${SESSION_COOKIE}_${browserPort}`;
     this.currentHumanIdentityId = options.currentHumanIdentityId.trim();
     if (!this.currentHumanIdentityId || this.currentHumanIdentityId.length > 255) {
       throw new Error("currentHumanIdentityId must be non-empty and at most 255 characters");
@@ -220,7 +224,7 @@ export class LocalControlBrowserSessions {
   }
 
   authenticate(cookieHeader: string | undefined): LocalControlBrowserSession | undefined {
-    const token = cookieValue(cookieHeader, SESSION_COOKIE);
+    const token = cookieValue(cookieHeader, this.sessionCookie);
     if (!token) {
       this.audit({ action: "session.rejected", outcome: "rejected", reason: "missing" });
       return undefined;
@@ -241,7 +245,7 @@ export class LocalControlBrowserSessions {
   }
 
   private cookie(token: string): string {
-    return `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.ceil(this.sessionTtlMs / 1_000)}`;
+    return `${this.sessionCookie}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.ceil(this.sessionTtlMs / 1_000)}`;
   }
 
   private signedToken(scope: string, expiresAt: number): string {

@@ -18,17 +18,69 @@ async function ready(page: Page) {
   await page.getByRole("button", { name: /More send options/ }).click();
   await expect(page.getByRole("menuitem", { name: /Steer @builder now/ })).toBeEnabled();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
 test.afterEach(async ({ request }) => {
   expect((await request.post(`${fixture}/steering-fixture?action=disable`)).ok()).toBe(true);
 });
 
-test("steers the reviewed turn and looks up a lost response without redispatch", async ({ page, request }) => {
-  await open(page, request);
+test("steers the reviewed turn and looks up a lost response without redispatch", async ({ page, request }, info) => {
+  const data = await open(page, request);
+  // The message menu keeps just Thread, Copy and Edit/Cancel; conversion lives on the Queued status.
+  const queuedResponse = await request.post(`${api}/conversations/${data.conversationId}/messages`, {
+    data: { participantId: data.authorId, to: [data.agentId], body: "Queued guidance to convert" },
+  });
+  expect(queuedResponse.ok()).toBe(true);
+  const queued = (await queuedResponse.json()).message as { sequence: number };
+  const queuedRow = page.getByRole("log").locator(`article[data-message-sequence="${queued.sequence}"]`);
+  await expect(queuedRow.getByText("Queued", { exact: true })).toBeVisible();
+  await expect(queuedRow.getByRole("button", { name: /Steer/ })).toHaveCount(0);
+  const queuedActions = queuedRow.getByRole("button", { name: `Open actions for message ${queued.sequence}`, exact: true });
+  await queuedActions.click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Copy link", "Copy message", "Edit message", "Cancel message"]);
+  await expect(page.getByRole("menu")).not.toContainText("Steer");
+  await page.screenshot({ path: info.outputPath("queued-message-steering-menu.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  // The author's Queued status opens a delivery popup with one explicit action.
+  const deliveryStatus = queuedRow.getByRole("button", { name: `Queued: delivery options for message ${queued.sequence}`, exact: true });
+  await expect(deliveryStatus).toHaveText("Queued");
+  // Delivery state sits immediately left of the row's actions button, vertically aligned with it.
+  const [statusBox, actionsBox] = [await deliveryStatus.boundingBox(), await queuedActions.boundingBox()];
+  const gap = actionsBox!.x - (statusBox!.x + statusBox!.width);
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(8);
+  expect(Math.abs(statusBox!.y + statusBox!.height / 2 - (actionsBox!.y + actionsBox!.height / 2))).toBeLessThanOrEqual(2);
+  await deliveryStatus.click();
+  const steerQueued = page.getByRole("menuitem", { name: "Steer @builder", exact: true });
+  await expect(steerQueued).toBeEnabled();
+  await expect(page.getByRole("menu")).toHaveText("Steer @builder");
+  // The popup hugs its one action instead of the shared menu minimum, right-aligned to the status.
+  const [menuBox, steerBox] = [await page.getByRole("menu").boundingBox(), await steerQueued.boundingBox()];
+  expect(menuBox!.width).toBeLessThan(160);
+  expect(menuBox!.width - steerBox!.width).toBeLessThanOrEqual(12);
+  expect(await steerQueued.evaluate(item => item.scrollWidth <= item.clientWidth)).toBe(true);
+  expect(Math.abs(menuBox!.x + menuBox!.width - (statusBox!.x + statusBox!.width))).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: info.outputPath("queued-by-actions.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(deliveryStatus).toBeFocused();
+
+  // While the agent works the primary action is visibly Queue; the chevron menu holds one-shot Queue and Steer.
   const composer = page.getByRole("combobox", { name: "Conversation message", exact: true });
   await composer.fill("@builder First browser steering guidance");
-  await ready(page);
+  const queueButton = page.getByRole("button", { name: "Queue message", exact: true });
+  await expect(queueButton).toHaveText("Queue");
+  await page.getByRole("button", { name: /More send options/ }).click();
+  await expect(page.getByRole("menuitem")).toHaveText([/Queue message/, /Steer @builder now/]);
+  await expect(page.getByRole("menuitem", { name: /Steer @builder now/ })).toBeEnabled();
+  // A healthy menu holds only its two actions and shortcuts, no explanatory text.
+  await expect(page.getByRole("menu")).toHaveText(/^Queue message↵Steer @builder now(⌘|Ctrl)⇧↵$/);
+  await page.screenshot({ path: info.outputPath("composer-steering-menu.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await composer.press("Control+Shift+Enter");
   await expect(page.getByLabel("Steering status")).toContainText("Accepted by Runtime");
   await expect(composer).toHaveValue("");
@@ -61,13 +113,66 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
   await composer.press("Control+Shift+Enter");
   const status = page.getByLabel("Steering status");
   await expect(status).toContainText("Couldn’t confirm");
+  // Only an unavailable Steer explains itself, concisely.
+  await page.getByRole("button", { name: /More send options/ }).click();
+  const unavailable = page.getByRole("menuitem", { name: /Steer @builder now/ });
+  await expect(unavailable).toBeDisabled();
+  await expect(unavailable).toHaveAccessibleDescription("Check the earlier steering status before steering again.");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await status.getByRole("button", { name: "Check status" }).click();
   await expect(status).toContainText("Accepted by Runtime");
   expect(submissions).toBe(1);
   expect((await (await request.get(`${fixture}/steering-fixture`)).json()).calls).toHaveLength(2);
+  await page.unroute("**/steering");
+  // Composer steering never consumed the queued message.
+  await expect(deliveryStatus).toHaveText("Queued");
+
+  // A turn change before submit rejects the conversion; the record stays queued and nothing is sent.
+  await deliveryStatus.click();
+  await expect(steerQueued).toBeEnabled();
+  await page.route("**/steering-eligibility", async route => {
+    await request.post(`${fixture}/steering-fixture?action=turn`);
+    await route.continue();
+  }, { times: 1 });
+  await steerQueued.click();
+  const queuedStatus = queuedRow.getByLabel("Steering status");
+  await expect(queuedStatus).toContainText("turn changed");
+  await expect(deliveryStatus).toHaveText("Queued");
+  expect((await (await request.get(`${fixture}/steering-fixture`)).json()).calls).toHaveLength(2);
+  await queuedStatus.getByRole("button", { name: "Dismiss" }).click();
+
+  // Converting reuses the existing record rather than posting a new message.
+  await deliveryStatus.click();
+  await expect(steerQueued).toBeEnabled();
+  await steerQueued.click();
+  await expect(queuedStatus).toContainText("Accepted by Runtime");
+  await expect(queuedRow.locator("[data-delivery-status]")).toHaveText("Accepted by Runtime");
+  await expect(queuedRow.getByRole("button", { name: /delivery options/ })).toHaveCount(0);
+  await expect(page.getByRole("log").locator("article", { hasText: "Queued guidance to convert" })).toHaveCount(1);
+  expect((await (await request.get(`${fixture}/steering-fixture`)).json()).calls).toEqual([
+    "@builder First browser steering guidance", "@builder Guidance for the next reviewed turn", "Queued guidance to convert"]);
+
+  // Delivery that wins the race rejects the conversion with an honest reason; nothing is steered.
+  const racingResponse = await request.post(`${api}/conversations/${data.conversationId}/messages`, {
+    data: { participantId: data.authorId, to: [data.agentId], body: "Queued guidance admitted first" },
+  });
+  expect(racingResponse.ok()).toBe(true);
+  const racing = (await racingResponse.json()).message as { id: string; sequence: number };
+  const racingRow = page.getByRole("log").locator(`article[data-message-sequence="${racing.sequence}"]`);
+  await racingRow.getByRole("button", { name: `Queued: delivery options for message ${racing.sequence}`, exact: true }).click();
+  await expect(steerQueued).toBeEnabled();
+  await page.route("**/steering", async route => {
+    if (route.request().method() === "POST") expect((await request.post(`${fixture}/steering-fixture?action=admit&messageId=${racing.id}`)).ok()).toBe(true);
+    await route.continue();
+  }, { times: 1 });
+  await steerQueued.click();
+  await expect(racingRow.getByLabel("Steering status")).toContainText(/Nothing was sent: the queued message (was already delivered|changed)/);
+  await expect(racingRow.getByText(/Accepted by Runtime|Steering pending/)).toHaveCount(0);
+  expect((await (await request.get(`${fixture}/steering-fixture`)).json()).calls).toHaveLength(3);
 });
 
-test("edits and cancels pending messages and preserves an edit when dispatch wins", async ({ page, request }) => {
+test("edits and cancels pending messages and preserves an edit when dispatch wins", async ({ page, request }, info) => {
   const data = await open(page, request);
   // Mutation reconciliation must keep the edited row beyond the background observer's 100-message page.
   for (let i = 0; i < 2; i++) expect((await request.post(`${fixture}/peer-message?author=human&count=50&body=History`)).ok()).toBe(true);
@@ -80,26 +185,59 @@ test("edits and cancels pending messages and preserves an edit when dispatch win
   };
   const composer = page.getByRole("combobox", { name: "Conversation message", exact: true });
   const queued = await post("Pending browser message to edit and cancel");
-  const row = page.getByRole("log").locator("article").filter({ hasText: "Pending browser message to edit and cancel" });
-  await row.getByRole("button", { name: `Edit queued message ${queued.sequence}` }).click();
-  await row.getByRole("textbox", { name: `Edit queued message ${queued.sequence}` }).fill("Updated pending browser message");
-  await row.getByRole("button", { name: "Save edit", exact: true }).click();
-  const updated = page.getByRole("log").locator("article").filter({ hasText: "Updated pending browser message" });
-  await updated.getByRole("button", { name: `Cancel queued message ${queued.sequence}` }).click();
+  // Editing in place replaces the body text, so rows are located by sequence.
+  const messageRow = (sequence: number) => page.getByRole("log").locator(`article[data-message-sequence="${sequence}"]`);
+  const row = messageRow(queued.sequence);
+  await expect(row).toContainText("Pending browser message to edit and cancel");
+  const observer = await page.context().newPage();
+  await observer.goto(`/app/workspaces/${data.workspaceId}/conversations/${data.conversationId}`);
+  await expect(observer.getByLabel("Live updates live")).toBeVisible();
+  const observerRow = observer.getByRole("log").locator(`article[data-message-sequence="${queued.sequence}"]`);
+  await expect(observerRow).toContainText("Pending browser message to edit and cancel");
+  const actions = page.getByRole("log").getByRole("button", { name: `Open actions for message ${queued.sequence}`, exact: true });
+  await expect(row.getByText("Queued", { exact: true })).toBeVisible();
+  // Up from an empty composer opens the latest own pending message in place; Escape returns to the composer.
+  await composer.click();
+  await composer.press("ArrowUp");
+  const firstEdit = row.getByRole("textbox", { name: `Edit queued message ${queued.sequence}` });
+  await expect(firstEdit).toBeFocused();
+  await expect(firstEdit).toHaveValue("Pending browser message to edit and cancel");
+  await page.screenshot({ path: info.outputPath("pending-inline-edit.png") });
+  await firstEdit.fill("Discarded by Escape");
+  await firstEdit.press("Escape");
+  await expect(firstEdit).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(row).toContainText("Pending browser message to edit and cancel");
+  await actions.click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Copy link", "Copy message", "Edit message", "Cancel message"]);
+  await page.screenshot({ path: info.outputPath("pending-message-actions.png") });
+  await page.getByRole("menuitem", { name: "Edit message", exact: true }).click();
+  await expect(firstEdit).toBeFocused();
+  await firstEdit.fill("Updated pending browser message");
+  await row.getByRole("button", { name: "Save", exact: true }).click();
+  const updated = row;
+  await expect(updated).toContainText("Updated pending browser message");
+  await expect(observerRow).toContainText("Updated pending browser message");
+  await expect(actions).toBeFocused();
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Cancel message", exact: true }).click();
+  await expect(updated.getByRole("button", { name: "Keep", exact: true })).toBeFocused();
   await updated.getByRole("button", { name: "Cancel message", exact: true }).click();
   await expect(updated.getByText("Canceled", { exact: true })).toBeVisible();
 
   const racing = await post("Pending browser message before dispatch");
-  const conflict = page.getByRole("log").locator("article").filter({ hasText: "Pending browser message before dispatch" });
+  const conflict = messageRow(racing.sequence);
+  await expect(conflict).toContainText("Pending browser message before dispatch");
   await composer.fill("Independent composer draft");
-  await conflict.getByRole("button", { name: `Edit queued message ${racing.sequence}` }).click();
+  await conflict.getByRole("button", { name: `Open actions for message ${racing.sequence}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit message", exact: true }).click();
   const edit = conflict.getByRole("textbox", { name: `Edit queued message ${racing.sequence}` });
   await edit.fill("Keep this edit after dispatch begins");
   await page.route(`**/local/conversations/${data.conversationId}/messages/${racing.id}`, async route => {
     expect((await request.post(`${fixture}/steering-fixture?action=admit&messageId=${racing.id}`)).ok()).toBe(true);
     await route.continue();
   }, { times: 1 });
-  await conflict.getByRole("button", { name: "Save edit", exact: true }).click();
+  await conflict.getByRole("button", { name: "Save", exact: true }).click();
   await expect(conflict.getByRole("status")).toContainText("Delivery began before your edit");
   await expect(edit).toHaveValue("Keep this edit after dispatch begins");
   await expect(composer).toHaveValue("Independent composer draft");
@@ -111,8 +249,36 @@ test("edits and cancels pending messages and preserves an edit when dispatch win
   const threadData = await threadResponse.json();
   const threadId = threadData.thread?.id ?? threadData.conversation?.id;
   expect(threadId).toBeTruthy();
-  await page.goto(`/app/workspaces/${data.workspaceId}/conversations/${threadId}`);
+  // Open as the thread pane beside the parent, where Escape would otherwise dismiss the pane.
+  await page.goto(`/app/workspaces/${data.workspaceId}/conversations/${data.conversationId}?threadId=${threadId}`);
   const reply = page.getByRole("combobox", { name: "Thread reply", exact: true });
+  // Escape in a thread's inline editor ends the edit without closing the thread pane.
+  const threadQueued = await request.post(`${api}/conversations/${threadId}/messages`, {
+    data: { participantId: data.authorId, to: [data.agentId], body: "Queued thread reply" },
+  });
+  expect(threadQueued.ok()).toBe(true);
+  const threadSequence = (await threadQueued.json()).message.sequence as number;
+  const threadPane = page.getByRole("dialog", { name: "Thread", exact: true });
+  const threadRow = threadPane.locator(`article[data-message-sequence="${threadSequence}"]`);
+  await expect(threadRow.getByText("Queued", { exact: true })).toBeVisible();
+  await reply.click();
+  await reply.press("ArrowUp");
+  const threadEdit = threadRow.getByRole("textbox", { name: `Edit queued message ${threadSequence}` });
+  await expect(threadEdit).toBeFocused();
+  await threadEdit.press("Escape");
+  await expect(threadEdit).toHaveCount(0);
+  await expect(threadPane).toBeVisible();
+  await expect(reply).toBeFocused();
+  // No working target here: the delivery popup states why, concisely, and stays queued.
+  await threadRow.getByRole("button", { name: `Queued: delivery options for message ${threadSequence}`, exact: true }).click();
+  const unavailableSteer = page.getByRole("menuitem", { name: "Steer @builder", exact: true });
+  await expect(unavailableSteer).toBeDisabled();
+  await expect(unavailableSteer).toHaveAccessibleDescription("@builder isn’t working right now. This message stays queued.");
+  await page.screenshot({ path: info.outputPath("queued-delivery-unavailable.png") });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(threadPane).toBeVisible();
+  await reply.click();
   await reply.fill("@builder Thread scope guidance");
   await reply.press("Control+Shift+Enter");
   await expect(page.getByLabel("Steering status")).toContainText("No recipient agent is working");

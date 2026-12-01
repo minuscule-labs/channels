@@ -21,7 +21,7 @@ test('conversation settings authorize agent tasks whose automatic results and Cl
   await page.reload();await expect(policy).toBeChecked();
   await page.getByRole('link',{name:'Back to Conversation',exact:true}).click();
   await page.getByRole('button',{name:'Open actions for message 1',exact:true}).click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Copy link','Copy message','Start thread']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Start thread','Copy link','Copy message']);
   await page.keyboard.press('Escape');
   // Service fixture creates an agent-attributed task; no model or worker executes here.
   const created=await request.post(`${api}/conversations/${conversation.id}/tasks`,{headers,data:{actorIdentityId:agent.identityId,agentIdentityId:agent.identityId,rootMessageId:root.id,requestId:'agent-task-ui-0001',brief:{title:'Verify permissions',objective:'Check selected permission behavior',constraints:[],decisions:[],acceptanceCriteria:['Report checks and limits'],artifacts:[]}}});

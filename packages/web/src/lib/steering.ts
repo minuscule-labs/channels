@@ -131,6 +131,19 @@ const notDeliveredText: Record<SteeringNotDeliveredReason, string> = {
   attachments_unsupported: "steering can’t include images",
 };
 
+/** A queued message has no Send fallback to mention: whatever happens, it stays queued. */
+export function queuedSteerMessage(reason: SteeringBlock, handle: string): string {
+  switch (reason) {
+    case "not_working": return `${handle} isn’t working right now. This message stays queued.`;
+    case "check_failed": return `Couldn’t confirm whether ${handle} can be steered. This message stays queued.`;
+    case "images": return "Steering can’t include images.";
+    case "unsupported": return `${handle}’s Runtime doesn’t support steering.`;
+    case "unverified": return `Steering isn’t verified for ${handle}’s Runtime yet.`;
+    case "unavailable": return `${handle} can’t be steered right now.`;
+    default: return steeringBlockMessage(reason, handle);
+  }
+}
+
 export function receiptLabel(receipt: SteeringReceipt): { label: string; detail: string; tone: "muted" | "accent" | "warning" | "danger" } {
   switch (receipt.state) {
     case "pending": return { label: "Steering pending", detail: "Waiting for the Runtime to respond. It won’t be resent.", tone: "muted" };
@@ -183,6 +196,7 @@ export type PendingMessageView =
   | { kind: "none" }
   | { kind: "canceled" }
   | { kind: "queued"; actions: false; note?: "skill_immutable" }
+  /** `steerTarget` is the single recipient a queued message could be converted for; the server still decides. */
   | { kind: "queued"; actions: true; steerTarget?: string; steerBlock?: SteeringBlock }
   | { kind: "steering"; receipt?: SteeringReceipt; canLookup: boolean };
 
@@ -199,10 +213,26 @@ export function pendingMessageView(message: DeliveredMessage, viewerId: string |
   if (delivery.state !== "pending") return { kind: "none" };
   if (message.authoredInvocationId || message.authoredSkill) return { kind: "queued", actions: false, note: "skill_immutable" };
   if (!author || !delivery.editable) return { kind: "queued", actions: false };
-  const agentTargets = message.to.filter((id) => id !== "@conversation");
-  if (agentTargets.length !== 1 || message.to.length !== 1) return { kind: "queued", actions: true, steerBlock: "multiple_targets" };
-  if (message.attachments?.length) return { kind: "queued", actions: true, steerTarget: agentTargets[0], steerBlock: "images" };
-  return { kind: "queued", actions: true, steerTarget: agentTargets[0] };
+  if (message.to.length !== 1 || message.to[0] === "@conversation") return { kind: "queued", actions: true, steerBlock: "multiple_targets" };
+  if (message.attachments?.length) return { kind: "queued", actions: true, steerTarget: message.to[0], steerBlock: "images" };
+  return { kind: "queued", actions: true, steerTarget: message.to[0] };
+}
+
+/** The viewer's newest message that the server still lets them edit; Up from an empty composer opens it. */
+export function latestEditablePendingMessage<T extends DeliveredMessage>(messages: readonly T[], viewerId: string | undefined): T | undefined {
+  let latest: T | undefined;
+  for (const message of messages) {
+    const view = pendingMessageView(message, viewerId);
+    if (view.kind === "queued" && view.actions && (!latest || message.sequence > latest.sequence)) latest = message;
+  }
+  return latest;
+}
+
+/** Plain ArrowUp in a genuinely empty composer: no text, skill, images or reply, and no open picker. */
+export function opensPendingEdit(event: { key: string; shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean },
+  composer: { body: string; skill: boolean; images: number; reply: boolean }): boolean {
+  return event.key === "ArrowUp" && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
+    && composer.body === "" && !composer.skill && composer.images === 0 && !composer.reply;
 }
 
 export function withDeliveries<T extends DeliveredMessage>(messages: readonly T[], deliveries: ReadonlyMap<string, NonNullable<DeliveredMessage["delivery"]>> | undefined): T[] {

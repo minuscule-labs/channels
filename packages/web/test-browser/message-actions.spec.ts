@@ -18,7 +18,7 @@ test('human message menus copy text and exact message links in main and threads'
   await page.goto(launchUrl);
   const rootActions=page.getByRole('button',{name:'Open actions for message 1',exact:true});
   await rootActions.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Copy link','Copy message','Start thread']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Start thread','Copy link','Copy message']);
   await page.screenshot({path:info.outputPath('main-message-actions.png')});
   await page.getByRole('menuitem',{name:'Copy message',exact:true}).click();
   await expect(page.getByRole('status').filter({hasText:'Message copied.'})).toBeVisible();

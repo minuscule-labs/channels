@@ -4,9 +4,13 @@ import {
   composerEnterAction,
   composerSteering,
   confirmReviewedTarget,
+  latestEditablePendingMessage,
+  opensPendingEdit,
   parseSteeringAttempt,
   pendingMessageView,
   pendingMutationFailure,
+  queuedSteerMessage,
+  steeringBlockMessage,
   steeringSubmitFailure,
   type ComposerSteeringInput,
 } from "../src/lib/steering";
@@ -224,10 +228,18 @@ describe("pending message actions", () => {
     expect(pendingMessageView(message({ authoredInvocationId: "invocation" }), "human")).toEqual({ kind: "queued", actions: false, note: "skill_immutable" });
   });
 
-  it("allows edit/cancel but blocks steering for images or several recipients", () => {
+  it("allows edit/cancel but blocks conversion for images, several recipients or the whole conversation", () => {
     const image = { id: "a", kind: "image" as const, filename: "x.png", mediaType: "image/png" as const, byteLength: 1, width: 1, height: 1, sha256: "s" };
-    expect(pendingMessageView(message({ attachments: [image] as never }), "human")).toMatchObject({ actions: true, steerBlock: "images" });
-    expect(pendingMessageView(message({ to: ["builder", "reviewer"] }), "human")).toMatchObject({ actions: true, steerBlock: "multiple_targets" });
+    expect(pendingMessageView(message({ attachments: [image] as never }), "human")).toEqual({ kind: "queued", actions: true, steerTarget: "builder", steerBlock: "images" });
+    expect(pendingMessageView(message({ to: ["builder", "reviewer"] }), "human")).toEqual({ kind: "queued", actions: true, steerBlock: "multiple_targets" });
+    expect(pendingMessageView(message({ to: ["@conversation"] }), "human")).toEqual({ kind: "queued", actions: true, steerBlock: "multiple_targets" });
+  });
+
+  it("explains a blocked conversion without promising a Send fallback", () => {
+    expect(queuedSteerMessage("not_working", "@builder")).toBe("@builder isn’t working right now. This message stays queued.");
+    expect(queuedSteerMessage("unsaved_edit", "@builder")).toBe("Save or discard your edit before steering.");
+    expect(queuedSteerMessage("unverified", "@builder")).not.toContain("Send");
+    expect(queuedSteerMessage("target_changed", "@builder")).toBe(steeringBlockMessage("target_changed", "@builder"));
   });
 
   it("shows canceled records and lookup-only receipts for the steering author", () => {
@@ -236,5 +248,31 @@ describe("pending message actions", () => {
     expect(pendingMessageView(steering, "human")).toMatchObject({ kind: "steering", canLookup: true });
     expect(pendingMessageView(steering, "someone-else")).toMatchObject({ kind: "steering", canLookup: false });
     expect(pendingMessageView(message({ delivery: { revision: 3, kind: "steering", state: "sealed", editable: false, receipt: receipt("accepted") } }), "human")).toMatchObject({ canLookup: false });
+  });
+
+  it("finds the viewer's newest still-editable message for Up from the composer", () => {
+    const sealed = { revision: 3, kind: "queued" as const, state: "sealed" as const, editable: false };
+    const messages = [
+      message({ id: "older", sequence: 2 }),
+      message({ id: "newest", sequence: 5 }),
+      message({ id: "delivered", sequence: 6, delivery: sealed }),
+      message({ id: "skill", sequence: 7, authoredInvocationId: "invocation" }),
+      message({ id: "peer", sequence: 8, participantId: "someone-else" }),
+    ];
+    expect(latestEditablePendingMessage(messages, "human")?.id).toBe("newest");
+    expect(latestEditablePendingMessage(messages, undefined)).toBeUndefined();
+    expect(latestEditablePendingMessage([message({ delivery: sealed })], "human")).toBeUndefined();
+  });
+
+  it("opens an edit only on plain Up from a genuinely empty composer", () => {
+    const up = { key: "ArrowUp", shiftKey: false, altKey: false, metaKey: false, ctrlKey: false };
+    const empty = { body: "", skill: false, images: 0, reply: false };
+    expect(opensPendingEdit(up, empty)).toBe(true);
+    expect(opensPendingEdit({ ...up, key: "ArrowDown" }, empty)).toBe(false);
+    expect(opensPendingEdit({ ...up, shiftKey: true }, empty)).toBe(false);
+    expect(opensPendingEdit({ ...up, metaKey: true }, empty)).toBe(false);
+    for (const draft of [{ body: " " }, { skill: true }, { images: 1 }, { reply: true }]) {
+      expect(opensPendingEdit(up, { ...empty, ...draft })).toBe(false);
+    }
   });
 });

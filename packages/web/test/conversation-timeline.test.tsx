@@ -137,31 +137,69 @@ describe("Message delivery controls", () => {
     const context: MessageDeliveryContext = { viewerId: viewer, conversationId: "conversation-id", participants: [human, builder], pending: pendingControl ?? undefined, projectionReady: true, onMessage() {} };
     return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
       <ConversationTimeline messages={[message]} participants={[human, builder]}
-        renderMessageDelivery={(item) => <MessageDeliveryControls message={item} context={context} />} />
+        renderMessageDelivery={(item, slots) => <MessageDeliveryControls message={item} context={context} row={slots} />} />
     </QueryClientProvider>);
   };
   const base: DeliveredMessage = { ...messages[1]!, id: "queued", sequence: 4, to: [builder.id], delivery: pending };
 
-  it("shows author Edit/Cancel inline for ordinary pending messages only with real mutation routes", () => {
+  it("labels Queued immediately left of the actions button and moves author Edit/Cancel into the actions menu", () => {
     const html = row(base);
-    expect(html).toContain("Queued");
-    expect(html).toContain('aria-label="Edit queued message 4"');
-    expect(html).toContain('aria-label="Cancel queued message 4"');
-    // No working agent / no steering route: Steer now is not offered.
-    expect(html).not.toContain("Steer now");
-    expect(row(base, null)).not.toContain("Edit queued message");
+    expect(html).toMatch(/<div data-message-controls="true"[^>]*><div[^>]*><span data-delivery-status="true" class="text-\[11px\] text-\[var\(--muted\)\]" title="Waiting to be delivered">Queued<\/span><\/div><button[^>]*aria-label="Open actions for message 4"/);
+    // Edit and Cancel live in the menu, so the author always gets its trigger; no inline buttons.
+    expect(html).toContain('aria-label="Open actions for message 4"');
+    expect(html).not.toContain("Edit queued message");
+    expect(html).not.toContain("Cancel queued message");
+    expect(html).not.toContain("Steer");
+    expect(row(base, null)).not.toContain('aria-label="Open actions for message 4"');
+  });
+
+  it("makes the author's Queued status a lazy delivery popup trigger, never a message-menu action", () => {
+    const steering = { steeringEligibility: async () => { throw new Error("only read when the popup opens"); }, submitSteering: async () => { throw new Error("unused"); }, steeringReceipt: async () => { throw new Error("unused"); } };
+    const render = (message: DeliveredMessage, participants = [human, builder], viewerId = viewer) => {
+      const context: MessageDeliveryContext = { viewerId, conversationId: "conversation-id", participants, pending: control, steering,
+        agents: [{ identityId: builder.id, state: "running", activity: { phase: "running", triggerSequence: 3 } }], projectionReady: true, onMessage() {} };
+      return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+        <ConversationTimeline messages={[message]} participants={participants}
+          renderMessageDelivery={(item, slots) => <MessageDeliveryControls message={item} context={context} row={slots} />} />
+      </QueryClientProvider>);
+    };
+    const html = render(base);
+    expect(html).toMatch(/<div data-message-controls="true"[^>]*><div[^>]*><button type="button" data-delivery-status="true"[^>]*aria-label="Queued: delivery options for message 4"[^>]*aria-haspopup="menu"[^>]*>Queued<svg/);
+    expect(html).toContain('aria-label="Open actions for message 4"');
+    // The popup and its Steer action render only on open.
+    expect(html).not.toContain("Steer");
+    expect(html).not.toContain("current turn");
+    // Peers, several recipients and non-agent recipients keep the plain label.
+    for (const plain of [render(base, [human, builder], "someone-else"), render({ ...base, to: [builder.id, human.id] }), render({ ...base, to: [human.id] })]) {
+      expect(plain).toMatch(/<span data-delivery-status="true"[^>]*>Queued<\/span>/);
+      expect(plain).not.toContain("delivery options");
+    }
+  });
+
+  it("keeps Queued beside the actions button on continuation rows, with the ordinary gutter time", () => {
+    const first: DeliveredMessage = { ...base, id: "first", sequence: 3, createdAt: "2025-01-01T10:01:00.000Z", delivery: undefined };
+    const context: MessageDeliveryContext = { viewerId: viewer, conversationId: "conversation-id", participants: [human, builder], pending: control, projectionReady: true, onMessage() {} };
+    const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+      <ConversationTimeline messages={[first, base]} participants={[human, builder]}
+        renderMessageDelivery={(item, slots) => <MessageDeliveryControls message={item} context={context} row={slots} />} />
+    </QueryClientProvider>);
+    const continuation = html.slice(html.indexOf('data-message-sequence="4"'));
+    expect(continuation).not.toContain("<strong");
+    expect(continuation).toMatch(/<time class="w-8 shrink-0[^"]*text-transparent[^"]*"[^>]*>[^<]+<\/time>/);
+    expect(continuation).toMatch(/<div data-message-controls="true"[^>]*><div[^>]*><span data-delivery-status="true"[^>]*>Queued<\/span><\/div><button[^>]*aria-label="Open actions for message 4"/);
   });
 
   it("states the authored-skill limit instead of offering mutations", () => {
     const html = row({ ...base, authoredInvocationId: "invocation", authoredSkill: { name: "Playbook", documentId: "doc", source: "workspace", revision: 1 } });
-    expect(html).toContain("Skill requests can’t be edited or steered yet.");
-    expect(html).not.toContain("Edit queued message");
+    expect(html).toContain("Skill requests can’t be edited yet.");
+    expect(html).toContain(">Queued</span>");
+    expect(html).not.toContain('aria-label="Open actions for message 4"');
   });
 
   it("keeps canceled records visible and labels steering receipts honestly", () => {
     const canceled = row({ ...base, delivery: { ...pending, state: "canceled", editable: false } });
     expect(canceled).toContain('data-delivery-state="canceled"');
-    expect(canceled).toContain("Canceled");
+    expect(canceled).toContain(">Canceled</span>");
     expect(canceled).not.toContain("Queued");
     const accepted = row({ ...base, delivery: { revision: 3, kind: "steering", state: "sealed", editable: false,
       receipt: { requestId: "r", messageId: "queued", participantId: builder.id, state: "accepted" } } });

@@ -31,7 +31,7 @@ import { Drawer } from "./ui/drawer";
 import { ErrorNotice } from "./ui/error-notice";
 import { isFindShortcut, isMacPlatform, useSearchLauncher } from "../lib/search";
 import { mergeMessages } from "../lib/messages";
-import { withDeliveries } from "../lib/steering";
+import { latestEditablePendingMessage, withDeliveries } from "../lib/steering";
 import { resolvePendingMessageControl, resolveSteeringControl } from "../lib/steering-control";
 import { MessageDeliveryControls, type MessageDeliveryContext } from "./steering-controls";
 
@@ -253,14 +253,22 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const agentProfiles = useMemo(() => canOpenDiagnostics && !profiles.isError
     ? new Map(profiles.data?.agents.map(profile => [profile.identityId, profile])) : undefined,
     [canOpenDiagnostics, profiles.data, profiles.isError]);
+  const [editRequest, setEditRequest] = useState<MessageDeliveryContext["editRequest"]>();
+  const editLatestPending = (composer: HTMLElement) => {
+    const latest = pendingControl ? latestEditablePendingMessage(timelineMessages, viewerId) : undefined;
+    if (!latest) return false;
+    setEditRequest((current) => ({ messageId: latest.id, nonce: (current?.nonce ?? 0) + 1, returnFocus: composer }));
+    return true;
+  };
   const deliveryContext: MessageDeliveryContext = {
     viewerId,
     conversationId,
     participants,
-    agents: localAgents.isError ? undefined : localAgents.data?.agents,
     steering: steeringControl,
+    agents: localAgents.isError ? undefined : localAgents.data?.agents,
     pending: pendingControl,
     projectionReady: Boolean(pendingControl) && deliveries.isSuccess && !deliveries.isError,
+    editRequest,
     onMessage: (message) => {
       if (message) queryClient.setQueryData<ConversationMessage[]>(queryKeys.conversationMessages(conversationId), (current) => mergeMessages(current, [message]));
       void queryClient.invalidateQueries({ queryKey: deliveriesKey, exact: true });
@@ -775,8 +783,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             </article> : null}
             <ConversationTimeline
               messages={timelineMessages}
-              renderMessageDelivery={(message) => "delivery" in message || (pendingControl && viewerId && message.participantId === viewerId)
-                ? <MessageDeliveryControls key={`${message.id}:${viewerId ?? ""}`} message={message} context={deliveryContext} /> : null}
+              renderMessageDelivery={(message, row) => "delivery" in message || (pendingControl && viewerId && message.participantId === viewerId)
+                ? <MessageDeliveryControls key={`${message.id}:${viewerId ?? ""}`} message={message} context={deliveryContext} row={row} /> : null}
               threads={threads.data?.filter(thread=>!thread.thread.task)}
               threadUnread={threadUnread}
               hideEmptyState={activeThread}
@@ -840,6 +848,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           defaultRecipientId={threadDefaultRecipient(metadata.data)}
           agents={localAgents.isError ? undefined : localAgents.data?.agents}
           steering={steeringControl}
+          onEditLatestPending={editLatestPending}
           activity={<ConversationActivityStrip agents={localAgents.data?.agents ?? []} participants={participants} />}
           readOnlyReason={taskClosed ? "This focused task is closed." : taskBusy ? "The focused task is running. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />
@@ -881,6 +890,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         aria-describedby={undefined}
         onOpenAutoFocus={event => { if (linkedThreadMessage !== undefined) event.preventDefault(); }}
         onInteractOutside={(event) => event.preventDefault()}
+        // Escape in an inline message editor ends that edit, not the thread.
+        onEscapeKeyDown={(event) => { if (event.target instanceof Element && event.target.closest("[data-message-editor]")) event.preventDefault(); }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const root = selectedThread.thread.context.find((message) => message.id === selectedThread.thread.rootMessageId);

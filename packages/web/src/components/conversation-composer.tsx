@@ -26,7 +26,7 @@ import { SkillPicker } from "./skill-picker";
 import { createSkillRequest, inspectSkillRequest, publishSkillRequest, readSkillChoice, readSkillRequest, skillAvailability, skillPickerEntries, skillsCommand, submitSkillRequest, type SkillChoice, type SkillRequest } from "../lib/skills";
 import { participantHandle } from "../lib/participants";
 import { isMacPlatform } from "../lib/search";
-import { attemptUnresolved, composerEnterAction, composerSteering, parseSteeringAttempt, steerShortcutLabel, steeringBlockMessage, workingTarget, type AgentActivityState, type SteeringAttempt } from "../lib/steering";
+import { attemptUnresolved, composerEnterAction, composerSteering, opensPendingEdit, parseSteeringAttempt, steerShortcutLabel, steeringBlockMessage, workingTarget, type AgentActivityState, type SteeringAttempt } from "../lib/steering";
 import { lookupSteering, performSteering, type SteeringControl } from "../lib/steering-control";
 import { lookupFeedback, receiptFeedback, SendSplitControl, SteeringFeedbackNotice, steeringFeedback, useSteeringEligibility, type SteeringFeedback } from "./steering-controls";
 
@@ -55,6 +55,7 @@ export function ConversationComposer({
   thread = false,
   defaultRecipientId,
   steering,
+  onEditLatestPending,
 }: {
   participants: Participant[];
   workspaceId: string;
@@ -70,6 +71,8 @@ export function ConversationComposer({
   defaultRecipientId?: string;
   /** Present only when real durable steering routes are verified by the control server. */
   steering?: SteeringControl;
+  /** Up in an empty composer edits the author's latest pending message; false when there is none. */
+  onEditLatestPending?(composer: HTMLTextAreaElement): boolean;
 }) {
   const queryClient = useQueryClient();
   const mac = useMemo(() => isMacPlatform(), []);
@@ -396,6 +399,8 @@ export function ConversationComposer({
       recipientInvalid,
     },
   });
+  // While the selected agent works, the primary action visibly queues; skill sends keep their normal button.
+  const queueLabelled = steeringReadiness.offered && !skill;
   const steer = async () => {
     if (!steeringReadiness.ready || !steering) {
       setSteeringNotice({ tone: "status", text: steeringBlockMessage(steeringReadiness.ready ? "control_unavailable" : steeringReadiness.reason, steerHandle) });
@@ -643,6 +648,11 @@ export function ConversationComposer({
                   return;
                 }
               }
+              if (onEditLatestPending && opensPendingEdit(event, { body, skill: Boolean(skill), images: imageDraft.images.length, reply: Boolean(replyTo) })
+                && onEditLatestPending(event.currentTarget)) {
+                event.preventDefault();
+                return;
+              }
               const enterAction = composerEnterAction(event);
               // Steering is classified before Cmd/Ctrl+Enter; an unavailable steer inserts nothing.
               if (enterAction === "steer") {
@@ -702,7 +712,6 @@ export function ConversationComposer({
               <SendSplitControl
                 readiness={steeringReadiness}
                 handle={steerHandle}
-                turnSequence={eligibility.state.status === "success" ? eligibility.state.data.triggerSequence ?? steerAgent?.activity?.triggerSequence : steerAgent?.activity?.triggerSequence}
                 mac={mac}
                 canQueue={canSubmit}
                 onQueue={() => submit()}
@@ -710,14 +719,16 @@ export function ConversationComposer({
                 sendButton={<button
                   className="button-primary composer-send-button"
                   type="button"
-                  aria-label={skill ? skillMutation.isPending ? "Submitting skill" : "Send skill" : mutation.isPending ? "Sending message" : "Send message"}
-                  title={skill ? "Send skill" : mutation.isPending ? "Sending message" : "Send message"}
+                  aria-label={skill ? skillMutation.isPending ? "Submitting skill" : "Send skill" : mutation.isPending ? "Sending message" : queueLabelled ? "Queue message" : "Send message"}
+                  title={skill ? "Send skill" : mutation.isPending ? "Sending message" : queueLabelled ? `Queue for ${steerHandle} after its current turn` : "Send message"}
+                  data-label={queueLabelled ? "queue" : undefined}
                   disabled={!canSubmit}
                   onClick={() => submit()}
                 >
                   {mutation.isPending
                     ? <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                    : <Send aria-hidden="true" className="h-3.5 w-3.5" />}
+                    : queueLabelled ? null : <Send aria-hidden="true" className="h-3.5 w-3.5" />}
+                  {queueLabelled ? <span>Queue</span> : null}
                 </button>}
               />
             </div>

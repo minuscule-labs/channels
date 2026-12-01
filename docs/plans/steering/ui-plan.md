@@ -2,12 +2,14 @@
 
 # Steering UI plan (M3)
 
+Current menu behavior reflects the owner-approved simplification and Queued-status delivery popup (2026-11-30). Historical checkpoints are retained in [ui-evidence.md](ui-evidence.md) and [verification.md](verification.md).
+
 Owner: Opus UI. Worktree `worktrees/channels/steering-ui`, branch `ui/steering-controls`, base a1f1e57. Shared plan and accepted contract: `steering-backend/docs/plans/steering/{plan,backend-contract-draft}.md`. Evidence: `ui-evidence.md` (this folder).
 
 ## Interaction design
 
 - **Queue stays default.** Enter and the Send button queue exactly as today. Idle agents never see steering affordances.
-- **Split Send control.** When the composer targets an agent that is working, Send gains an attached menu button with *Queue message* (Enter) and *Steer now* (⌘/Ctrl+Shift+Enter). The menu shows the target and its current turn ("Steer @builder · working on #12") or the disabled reason.
+- **Split Send control.** When the composer targets an agent that is working, Queue remains the primary action and its attached menu contains only *Queue message* (Enter) and *Steer @agent now* (⌘/Ctrl+Shift+Enter). Healthy-state explanatory copy is omitted; a concise accessible reason appears only when steering is unavailable or disabled.
 - **Cmd/Ctrl+Shift+Enter** is classified before the existing Cmd/Ctrl+Enter newline branch. If steering is ready it steers; otherwise it inserts nothing and announces the reason in the composer status line. Cmd/Ctrl+Enter, Shift+Enter, Tab and the mention/skill pickers are unchanged.
 - **Reviewed target.** The token displayed when the user acts is the reviewed target. Before submitting, the UI refreshes eligibility. If the refreshed result is ineligible, in another scope, or carries a different token, nothing is sent. The draft stays and the user must act again against the new turn. The UI only submits the reviewed token, never a refreshed one.
 - **Steering body** is plain text. Mentions don't route; the token is the only target.
@@ -15,12 +17,11 @@ Owner: Opus UI. Worktree `worktrees/channels/steering-ui`, branch `ui/steering-c
   - Accepted, pending or uncertain receipt: the composer clears like a send, and the status names the receipt honestly. *Accepted* means accepted by the Runtime, not applied by the model.
   - `not_delivered` or a definitive rejection code: the draft stays with the reason.
   - A lost response or `unknown_outcome` keeps both the draft and the intent. The only follow-up is **Check status**, a receipt lookup that is never a re-POST. Send and Steer stay blocked for that same text until the outcome is known or the user explicitly dismisses it.
-- **Pending messages (timeline, main and thread alike)** show a *Queued* badge. For the author, while the server says `editable`, they also show **Edit · Cancel · Steer now**.
+- **Pending messages (timeline, main and thread alike)** show delivery status in a compact control group immediately left of the message actions icon, consistently on normal, continuation and thread rows. Full timestamps remain in author metadata; continuation rows retain their usual gutter time. For the author, while the server says `editable`, they also show **Edit · Cancel**. When interactive, the status is a *Queued ▾* button; its popup fits its content with standard padding and offers **Steer @agent** for a supported one-agent pending message, using the existing message ID, expected revision and reviewed turn token. Eligibility is checked only while the popup is open. Unsupported content or unavailable/stale targets fail closed with a concise reason; no message-menu Steer action or inline steering button is shown.
   - **Edit** opens inline. The composer draft is untouched. The edit draft persists per message and keeps its base revision.
   - Save uses CAS. On `sealed`, the message was delivered before the save: the edited text stays as a draft beside it, with Copy and Discard. On `canceled`, the same. On `revision_conflict`, the user must explicitly rebase onto the latest revision.
   - **Cancel** asks for an inline confirmation and keeps a visible *Canceled* record.
-  - **Steer now** converts in place: same id, same position.
-- **Authored skill invocations** never offer Edit/Cancel/Steer. They state "Skill requests can't be edited or steered yet." Existing skill sends are unchanged.
+- **Authored skill invocations** remain immutable and do not offer message actions. They state "Skill requests can't be edited yet." Existing skill sends are unchanged.
 - **Steering messages** show receipt badges. If the outcome is pending or uncertain, the author also gets a lookup-only **Check status**.
 
 ## Composer eligibility matrix (first failing row wins)
@@ -45,14 +46,12 @@ Owner: Opus UI. Worktree `worktrees/channels/steering-ui`, branch `ui/steering-c
 | delivery | viewer | UI |
 |---|---|---|
 | absent | any | today's row, no controls |
-| queued/pending, editable | author | Queued · Edit · Cancel · Steer now* |
-| queued/pending, authored invocation | any | Queued · "can't be edited or steered yet" |
+| queued/pending, editable | author | Queued ▾ · Edit · Cancel; delivery popup offers Steer only when eligible |
+| queued/pending, authored invocation | any | Queued · "Skill requests can't be edited yet" |
 | queued/pending, not editable | any | Queued |
 | queued/sealed | any | no badge (no claim beyond today) |
 | */canceled | any | Canceled, body muted |
 | steering + receipt | any | pending · accepted · not delivered (reason) · outcome unknown; author gets lookup-only Check status if pending/uncertain |
-
-*Steer now needs one agent recipient, no images, and no unsaved edit. It is gated by the same eligibility check as the composer.
 
 ## Frontend contract (accepted draft; web expectations)
 

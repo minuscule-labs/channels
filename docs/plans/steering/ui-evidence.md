@@ -6,7 +6,9 @@ These are uncommitted changes on `ui/steering-controls`, base `a1f1e57e206f6a1a1
 
 To check the digest: from the worktree root, run `{ git diff a1f1e57 --binary; git ls-files --others --exclude-standard | sort | xargs cat; } | shasum -a 256`. The value for each milestone is in the milestone log below.
 
-## Milestone 1: helpers, controls and wiring (gated)
+## Milestone 1: helpers, controls and wiring (gated; original menu design superseded)
+
+The menu placements and explanatory-copy details in this milestone are historical. Current menu behavior is recorded under **Milestone 4** below.
 
 Changed: `packages/web/src/components/{conversation-composer,conversation-page,conversation-timeline}.tsx`, `packages/web/src/lib/query-keys.ts`, `packages/web/src/styles.css`, `packages/web/test/conversation-timeline.test.tsx`, `packages/web/test-browser/chat-usability.spec.ts`.
 New: `packages/web/src/lib/{steering,steering-control,steering-contract}.ts`, `packages/web/src/components/steering-controls.tsx`, `packages/web/test/steering.test.ts`, `docs/plans/steering/{ui-plan,ui-evidence}.md`.
@@ -54,3 +56,27 @@ Not yet verified (blocked on backend/integration, not on UI):
 | Milestone | Base | Inclusive digest (sha256) |
 |---|---|---|
 | M1 helpers/controls/wiring | a1f1e57 | see final report |
+
+## Milestone 3: owner-approved menu simplification (superseded by Milestone 4 — 2026-11-30)
+
+- The working-agent composer keeps Queue as its primary/default action. Its menu shows only *Queue message* and *Steer @agent now* with shortcuts; healthy-state explanatory paragraphs are removed, while concise accessible disabled reasons remain.
+- The general queued-message actions menu contains Start/Open thread, Copy link, Copy message, Edit message and Cancel message, with no Steer action; no inline steering button is shown. The later Queued-status delivery popup is documented in Milestone 4.
+- Composer steering, historical steering receipts and lookup-only recovery remain unchanged. No backend contract change.
+- Updated screenshots: `/tmp/channels-steering-review/screenshots/composer-steering-menu.png` and `queued-message-steering-menu.png`. Focused checks and review/QA are recorded in `verification.md`.
+- Verification is fixture-Runtime evidence only; this does not claim live-provider or release acceptance.
+
+## Milestone 4: Queued-status delivery popup (superseded by Milestone 5 — 2026-11-30)
+
+- The author's own editable pending message may expose an accessible **Queued ▾** status button. Its compact popup offers **Steer @agent now** for the existing message, using its ID, expected revision and the reviewed turn token—not a new message. Milestone 5 records its final placement.
+- Eligibility loads only while the popup is open. Unsupported content and unavailable/stale targets fail closed with a concise accessible reason; admission/delivery races preserve the queued message and honest feedback. Uncertain results remain lookup-only, with no automatic replay.
+- The general message actions menu stays Start/Open thread, Copy link, Copy message, Edit message and Cancel message. The composer menu remains Queue / Steer with shortcuts and only concise disabled reasons.
+- Screenshot: `/tmp/channels-steering-review/screenshots/queued-delivery-menu.png`. Author's focused tests and coworker/verifier results are recorded in `verification.md`, including exact web diff fingerprint `47f004599d19c8080a7f89a29e60e5b0eb5dd31b1f413a6c006f97080a008685`.
+- Verification uses a fixture Runtime only; it does not establish real-provider acceptance, full CI or release approval.
+
+## Milestone 5: delivery status beside message actions (current UI — 2026-11-30)
+
+- **Queued ▾** and other delivery states occupy a compact right-side group immediately left of the message actions icon on normal, continuation and thread rows. Full timestamps stay with author metadata; continuation rows restore the usual gutter time.
+- Popup alignment, conversion, eligibility, focus, Edit/Cancel and composer behavior are unchanged. The general message actions menu remains free of Steer.
+- Focused evidence: 12 timeline tests, web typecheck, and `steering.spec.ts` (2 tests, one worker on isolated 59410–59414); the browser assertion checks status/action spacing and vertical alignment. Coworker approved with no actionable findings.
+- Screenshot: `/tmp/channels-steering-review/screenshots/queued-by-actions.png`. Web diff fingerprint: `34e0832aad56edef73b143f8d66044b83f6e9cc9a1d9295e560c24c140afdd97`.
+- Conversion/recovery verification remains in `verification.md`; this visual layout checkpoint does not add new provider or release claims.
