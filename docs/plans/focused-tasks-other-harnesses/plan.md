@@ -37,9 +37,11 @@ Both managed worktrees use branch `codex/focused-task-harnesses`:
 - [ ] Merge Runtime, update the consumer pin and run required combined CI.
 
 Runtime is proposed in [Runtime PR #38](https://github.com/minuscule-labs/runtime/pull/38),
-commit `7e53627` on `codex/focused-task-harnesses`. The Channels PR remains dependent
-and draft until Runtime merges, its exact merged commit is pinned, and required
-combined CI can verify that target. Channels was fast-forwarded to main `0ff12c3`
+commit `7e5362766a977757eae02019d7ef54a372a373f8` on `codex/focused-task-harnesses`.
+At the owner's request, both PRs are ready for review. Channels PR #140 pins that
+published Runtime PR commit so required combined CI tests the implementation.
+Runtime must still merge first; reconcile the pin with the exact merged Runtime
+commit before Channels merges. Channels was fast-forwarded to main `0ff12c3`
 (the compact-URL update) before PR preparation; the control build and all 18
 affected callback/coordinator checks passed again. See the
 [verification checkpoint](../../verification/focused-tasks-other-harnesses.md).

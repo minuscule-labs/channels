@@ -5,8 +5,11 @@ Channels and Runtime worktrees, both on `codex/focused-task-harnesses`.
 Channels baseline: `bf27f52ec404b6e2b6e42a3a53aa2c444f34e27b`.
 Runtime baseline: `8bc7b75bc5bfa54d0f8d94e0fd987579bfde9340`.
 Runtime is proposed in [Runtime PR #38](https://github.com/minuscule-labs/runtime/pull/38),
-commit `7e53627`. The dependent Channels PR retains the existing Runtime pin and
-remains draft until that Runtime change merges and its exact commit is pinned.
+commit `7e5362766a977757eae02019d7ef54a372a373f8`. Its required Linux/macOS CI passed.
+At the owner's request, the dependent Channels PR #140 is ready for review and
+pins that published Runtime PR commit so combined CI verifies the implementation.
+Runtime must merge first; reconcile the pin with the exact merged commit before
+Channels merges. The earlier draft retained the old pin and skipped its runner jobs.
 PR preparation fast-forwarded Channels to main `0ff12c3`; the affected control
 build and all 18 callback/coordinator checks passed again on that base. No merge,
 release, package installation or service restart occurred.
