@@ -4,15 +4,14 @@
 Channels and Runtime worktrees, both on `codex/focused-task-harnesses`.
 Channels baseline: `bf27f52ec404b6e2b6e42a3a53aa2c444f34e27b`.
 Runtime baseline: `8bc7b75bc5bfa54d0f8d94e0fd987579bfde9340`.
-Runtime is proposed in [Runtime PR #38](https://github.com/minuscule-labs/runtime/pull/38),
-commit `7e5362766a977757eae02019d7ef54a372a373f8`. Its required Linux/macOS CI passed.
-At the owner's request, the dependent Channels PR #140 is ready for review and
-pins that published Runtime PR commit so combined CI verifies the implementation.
-Runtime must merge first; reconcile the pin with the exact merged commit before
-Channels merges. The earlier draft retained the old pin and skipped its runner jobs.
+[Runtime PR #38](https://github.com/minuscule-labs/runtime/pull/38) merged as
+`5ca60ff68685d3e4ba42a8f1c484fbc8dd93b115`, with the same source tree as its
+Linux/macOS CI-passing head `7e5362766a977757eae02019d7ef54a372a373f8`.
+At the owner's request, Channels PR #140 is ready for review and now pins that
+exact merged Runtime commit for combined CI. The earlier draft retained the old
+pin and skipped its runner jobs.
 PR preparation fast-forwarded Channels to main `0ff12c3`; the affected control
-build and all 18 callback/coordinator checks passed again on that base. No merge,
-release, package installation or service restart occurred.
+build and all 18 callback/coordinator checks passed again on that base. This readiness update did not merge a PR or publish, install or restart a release.
 
 ## Result and native duration decision
 
