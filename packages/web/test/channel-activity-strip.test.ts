@@ -63,8 +63,16 @@ describe("Conversation activity summary", () => {
       Date.parse("2026-09-10T12:01:02.000Z"),
     )).toEqual([
       "@builder is working · 1m 2s · At least 2 pending messages",
-      "@reviewer is working · 1m 2s · Checking backlog",
+      "@reviewer is working · 1m 2s",
     ]);
+  });
+
+  it("keeps a long-running turn's actual phase when later messages leave its count unverified", () => {
+    expect(activitySummaryItems(
+      [agent("builder", "using_tools", 0, false)],
+      [participant("builder", "builder")],
+      Date.parse("2026-09-10T12:20:00.000Z"),
+    )).toEqual(["@builder is using tools · 20m 0s"]);
   });
 
   it("omits idle agents", () => {

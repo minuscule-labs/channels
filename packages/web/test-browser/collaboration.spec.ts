@@ -596,7 +596,7 @@ test("summarizes Conversation-wide agent activity below the composer", async ({ 
     await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2&exact=false`);
     await expect(strip).toContainText("At least 2 pending messages", { timeout: 10_000 });
     await request.post(`${fixtureBase}/agent-activity?phase=running&queued=0&exact=false`);
-    await expect(strip).toContainText("Checking backlog", { timeout: 10_000 });
+    await expect(strip.locator("li")).toHaveText(/@builder is working · 1m \d+s$/, { timeout: 10_000 });
     await request.post(`${fixtureBase}/agent-activity?phase=using_tools&queued=1`);
     await expect(strip).toContainText(/@builder is using tools.*1 pending message/, { timeout: 10_000 });
     await request.post(`${fixtureBase}/agent-activity?phase=responding&queued=1`);
