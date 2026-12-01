@@ -6,6 +6,22 @@ import { join } from "node:path";
 import { InMemoryRelayBindingStore, type RelayBindingStore } from "@minu/channels-relay";
 import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "../src/storage.ts";
 
+for (const backend of ["memory", "sqlite"] as const) test(`${backend}: legacy attachments cannot bypass a managed-session cleanup fence`, async context => {
+  const directory = await mkdtemp(join(tmpdir(), "channels-session-fence-"));
+  const store = backend === "memory" ? new InMemoryRelayBindingStore() : await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(join(directory, "relay.db")) });
+  context.after(async () => { if ("close" in store) await store.close(); await rm(directory, { recursive: true, force: true }); });
+  const now = new Date().toISOString();
+  await store.putAgentConfig({ id: "config", workspaceId: "workspace", agentIdentityId: "agent", status: "active", createdAt: now, updatedAt: now });
+  const owned = { id: "owned", workspaceId: "workspace", conversationId: "parent", agentIdentityId: "agent", workspaceAgentConfigId: "config",
+    runtimeAdapter: "pi", runtimeSessionId: "managed-session", runtimeOwnerId: "owner", generation: 1,
+    state: "paused" as const, wakePolicy: "muted" as const, createdAt: now, updatedAt: now };
+  await store.putBinding(owned, { origin: "started" });
+  await store.deleteBinding(owned.id);
+
+  await assert.rejects(store.putBinding({ ...owned, id: "external", conversationId: "other", runtimeOwnerId: undefined }, { origin: "attached" }), /cleanup.*pending/);
+  assert.deepEqual(await store.listConversationBindings("other"), []);
+});
+
 for (const backend of ["memory", "sqlite"] as const) test(`${backend}: inspection lookup selects only the exact current resource and activation from a long history`, async context => {
   const directory = await mkdtemp(join(tmpdir(), "channels-session-inspection-"));
   const store = backend === "memory" ? new InMemoryRelayBindingStore() : await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(join(directory, "relay.db")) });

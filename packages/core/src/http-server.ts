@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import {
   ConversationConflictError,
+  ConversationGoneError,
   ConversationNotFoundError,
   ConversationPayloadTooLargeError,
   ConversationService,
@@ -482,6 +483,24 @@ export async function createConversationHttpServer(
         return;
       }
 
+      if (url.pathname === "/internal/conversation-deletions" && request.method === "GET") {
+        if (actor !== undefined) throw new ConversationValidationError("Private deletion transport required");
+        json(response, 200, { conversationIds: await service.listPendingConversationDeletions() }); return;
+      }
+      const deletion = url.pathname.match(/^\/internal\/conversations\/([^/]+)(\/deletion(?:\/retry)?)?$/);
+      if (deletion) {
+        if (actor !== undefined) throw new ConversationValidationError("Private deletion transport required");
+        if (request.method === "POST" && deletion[2] === "/deletion/retry") {
+          await service.retryConversationDeletion(deletion[1]!); json(response, 200, { deleted: true }); return;
+        }
+        if ((request.method === "POST" && deletion[2] === "/deletion") || (request.method === "DELETE" && !deletion[2])) {
+          const input = await readJsonObject(request);
+          if (request.method === "POST") json(response, 200, { conversation: await service.authorizeConversationDeletion(deletion[1]!, input.actorIdentityId as string, input.confirmedName as string) });
+          else { await service.deleteConversation(deletion[1]!, input.actorIdentityId as string, input.confirmedName as string); json(response, 200, { deleted: true }); }
+          return;
+        }
+      }
+
       const folderAssignmentMatch = url.pathname.match(/^\/conversations\/([^/]+)\/folder$/);
       if (folderAssignmentMatch && request.method === "PATCH") {
         const input = await readJsonObject(request);
@@ -598,7 +617,9 @@ export async function createConversationHttpServer(
         return;
       }
       const status =
-        error instanceof ConversationNotFoundError
+        error instanceof ConversationGoneError
+          ? 410
+          : error instanceof ConversationNotFoundError
           ? 404
           : error instanceof ConversationPayloadTooLargeError
             ? 413

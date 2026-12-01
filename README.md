@@ -20,6 +20,7 @@ It runs on one computer, stores product data locally, and uses [MinuRuntime](htt
 - Compact **Agent**, **New session**, and **Inspect** menus with explicit Start, full Stop, resume-first Restart with Conversation recovery, context replacement and read-only diagnostics
 - Durable native Pi session journals and retained resume metadata; failed resumes never silently create a replacement session
 - Conversation **Snooze**, **Archive**, and explicit **Reopen** lifecycle controls
+- Explicit permanent Conversation deletion with confirmation and owned managed-session cleanup
 - Workspace and Conversation administration with native folder selection
 - Product-isolated local storage, recovery, locking, and checksum-verified updates
 - A self-contained release package with the web app, migrations, and pinned Runtime
@@ -163,6 +164,7 @@ These are internal boundaries of one product, not separate services users must c
 - [Participant recovery and diagnostics](docs/participant-recovery.md)
 - [Conversation folders and organization](docs/conversation-folders.md)
 - [Conversation lifecycle and archive behavior](docs/conversation-lifecycle.md)
+- [Permanent conversation deletion](docs/conversation-deletion.md)
 - [Conversation threads and context](docs/conversation-threads.md)
 - [Skills](docs/skills.md)
 - [Web client MVP](docs/web-client-mvp.md)

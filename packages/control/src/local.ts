@@ -1,6 +1,7 @@
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import {
   ConversationClient,
+  ConversationClientError,
   ConversationService,
   FilesystemAttachmentContentStore,
   createResourceId,
@@ -215,20 +216,24 @@ async function writeProfile(path: string, profile: LocalProfile): Promise<void> 
   await chmod(path, 0o600);
 }
 
-async function validateProfile(client: ConversationClient, profile: LocalProfile): Promise<void> {
+async function validateProfile(client: ConversationClient, profile: LocalProfile): Promise<LocalProfile> {
   const human = await client.getIdentity(profile.currentHumanIdentityId);
   if (human.type !== "human") {
     throw new Error("Local MinuCrew profile does not match the collaboration database");
   }
-  if (profile.version === PROFILE_VERSION) return;
+  if (profile.version === PROFILE_VERSION) return profile;
   const [workspace, conversation, builder] = await Promise.all([
     client.getWorkspace(profile.workspaceId),
-    client.getConversation(profile.conversationId),
+    client.getConversation(profile.conversationId).catch(error => {
+      if (error instanceof ConversationClientError && error.status === 410) return undefined;
+      throw error;
+    }),
     client.getIdentity(profile.builderIdentityId),
   ]);
-  if (builder.type !== "agent" || conversation.workspaceId !== workspace.id) {
+  if (builder.type !== "agent" || (conversation && conversation.workspaceId !== workspace.id)) {
     throw new Error("Local MinuCrew profile does not match the collaboration database");
   }
+  return conversation ? profile : { version: PROFILE_VERSION, currentHumanIdentityId: profile.currentHumanIdentityId };
 }
 
 async function initializeBrowserFirstProfile(
@@ -458,6 +463,19 @@ export async function createLocalProductApp(
     const service = new ConversationService(
       storage,
       new FilesystemAttachmentContentStore(join(dataDirectory, "attachments")),
+      { beforeConversationDeletion: async ids => {
+        if (!controlDaemon) throw new Error("Conversation deletion is not ready");
+        await controlDaemon.deleteConversationData(ids);
+        if (profile?.version === LEGACY_PROFILE_VERSION && ids.includes(profile.conversationId)) {
+          const next: BrowserFirstLocalProfile = { version: PROFILE_VERSION, currentHumanIdentityId: profile.currentHumanIdentityId };
+          await writeProfile(profilePath, next);
+          profile = next;
+          if (selectedConversationId && ids.includes(selectedConversationId)) {
+            selectedWorkspaceId = undefined;
+            selectedConversationId = undefined;
+          }
+        }
+      } },
     );
     await service.cleanupStagedAttachments();
     conversationsServer = await createConversationHttpServer({
@@ -478,7 +496,9 @@ export async function createLocalProductApp(
     let profile = await readProfile(profilePath);
     const initialized = profile === undefined;
     if (profile) {
-      await validateProfile(client, profile);
+      const validated = await validateProfile(client, profile);
+      if (validated.version !== profile.version) await writeProfile(profilePath, validated);
+      profile = validated;
     } else if (workspaceRoot) {
       profile = await initializeProfile(
         client,

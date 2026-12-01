@@ -1,3 +1,4 @@
+import { deleteConversationSessions, retryConversationDeletions } from "./conversation-deletion.ts";
 import { AgentThreadCreates } from "./agent-threads.ts";
 import { ConversationClient } from "@minu/channels-core/client";
 import {
@@ -65,6 +66,7 @@ export interface LocalControlDaemonOptions {
 }
 
 export interface LocalControlDaemon {
+  deleteConversationData(conversationIds: string[]): Promise<void>;
   endpoint: string;
   issueBrowserLaunchUrl(destinationPath?: string): string;
   authenticateBrowser(cookieHeader: string | undefined): { identityId: string; renewalCookie?: string } | undefined;
@@ -93,6 +95,9 @@ export async function createLocalControlDaemon(
   let server: LocalControlHttpServer | undefined;
   let agentHost: LocalAgentHost | undefined;
   let diagnostics: DiagnosticRecorder | undefined;
+  let deletionCleanupTimer: ReturnType<typeof setInterval> | undefined;
+  let initialCleanupTimer: ReturnType<typeof setTimeout> | undefined;
+  let deletionCleanupTask: Promise<unknown> | undefined;
   try {
     for (const path of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) {
       await chmod(path, 0o600).catch((error: NodeJS.ErrnoException) => {
@@ -184,7 +189,20 @@ export async function createLocalControlDaemon(
         },
       }) }),
     });
+    const cleanup = () => {
+      if (!deletionCleanupTask) deletionCleanupTask = retryConversationDeletions(client)
+        .catch(() => undefined).finally(() => { deletionCleanupTask = undefined; });
+      return deletionCleanupTask;
+    };
+    deletionCleanupTimer = setInterval(() => { void cleanup(); }, 60_000);
+    deletionCleanupTimer.unref();
+    initialCleanupTimer = setTimeout(() => { void cleanup(); }, 0);
+    initialCleanupTimer.unref();
     return {
+      deleteConversationData: async ids => {
+        await deleteConversationSessions(store, options.runtimes ?? {}, ids);
+        await store.purgeConversationData(ids);
+      },
       endpoint: server.endpoint,
       issueBrowserLaunchUrl: (destinationPath) =>
         browserSessions.issueLaunchUrl(server!.endpoint, destinationPath),
@@ -193,6 +211,9 @@ export async function createLocalControlDaemon(
       diagnosticsStatus: () => ({ available: diagnostics?.available ?? false, recordingGap: diagnostics?.recordingGap ?? true }),
       waitForQuiesced: () => agentHost!.waitForQuiesced(),
       async close() {
+        clearInterval(deletionCleanupTimer);
+        clearTimeout(initialCleanupTimer);
+        await deletionCleanupTask;
         try {
           await server!.close();
           await agentHost!.close();

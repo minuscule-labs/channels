@@ -265,7 +265,7 @@ test("folder storage migration preserves a populated 0010 database and stays usa
       const columns = name === "messages" ? "id, conversation_id, sequence, participant_id, targets_json, body, reply_to, created_at" : "*";
       const rows = (await client.execute(`SELECT ${columns} FROM "${String(name).replaceAll('"', '""')}" ORDER BY rowid`)).rows;
       result[String(name)] = rows.map(row => {
-        const { folder_id: _folderId, thread_creator_identity_id: _creator, thread_creation_source: _source,
+        const { folder_id: _folderId, deletion_pending: _deletionPending, thread_creator_identity_id: _creator, thread_creation_source: _source,
           thread_creation_attribution_json: _attribution, agent_task_policy: _taskPolicy, focused_task_json: _task, task_request_key: _taskKey, task_fingerprint: _taskFingerprint, ...original } = row;
         return original;
       });
@@ -303,7 +303,8 @@ test("folder storage migration preserves a populated 0010 database and stays usa
   try {
     const after = createClient({ url: legacy.url });
     try {
-      assert.deepEqual(await snapshot(after), { ...before, human_read_cursors: [], steering_intents: [] });
+      assert.deepEqual(await snapshot(after), { ...before, human_read_cursors: [], steering_intents: [], deleted_conversations: [] });
+      assert.ok((await after.execute("SELECT deletion_pending FROM conversations")).rows.every(row => row.deletion_pending === 0));
       assert.ok((await after.execute("SELECT agent_task_policy, focused_task_json, task_request_key, task_fingerprint FROM conversations")).rows
         .every(row => row.agent_task_policy === "approval_required" && row.focused_task_json === null && row.task_request_key === null && row.task_fingerprint === null));
       assert.ok((await after.execute("SELECT thread_creator_identity_id, thread_creation_source, thread_creation_attribution_json FROM conversations")).rows
