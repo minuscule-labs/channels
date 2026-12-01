@@ -47,9 +47,9 @@ describe("Conversation activity summary", () => {
       Date.parse("2026-09-10T12:01:02.000Z"),
     );
     expect(items).toEqual([
-      "@builder is working · 1m 2s · 2 queued",
+      "@builder is working · 1m 2s · 2 pending messages",
       "@reviewer is retrying (attempt 3) · 1m 2s",
-      "@writer is canceling · 1m 2s · 1 queued",
+      "@writer is canceling · 1m 2s · 1 pending message",
       "@tools is using tools · 1m 2s",
       "@responder is responding · 1m 2s",
     ]);
@@ -62,7 +62,7 @@ describe("Conversation activity summary", () => {
       [participant("builder", "builder"), participant("reviewer", "reviewer")],
       Date.parse("2026-09-10T12:01:02.000Z"),
     )).toEqual([
-      "@builder is working · 1m 2s · At least 2 queued",
+      "@builder is working · 1m 2s · At least 2 pending messages",
       "@reviewer is working · 1m 2s · Checking backlog",
     ]);
   });

@@ -243,7 +243,7 @@ test("compact rows use Runtime colors, preserve live activity, and move secondar
   await page.reload();
   await expectTokenColor(row.getByTitle("Runtime: Working"), "background-color", "--success");
   await expect(row).toContainText("Using tools…");
-  await expect(row).toContainText("2 queued");
+  await expect(row).toContainText("2 pending messages");
   const centers = await row.evaluate((node) => ["[data-participant-avatar]", "span.font-medium", "button[aria-label^='Open actions for']"].map((selector) => {
     const rect = node.querySelector(selector)!.getBoundingClientRect();
     return rect.top + rect.height / 2;
