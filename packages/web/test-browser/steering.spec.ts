@@ -191,7 +191,10 @@ test("edits and cancels pending messages and preserves an edit when dispatch win
   await expect(row).toContainText("Pending browser message to edit and cancel");
   const observer = await page.context().newPage();
   await observer.goto(`/app/workspaces/${data.workspaceId}/conversations/${data.conversationId}`);
-  await expect(observer.getByLabel("Live updates live")).toBeVisible();
+  // Allow the shared stream's ten-second handshake budget; report its actual state on failure.
+  const observerStatus = observer.locator('[role="status"][aria-label^="Live updates "]');
+  await expect(observerStatus).toHaveAttribute("aria-label", "Live updates live", { timeout: 15_000 });
+  await expect(observerStatus).toBeVisible();
   const observerRow = observer.getByRole("log").locator(`article[data-message-sequence="${queued.sequence}"]`);
   await expect(observerRow).toContainText("Pending browser message to edit and cancel");
   const actions = page.getByRole("log").getByRole("button", { name: `Open actions for message ${queued.sequence}`, exact: true });
