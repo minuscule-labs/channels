@@ -1,6 +1,6 @@
 # MC-05 account foundation
 
-Status: implementation and focused review/checks passed; PR preparation in progress on `codex/crew-account-foundation`, baseline main `5f4b4508d42b244125a09cc3d56df7672cadb198`. This is a server-only prerequisite for sign-in/invitations and closed hosted ingress. No public authentication route or deployed hosted product is claimed.
+Status: implementation and focused review/checks passed; [draft PR #148](https://github.com/minuscule-labs/channels/pull/148) is available on `codex/crew-account-foundation`, baseline main `5f4b4508d42b244125a09cc3d56df7672cadb198`. This is a server-only prerequisite for sign-in/invitations and closed hosted ingress. No public authentication route or deployed hosted product is claimed.
 
 ## MinuNotes examples applied
 
@@ -32,5 +32,7 @@ Coordinator independent execution on the final application patch:
 
 - `node --test --test-name-pattern='two accounts|actor, role' packages/control/dist/test/account-principal.test.js` — 2 selected tests passed.
 - `node --test --test-name-pattern='local product initializes once' packages/control/dist/test/control.test.js` — 1 selected existing initialization/launch-cookie/lock/persistence-reopen regression passed.
+
+Implementation commit: `19154b2909481ab59edb8be40ea86a9c64895d76`; subsequent documentation-only tracking changes do not alter that application patch.
 
 These are 10 distinct focused tests overall, with two security cases independently repeated. The account tests use real private SQLite persistence plus an injected verified-session provider and resource fixtures. They do not prove genuine identity-provider login, invitation delivery, complete public-route authorization or immediate transport cancellation. MC-06/MC-07 must supply and accept that composition. No UI changed, so browser checks were not added. Broad integration remains required CI once the PR is ready; no full-suite/release acceptance is claimed.
