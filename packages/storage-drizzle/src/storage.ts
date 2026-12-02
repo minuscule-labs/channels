@@ -297,12 +297,17 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       await client.execute("PRAGMA busy_timeout = 5000");
     }
     const database = drizzle(client, { schema });
-    await migrate(database, {
-      migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
-    });
-    // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
-    await backfillMessageSearchText(client);
-    return new DrizzleLibSqlConversationStorage(client, database, options.url);
+    try {
+      await migrate(database, {
+        migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
+      });
+      // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
+      await backfillMessageSearchText(client);
+      return new DrizzleLibSqlConversationStorage(client, database, options.url);
+    } catch (error) {
+      client.close();
+      throw error;
+    }
   }
 
   async createIdentity(identity: Identity): Promise<Identity> {
@@ -730,15 +735,15 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     });
   }
 
-  async commitFocusedThread({ candidate, seed, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
+  async commitFocusedThread({ candidate, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
     const task = candidate.thread?.task;
     if (!task || !candidate.thread || candidate.messages.length || candidate.folderId != null
-      || seed.conversationId !== candidate.id || seed.id !== task.seedMessageId || seed.participantId !== task.creatorIdentityId || seed.to.length) throw new ThreadTaskUnavailableError();
+      || task.inputMessageId !== candidate.thread.rootMessageId) throw new ThreadTaskUnavailableError();
     const outcome = await this.taskWrite(async transaction => {
       const parentId = candidate.thread!.parentConversationId;
       const parent = await this.taskAuthority(transaction, parentId, task.creatorIdentityId, task.agentIdentityId);
       if ((parent.actor_type === "human" ? "human" : "agent") !== task.initiator || candidate.workspaceId !== parent.workspace_id
-        || !(await transaction.execute({ sql: "SELECT id FROM messages WHERE conversation_id=? AND id=?", args: [parentId, candidate.thread!.rootMessageId] })).rows.length) throw new ThreadTaskUnavailableError();
+        || !(await transaction.execute({ sql: "SELECT id FROM messages WHERE conversation_id=? AND id=?", args: [parentId, task.inputMessageId] })).rows.length) throw new ThreadTaskUnavailableError();
       const existing = (await transaction.execute({ sql: "SELECT id,task_fingerprint FROM conversations WHERE task_request_key=?", args: [requestKey] })).rows[0];
       if (existing) {
         if (existing.task_fingerprint !== fingerprint) throw new ThreadTaskConflictError("Task retry content changed");
@@ -752,16 +757,13 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       await sealThreadContext(transaction, parentId, candidate.thread!.context);
       await transaction.execute({ sql: `INSERT INTO conversations (id,workspace_id,name,created_at,next_sequence,roster_revision,
         parent_conversation_id,root_message_id,thread_context_json,focused_task_json,task_request_key,task_fingerprint)
-        VALUES (?,?,?,?,2,?,?,?,?,?,?,?)`, args: [candidate.id,candidate.workspaceId,candidate.name,candidate.createdAt,
-          parent.roster_revision,parentId,candidate.thread!.rootMessageId,JSON.stringify(candidate.thread!.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))),JSON.stringify(task),requestKey,fingerprint] });
+        VALUES (?,?,?,?,1,?,?,?,?,?,?,?)`, args: [candidate.id,candidate.workspaceId,candidate.name,candidate.createdAt,
+          parent.roster_revision,parentId,task.inputMessageId,JSON.stringify(candidate.thread!.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))),JSON.stringify(task),requestKey,fingerprint] });
       await transaction.execute({ sql: `INSERT INTO participants (conversation_id,id,handle,type,display_name,role,profile,status,position)
         SELECT ?,id,handle,type,display_name,role,profile,status,position FROM participants WHERE conversation_id=?`, args: [candidate.id,parentId] });
-      await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
-        VALUES (?,?,1,?,'[]',?,?,?)`, args: [seed.id,candidate.id,seed.participantId,seed.body,seed.createdAt,foldSearchText(seed.body)] });
       return { id: candidate.id, created: true };
     });
-    const conversation = (await this.getConversation(outcome.id))!;
-    return { conversation, seed: conversation.messages[0], created: outcome.created };
+    return { conversation: (await this.getConversation(outcome.id))!, created: outcome.created };
   }
 
   async transitionFocusedThread(threadId: string, input: FocusedTaskTransition): Promise<{ task: FocusedThreadTask; report?: ConversationMessage; changed: boolean }> {
@@ -769,25 +771,34 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       const child = (await transaction.execute({ sql: "SELECT parent_conversation_id,focused_task_json FROM conversations WHERE id=?", args: [threadId] })).rows[0];
       const task = child?.focused_task_json ? JSON.parse(String(child.focused_task_json)) as FocusedThreadTask : undefined;
       if (!task || !child) throw new ThreadTaskUnavailableError();
-      const parentId = String(child.parent_conversation_id);
-      const retaining = input.retainResultOnly === true && input.result && !input.report && !input.closeAdmission && input.actorIdentityId === task.creatorIdentityId;
+      const parentId = String(child.parent_conversation_id), completing = Boolean(input.resultMessage || input.resultMessageId);
+      const retaining = input.retainResultOnly === true && completing && !input.report && !input.closeAdmission && input.actorIdentityId === task.creatorIdentityId;
       const parent = retaining ? (await transaction.execute({ sql: "SELECT id FROM conversations WHERE id=?", args: [parentId] })).rows[0]
         : await this.taskAuthority(transaction,parentId,input.actorIdentityId,task.agentIdentityId,task);
-      if (input.result && task.result) {
-        if (JSON.stringify(input.result) !== JSON.stringify(task.result)) throw new ThreadTaskConflictError();
+      const saved = task.resultMessageId ? (await transaction.execute({ sql: "SELECT id,body,participant_id FROM messages WHERE conversation_id=? AND id=?", args: [threadId, task.resultMessageId] })).rows[0] : undefined;
+      if (input.resultMessage && (input.resultMessage.conversationId !== threadId || input.resultMessage.participantId !== task.agentIdentityId || input.resultMessage.to.length)) throw new ThreadTaskUnavailableError();
+      if (completing && saved) {
+        if ((input.resultMessage && input.resultMessage.body !== saved.body) || (input.resultMessageId && !input.resultMessage && input.resultMessageId !== saved.id)
+          || input.state !== task.state) throw new ThreadTaskConflictError("Result message changed");
         if (task.reportMessageId || !input.report) return { task, reportId: task.reportMessageId, changed: false };
       }
+      if (input.resultMessageId && !saved && !input.resultMessage) throw new ThreadTaskUnavailableError();
+      if (task.resultMessageId && (!saved || (!completing && !input.closeAdmission))) throw new ThreadTaskUnavailableError();
       if (task.closedAt) { if (input.closeAdmission) return { task, changed: false }; throw new ThreadTaskUnavailableError(); }
       if (!input.expectedStates.includes(task.state)) throw new ThreadTaskConflictError("Task state changed");
       if (input.closeAdmission && (parent.actor_type !== "human" || !taskTerminal(task) || !Number.isFinite(Date.parse(input.closeAdmission.expiresAt))
         || Date.parse(input.closeAdmission.expiresAt) <= Date.now())) throw new ThreadTaskUnavailableError();
-      if (input.sourceMessageId && !(await transaction.execute({ sql: "SELECT id FROM messages WHERE id=? AND conversation_id=? AND participant_id=?",
-        args: [input.sourceMessageId,threadId,task.agentIdentityId] })).rows.length) throw new ThreadTaskUnavailableError();
-      const next = { ...task, ...(input.state ? { state: input.state } : {}), ...(input.result ? { result: input.result } : {}),
-        ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}), ...(input.closeAdmission ? { closedAt: new Date().toISOString() } : {}) };
+      if (input.report && (!completing || input.report.conversationId !== parentId || input.report.participantId !== task.agentIdentityId || input.report.to.length)) throw new ThreadTaskUnavailableError();
+      const next = { ...task, ...(input.state ? { state: input.state } : {}), ...(input.closeAdmission ? { closedAt: new Date().toISOString() } : {}) };
+      if (input.resultMessage && !saved) {
+        const message = input.resultMessage;
+        const allocated = (await transaction.execute({ sql: "UPDATE conversations SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS n", args: [threadId] })).rows[0];
+        await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
+          VALUES (?,?,?,?,'[]',?,?,?)`, args: [message.id,threadId,allocated.n,message.participantId,message.body,message.createdAt,foldSearchText(message.body)] });
+        next.resultMessageId = message.id;
+      }
       if (input.report) {
         const report = input.report;
-        if (!input.result || report.conversationId !== parentId || report.participantId !== task.agentIdentityId || report.to.length) throw new ThreadTaskUnavailableError();
         const allocated = (await transaction.execute({ sql: "UPDATE conversations SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS n", args: [parentId] })).rows[0];
         await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
           VALUES (?,?,?,?,'[]',?,?,?)`, args: [report.id,parentId,allocated.n,report.participantId,report.body,report.createdAt,foldSearchText(report.body)] });

@@ -1,7 +1,7 @@
 import type { ActivityItem, ActivityView } from "@minu/channels-core";
 
 export function activitySearch(search: Record<string, unknown>): { view?: ActivityView } {
-  return search.view === "mentions" || search.view === "threads" ? { view: search.view } : {};
+  return search.view === "mentions" || search.view === "threads" || search.view === "unread" ? { view: search.view } : {};
 }
 
 /** A refreshed group can move to an earlier page before the old page has refreshed. Keep its newest copy. */

@@ -16,7 +16,8 @@ import { useAgentActions } from "../lib/use-agent-actions";
 import { actionIsPending } from "../lib/agent-actions";
 import { writeReadSequence } from "../lib/conversation-notifications";
 import { useInboxQuery } from "../lib/inbox";
-import { ThreadUnreadBadge } from "./thread-unread-badge";
+import { ThreadMenu } from "./thread-menu";
+import { threadDisplayName } from "../lib/thread-display-name";
 import { isNearTimelineEnd } from "../lib/timeline";
 import { optionalLocalStorage } from "../lib/browser-storage";
 import { readThreadSelection, threadSelectionStorageKey, writeThreadSelection } from "../lib/thread-selection";
@@ -647,7 +648,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold" title={metadata.data.name}>{focusedTask ? metadata.data.name : activeThread ? "Thread" : `#${metadata.data.name}`}</h1>
+            <h1 className="truncate text-sm font-semibold" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : `#${metadata.data.name}`}</h1>
             <p className="truncate text-[11px] text-[var(--muted)]">Workspace: {workspace.data?.name ?? "Workspace"}</p>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
@@ -660,6 +661,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           {!metadata.data.deletionPending && !activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
             <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
           ) : null}
+          {!activeThread ? <ThreadMenu threads={threads.data ?? []} unread={threadUnread} selectedThreadId={selectedThread?.id}
+            onOpenThread={(thread, trigger) => { threadTriggerRef.current = trigger; selectThread(thread); }}
+            onViewMessage={message => { focusMessage(message.sequence); highlightMessage(message.sequence); }} /> : null}
           {searchHere ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             aria-label="Search this Conversation" aria-keyshortcuts={isMacPlatform() ? "Meta+F" : "Control+F"} title={`Search this Conversation (${isMacPlatform() ? "⌘F" : "Ctrl+F"})`}
             onClick={event => searchHere(event.currentTarget)}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
@@ -730,15 +734,15 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           </div>
         ) : null}
         {activeThread ? <ThreadCreationInfo createdBy={metadata.data.thread?.createdBy} /> : null}
-        {focusedTask?<div aria-label="Focused task status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
+        {focusedTask?<div aria-label="Thread status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
           <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"}</span>
-          {focusedTask.result&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
+          {focusedTask.resultMessageId&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
           {!taskClosed&&!taskBusy&&canManageAgents?<button className="button-secondary ml-auto" type="button" disabled={taskClosing} onClick={async()=>{
             setTaskClosing(true);setTaskCloseError(undefined);
             try{await localControl.closeConversationTask(conversationId);void queryClient.invalidateQueries({queryKey:queryKeys.conversation(conversationId),exact:true});
               if(metadata.data.thread)void queryClient.invalidateQueries({queryKey:queryKeys.conversationThreads(metadata.data.thread.parentConversationId),exact:true});}
-            catch{setTaskCloseError("The task could not be closed. Its agent must be idle or stopped.");}finally{setTaskClosing(false);}
-          }}>{taskClosing?"Closing…":"Close task"}</button>:null}
+            catch{setTaskCloseError("The thread could not be closed. Its agent must be idle or stopped.");}finally{setTaskClosing(false);}
+          }}>{taskClosing?"Closing…":"Close thread to replies"}</button>:null}
           {taskCloseError?<p role="alert" className="w-full text-[var(--danger)]">{taskCloseError}</p>:null}
         </div>:null}
         {openThread.error ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Dismiss thread error" onDismiss={openThread.reset}>{openThread.error.message}</ErrorNotice> : null}
@@ -785,13 +789,6 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             }}
           >
             <div>
-            {!activeThread&&threads.data?.some(thread=>thread.thread.task)?<section aria-label="Task threads" className="border-b border-[var(--border)] px-4 py-3 sm:px-6">
-              <h2 className="mb-2 text-xs font-medium text-[var(--muted)]">Task threads</h2><div className="flex flex-wrap gap-2">
-                {threads.data.filter(thread=>thread.thread.task).map(thread=><button key={thread.id} data-thread-navigation type="button" className="button-secondary max-w-full text-left" onClick={event=>{threadTriggerRef.current=event.currentTarget;selectThread(thread);}}>
-                  <span className="truncate">{thread.name}</span><span className="text-xs text-[var(--muted)]">{thread.thread.task?.closedAt?"Closed":thread.thread.task?.state}</span>
-                  <ThreadUnreadBadge count={threadUnread.get(thread.id)?.count} />
-                </button>)}
-              </div></section>:null}
             {threadRoot ? <article aria-label="Thread root" className="border-b border-[var(--border)] px-4 py-4 sm:px-6">
               <strong className="text-sm">{participantLabel(attributionParticipants.find(({ id }) => id === threadRoot.participantId), threadRoot.participantId)}</strong>
               <div className="mt-2"><MessageMarkdown body={threadRoot.body} /><MessageImages attachments={threadRoot.attachments ?? []} conversationId={threadRoot.conversationId} /></div>
@@ -800,7 +797,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               messages={timelineMessages}
               renderMessageDelivery={(message, row) => "delivery" in message || (pendingControl && viewerId && message.participantId === viewerId)
                 ? <MessageDeliveryControls key={`${message.id}:${viewerId ?? ""}`} message={message} context={deliveryContext} row={row} /> : null}
-              threads={threads.data?.filter(thread=>!thread.thread.task)}
+              threads={threads.data}
               threadUnread={threadUnread}
               hideEmptyState={activeThread}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
@@ -817,9 +814,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
                 try{await navigator.clipboard.writeText(text);setCopyFeedback(kind==="link"?"Link copied.":"Message copied.");}
                 catch{setCopyFeedback("Couldn’t copy. Select the message text or copy the address from your browser instead.");}
               }}
-              onOpenThread={activeThread ? undefined : (message, trigger) => {
+              onOpenThread={activeThread ? undefined : (message, trigger, selected) => {
                 threadTriggerRef.current = trigger;
-                const thread = threads.data?.find((candidate) => candidate.thread.rootMessageId === message.id && !candidate.thread.task);
+                const thread = selected ?? threads.data?.find((candidate) => candidate.thread.rootMessageId === message.id && !candidate.thread.task);
                 if (thread) selectThread(thread);
                 else openThread.mutate(message);
               }}
@@ -866,7 +863,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           steering={steeringControl}
           onEditLatestPending={editLatestPending}
           activity={<ConversationActivityStrip agents={localAgents.data?.agents ?? []} participants={participants} />}
-          readOnlyReason={taskClosed ? "This focused task is closed." : taskBusy ? "The focused task is running. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
+          readOnlyReason={taskClosed ? "This thread is closed to replies." : taskBusy ? "The agent is working in this thread. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />
       </section>
       {!activeThread && workPaneOpen ? <ConversationWorkPane key={conversationId} conversationId={conversationId} onClose={() => setWorkPaneOpen(false)} /> : null}

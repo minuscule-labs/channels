@@ -258,6 +258,7 @@ export const deliveryDeadLetters = sqliteTable("delivery_dead_letters", {
 ]);
 
 export const conversationAgentSessionHistory = sqliteTable("conversation_agent_session_history", {
+  nativeTaskToolVersion: integer("native_task_tool_version"),
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id").notNull(),
   conversationId: text("conversation_id").notNull(),

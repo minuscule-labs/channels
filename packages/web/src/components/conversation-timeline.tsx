@@ -4,6 +4,7 @@ import { hasChannelMentionCollision } from "@minu/channels-core/mentions";
 import { AlertCircle, ChevronDown, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ThreadUnreadBadge } from "./thread-unread-badge";
+import { threadDisplayName } from "../lib/thread-display-name";
 import { shortId } from "../lib/messages";
 import { participantHandle, participantLabel } from "../lib/participants";
 import { projectTimeline, type TimelineRow } from "../lib/timeline";
@@ -14,6 +15,27 @@ import type { DeliveredMessage } from "../lib/steering-contract";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 
 type BroadcastTargetLabel = "@channel" | "@conversation";
+type OpenThread = (message: ConversationMessage, trigger: HTMLButtonElement, thread?: ConversationThread) => void;
+
+function MessageThreadLink({ message, thread, unread, onOpen }: {
+  message: ConversationMessage;
+  thread: ConversationThread;
+  unread?: number;
+  onOpen: OpenThread;
+}) {
+  const unreadId = useId();
+  return <button data-thread-navigation type="button"
+    className="mt-2 inline-flex max-w-full items-center gap-2 rounded text-left hover:underline"
+    onClick={event => onOpen(message, event.currentTarget, thread)}
+    aria-label={thread.thread.task ? `Open thread ${threadDisplayName(thread)} for message ${message.sequence}`
+      : `Open thread for message ${message.sequence}`}
+    aria-describedby={`${unreadId}-count${unread ? ` ${unreadId}` : ""}`}>
+    <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+    <span className="min-w-0 break-words text-xs leading-5 text-[var(--accent)]">{threadDisplayName(thread)}</span>
+    <span id={`${unreadId}-count`} className="shrink-0 text-xs leading-5 text-[var(--accent)]">{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
+    <ThreadUnreadBadge id={unreadId} count={unread} />
+  </button>;
+}
 
 /** Viewer-specific slots a delivery wrapper may fill; the row owns their placement. */
 export interface MessageRowParts {
@@ -39,7 +61,7 @@ function MessageRow({
   participants,
   continuation,
   broadcastTargetLabel,
-  thread,
+  threads = [],
   threadUnread,
   onOpenThread,
   onCopy,
@@ -47,9 +69,9 @@ function MessageRow({
   renderMessageDelivery,
 }: {
   renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
-  thread?: ConversationThread;
-  threadUnread?: number;
-  onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  threads?: ConversationThread[];
+  threadUnread?: ReadonlyMap<string, { count: number }>;
+  onOpenThread?: OpenThread;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   message: ConversationMessage;
@@ -58,7 +80,7 @@ function MessageRow({
   broadcastTargetLabel: BroadcastTargetLabel;
 }) {
   const actionsTriggerRef = useRef<HTMLButtonElement>(null);
-  const unreadId = useId();
+  const thread = threads.find(candidate => !candidate.thread.task);
   const openingThread = useRef(false);
   const afterMenu = useRef<() => void>(undefined);
   const author = participants.find(({ id }) => id === message.participantId);
@@ -96,7 +118,6 @@ function MessageRow({
           {!continuation ? (
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <strong className="text-sm">{participantLabel(author, message.participantId)}</strong>
-              <span className="font-mono text-[10px] text-[var(--muted)]">#{message.sequence}</span>
               <time className="text-[11px] text-[var(--muted)]" dateTime={message.createdAt}>{timestamp}</time>
             </div>
           ) : null}
@@ -109,18 +130,10 @@ function MessageRow({
             <MessageImages attachments={message.attachments ?? []} conversationId={message.conversationId} />
           </div>
           {footer}
-          {onOpenThread && thread ? <button
-            data-thread-navigation
-            type="button"
-            className="mt-2 inline-flex items-center gap-2 rounded hover:underline"
-            onClick={(event) => onOpenThread(message, event.currentTarget)}
-            aria-label={`Open thread for message ${message.sequence}: ${thread.replyCount} replies`}
-            aria-describedby={threadUnread ? unreadId : undefined}
-          >
-            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-            <span className="text-xs leading-5 text-[var(--accent)]">{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
-            <ThreadUnreadBadge id={unreadId} count={threadUnread} />
-          </button> : null}
+          {onOpenThread && threads.length ? <div className="flex flex-col items-start">
+            {threads.map(child => <MessageThreadLink key={child.id} message={message} thread={child}
+              unread={threadUnread?.get(child.id)?.count} onOpen={onOpenThread} />)}
+          </div> : null}
         </div>
         {status || onOpenThread || onCopy || menuItems ? <div data-message-controls className="flex shrink-0 items-start gap-1 self-start">
           {status ? <div className="flex h-9 items-center whitespace-nowrap text-[11px]">{status}</div> : null}
@@ -148,7 +161,7 @@ function MessageRow({
                 if (!actionsTriggerRef.current) return;
                 // New threads open asynchronously; keep focus recoverable if creation fails.
                 openingThread.current = Boolean(thread);
-                onOpenThread(message, actionsTriggerRef.current);
+                onOpenThread(message, actionsTriggerRef.current, thread);
               }}>
                 {thread ? "Open thread" : "Start thread"}
               </DropdownMenuItem> : null}
@@ -171,11 +184,11 @@ function MessageRow({
   }) ?? render({});
 }
 
-function TimelineRowView({ row, participants, broadcastTargetLabel, thread, threadUnread, onOpenThread, onCopy, canStartThread, renderMessageDelivery }: {
+function TimelineRowView({ row, participants, broadcastTargetLabel, threads, threadUnread, onOpenThread, onCopy, canStartThread, renderMessageDelivery }: {
   renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
-  thread?: ConversationThread;
-  threadUnread?: number;
-  onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  threads?: ConversationThread[];
+  threadUnread?: ReadonlyMap<string, { count: number }>;
+  onOpenThread?: OpenThread;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   row: TimelineRow;
@@ -193,7 +206,7 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, thread, thre
       </div>
     );
   }
-  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />;
+  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} threads={threads} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />;
 }
 
 function failureTimestamp(failedAt: string) {
@@ -304,7 +317,7 @@ export function ConversationTimeline({
   renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
   threads?: ConversationThread[];
   threadUnread?: ReadonlyMap<string, { count: number }>;
-  onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  onOpenThread?: OpenThread;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   hideEmptyState?: boolean;
@@ -316,7 +329,15 @@ export function ConversationTimeline({
   onViewIssueDetails?(identityId: string, trigger: HTMLButtonElement, notice: LocalTurnFailureNotice): void;
 }) {
   const rows = useMemo(() => projectTimeline(messages), [messages]);
-  const threadsByRoot = useMemo(() => new Map(threads.map((thread) => [thread.thread.rootMessageId, thread])), [threads]);
+  const threadsByRoot = useMemo(() => {
+    const byRoot = new Map<string, ConversationThread[]>();
+    for (const thread of threads) {
+      const children = byRoot.get(thread.thread.rootMessageId) ?? [];
+      children.push(thread);
+      byRoot.set(thread.thread.rootMessageId, children);
+    }
+    return byRoot;
+  }, [threads]);
   // Broadcast names follow the live roster; historical identities only label authors/recipients.
   const broadcastTargetLabel = hasChannelMentionCollision(participants) ? "@conversation" : "@channel";
   const noticesByTrigger = useMemo(() => groupTurnFailureNotices(messages, turnFailureNotices), [messages, turnFailureNotices]);
@@ -363,8 +384,8 @@ export function ConversationTimeline({
     <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation messages">
       {timelineItems.map((item) => item.kind === "row"
         ? <TimelineRowView key={item.row.id} row={item.row} participants={attributionParticipants} broadcastTargetLabel={broadcastTargetLabel}
-          thread={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
-          threadUnread={item.row.kind === "message" ? threadUnread?.get(threadsByRoot.get(item.row.message.id)?.id ?? "")?.count : undefined}
+          threads={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
+          threadUnread={threadUnread}
           onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />
         : item.kind === "issue" ? <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}

@@ -143,6 +143,11 @@ test("Activity views group threads across authors without changing eligibility, 
     const threads = await page("threads");
     assert.equal(threads.items.length, 1);
     assert.equal(threads.items[0]?.id, reply.id);
+    const unread = await page("unread");
+    assert.equal(unread.items.length, 3, "Unread includes ordinary unmentioned parent messages as well as mentions and threads");
+    assert.ok(unread.items.every(item => item.unread));
+    assert.equal(unread.items.find(item => item.conversationId === thread.id)?.unreadCount, 2);
+    assert.ok(unread.items.some(item => item.kind === "message"));
     assert.deepEqual(await service.listInbox(human.id), before, "viewing/changing tabs never acknowledges messages");
     assert.equal(before.reduce((sum, item) => sum + item.activityCount, 0), 3, "the badge counts notifications, not grouped rows");
     const legacy = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken, actorIdentityId: human.id });
@@ -151,7 +156,7 @@ test("Activity views group threads across authors without changing eligibility, 
     const invalid = await fetch(`${server.endpoint}/identities/me/activity?view=other`, { headers });
     assert.equal(invalid.status, 400);
     await service.updateWorkspaceMember(workspace.id, human.id, { actorIdentityId: alice.id, status: "disabled" });
-    for (const view of ["all", "mentions", "threads"]) assert.deepEqual((await page(view)).items, []);
+    for (const view of ["all", "mentions", "threads", "unread"]) assert.deepEqual((await page(view)).items, []);
   } finally { await server.close(); }
 });
 

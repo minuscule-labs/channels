@@ -28,7 +28,7 @@ for (const adapter of ["memory", "sqlite"] as const) {
     const empty = await service.createThread(parent.id, { actorIdentityId: owner.id, rootMessageId: secondRoot.id });
     await service.setAgentTaskPolicy(parent.id, owner.id, "allowed");
     const task = await service.createFocusedTask(parent.id, { actorIdentityId: agent.id, agentIdentityId: agent.id, rootMessageId: root.id,
-      requestId: "summary-task-request", brief: { title: "Summary test", objective: "Preserve task metadata", constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] } });
+      requestId: "summary-task-request", title: "Summary test" });
     await service.createMessage(discussion.id, { participantId: owner.id, body: "Reply one" });
     await service.createMessage(discussion.id, { participantId: agent.id, body: "Reply two" });
     // listMessages includes canceled rows today. Summary counts must preserve
@@ -42,7 +42,7 @@ for (const adapter of ["memory", "sqlite"] as const) {
     await service.createMessage(otherThread.id, { participantId: owner.id, body: "Not counted in the first parent" });
     await service.updateConversationParticipants(parent.id, { actorIdentityId: owner.id, expectedRosterRevision: parent.rosterRevision, participantIds: [owner.id] });
     const expected = await Promise.all([discussion, empty, task].map(async child => ({
-      ...await service.getConversationMetadata(child.id), replyCount: child.id === discussion.id ? 3 : child.id === task.id ? 1 : 0,
+      ...await service.getConversationMetadata(child.id), replyCount: child.id === discussion.id ? 3 : 0,
     })));
     if (adapter === "sqlite") {
       await storage.close?.();

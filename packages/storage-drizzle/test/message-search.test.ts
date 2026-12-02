@@ -260,8 +260,8 @@ for (const durable of [false, true]) {
     const f = await fixture(durable);
     try {
       const planning = await f.conversation(f.workspace.id, "planning");
-      const brief = { title: "ÜBERPRÜFUNG task", objective: "Prüfen", constraints: [], decisions: [], acceptanceCriteria: ["Check"], artifacts: [] };
-      const result = { outcome: "passed" as const, summary: "ΑΠΟΤΕΛΕΣΜΑ ready", testedState: "clean", checks: ["focused"], artifacts: [], limits: [] };
+      const title = "ÜBERPRÜFUNG task";
+      const resultBody = "ΑΠΟΤΕΛΕΣΜΑ ready";
       // appendMessage: main message and thread reply.
       const main = await f.post(planning.id, f.alice.id, "ÉCOLE ПРИВЕТ ΟΔΟΣ İSTANBUL Straße cafe\u0301 🧵");
       const thread = await f.service.createThread(planning.id, { actorIdentityId: f.human.id, rootMessageId: main.id });
@@ -270,14 +270,13 @@ for (const durable of [false, true]) {
       const keyed = await f.service.createMessage(planning.id, { participantId: f.alice.id, body: "ÇA VA keyed", to: [] }, "search-fold-key");
       // commitResponse (agent response to a trigger).
       const { message: response } = await f.service.createResponse(planning.id, { participantId: f.agent.id, body: "ОТВЕТ агента", triggerMessageId: keyed.id, triggerSequence: keyed.sequence });
-      // commitFocusedThread seed and transitionFocusedThread report.
+      // transitionFocusedThread atomically persists a normal result message and parent report.
       await f.service.setAgentTaskPolicy(planning.id, f.human.id, "allowed");
-      const task = await f.service.createFocusedTask(planning.id, { actorIdentityId: f.agent.id, agentIdentityId: f.agent.id, rootMessageId: main.id, requestId: "fold-task", brief });
-      const seed = (await f.service.listMessages(task.id))[0]!;
+      const task = await f.service.createFocusedTask(planning.id, { actorIdentityId: f.agent.id, agentIdentityId: f.agent.id, rootMessageId: main.id, requestId: "fold-task", title });
       for (const [from, state] of [["pending", "starting"], ["starting", "running"]] as const) {
         await f.service.transitionFocusedTask(task.id, { actorIdentityId: f.agent.id, expectedStates: [from], state });
       }
-      const { report } = await f.service.transitionFocusedTask(task.id, { actorIdentityId: f.agent.id, expectedStates: ["running"], state: "completed", result });
+      const { report } = await f.service.transitionFocusedTask(task.id, { actorIdentityId: f.agent.id, expectedStates: ["running"], state: "completed", resultBody });
       const search = (query: string) => f.service.searchMessages(f.human.id, f.workspace.id, { query });
       const ids = async (query: string) => (await search(query)).items.map(item => item.id);
 
@@ -286,8 +285,8 @@ for (const durable of [false, true]) {
       assert.deepEqual(await ids("тРеДе"), [reply.id], "thread reply");
       assert.deepEqual(await ids("ça va"), [keyed.id], "idempotent commit");
       assert.deepEqual(await ids("ответ"), [response.id, reply.id], "agent response");
-      assert.deepEqual(await ids("überprüfung"), [seed.id], "focused task seed");
-      assert.deepEqual(await ids("αποτελεσμα"), [report!.id], "focused task report");
+      assert.deepEqual(await ids("überprüfung"), [], "thread titles are not duplicate message bodies");
+      assert.deepEqual(new Set(await ids("αποτελεσμα")), new Set([report!.id, (await f.service.listMessages(task.id))[0]!.id]), "result and parent report are both searchable");
       // Documented exceptions: no length-changing folds, no normalization (literal code units).
       assert.deepEqual(await ids("STRASSE"), []);
       assert.deepEqual(await ids("café"), []);
