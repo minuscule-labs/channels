@@ -1,0 +1,58 @@
+# First hosted MinuCrew pilot: integration workflow
+
+Approved by the owner on 2 December 2026: use a dedicated feature integration branch and durable worktree, with scoped reviewed task PRs and one milestone PR to main. This changes delivery organization, not application behavior or merge/release requirements.
+
+## Migration checklist
+
+- [x] Inspect active Crew PRs, current main and existing worktrees; preserve unrelated/uncommitted work.
+- [x] Create `codex/crew-hosted-pilot` from main `5a94041a8a5b9b691ccad356c0021b9b2fa5b143` in `/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/crew-hosted-pilot`.
+- [ ] Publish the integration branch and open its draft milestone PR to main.
+- [ ] Retarget MC-05 PR #148 to the integration branch without changing its head or draft state.
+- [ ] Preserve MC-06 PR #150's dependency on #148 and existing reviewable head/draft state. After #148 lands, refresh #150 against integration and retarget it there before its merge.
+- [ ] Reconcile project specification/plan/registry and all Crew Notes task routing to this workflow, retaining historical implementation evidence and active task worktrees.
+- [ ] Verify remote refs/PR bases and unchanged feature heads, milestone draft status, documentation links/registry and clean worktree. No application tests are needed for this topology/documentation-only migration.
+
+## Delivery topology
+
+`main` -> `codex/crew-hosted-pilot` -> task branches/PRs.
+
+The integration branch collects slices only after their required review/CI gates pass. A worktree is a checkout, not a replacement for code review or CI. Open PR code remains in its task worktree until accepted; creating this worktree does not silently merge it or claim a combined preview is already available.
+
+| Item | Current branch / merge target | State |
+| --- | --- | --- |
+| Integration | `codex/crew-hosted-pilot` -> `main` via the milestone PR | Draft milestone; starts from v0.0.51 main plus workflow documentation |
+| MC-05 | `codex/crew-account-foundation`, [PR #148](https://github.com/minuscule-labs/channels/pull/148) -> integration | Draft; required combined CI pending |
+| MC-06 | `codex/crew-team-access`, [PR #150](https://github.com/minuscule-labs/channels/pull/150) -> MC-05 temporarily, then integration | Draft; focused review/acceptance passed; dependency retained |
+| MC-07 onward | Fresh scoped task branches from the accepted integration head | Backlog until individually activated |
+
+Keep at most two dependent open PRs; do not add another stacked layer before draining the current chain. Preserve #148 and #150 rather than replacing or duplicating their review history. Merging/squashing a parent requires refreshing the child and verifying affected contracts before retargeting it.
+
+## Scope of this milestone
+
+First usable shared hosted pilot: independent accounts and manually shared no-email invitations; two people sharing a Conversation and one server-hosted agent; current authorization across reads/writes/search/attachments/streams/control; explicit trusted shared-agent execution policy; durable service/restart and a tested backup/restore on the pilot platform. Principal/account foundation and team access are MC-05/MC-06; full ingress, execution policy, hosting and recovery are MC-07 through MC-10.
+
+Naming is already on main. The compatible CLI alias may remain a separate task. Optional ID changes are not a prerequisite. Remote/personal execution-host connections, three-machine coordination, expanded generic work API/Slack and federation are later milestones, not reasons to keep this branch open indefinitely.
+
+The owner selected account-name/password and manually shared bearer invitation links. No email service, OTP or recipient-email ownership requirement belongs to this pilot. Current Notes sign-in/invitation/resource-authorization source remains a read-only flow/setup reference, with the delivery/identity differences documented by MC-06.
+
+## Working and preview rules
+
+- Each task keeps its own branch/worktree and one writer per file. The canonical integration worktree is the shared accepted-code/preview checkout; it is not a shared write directory for parallel tasks.
+- Keep the shared integration history stable. Merge current main into it regularly; rebase task branches as needed. Do not rewrite shared integration history to move the stack.
+- Existing naming/local-login/task worktrees and their changes remain intact. Old native sessions retain their original CWD; start fresh task sessions in the assigned worktree rather than silently moving a live session.
+- Use separate preview ports/data, not the installed local service. Reserve 59710–59714 for the pilot preview and use a private data directory outside Git (for example `~/.minu/crew-hosted-pilot-preview`). No preview process, account proof, database, installed-service restart or deployment was created by this migration. Actual hosted startup/operator instructions are delivered with MC-07/MC-09.
+- Coordinate additive migration slots through accepted integration state. Never overwrite shipped migrations; reconcile conflicting pending slots before merge.
+
+## Gates and tracking
+
+Drafts use focused local checks. Mark a task PR ready to run required full CI; merge only after applicable required checks/review pass. A change of base/head is not a claim that old CI automatically covers the new target. Integration is not an exemption from AGENTS.md or docs/releasing.md. No feature PR is merged as part of this routing-only migration.
+
+Notes remains one project board with one overall parent. Tickets link their task PR and actual accepted commit. When code lands on integration, record that location explicitly; implementation complete, merged to main, released and deployed are distinct evidence. The parent/milestone PR tracks the complete pilot acceptance and eventual main landing. Do not create extra tickets merely because a task needs another PR.
+
+The milestone PR remains draft until the full pilot acceptance and required combined verification are complete. Release/tag/publication/install acceptance are separate gates after main integration, as specified by docs/releasing.md.
+
+## File and verification inventory
+
+Changed files: this checklist/workflow, `docs/plans/hosted-small-team/{plan.md,tracking.json}` and `docs/minucrew-spec.md`; GitHub PR routing/descriptions; MinuCrew Notes hub, specification, plan, parent, delivery log and existing task routing metadata. No application source or tests change.
+
+Verify: JSON parse/known task registry, relative documentation references, whitespace; Git worktree/ref ownership; branch ancestry to baseline main; #148/#150 head IDs and draft states before/after; milestone target; readback of updated Notes content. Existing application verification remains attached to its exact task revision.

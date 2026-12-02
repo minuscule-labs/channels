@@ -57,7 +57,7 @@
       "createdAt": "2026-12-01T14:58:47.853Z",
       "updatedAt": "2026-12-01T14:58:47.853Z",
       "code": "MC-01",
-      "status": "In Review",
+      "status": "Done",
       "deps": []
     },
     {
@@ -83,7 +83,7 @@
       "createdAt": "2026-12-01T14:58:50.619Z",
       "updatedAt": "2026-12-01T14:58:50.619Z",
       "code": "MC-03",
-      "status": "In Review",
+      "status": "Done",
       "deps": []
     },
     {
@@ -109,7 +109,7 @@
       "createdAt": "2026-12-01T14:58:53.350Z",
       "updatedAt": "2026-12-01T14:58:53.350Z",
       "code": "MC-05",
-      "status": "Backlog",
+      "status": "In Review",
       "deps": []
     },
     {
@@ -121,7 +121,7 @@
       "createdAt": "2026-12-01T14:58:54.581Z",
       "updatedAt": "2026-12-01T14:58:54.581Z",
       "code": "MC-06",
-      "status": "Backlog",
+      "status": "In Review",
       "deps": [
         "MC-05"
       ]
@@ -452,8 +452,8 @@
       ]
     }
   ],
-  "worktree": "/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/minucrew-hosted",
-  "branch": "codex/minucrew-hosted",
+  "worktree": "/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/crew-hosted-pilot",
+  "branch": "codex/crew-hosted-pilot",
   "workspaceId": "workspace_01a2321f546175bb9396eacb41c39ab5",
   "conversationId": "conversation_01a2321f54717088a454b08f1f339636",
   "ownerIdentityId": "d1c39842-5f5d-444a-8fd6-4a2052a7915c",
@@ -478,5 +478,33 @@
       "id": "identity_056a0e9d11e24423aac27653ff9f7ed9",
       "adapter": "pi"
     }
-  ]
+  ],
+  "historicalSetup": {
+    "worktree": "/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/minucrew-hosted",
+    "branch": "codex/minucrew-hosted",
+    "note": "Original naming/engineering setup preserved; existing native sessions are not retargeted."
+  },
+  "delivery": {
+    "milestone": "first-hosted-pilot",
+    "baseBranch": "main",
+    "baseline": "5a94041a8a5b9b691ccad356c0021b9b2fa5b143",
+    "milestonePullRequest": null,
+    "workflow": "docs/plans/crew-hosted-pilot/plan.md",
+    "pullRequests": [
+      {
+        "number": 148,
+        "head": "076a8cc758b6d39ba43d277f771ce1793eae0197",
+        "base": "codex/crew-hosted-pilot",
+        "state": "draft"
+      },
+      {
+        "number": 150,
+        "head": "d5346639742bfbe2891f1b0e31eb1bcba63b51c0",
+        "base": "codex/crew-account-foundation",
+        "state": "draft",
+        "dependsOn": 148,
+        "nextBaseAfterDependency": "codex/crew-hosted-pilot"
+      }
+    ]
+  }
 }
