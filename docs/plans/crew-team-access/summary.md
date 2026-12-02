@@ -56,3 +56,9 @@ Creation retries recover one frozen available grant; lists do not reveal its raw
 No Notes source, original login/foundation worktree, production database or installed service was changed by this work. No deployment/release is claimed.
 
 Application implementation revision: `1290af65a191ee256b9f95503ed89999bce911e9`; following tracking edits are documentation only. MC-06 saved board status was freshly read back as In Review. Required full CI, merge and installed hosted acceptance remain pending.
+
+## Historical migration fixture correction — 2 December 2026
+
+Pre-CI persistence review reproduced two existing historical-fixture failures: both rewound the journal while leaving0032 team authentication tables, causing migration replay to report `team_auth_accounts already exists`. Corrected only the two fixture setup blocks to remove all seven0032 tables in dependency-safe order before the historical rewind. Production migrations and assertions are unchanged.
+
+Writer verification: affected relay-storage TypeScript compilation and all 11 tests across `account-library`, `agent-account-skills`, `account-principals` and `team-auth` passed. Coordinator independently inspected the exact10-line fixture diff and migration table/foreign-key inventory; whitespace check passed. A broader local suite is not warranted for this fixture-only delta; current-target ready-PR CI remains required after dependency refresh.

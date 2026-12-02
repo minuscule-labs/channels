@@ -38,3 +38,12 @@ Read-only sibling Notes: `src/frontend/routes/auth.tsx`, `src/frontend/routes/in
 ## Hosted boundary
 
 MC-06 completes account/team-access flows in an explicit access-only composition. MC-07 still must expose conversation/search/attachment/control/lifecycle/stream routes through current resource authorization with revocation during I/O. No generic API key or internal service credential becomes a browser session. MC-08 defines execution grants; MC-09 supplies installed hosted deployment/supervision. Do not expose the old singleton-owner gateway or claim a usable shared-agent deployment from access-only browser acceptance.
+
+## Pilot continuation: historical migration fixtures — 2 December 2026
+
+Owner authorized continuing the approved buildout. A focused pre-CI persistence check reproduced two failures: the older account-library and agent-account-skill fixtures remove migration journal entries from a current database while leaving the newly added `team_auth_*` tables. Replaying0032 then fails because those current tables already exist. This is invalid historical fixture construction; production migrations are not changed.
+
+- [x] Reproduce with affected storage compilation and the two explicit historical fixture files plus account-principals. Two fixture failures, eight passing cases.
+- [x] Correct only `packages/relay-storage-drizzle/test/{account-library,agent-account-skills}.test.ts`, constructing a valid pre-migration schema by removing0032 tables before replay (or an equally narrow historical-schema fixture correction). Preserve realistic authored/configuration state and existing assertions; do not weaken production migrations with IF NOT EXISTS.
+- [x] Rerun failing files and account-principals/team-auth migration checks after affected storage compilation. Independently inspect the fixture-only diff; document evidence in this plan/summary.
+- [ ] Commit/publish this scoped #150 fix; keep existing dependency until #148 lands, then refresh onto accepted integration and run required CI. No third stacked PR, release or installed-service change.
