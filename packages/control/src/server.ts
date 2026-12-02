@@ -19,6 +19,8 @@ import type { AddressInfo } from "node:net";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import { DEFAULT_CONTROL_PORT, isLocalConversationsHostname } from "./local-host.ts";
 import { LocalControlBrowserSessions, type LocalControlBrowserSession } from "./session.ts";
+import { handleTerminalHttp, type TerminalConversationScope } from "./terminal-http.ts";
+import type { TerminalSessions } from "./terminal-sessions.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -316,6 +318,8 @@ export interface LocalControlServiceOptions {
   conversations: LocalControlConversationDirectory;
   /** In-process Conversation service gate, held from head verification through lifecycle commit. */
   withConversationMessageAdmission?<T>(conversationId: string, operation: () => Promise<T>): Promise<T>;
+  /** Fence local terminal creation while an authorized deletion is in progress. */
+  fenceConversationDeletion?(conversationIds: string[]): () => void;
   bindings: LocalControlBindingDirectory;
   runtimes: Readonly<Record<string, LocalControlRuntimePort>>;
   configuration?: LocalControlConfigurationPort;
@@ -481,6 +485,7 @@ export class LocalControlService {
     }
     const releaseFence = this.options.lifecycle?.fenceConversationAdmission?.(conversationId);
     let committed = false;
+    let releaseLocalWork: (() => void) | undefined;
     try {
       return await this.options.withConversationMessageAdmission(conversationId, async () => {
         if (deletion) {
@@ -499,6 +504,7 @@ export class LocalControlService {
             "unavailable",
           );
         }
+        if (deletion) releaseLocalWork = this.options.fenceConversationDeletion?.(scopeIds);
         const agents = (await Promise.all(scopeIds.map(async (id) =>
           (await this.listConversationAgents(id)).agents.map((agent) => ({ ...agent, scopeId: id })),
         ))).flat();
@@ -544,6 +550,7 @@ export class LocalControlService {
       // A persisted non-active lifecycle keeps the admission fence until an explicit reopen.
       // Deletion is protected by durable archive/claim state. Do not
       // accumulate another in-process fence on each failed cleanup retry.
+      releaseLocalWork?.();
       if (!committed || deletion) releaseFence?.();
     }
   }
@@ -1595,6 +1602,8 @@ export interface LocalControlHttpServerOptions {
   agentInspection?: AgentStatusInspection;
   agentMessages?: AgentMessageReads;
   agentThreads?: AgentThreadCreates;
+  terminalSessions?: TerminalSessions;
+  resolveTerminalScope?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
 }
 
 export interface LocalControlHttpServer {
@@ -1734,6 +1743,7 @@ export async function createLocalControlHttpServer(
       || /^\/local\/workspaces\/[^/]+\/conversations$/.test(requestPath)
       || /^\/local\/workspaces\/[^/]+\/authored-documents$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/working-folders\/preview$/.test(requestPath)
+      || /^\/local\/conversations\/[^/]+\/terminals(?:\/[^/]+\/(?:input|resize|stop))?$/.test(requestPath)
     );
     const isAllowedDelete = request.method === "DELETE" && (
       /^\/local\/workspaces\/[^/]+\/conversation-presets\/[^/]+$/.test(requestPath)
@@ -1773,6 +1783,11 @@ export async function createLocalControlHttpServer(
         return;
       }
       if (browserSession?.renewalCookie) response.setHeader("set-cookie", browserSession.renewalCookie);
+      if (browserSession && options.terminalSessions && options.resolveTerminalScope
+        && await handleTerminalHttp(request, response, browserSession.identityId, {
+          sessions: options.terminalSessions, resolveScope: options.resolveTerminalScope, origin,
+          authenticated: () => options.browserSessions?.authenticate(request.headers.cookie)?.identityId === browserSession.identityId,
+        })) return;
       if (path === "/local/session" && request.method === "GET") {
         if (!browserSession) {
           json(response, 404, { error: "Browser session binding unavailable" }, origin);

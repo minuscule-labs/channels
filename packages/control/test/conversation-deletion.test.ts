@@ -10,7 +10,7 @@ import test from "node:test";
 import { ConversationService, ConversationClient, createConversationHttpServer } from "@minu/channels-core";
 import { LocalControlService, LocalControlBrowserSessions, createLocalControlHttpServer, type LocalControlBindingRecord } from "../src/server.ts";
 
-async function fixture(t: test.TestContext) {
+async function fixture(t: test.TestContext, fenceConversationDeletion?: (ids: string[]) => () => void) {
   const core = new ConversationService();
   const server = await createConversationHttpServer({ service: core });
   t.after(() => server.close());
@@ -31,7 +31,7 @@ async function fixture(t: test.TestContext) {
   let exact = true;
   let stops = 0;
   let fences = 0;
-  const service = new LocalControlService({ conversations: client,
+  const service = new LocalControlService({ conversations: client, fenceConversationDeletion,
     withConversationMessageAdmission: (id, operation) => core.withConversationMessageAdmission(id, operation),
     bindings: { async listConversationBindings(id) { return id === thread.id ? [binding] : []; } },
     runtimes: { fake: { async status() { return status; } } },
@@ -179,4 +179,53 @@ test("deleting an older profile's startup conversation preserves launch and does
   client = new ConversationClient(app.conversationsEndpoint, { serviceToken: app.conversationsServiceToken });
   await assert.rejects(client.getConversation(id), { status: 410 });
   assert.deepEqual(JSON.parse(await readFile(profilePath, "utf8")), { version: 2, currentHumanIdentityId: owner });
+});
+
+
+test("local terminal deletion guard runs after authorization and before any agent stops or archive", async t => {
+  let guarded: string[] | undefined;
+  const f = await fixture(t, ids => { guarded = ids; throw new Error("Stop terminals first"); });
+  f.status("idle");
+  await assert.rejects(f.service.deleteConversation(f.parent.id, f.member.id, f.parent.name), /owner or admin/);
+  assert.equal(guarded, undefined);
+  await assert.rejects(f.service.deleteConversation(f.parent.id, f.owner.id, f.parent.name), /Stop terminals first/);
+  assert.deepEqual(guarded, [f.parent.id, f.thread.id]);
+  assert.deepEqual(f.stats(), { stops: 0, fences: 0 });
+  assert.equal((await f.client.getConversationLifecycle(f.parent.id)).state, "active");
+  assert.deepEqual(await f.client.listPendingConversationDeletions(), []);
+});
+
+test("product deletion requires explicit terminal Stop and completes cleanup through the wired daemon", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "delete-terminal-product-"));
+  const app = await createLocalProductApp({ dataDirectory: join(directory, "data"), workspaceRoot: directory,
+    conversationsPort: 0, controlPort: 0, webUrl: "http://127.0.0.1:5199/", runtimeAdapter: "fake",
+    runtime: { async status() { return "offline"; } } });
+  t.after(async () => { await app.close(); await rm(directory, { recursive: true, force: true }); });
+  const client = new ConversationClient(app.conversationsEndpoint, { serviceToken: app.conversationsServiceToken });
+  const workspace = (await client.listWorkspaces())[0]!;
+  const conversation = (await client.listWorkspaceConversations(workspace.id))[0]!;
+  const launch = new URL(app.issueBrowserLaunchUrl());
+  launch.host = new URL(app.controlEndpoint).host;
+  const boot = await fetch(launch, { redirect: "manual" });
+  const cookie = boot.headers.get("set-cookie")!.split(";", 1)[0]!;
+  const headers = { cookie, origin: "http://127.0.0.1:5199", "content-type": "application/json" };
+  const base = `${app.controlEndpoint}/local/conversations/${conversation.id}`;
+  const created = await fetch(`${base}/terminals`, { method: "POST", headers, body: "{}" });
+  assert.equal(created.status, 201);
+  const { session } = await created.json() as { session: { id: string } };
+  const remove = () => fetch(base, { method: "DELETE", headers, body: JSON.stringify({ confirmedName: conversation.name }) });
+  const rejected = await remove();
+  assert.equal(rejected.status, 409);
+  assert.match((await rejected.json() as { error: string }).error, /Stop this Conversation's terminals/);
+  assert.equal((await client.getConversationLifecycle(conversation.id)).state, "active");
+  assert.equal((await fetch(`${base}/terminals/${session.id}/stop`, { method: "POST", headers })).status, 200);
+  const deadline = Date.now() + 8_000;
+  while (true) {
+    const result = await remove();
+    if (result.status === 200) break;
+    assert.equal(result.status, 409);
+    assert.ok(Date.now() < deadline, "Stopped terminal cleanup must permit deletion");
+    await delay(25);
+  }
+  await assert.rejects(client.getConversation(conversation.id), { status: 410 });
 });

@@ -17,7 +17,7 @@ import {
   type LocalAgentHostWorkSnapshot,
   type LocalManagedRuntimePort,
 } from "./agent-host.ts";
-import { LocalAgentHostConfiguration } from "./configuration.ts";
+import { LocalAgentHostConfiguration, LocalConfigurationRequestError } from "./configuration.ts";
 import { DEFAULT_CHANNELS_PORT, DEFAULT_WEB_PORT, localConversationsUrl } from "./local-host.ts";
 import { resolveConversationsDataDirectory } from "./local-paths.ts";
 import {
@@ -35,6 +35,7 @@ import { AgentInspectionAuthorization } from "./agent-inspection-authorization.t
 import { AgentConversationAuthorization } from "./agent-conversation-authorization.ts";
 import { AgentMessageReads } from "./agent-messages.ts";
 import { AgentStatusInspection } from "./agent-inspection-status.ts";
+import { TerminalSessions, TerminalSessionError } from "./terminal-sessions.ts";
 
 export interface LocalControlDaemonOptions {
   currentHumanIdentityId: string;
@@ -95,6 +96,7 @@ export async function createLocalControlDaemon(
   let server: LocalControlHttpServer | undefined;
   let agentHost: LocalAgentHost | undefined;
   let diagnostics: DiagnosticRecorder | undefined;
+  const terminalSessions = new TerminalSessions();
   let deletionCleanupTimer: ReturnType<typeof setInterval> | undefined;
   let initialCleanupTimer: ReturnType<typeof setTimeout> | undefined;
   let deletionCleanupTask: Promise<unknown> | undefined;
@@ -135,22 +137,30 @@ export async function createLocalControlDaemon(
     });
     await agentHost.restore();
     const sessionInspections = new LocalAgentSessionInspections({ client, store, runtimes: options.runtimes ?? {}, now: options.now });
+    const configuration = new LocalAgentHostConfiguration({
+      client,
+      store,
+      runtimes: options.runtimes ?? {},
+      now: options.now,
+      onAudit: options.onAudit,
+    });
     const service = new LocalControlService({
       conversations: client,
       withConversationMessageAdmission: options.withConversationMessageAdmission,
       bindings: store,
       runtimes: options.runtimes ?? {},
       lifecycle: agentHost,
+      fenceConversationDeletion(ids) {
+        try { return terminalSessions.fenceConversationDeletion(ids); }
+        catch (error) {
+          if (error instanceof TerminalSessionError) throw new LocalConfigurationRequestError(error.message, 409, "unavailable");
+          throw error;
+        }
+      },
       diagnosticReads: new LocalAgentDiagnosticReads({ client, store, reader: diagnostics, now: options.now, sessionInspections }),
       sessionInspections,
       deliveryReads: new LocalDeliveryReads({ client, store, reader: diagnostics, now: options.now }),
-      configuration: new LocalAgentHostConfiguration({
-        client,
-        store,
-        runtimes: options.runtimes ?? {},
-        now: options.now,
-        onAudit: options.onAudit,
-      }),
+      configuration,
       statusTimeoutMs: options.statusTimeoutMs,
       authoredSkillPublicationEnabled: options.authoredSkillPublicationEnabled ?? true,
     });
@@ -170,6 +180,8 @@ export async function createLocalControlDaemon(
       port: options.port,
       allowedOrigins: [browserSessions.browserOrigin],
       browserSessions,
+      terminalSessions,
+      resolveTerminalScope: (conversationId, identityId) => configuration.resolveConversationWorkingDirectory(conversationId, identityId),
       agentCredentials,
       agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: client,
         async canCreateTarget(principalIdentityId, target) {
@@ -200,6 +212,7 @@ export async function createLocalControlDaemon(
     initialCleanupTimer.unref();
     return {
       deleteConversationData: async ids => {
+        terminalSessions.purgeConversations(ids);
         await deleteConversationSessions(store, options.runtimes ?? {}, ids);
         await store.purgeConversationData(ids);
       },
@@ -215,6 +228,7 @@ export async function createLocalControlDaemon(
         clearTimeout(initialCleanupTimer);
         await deletionCleanupTask;
         try {
+          await terminalSessions.close();
           await server!.close();
           await agentHost!.close();
         } finally {
@@ -224,6 +238,7 @@ export async function createLocalControlDaemon(
       },
     };
   } catch (error) {
+    await terminalSessions.close().catch(() => undefined);
     await server?.close().catch(() => undefined);
     await agentHost?.close().catch(() => undefined);
     await diagnostics?.close().catch(() => undefined);
