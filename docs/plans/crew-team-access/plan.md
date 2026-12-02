@@ -12,7 +12,8 @@ Authorization: owner continued the approved Crew hosted plan, explicitly request
 - [x] Run focused backend persistence/session/invitation/HTTP contract checks plus affected compilation; relevant web type/logic checks and one real production-auth React browser flow with one worker. Include two independently signed-in users, distinct authorship, logout/restart, expiry/revocation/reuse and unauthorized member mutations. Preserve existing local initialization and current built application entry. No routine full suites/release smoke.
 - [x] Independently review final source, fix actionable findings and record exact evidence/limits. Final read-only application review passed at snapshot `b0641ac29aa7ad16902610bd680159b53f6b3741ea12508fd87d9fe0a5ff3acc`.
 - [x] Open [draft PR #150](https://github.com/minuscule-labs/channels/pull/150), stacked on MC-05 PR #148, and reconcile MC-06 to In Review with verification/readback.
-- [ ] Required broad CI/merge/release and full MC-07 hosted ingress remain separately tracked gates.
+- [x] Required current-target CI passed and #150 merged into pilot integration at `78d2e3f`.
+- [ ] Main landing, release/deployment and full MC-07 hosted ingress remain separate gates.
 
 ## File inventory and ownership
 
@@ -47,7 +48,7 @@ Owner authorized continuing the approved buildout. A focused pre-CI persistence 
 - [x] Correct only `packages/relay-storage-drizzle/test/{account-library,agent-account-skills}.test.ts`, constructing a valid pre-migration schema by removing0032 tables before replay (or an equally narrow historical-schema fixture correction). Preserve realistic authored/configuration state and existing assertions; do not weaken production migrations with IF NOT EXISTS.
 - [x] Rerun failing files and account-principals/team-auth migration checks after affected storage compilation. Independently inspect the fixture-only diff; document evidence in this plan/summary.
 - [x] Commit/publish the scoped #150 fixture fix (`0a38fb5`); #148 landed after required CI, and this task refreshed cleanly onto integration `2920450`.
-- [ ] Retarget #150 directly to integration, mark ready and require current-target CI before merge. No third stacked PR, release or installed-service change.
+- [x] Retarget #150 directly to integration, mark ready and require current-target CI before merge. No third stacked PR, release or installed-service change.
 
 ## Required CI finding: public upgrade snapshot — 2 December 2026
 

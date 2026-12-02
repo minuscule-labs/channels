@@ -1,6 +1,6 @@
 # MinuCrew implementation plan: shared workspaces and connected agents
 
-Status: hosted-pilot delivery in progress. The first milestone integrates on `codex/crew-hosted-pilot` in the dedicated worktree; see [the delivery workflow](../crew-hosted-pilot/plan.md). Naming is merged to main; MC-05/MC-06 remain draft task PRs awaiting required integration gates. This plan is the roadmap, not a claim that hosted functionality is shipped. Canonical requirements remain [the MinuCrew specification](../../minucrew-spec.md).
+Status: hosted-pilot delivery in progress. The first milestone integrates on `codex/crew-hosted-pilot` in the dedicated worktree; see [the delivery workflow](../crew-hosted-pilot/plan.md). Naming is merged to main; MC-05/MC-06 are accepted on pilot integration after required CI. MC-07 resource-policy work is active; complete public ingress and the hosted agent pilot remain pending. This plan is the roadmap, not a claim that hosted functionality is shipped. Canonical requirements remain [the MinuCrew specification](../../minucrew-spec.md).
 
 ## Specification checklist and delivery dependencies
 
