@@ -5,8 +5,7 @@ import test from "node:test";
 import { createNativeThreadTools, nativeTaskToolOptions } from "../src/native-thread-tools.ts";
 
 const input = { toolName: "channels_delegate_task", toolCallId: "native-call", operationId: "actual-turn",
-  arguments: { requestId: "native-request-0001", title: "Check", objective: "Run a focused check",
-    constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] } };
+  arguments: { requestId: "native-request-0001", title: "Check" } };
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });

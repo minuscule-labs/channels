@@ -32,10 +32,11 @@ test("Unread includes ordinary messages and all threads, while opening a thread 
   } })).ok()).toBe(true);
   const created = await request.post(`${api}/conversations/${parent.id}/tasks`, { data: {
     actorIdentityId: agent.id, agentIdentityId: agent.id, rootMessageId: root.id, requestId: "unread-delegation-0001",
-    brief: { title: "Unread agent work", objective: "Check evidence", constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] },
+    title: "Unread agent work",
   } });
   expect(created.ok()).toBe(true);
   const { thread: delegated } = await created.json();
+  await post(delegated.id, "DELEGATED_PROGRESS_REPLY");
   const { thread: discussion } = await (await request.post(`${api}/conversations/${parent.id}/threads`, { data: {
     actorIdentityId: human.id, rootMessageId: root.id,
   } })).json();
@@ -53,7 +54,7 @@ test("Unread includes ordinary messages and all threads, while opening a thread 
     await expect(tab("Unread")).toHaveAttribute("aria-selected", "true");
     await expect(rows).toHaveCount(4);
     await expect(page.locator(`[data-activity-id="${ordinary.id}"]`)).toContainText("Message · Unread discovery");
-    await expect(delegatedRow).toContainText("Unread agent work");
+    await expect(delegatedRow).toContainText("DELEGATED_PROGRESS_REPLY");
     await expect(page.getByText("READ_AGENT_STARTING_MESSAGE", { exact: true })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("activity-unread.png") });
     await tab("Threads").click();

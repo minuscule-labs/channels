@@ -30,7 +30,7 @@ import {
   type WorkspaceMemberUpdateResult,
 } from "./storage.ts";
 import { normalizeConversationFolderName } from "./types.ts";
-import { taskBrief, taskResult, taskBriefBody, taskResultBody, ThreadTaskUnavailableError, ThreadTaskConflictError,
+import { taskTitle, threadResultBody, threadResultPreview, ThreadTaskUnavailableError, ThreadTaskConflictError,
   type CreateFocusedTaskInput, type FocusedTaskTransition, type FocusedThreadTask } from "./thread-tasks.ts";
 import type {
   AssignConversationFolderInput,
@@ -924,23 +924,21 @@ export class ConversationService {
   }
 
   async createFocusedTask(conversationId: string, input: CreateFocusedTaskInput): Promise<ConversationThread> {
-    if (!input || Object.keys(input).some(key => !["actorIdentityId", "agentIdentityId", "rootMessageId", "requestId", "brief"].includes(key))
-      || [input.actorIdentityId,input.agentIdentityId,input.rootMessageId,input.requestId].some(value => typeof value !== "string" || !value || value.length > 200)) throw new ConversationValidationError("Invalid focused task");
+    if (!input || Object.keys(input).some(key => !["actorIdentityId", "agentIdentityId", "rootMessageId", "requestId", "title"].includes(key))
+      || [input.actorIdentityId,input.agentIdentityId,input.rootMessageId,input.requestId].some(value => typeof value !== "string" || !value || value.length > 200)) throw new ConversationValidationError("Invalid thread execution");
     return this.taskMutation(async () => {
-      const brief = taskBrief(input.brief), parent = await this.getConversation(conversationId), actor = await this.getIdentity(input.actorIdentityId);
+      const title = taskTitle(input.title), parent = await this.getConversation(conversationId), actor = await this.getIdentity(input.actorIdentityId);
       if (parent.thread) throw new ConversationValidationError("Nested threads are not supported");
-      // V1 uses the normal thread snapshot. If real usage needs brief-only tasks,
-      // add an explicit creation-time opt-out here; do not build a context mode yet.
       const context = threadContext(parent, input.rootMessageId);
-      const now = new Date().toISOString(), id = createResourceId("conversation"), seedId = createResourceId("message");
+      const root = context.find(message => message.id === input.rootMessageId)!;
       const task: FocusedThreadTask = { creatorIdentityId: actor.id, initiator: actor.type === "human" ? "human" : "agent",
-        agentIdentityId: input.agentIdentityId, brief, seedMessageId: seedId, state: "pending" };
+        agentIdentityId: input.agentIdentityId, inputMessageId: root.id, state: "pending" };
       const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
       const committed = await this.storage.commitFocusedThread({
-        candidate: { id, workspaceId: parent.workspaceId, name: brief.title, createdAt: now, participants: parent.participants,
-          rosterRevision: parent.rosterRevision, messages: [], thread: { parentConversationId: parent.id, rootMessageId: input.rootMessageId, context, task } },
-        seed: { id: seedId, conversationId: id, participantId: actor.id, to: [], body: taskBriefBody(brief), createdAt: now },
-        requestKey: hash([parent.id,actor.id,input.requestId]), fingerprint: hash([parent.id,actor.id,input.agentIdentityId,input.rootMessageId,brief]),
+        candidate: { id: createResourceId("conversation"), workspaceId: parent.workspaceId, name: title ?? `Thread #${root.sequence}`,
+          createdAt: new Date().toISOString(), participants: parent.participants, rosterRevision: parent.rosterRevision, messages: [],
+          thread: { parentConversationId: parent.id, rootMessageId: root.id, context, task } },
+        requestKey: hash([parent.id,actor.id,input.requestId]), fingerprint: hash([parent.id,actor.id,input.agentIdentityId,root.id,title ?? null]),
       });
       if (committed.created) { this.notifyConversationUpdated(parent.id); await this.invalidateInbox(committed.conversation.id).catch(() => undefined); }
       return { ...committed.conversation, thread: committed.conversation.thread!, replyCount: committed.conversation.messages.length };
@@ -952,27 +950,35 @@ export class ConversationService {
     return this.taskMutation(async () => {
       const child = await this.getConversationMetadata(threadId), task = child.thread?.task;
       if (!task || !child.thread) throw new ThreadTaskUnavailableError();
-      if (!input || Object.keys(input).some(key => !["actorIdentityId", "expectedStates", "state", "result", "sourceMessageId", "closeAdmission", "retainResultOnly"].includes(key))
+      const states = ["pending", "starting", "running", "completed", "failed", "blocked", "cancelled"];
+      if (!input || Object.keys(input).some(key => !["actorIdentityId", "expectedStates", "state", "resultBody", "resultMessageId", "closeAdmission", "retainResultOnly"].includes(key))
         || typeof input.actorIdentityId !== "string" || !Array.isArray(input.expectedStates) || input.expectedStates.length > 7
-        || input.expectedStates.some(state => !["pending", "starting", "running", "completed", "failed", "blocked", "cancelled"].includes(state))
-        || (input.state && !["starting", "running", "completed", "failed", "blocked", "cancelled"].includes(input.state))) throw new ConversationValidationError("Invalid task transition");
-      const result = input.result ? taskResult(input.result) : undefined;
-      if (!input.closeAdmission && (!input.state || (result
-        ? !["starting","running",result.outcome === "passed" ? "completed" : result.outcome].includes(input.state)
-        : !["starting","running"].includes(input.state)))) throw new ConversationValidationError("Invalid task transition state");
-      if (input.retainResultOnly !== undefined && (input.retainResultOnly !== true || !result || input.closeAdmission)) throw new ConversationValidationError("Invalid retained result");
-      const source = input.sourceMessageId ? (await this.storage.listMessages(threadId))?.find(message => message.id === input.sourceMessageId) : undefined;
-      const report = result && !input.retainResultOnly ? { id: createResourceId("message"), conversationId: child.thread.parentConversationId,
+        || input.expectedStates.some(state => !states.includes(state)) || (input.state && (!states.includes(input.state) || input.state === "pending"))) throw new ConversationValidationError("Invalid thread execution transition");
+      const completing = input.resultBody !== undefined || input.resultMessageId !== undefined;
+      if (input.closeAdmission && (completing || input.state !== undefined)) throw new ConversationValidationError("Close cannot change the result or execution state");
+      if (input.resultBody !== undefined && input.resultMessageId !== undefined) throw new ConversationValidationError("Supply a result body or its saved reference");
+      if (!input.closeAdmission && (!input.state || (!completing && !["starting", "running"].includes(input.state)))) throw new ConversationValidationError("A terminal execution requires a result message");
+      if (input.retainResultOnly !== undefined && (input.retainResultOnly !== true || !completing || input.closeAdmission)) throw new ConversationValidationError("Invalid retained result");
+      if (input.resultMessageId !== undefined && (typeof input.resultMessageId !== "string" || !input.resultMessageId || input.resultMessageId !== task.resultMessageId)) throw new ConversationValidationError("Invalid saved result reference");
+      const messages = task.resultMessageId ? await this.storage.listMessages(threadId) : [];
+      const saved = messages?.find(message => message.id === task.resultMessageId);
+      const body = input.resultBody === undefined ? saved?.body : threadResultBody(input.resultBody);
+      if (task.resultMessageId && completing && (!saved || saved.participantId !== task.agentIdentityId || body !== saved.body)) throw new ThreadTaskConflictError("Result message changed");
+      const resultMessage = completing && !saved ? { id: createResourceId("message"), conversationId: threadId,
+        participantId: task.agentIdentityId, to: [], createdAt: new Date().toISOString(), body: body! } : undefined;
+      const resultMessageId = completing ? saved?.id ?? resultMessage?.id : undefined;
+      const preview = body === undefined ? undefined : threadResultPreview(body);
+      const report = completing && !input.retainResultOnly ? { id: createResourceId("message"), conversationId: child.thread.parentConversationId,
         participantId: task.agentIdentityId, to: [], createdAt: new Date().toISOString(),
-        body: `[View task thread](/app/workspaces/${encodeURIComponent(child.workspaceId)}/conversations/${encodeURIComponent(child.thread.parentConversationId)}?threadId=${encodeURIComponent(child.id)}${source ? `&threadMessage=${source.sequence}` : ""})\n\n${taskResultBody(result)}` } : undefined;
-      const committed = await this.storage.transitionFocusedThread(threadId, { ...input, ...(result ? { result, report } : {}) });
+        body: `[View thread](/app/workspaces/${encodeURIComponent(child.workspaceId)}/conversations/${encodeURIComponent(child.thread.parentConversationId)}?threadId=${encodeURIComponent(child.id)})\n\n${preview!.body}${preview!.bodyTruncated ? "\n\nFull result continues in the linked thread." : ""}` } : undefined;
+      const committed = await this.storage.transitionFocusedThread(threadId, { ...input, resultMessage, resultMessageId, report });
       if (committed.changed) {
         this.notifyConversationUpdated(threadId); this.notifyConversationUpdated(child.thread.parentConversationId);
+        await this.invalidateInbox(threadId).catch(() => undefined);
         if (committed.report) {
           const event: ConversationEvent = { id: createResourceId("event"), type: "message.created", conversationId: child.thread.parentConversationId,
             message: committed.report, createdAt: new Date().toISOString() };
           for (const listener of this.listeners.get(child.thread.parentConversationId) ?? []) listener(event);
-          await this.invalidateInbox(child.thread.parentConversationId).catch(() => undefined);
         }
       }
       return committed;

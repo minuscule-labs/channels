@@ -192,8 +192,7 @@ describe("Thread unread discovery", () => {
       createdAt: messages[0]!.createdAt, replyCount: 2,
       thread: { parentConversationId: "conversation-id", rootMessageId: messages[0]!.id, context: [] } };
     const task = { creatorIdentityId: builder.id, initiator: "agent" as const, agentIdentityId: builder.id,
-      brief: { title: "Review", objective: "Check", constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] },
-      seedMessageId: "seed", state: "completed" as const };
+      inputMessageId: messages[0]!.id, state: "completed" as const };
     const threads = [{ ...base, id: "discussion", name: "Thread #1" },
       { ...base, id: "review", name: "Review", thread: { ...base.thread, task } },
       { ...base, id: "verify", name: "Verify", thread: { ...base.thread, task } }];

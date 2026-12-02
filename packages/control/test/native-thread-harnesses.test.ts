@@ -46,11 +46,9 @@ for (const adapter of ["codex", "claude-code"] as const) test(`${adapter}: genui
   await client.setAgentTaskPolicy(parent.id, owner.id, "allowed");
   await host.startConversationAgent(parent.id, agent.id, owner.id);
   const original = (await store.listConversationBindings(parent.id))[0]!;
-  const brief = { requestId: "acceptance-focused-task-0001", title: "Arithmetic acceptance",
-    objective: "Run node --test check.test.cjs in the assigned working folder and report the actual result",
-    constraints: ["Do not edit files or run unrelated commands"], decisions: [], acceptanceCriteria: ["The one arithmetic test passes"], artifacts: ["check.test.cjs"] };
+  const arguments_ = { requestId: "acceptance-focused-task-0001", title: "Arithmetic acceptance" };
   await client.postMessage(parent.id, { participantId: owner.id, to: [agent.id],
-    body: `Invoke channels_delegate_task exactly once with these exact arguments: ${JSON.stringify(brief)}. Wait for its result, then reply exactly FOCUSED_ACCEPTANCE_COMPLETE if it passed. Explain failures honestly. Do not run the child check in this main session.` });
+    body: `The child must run node --test check.test.cjs in the assigned working folder and report its actual result. Do not edit files or run unrelated commands. Invoke channels_delegate_task exactly once with these arguments: ${JSON.stringify(arguments_)}. Wait for its result message, then reply exactly FOCUSED_ACCEPTANCE_COMPLETE if the evidence says the check passed. Explain failures honestly. Do not run the child check in this main session.` });
   const end = Date.now() + 150_000;
   let continued = false;
   while (Date.now() < end) {
@@ -63,7 +61,9 @@ for (const adapter of ["codex", "claude-code"] as const) test(`${adapter}: genui
   const children = (await client.listThreads(parent.id)).filter(thread => thread.thread.task);
   assert.equal(children.length, 1);
   const task = children[0]!.thread.task!;
-  assert.equal(task.result?.outcome, "passed", JSON.stringify(task.result));
+  assert.equal(task.state, "completed");
+  const result = (await client.listMessages(children[0]!.id)).find(message => message.id === task.resultMessageId);
+  assert.ok(result); assert.ok(result.body.trim());
   assert.ok(task.reportMessageId);
   assert.equal((await client.listMessages(parent.id)).filter(message => message.id === task.reportMessageId).length, 1);
   assert.equal((await store.listConversationBindings(parent.id))[0]!.runtimeSessionId, original.runtimeSessionId);
@@ -72,5 +72,5 @@ for (const adapter of ["codex", "claude-code"] as const) test(`${adapter}: genui
   assert.equal(await readFile(join(root, "check.test.cjs"), "utf8"), check);
   assert.equal(errors.length, 0, errors.map(error => error.message).join("; "));
   t.diagnostic(JSON.stringify({ adapter, parentRuntimeSessionId: original.runtimeSessionId, childRuntimeSessionId: starts[1]!.id,
-    taskId: children[0]!.id, reportMessageId: task.reportMessageId, checkSha256: createHash("sha256").update(check).digest("hex"), result: task.result }));
+    taskId: children[0]!.id, reportMessageId: task.reportMessageId, checkSha256: createHash("sha256").update(check).digest("hex"), resultMessageId: task.resultMessageId, resultBody: result.body }));
 });

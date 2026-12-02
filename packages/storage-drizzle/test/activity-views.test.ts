@@ -23,8 +23,8 @@ for (const durable of [false, true]) {
       await service.acknowledgeRead(parent.id, human.id, root.sequence);
       await service.setAgentTaskPolicy(parent.id, human.id, "allowed");
       const thread = await service.createFocusedTask(parent.id, { actorIdentityId: agent.id, agentIdentityId: agent.id,
-        rootMessageId: root.id, requestId: "activity-delegated", brief: { title: "Check evidence", objective: "Review evidence",
-          constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] } });
+        rootMessageId: root.id, requestId: "activity-delegated", title: "Check evidence" });
+      await service.createMessage(thread.id, { participantId: agent.id, body: "Evidence review progress", to: [] });
       const message = await service.createMessage(parent.id, { participantId: agent.id, body: "Ordinary unread", to: [] });
       await service.createMessage(parent.id, { participantId: human.id, body: "Own messages are excluded", to: [] });
       const before = await service.listInbox(human.id);

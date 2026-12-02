@@ -57,7 +57,7 @@ human Focused task action in the current UI.
 Agents can still delegate bounded work into task threads, return a linked result,
 and continue in main. Workspace owners/admins who actively participate in the
 parent conversation can enable this in **Conversation settings → Agent delegation**.
-Delegated work uses the same Threads UI. Execution progress and the human **Close thread to replies** action remain visible. Activity keeps its mention/participation rules for All and Threads. **Unread** includes all unread thread replies and ordinary Conversation messages regardless of participation. See the [native
+Delegated work uses its starting message for instructions and evidence, and returns a normal result message; no separate brief or JSON result form is required. Delegated work uses the same Threads UI. Execution progress and the human **Close thread to replies** action remain visible. Activity keeps its mention/participation rules for All and Threads. **Unread** includes all unread thread replies and ordinary Conversation messages regardless of participation. See the [native
 workflow](native-thread-workflow.md).
 
 The simplified menus and settings placement require a packaged update after

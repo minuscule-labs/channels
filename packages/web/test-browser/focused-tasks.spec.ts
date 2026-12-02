@@ -27,11 +27,11 @@ test('task threads stay accessible at the latest message and link to their start
   } })).ok()).toBe(true);
   const created = await request.post(`${api}/conversations/${conversation.id}/tasks`, { headers, data: {
     actorIdentityId: agent.identityId, agentIdentityId: agent.identityId, rootMessageId: root.id,
-    requestId: 'task-navigation-0001', brief: { title: 'Review extraction evidence', objective: 'Check the extraction',
-      constraints: [], decisions: [], acceptanceCriteria: ['Report evidence'], artifacts: [] },
+    requestId: 'task-navigation-0001', title: 'Review extraction evidence',
   } });
   expect(created.ok()).toBe(true);
   const { thread } = await created.json();
+  expect((await request.post(`${api}/conversations/${thread.id}/messages`, { headers, data: { participantId: agent.identityId, body: "Review progress", to: [] } })).ok()).toBe(true);
   const { thread: discussion } = await (await request.post(`${api}/conversations/${conversation.id}/threads`, { headers, data: {
     actorIdentityId: owner.identityId, rootMessageId: root.id,
   } })).json();
@@ -122,21 +122,21 @@ test('conversation settings authorize agent tasks whose automatic results and Cl
   await expect(page.getByRole('menuitem')).toHaveText(['Start thread','Copy link','Copy message']);
   await page.keyboard.press('Escape');
   // Service fixture creates an agent-attributed task; no model or worker executes here.
-  const created=await request.post(`${api}/conversations/${conversation.id}/tasks`,{headers,data:{actorIdentityId:agent.identityId,agentIdentityId:agent.identityId,rootMessageId:root.id,requestId:'agent-task-ui-0001',brief:{title:'Verify permissions',objective:'Check selected permission behavior',constraints:[],decisions:[],acceptanceCriteria:['Report checks and limits'],artifacts:[]}}});
+  const created=await request.post(`${api}/conversations/${conversation.id}/tasks`,{headers,data:{actorIdentityId:agent.identityId,agentIdentityId:agent.identityId,rootMessageId:root.id,requestId:'agent-task-ui-0001',title:'Verify permissions'}});
   expect(created.ok()).toBe(true);const {thread}=await created.json();
   await page.goto(destination+`?threadId=${thread.id}`);
   const panel=page.getByRole('dialog',{name:'Thread',exact:true});
   await expect(panel.getByLabel('Thread status')).toContainText('pending');
   await expect(panel.getByLabel('Thread status')).toContainText('Agent-created');
   await expect(panel.getByRole('button',{name:'Close thread to replies',exact:true})).toHaveCount(0);
-  const result={outcome:'passed',summary:'Selected check passed',testedState:'Disposable browser fixture',checks:['Fixture result rendering'],artifacts:[],limits:['No model or worker ran']};
-  expect((await request.post(`${api}/internal/thread-tasks/${thread.id}`,{headers,data:{actorIdentityId:owner.identityId,expectedStates:['pending'],state:'completed',result}})).ok()).toBe(true);
+  const resultBody='Selected check passed in the disposable browser fixture. No model or worker ran.';
+  expect((await request.post(`${api}/internal/thread-tasks/${thread.id}`,{headers,data:{actorIdentityId:owner.identityId,expectedStates:['pending'],state:'completed',resultBody}})).ok()).toBe(true);
   await expect(panel.getByLabel('Thread status')).toContainText('completed');
   await panel.getByRole('button',{name:'Close thread to replies',exact:true}).click();
   await expect(panel.getByLabel('Thread status')).toContainText('Closed');
   await expect(panel.getByRole('combobox',{name:'Thread reply',exact:true})).toBeDisabled();
   await panel.getByRole('button',{name:'Close thread',exact:true}).click();
-  await expect(page.getByRole('link',{name:'View task thread',exact:true})).toBeVisible();
+  await expect(page.getByRole('link',{name:'View thread',exact:true})).toBeVisible();
   await page.screenshot({path:info.outputPath('agent-task-result.png')});
   const {messages}=await(await request.get(`${api}/conversations/${conversation.id}/messages`,{headers})).json();
   expect(messages).toHaveLength(2);expect(messages[1].to).toEqual([]);

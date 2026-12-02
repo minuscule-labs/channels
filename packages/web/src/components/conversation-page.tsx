@@ -736,7 +736,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         {activeThread ? <ThreadCreationInfo createdBy={metadata.data.thread?.createdBy} /> : null}
         {focusedTask?<div aria-label="Thread status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
           <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"}</span>
-          {focusedTask.result&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
+          {focusedTask.resultMessageId&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
           {!taskClosed&&!taskBusy&&canManageAgents?<button className="button-secondary ml-auto" type="button" disabled={taskClosing} onClick={async()=>{
             setTaskClosing(true);setTaskCloseError(undefined);
             try{await localControl.closeConversationTask(conversationId);void queryClient.invalidateQueries({queryKey:queryKeys.conversation(conversationId),exact:true});
