@@ -32,11 +32,13 @@ Opening, restoring or loading a thread defaults read ownership to that thread, n
 
 Unread counts are calculated by the server across persisted messages, not from the browser's partial 100-message cache. Own messages are excluded; mention counts retain their existing direct-mention meaning.
 
+Navigation distinguishes loading/unavailable initial counts from a successful zero-count snapshot. After a failed refresh, cached badges remain visible with an outdated-count status rather than appearing freshly synchronized. Retry unread counts refreshes the authoritative inbox without acknowledging messages; successful reconciliation clears the status. Desktop and mobile navigation share this behavior.
+
 Migration 0014 adds a separate `human_read_cursors` table and a chronological message index. Agent processing cursors, message persistence and Runtime lifecycle are unchanged. Existing valid browser read marks are imported monotonically when ahead of server state; they never rewind a server cursor.
 
 The active read pane's focused, visible timeline at its end acknowledges through its actually visible last message. Covered/hidden/unfocused timelines and the inactive split-view pane do not acknowledge. The acknowledgement must identify a persisted sequence, and storage atomically takes the maximum of old/new cursors. A concurrently arriving later message stays unread. Read failures retain unread state and can retry on focus/visibility/reconnect.
 
-Reading Activity, changing lifecycle or dropping a subscription does not acknowledge messages. Each thread has its own cursor. Parent-channel badges count parent messages; Workspace/document totals include thread unread counts as well. Reading a parent does not clear its threads, or vice versa.
+Reading Activity, changing lifecycle or dropping a subscription does not acknowledge messages. Each thread has its own cursor. A parent Conversation's navigation badge combines its unread parent messages and unread replies across its threads. Its accessible label and tooltip break down parent messages versus thread replies; the numeric badge remains the combined total. Workspace/document totals include each scope once. Reading a parent can therefore leave its badge nonzero until its unread threads are read. Reading a parent does not clear its threads, or vice versa.
 
 ## Delivery and access
 

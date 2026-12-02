@@ -3,6 +3,24 @@ import test from "node:test";
 import { ConversationClient, ConversationClientError } from "../src/client.ts";
 import { createConversationHttpServer } from "../src/http-server.ts";
 import type { ConversationEvent } from "../src/types.ts";
+import { ConversationService } from "../src/conversation-service.ts";
+import { InMemoryConversationStorage } from "../src/storage.ts";
+
+test("thread listing uses only parent-scoped summaries rather than workspace or reply transcripts", async t => {
+  const storage = new InMemoryConversationStorage();
+  const service = new ConversationService(storage);
+  const parent = await service.createConversation({ participants: [{ id: "owner", type: "human" }] });
+  const root = await service.createMessage(parent.id, { participantId: "owner", body: "Root" });
+  const thread = await service.createThread(parent.id, { actorIdentityId: "owner", rootMessageId: root.id });
+  await service.createMessage(thread.id, { participantId: "owner", body: "Reply" });
+  const summaryRead = t.mock.method(storage, "listThreadSummaries");
+  t.mock.method(storage, "listWorkspaceConversations", async () => { throw new Error("Unexpected workspace enumeration"); });
+  t.mock.method(storage, "listMessages", async () => { throw new Error("Unexpected transcript hydration"); });
+  assert.deepEqual((await service.listThreads(parent.id)).map(child => [child.id, child.replyCount]), [[thread.id, 1]]);
+  assert.deepEqual(summaryRead.mock.calls.map(call => call.arguments), [[parent.id]]);
+  await assert.rejects(service.listThreads(thread.id), /Nested threads/);
+  assert.equal(summaryRead.mock.callCount(), 1, "nested-thread validation precedes storage summary reads");
+});
 
 test("HTTP threads retain one root, isolated messages, inherited roster and lifecycle", async () => {
   const server = await createConversationHttpServer();

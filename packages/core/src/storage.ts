@@ -13,6 +13,7 @@ import type {
   ConversationLifecycle,
   ConversationMessage,
   ConversationMetadata,
+  ConversationThread,
   Identity,
   Participant,
   ResponseResult,
@@ -134,6 +135,8 @@ export interface ConversationStorage extends ConversationCursorStore, MessageAdm
   commitFocusedThread(input: FocusedTaskCommit): Promise<FocusedTaskReceipt>;
   transitionFocusedThread(threadId: string, input: FocusedTaskTransition): Promise<{ task: FocusedThreadTask; report?: ConversationMessage; changed: boolean }>;
   listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]>;
+  /** Direct children only; count all persisted reply rows (including canceled), not context snapshots or sequence allocation. */
+  listThreadSummaries(parentConversationId: string): Promise<ConversationThread[]>;
   getConversation(conversationId: string): Promise<Conversation | undefined>;
   getConversationMetadata(conversationId: string): Promise<ConversationMetadata | undefined>;
   getConversationLifecycle(conversationId: string): Promise<ConversationLifecycle | undefined>;
@@ -717,6 +720,21 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     }
     child.thread.task = next;
     return { task: structuredClone(next), report, changed: true };
+  }
+
+  async listThreadSummaries(parentConversationId: string): Promise<ConversationThread[]> {
+    const parent = this.conversations.get(parentConversationId);
+    if (!parent) return [];
+    return [...this.conversations.values()]
+      .filter(conversation => conversation.thread?.parentConversationId === parentConversationId)
+      .map(({ messages, ...metadata }) => ({
+        ...structuredClone(metadata),
+        folderId: metadata.folderId ?? null,
+        participants: parent.participants.map(participant => ({ ...participant })),
+        rosterRevision: parent.rosterRevision,
+        thread: structuredClone(metadata.thread!),
+        replyCount: messages.length,
+      }));
   }
 
   async listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]> {

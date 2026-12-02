@@ -5,6 +5,112 @@ import { expect, test } from "@playwright/test";
 const conversationsBase = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixtureBase = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
 
+for (const staleStatus of [200, 503]) {
+  test(`workspace selection ignores a superseded ${staleStatus} response`, async ({ page, request }) => {
+    const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json();
+    const primary = workspaces.find(({ name }: { name: string }) => name === "Browser Test")!;
+    const secondary = workspaces.find(({ name }: { name: string }) => name === "Browser Secondary")!;
+    const { conversations } = await (await request.get(`${conversationsBase}/workspaces/${primary.id}/conversations`)).json();
+    const destination = `/app/workspaces/${primary.id}/conversations/${conversations[0].id}`;
+    const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
+    await page.goto(launchUrl);
+    await expect(page.getByLabel("Selected Workspace")).toHaveValue(primary.id);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let started!: () => void;
+    const pending = new Promise<void>(resolve => { started = resolve; });
+    await page.route(`**/workspaces/${secondary.id}/conversations`, async route => {
+      started();
+      await gate;
+      await route.fulfill({ status: staleStatus, json: staleStatus === 200 ? { conversations: [] } : { error: "Stale workspace failure" } });
+    });
+    await page.getByLabel("Selected Workspace").selectOption(secondary.id);
+    await pending;
+    // Selecting the current Workspace is still a newer intent.
+    const latest = page.waitForResponse(response => response.url().endsWith(`/workspaces/${primary.id}/conversations`));
+    await page.getByLabel("Selected Workspace").selectOption(primary.id);
+    await latest;
+    const stale = page.waitForResponse(response => response.url().endsWith(`/workspaces/${secondary.id}/conversations`));
+    release();
+    await stale;
+    // Drain response handling before checking that neither navigation nor an
+    // obsolete error escaped the generation guard.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(destination)}$`));
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("minu-channels:last-workspace"))).toBe(primary.id);
+  });
+}
+
+test("workspace selection failure keeps the current chat and retries the failed target", async ({ page, request }) => {
+  const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json();
+  const primary = workspaces.find(({ name }: { name: string }) => name === "Browser Test")!;
+  const secondary = workspaces.find(({ name }: { name: string }) => name === "Browser Secondary")!;
+  const { conversations } = await (await request.get(`${conversationsBase}/workspaces/${primary.id}/conversations`)).json();
+  const destination = `/app/workspaces/${primary.id}/conversations/${conversations[0].id}`;
+  const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
+  await page.goto(launchUrl);
+  await expect(page.getByLabel("Selected Workspace")).toHaveValue(primary.id);
+  const lookup = `**/workspaces/${secondary.id}/conversations`;
+  await page.route(lookup, route => route.fulfill({ status: 503, json: { error: "Workspace lookup unavailable" } }));
+  await page.getByLabel("Selected Workspace").selectOption(secondary.id);
+  await expect(page.getByRole("alert")).toContainText("Workspace lookup unavailable");
+  await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(destination)}$`));
+  await expect(page.getByRole("heading", { name: `#${conversations[0].name}`, exact: true })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("minu-channels:last-workspace"))).toBe(primary.id);
+  await page.unroute(lookup);
+  await page.getByRole("alert").getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(secondary.id, "workspace")}/conversations/`));
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("minu-channels:last-workspace"))).toBe(secondary.id);
+});
+
+test("navigation works with full optional storage and a malformed remembered-chat cache", async ({ page, request }) => {
+  const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json();
+  const primary = workspaces.find(({ name }: { name: string }) => name === "Browser Test")!;
+  const secondary = workspaces.find(({ name }: { name: string }) => name === "Browser Secondary")!;
+  const { conversations } = await (await request.get(`${conversationsBase}/workspaces/${primary.id}/conversations`)).json();
+  const destination = `/app/workspaces/${primary.id}/conversations/${conversations[0].id}`;
+  // Every optional write hits quota, and remembered metadata parses but is not an array.
+  await page.addInitScript(() => {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key: string) {
+      return key.startsWith("minu-channels:known-conversations:") ? "{}" : getItem.call(this, key);
+    };
+    Storage.prototype.setItem = () => { throw new DOMException("Storage full", "QuotaExceededError"); };
+  });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
+  await page.goto(launchUrl);
+  await expect(page.getByRole("heading", { name: `#${conversations[0].name}`, exact: true })).toBeVisible();
+  await expect(page.getByLabel("Selected Workspace")).toHaveValue(primary.id);
+  // Remembering the selection fails; the Workspace still loads without a false lookup error.
+  await page.getByLabel("Selected Workspace").selectOption(secondary.id);
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(secondary.id, "workspace")}/`));
+  await expect(page.getByLabel("Selected Workspace")).toHaveValue(secondary.id);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByLabel("Selected Workspace").selectOption(primary.id);
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(primary.id, "workspace")}/conversations/`));
+  await expect(page.getByRole("log", { name: "Conversation messages" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("index workspace lookup exposes Retry after a failed initial load", async ({ page, request }) => {
+  const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json();
+  const primary = workspaces.find(({ name }: { name: string }) => name === "Browser Test")!;
+  const lookup = `**/workspaces/${primary.id}/conversations`;
+  await page.route(lookup, route => route.fulfill({ status: 503, json: { error: "Index lookup unavailable" } }));
+  await page.addInitScript(workspaceId => localStorage.setItem("minu-channels:last-workspace", workspaceId), primary.id);
+  const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=%2F`)).json();
+  await page.goto(launchUrl);
+  await expect(page.getByRole("alert")).toContainText("Index lookup unavailable");
+  await page.unroute(lookup);
+  await page.getByRole("alert").getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(primary.id, "workspace")}/conversations/`));
+});
+
 test("notification sound remains editable without Workspace configuration access", async ({ page, request }) => {
   const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json();
   const workspace = workspaces.find(({ name }: { name: string }) => name === "Browser Test")!;
@@ -171,7 +277,7 @@ test("Back to workspace uses valid conversation fallbacks and retains settings o
   await expect(page.getByRole("alert")).toContainText("Conversation lookup unavailable");
   await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(destination)}$`));
   await page.unroute(lookup);
-  await page.getByRole("button", { name: "Back to workspace", exact: true }).click();
+  await page.getByRole("alert").getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversations[0]!.id, "conversation")}$`));
   await expect(page.getByRole("navigation", { name: "Workspace settings", exact: true })).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Workspaces and Conversations", exact: true })).toBeVisible();

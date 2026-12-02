@@ -18,6 +18,7 @@ import { writeReadSequence } from "../lib/conversation-notifications";
 import { useInboxQuery } from "../lib/inbox";
 import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { isNearTimelineEnd } from "../lib/timeline";
+import { optionalLocalStorage } from "../lib/browser-storage";
 import { readThreadSelection, threadSelectionStorageKey, writeThreadSelection } from "../lib/thread-selection";
 import { ConversationActivityStrip } from "./conversation-activity-strip";
 import { ConversationComposer } from "./conversation-composer";
@@ -536,17 +537,23 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     const sequence = messages.data?.at(-1)?.sequence;
     if (readBlocked || !scrollRef.current || !identityId || sequence === undefined || document.visibilityState !== "visible"
       || !document.hasFocus() || !nearEndRef.current || sequence <= requestedReadSequence.current) return;
-    const last = scrollRef.current.querySelector<HTMLElement>(`[data-message-sequence="${sequence}"]`);
-    if (!last) return;
-    const rect = last.getBoundingClientRect();
-    const viewport = scrollRef.current.getBoundingClientRect();
-    const top = Math.max(rect.top, viewport.top, 0), bottom = Math.min(rect.bottom, viewport.bottom, window.innerHeight);
-    if (bottom <= top || rect.width <= 0) return;
-    const hit = document.elementFromPoint(Math.min(rect.right, window.innerWidth) - Math.min(rect.width / 2, 20), (top + bottom) / 2);
-    if (!hit || !last.contains(hit)) return;
+    const scroll = scrollRef.current;
+    const viewport = scroll.getBoundingClientRect();
+    // Failure notices can follow the latest message and push it above the
+    // viewport. Seeing the timeline's end also acknowledges that message.
+    const visibleEnd = [scroll.querySelector<HTMLElement>(`[data-message-sequence="${sequence}"]`),
+      scroll.querySelector<HTMLElement>("[data-timeline-end]")].some(element => {
+      if (!element) return false;
+      const rect = element.getBoundingClientRect();
+      const top = Math.max(rect.top, viewport.top, 0), bottom = Math.min(rect.bottom, viewport.bottom, window.innerHeight);
+      if (bottom <= top || rect.width <= 0) return false;
+      const hit = document.elementFromPoint(Math.min(rect.right, window.innerWidth) - Math.min(rect.width / 2, 20), (top + bottom) / 2);
+      return Boolean(hit && element.contains(hit));
+    });
+    if (!visibleEnd) return;
     requestedReadSequence.current = sequence;
     void conversations.acknowledgeRead(conversationId, sequence).then(acknowledged => {
-      writeReadSequence(localStorage, identityId, conversationId, acknowledged);
+      writeReadSequence(optionalLocalStorage, identityId, conversationId, acknowledged);
       window.dispatchEvent(new Event("minu-read-state"));
     }).catch(() => { if (requestedReadSequence.current === sequence) requestedReadSequence.current = 0; });
   }, [conversationId, currentSession.data?.identityId, messages.data, readBlocked]);
@@ -827,6 +834,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
                 setIssueDialogOpen(true);
               }}
             />
+            <div data-timeline-end aria-hidden="true" className="h-px" />
             </div>
           </div>
           {unseenMessages ? (

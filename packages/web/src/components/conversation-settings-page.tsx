@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { conversations, localControl } from "../lib/api";
 import { cacheConversationMetadata } from "../lib/conversation-folders";
 import { queryKeys } from "../lib/query-keys";
+import { optionalLocalStorage } from "../lib/browser-storage";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { AdministrationState, useWorkspacePageData } from "./workspace-settings-page";
 import { ParticipantChoices, type WorkspaceParticipant } from "./workspace-participants";
@@ -40,7 +41,7 @@ function CreateConversationForm({ workspaceId, participants, humanId, initialFol
   const navigate = useNavigate();
   const cache = useConversationCache();
   const queryClient = useQueryClient();
-  const [returnConversationId] = useState(() => localStorage.getItem(`minu-channels:last-conversation:${workspaceId}`));
+  const [returnConversationId] = useState(() => optionalLocalStorage.getItem(`minu-channels:last-conversation:${workspaceId}`));
   const returnConversation = queryClient.getQueryData<ConversationMetadata[]>(queryKeys.workspaceConversations(workspaceId))?.find(({ id }) => id === returnConversationId);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);

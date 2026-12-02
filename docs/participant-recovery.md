@@ -4,7 +4,7 @@ Everyday controls remain in each participant menu. Refresh status reads only tha
 
 ## Lifecycle requests (local-control v24)
 
-- `POST /local/conversations/:conversationId/agent-actions` accepts `{ requestId, action, identityId? }` and returns a `202` lifecycle receipt promptly. Individual actions are `start`, `start-fresh`, `reconnect`, `replace`, `replace-fresh`, `stop`, `cancel`, `stop-runtime`, and `restart-runtime`; bulk actions are `start-all` and `stop-all`, without an identity ID.
+- `POST /local/conversations/:conversationId/agent-actions` accepts `{ requestId, action, identityId? }` and returns a `202` lifecycle receipt promptly. Individual actions are `start`, `start-fresh`, `reconnect`, `replace`, `replace-fresh`, `stop`, `cancel`, `stop-runtime`, and `restart-runtime`; bulk actions are `start-all`, `stop-all`, `replace-all` (new sessions with public context), and `replace-all-fresh` (Fresh sessions), without an identity ID.
 - `GET` on that collection lists pending actions; `GET /:requestId` reads one exact receipt. Acceptance and receipt reads require fresh Workspace owner/admin authorization and an authenticated local browser session. Host/origin checks still apply.
 - Receipts distinguish pending, succeeded, failed admission, and unconfirmed outcomes. Successful lifecycle handling is independent of a subsequent Runtime status query. Cancel success acknowledges the cancellation request, not physical turn settlement.
 - Exact duplicate submissions reuse a retained receipt. A different intent for the same participant is rejected rather than silently queued behind it. Legacy synchronous lifecycle endpoints share this admission guard.
@@ -12,6 +12,17 @@ Everyday controls remain in each participant menu. Refresh status reads only tha
 - The browser never automatically repeats a POST after transport failure. It retains the exact request ID in memory and reconciles using GET only. A healthy/idle Runtime is not evidence that the requested replacement succeeded. Dismissing a transport notice does not unblock a request still being observed as pending.
 
 Receipts are **in-process**, independent of the optional diagnostic journal. They retain at most 512 entries, with terminal records retained for at most one hour; terminal entries can be evicted earlier for capacity. Running entries are never evicted. Restarted, expired or missing receipts mean unconfirmed, not failed or permission to replay the request. Reopening a Conversation discovers currently pending host actions; completed local notices are not browser-persisted or a durable operation history.
+
+## Bulk new sessions (backend contract)
+
+`replace-all` and `replace-all-fresh` use the existing bulk executor, bounded to three workers, for active agent/service participants in the requested Conversation or thread only. Their authenticated receipt action preserves the exact mode; capability flags `agentBulkReplace` and `agentBulkFresh` advertise host support. UI menu/confirmation and explicit failed-target retry are a separate UP-05 slice.
+
+- An unbound configured target starts in the requested mode. A bound target—including a paused or disabled binding—uses the existing safe replacement path. Paused targets never resume, even for the context mode.
+- Humans and disabled participants are excluded. Missing/unsupported launch configuration is skipped as `unconfigured`; unsupported bound Runtime adapters are skipped as `unavailable`. Busy targets are skipped as `busy`; duplicate or transitional bindings and unverifiable status are skipped as `uncertain`. Offline targets with a supported adapter retain the existing explicit-replacement eligibility.
+- Every target rechecks current owner/admin authority, identity/membership, configuration and binding state/generation under the individual operation's fences. A later target change cannot turn a captured unbound start into replacement or resume.
+- Group admission reserves the Conversation against conflicting participant lifecycle mutations. Execution is not an all-or-nothing transaction across Runtime sessions. Each target captures its own activation/head boundary at its existing atomic commit; activation is staggered, not a shared group timestamp. Replacement discards queued work through that target's boundary, retains public history, and does not undo tool/filesystem effects. New arrivals follow the established individual activation/cursor rules.
+- Fresh creates a new session without handoff or pre-activation messages, retaining configured instructions and excluding inherited thread context. Context mode uses the existing bounded public-context/handoff policy, not private transcript preservation.
+- Results retain `started` for a newly activated session and per-target skipped/failed reasons. A post-fence launch/reconciliation uncertainty is `skipped/uncertain`, not a safely retryable failure. Never infer all targets succeeded from the outer receipt's `succeeded` state: inspect every result. Preserve the receipt's exact action for explicit failed-target retry; reconcile uncertain targets using the original request ID before considering any new attempt. Receipt absence after restart/expiry never authorizes replay.
 
 ## Safe recovery
 

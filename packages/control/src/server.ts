@@ -209,6 +209,11 @@ export interface LocalControlAgentLifecyclePort {
     conversationId: string,
     actorIdentityId: string,
   ): Promise<LocalBulkAgentLifecycleResult[]>;
+  replaceAllConversationAgents?(
+    conversationId: string,
+    actorIdentityId: string,
+    contextMode: LocalSessionContextMode,
+  ): Promise<LocalBulkAgentLifecycleResult[]>;
   stopAllConversationAgents?(
     conversationId: string,
     actorIdentityId: string,
@@ -573,6 +578,8 @@ export class LocalControlService {
         agentStop: Boolean(this.options.lifecycle?.available),
         agentBulkStart: Boolean(this.options.lifecycle?.available && this.options.lifecycle.startAllConversationAgents),
         agentBulkStop: Boolean(this.options.lifecycle?.available && this.options.lifecycle.stopAllConversationAgents),
+        agentBulkReplace: Boolean(this.options.lifecycle?.available && this.options.lifecycle.replaceAllConversationAgents),
+        agentBulkFresh: Boolean(this.options.lifecycle?.available && this.options.lifecycle.replaceAllConversationAgents),
         steer: false,
         interrupt: Boolean(this.options.lifecycle?.available),
         reconnect: Boolean(this.options.lifecycle?.available && this.options.lifecycle.reconnectConversationAgent),
@@ -1171,6 +1178,10 @@ export class LocalControlService {
       case "start-all":
         if (!lifecycle.startAllConversationAgents) throw new LocalConfigurationRequestError("Bulk agent lifecycle unavailable", 404, "unavailable");
         return this.withConversationSendOrder(conversationId, () => lifecycle.startAllConversationAgents!(conversationId, actorIdentityId));
+      case "replace-all": case "replace-all-fresh":
+        if (!lifecycle.replaceAllConversationAgents) throw new LocalConfigurationRequestError("Bulk session replacement unavailable", 404, "unavailable");
+        return this.withConversationSendOrder(conversationId, () => lifecycle.replaceAllConversationAgents!(conversationId, actorIdentityId,
+          input.action === "replace-all-fresh" ? "fresh" : "with_context"));
       case "stop-all":
         if (!lifecycle.stopAllConversationAgents) throw new LocalConfigurationRequestError("Bulk agent lifecycle unavailable", 404, "unavailable");
         return this.withStopAdmissionFence(conversationId, () => lifecycle.stopAllConversationAgents!(conversationId, actorIdentityId));
