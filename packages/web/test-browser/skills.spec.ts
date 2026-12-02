@@ -143,7 +143,7 @@ test("inline slash popup preserves drafts, supports keyboard selection and metad
   await expect(authored).toHaveCount(2);
   await expect(authored.filter({ hasText: "Harness" })).toHaveCount(0);
   await expect(popup).not.toContainText(/Ready|Pending|Unavailable/);
-  await expect(authored.filter({ hasText: "Channel · r1" })).toHaveCount(1);
+  await expect(authored.filter({ hasText: "Conversation · r1" })).toHaveCount(1);
   await expect(authored.filter({ hasText: "Workspace · r1" })).toHaveCount(1);
   await input.press("ArrowDown");
   await expect(authored.nth(1)).toHaveAttribute("aria-selected", "true");

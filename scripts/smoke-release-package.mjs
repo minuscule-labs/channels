@@ -58,11 +58,11 @@ async function startAndStop(expectedSetup, portBase, options = {}) {
     const capture = (chunk) => {
       output += chunk.toString();
       process.stdout.write(chunk);
-      if (output.includes(expectedSetup) && output.includes("Press Ctrl-C to stop MinuChannels.") && !stopping) {
+      if (output.includes(expectedSetup) && output.includes("Press Ctrl-C to stop MinuCrew.") && !stopping) {
         stopping = true;
         void fetch(`http://127.0.0.1:${portBase + 2}/`).then(async (response) => {
           const html = await response.text();
-          if (!response.ok || !html.includes("<title>MinuChannels</title>")) {
+          if (!response.ok || !html.includes("<title>MinuCrew</title>")) {
             throw new Error("Packaged web application is unavailable");
           }
           await options.verify?.(output);

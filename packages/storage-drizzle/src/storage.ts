@@ -64,8 +64,8 @@ async function sealThreadContext(transaction: Transaction, parentId: string, con
   }
 }
 
-function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<ConversationMetadata, "thread" | "agentTaskPolicy"> {
-  return { ...(row.agentTaskPolicy === "allowed" ? { agentTaskPolicy: "allowed" as const } : {}), ...(row.parentConversationId && row.rootMessageId ? {
+function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<ConversationMetadata, "thread" | "agentTaskPolicy" | "deletionPending"> {
+  return { ...(row.deletionPending ? { deletionPending: true } : {}), ...(row.agentTaskPolicy === "allowed" ? { agentTaskPolicy: "allowed" as const } : {}), ...(row.parentConversationId && row.rootMessageId ? {
     thread: {
       parentConversationId: row.parentConversationId,
       rootMessageId: row.rootMessageId,
@@ -577,6 +577,62 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     return await this.getConversationMetadata(conversationId);
   }
 
+  async getConversationDeletionReceipt(conversationId: string): Promise<{ workspaceId: string } | undefined> {
+    const rows = await this.database.select({ workspaceId: schema.deletedConversations.workspaceId }).from(schema.deletedConversations)
+      .where(eq(schema.deletedConversations.id, conversationId)).limit(1);
+    return rows[0];
+  }
+
+  async listPendingConversationDeletions(): Promise<string[]> {
+    const rows = await this.database.select({ id: schema.conversations.id }).from(schema.conversations).where(and(
+      isNull(schema.conversations.parentConversationId), eq(schema.conversations.deletionPending, true),
+    ));
+    return rows.map(row => row.id);
+  }
+
+  async claimConversationDeletion(conversationId: string, actorIdentityId: string, confirmedName: string) {
+    return this.database.transaction(async tx => {
+      const [parent] = await tx.select().from(schema.conversations).where(and(eq(schema.conversations.id, conversationId),
+        isNull(schema.conversations.parentConversationId), eq(schema.conversations.name, confirmedName))).limit(1);
+      if (!parent?.workspaceId) return undefined;
+      const [authority] = await tx.select({ id: schema.identities.id }).from(schema.identities).innerJoin(schema.workspaceMembers,
+        and(eq(schema.workspaceMembers.identityId, schema.identities.id), eq(schema.workspaceMembers.workspaceId, parent.workspaceId)))
+        .where(and(eq(schema.identities.id, actorIdentityId), eq(schema.identities.type, "human"), eq(schema.identities.status, "active"),
+          eq(schema.workspaceMembers.status, "active"), inArray(schema.workspaceMembers.accessRole, ["owner", "admin"]))).limit(1);
+      const [lifecycle] = await tx.select().from(schema.conversationLifecycles).where(eq(schema.conversationLifecycles.conversationId, conversationId));
+      if (!authority || lifecycle?.state !== "settled") return undefined;
+      const rows = await tx.select({ id: schema.conversations.id }).from(schema.conversations).where(or(
+        eq(schema.conversations.id, conversationId), eq(schema.conversations.parentConversationId, conversationId)));
+      const conversationIds = rows.map(row => row.id);
+      await tx.update(schema.conversations).set({ deletionPending: true }).where(inArray(schema.conversations.id, conversationIds));
+      const attachments = await tx.update(schema.conversationAttachments).set({ status: "deleting" }).where(
+        inArray(schema.conversationAttachments.conversationId, conversationIds)).returning({ id: schema.conversationAttachments.id });
+      return { conversationIds, attachmentIds: attachments.map(a => a.id) };
+    });
+  }
+
+  async getConversationDeletionClaim(conversationId: string) {
+    const [parent] = await this.database.select().from(schema.conversations).where(and(eq(schema.conversations.id, conversationId), isNull(schema.conversations.parentConversationId)));
+    if (!parent?.deletionPending) return undefined;
+    const scopes = await this.database.select({ id: schema.conversations.id }).from(schema.conversations).where(or(eq(schema.conversations.id, conversationId), eq(schema.conversations.parentConversationId, conversationId)));
+    const conversationIds = scopes.map(c => c.id);
+    const attachments = await this.database.select({ id: schema.conversationAttachments.id }).from(schema.conversationAttachments).where(inArray(schema.conversationAttachments.conversationId, conversationIds));
+    return { conversationIds, attachmentIds: attachments.map(a => a.id) };
+  }
+
+  async completeConversationDeletion(conversationId: string): Promise<void> {
+    await this.database.transaction(async tx => {
+      const [parent] = await tx.select().from(schema.conversations).where(and(eq(schema.conversations.id, conversationId), isNull(schema.conversations.parentConversationId)));
+      if (!parent?.deletionPending) return;
+      const scope = await tx.select({ id: schema.conversations.id, workspaceId: schema.conversations.workspaceId }).from(schema.conversations).where(or(
+        eq(schema.conversations.id, conversationId), eq(schema.conversations.parentConversationId, conversationId)));
+      const ids = scope.map(c => c.id);
+      await tx.insert(schema.deletedConversations).values(scope.map(c => ({ id: c.id, workspaceId: c.workspaceId ?? "legacy-default-workspace" }))).onConflictDoNothing();
+      await tx.delete(schema.steeringIntents).where(inArray(schema.steeringIntents.conversationId, ids));
+      await tx.delete(schema.conversations).where(inArray(schema.conversations.id, ids));
+    });
+  }
+
   async createConversation(conversation: Conversation): Promise<Conversation> {
     if (conversation.thread?.task) throw new ThreadTaskUnavailableError("Focused tasks require their atomic commit");
     const folderId = conversation.folderId ?? null;
@@ -854,7 +910,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         profile: participant.profile ?? undefined,
         status: participant.status,
       })),
-      ...(parent ? { participants: parent.participants, rosterRevision: parent.rosterRevision } : {}),
+      ...(parent ? { participants: parent.participants, rosterRevision: parent.rosterRevision, ...(parent.deletionPending ? { deletionPending: true } : {}) } : {}),
     };
   }
 
@@ -1078,7 +1134,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         profile: participant.profile ?? undefined,
         status: participant.status,
       })),
-      ...(inherited ? { participants: inherited.participants, rosterRevision: inherited.rosterRevision } : {}),
+      ...(inherited ? { participants: inherited.participants, rosterRevision: inherited.rosterRevision, ...(inherited.deletionPending ? { deletionPending: true } : {}) } : {}),
       messages: messages.map((message) => ({
         id: message.id,
         conversationId: message.conversationId,

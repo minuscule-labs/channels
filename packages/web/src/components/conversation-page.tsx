@@ -648,7 +648,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             </button>
           ) : null}
           {lifecycle.data ? <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${settled ? "border-[var(--border)] text-[var(--muted)]" : lifecycle.data.state === "snoozed" ? "border-[var(--accent)]/40 text-[var(--accent)]" : "border-[var(--border)] text-[var(--muted)]"}`}>{lifecycleLabel}</span> : null}
-          {!activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
+          {!metadata.data.deletionPending && !activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
             <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
           ) : null}
           {searchHere ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
@@ -710,7 +710,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         </header>
         {copyFeedback ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">{copyFeedback}</p> : null}
         {connection === "polling" ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">Live updates are unavailable in this browser. Checking periodically; notification sounds are unavailable in this fallback mode.</p> : null}
-        {settled ? (
+        {metadata.data.deletionPending ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">Conversation deletion is in progress. Use Delete conversation in its menu to retry incomplete cleanup.</p> : null}
+        {settled && !metadata.data.deletionPending ? (
           <div className="border-b border-[var(--border)] bg-[var(--panel)] px-4 py-2 text-xs text-[var(--muted)]" role="status">
             This Conversation is archived and read-only. Reopen it to send messages, edit participants, or manage agents.
           </div>

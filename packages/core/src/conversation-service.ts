@@ -68,6 +68,7 @@ import type {
 } from "./types.ts";
 
 export class ConversationNotFoundError extends Error {}
+export class ConversationGoneError extends Error {}
 export class ConversationValidationError extends Error {}
 export class ConversationConflictError extends Error {}
 export class ConversationPayloadTooLargeError extends ConversationValidationError {}
@@ -379,6 +380,7 @@ export class ConversationService {
   constructor(
     readonly storage: ConversationStorage = new InMemoryConversationStorage(),
     attachmentContentStore?: AttachmentContentStore,
+    private readonly options: { beforeConversationDeletion?(conversationIds: string[]): Promise<void> } = {},
   ) {
     // Persistent metadata must never silently use ephemeral bytes.
     this.attachmentContentStore = attachmentContentStore
@@ -1033,6 +1035,7 @@ export class ConversationService {
       throw new ConversationValidationError("actorIdentityId is required");
     }
     await this.assertWorkspaceAdministrator(conversation.workspaceId, input.actorIdentityId);
+    if (conversation.deletionPending) throw new ConversationConflictError("Conversation deletion is in progress");
     const prior = await this.storage.getConversationLifecycle(conversationId);
     if (prior?.state === "settled" && input.state !== "active") {
       throw new ConversationValidationError("A settled Conversation must be reopened before changing lifecycle");
@@ -1312,7 +1315,7 @@ export class ConversationService {
       }
     }
     const conversationId = input.id ?? createResourceId("conversation");
-    if (input.id !== undefined && await this.storage.getConversationMetadata(input.id)) {
+    if (input.id !== undefined && (await this.storage.getConversationDeletionReceipt(input.id) || await this.storage.getConversationMetadata(input.id))) {
       throw new ConversationConflictError(`Conversation id already exists: ${input.id}`);
     }
     return await this.storage.createConversation({
@@ -1325,6 +1328,53 @@ export class ConversationService {
       rosterRevision: 1,
       createdAt: new Date().toISOString(),
     });
+  }
+
+  /** Human preflight used by control before any Runtime mutation. */
+  async authorizeConversationDeletion(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<ConversationMetadata | undefined> {
+    if (typeof actorIdentityId !== "string" || !actorIdentityId.trim() || typeof confirmedName !== "string") throw new ConversationValidationError("Deletion confirmation is required");
+    const conversation = await this.storage.getConversationMetadata(conversationId);
+    const receipt = conversation ? undefined : await this.storage.getConversationDeletionReceipt(conversationId);
+    if (!conversation && !receipt) throw new ConversationNotFoundError("Conversation not found");
+    await this.assertWorkspaceAdministrator(conversation?.workspaceId ?? receipt!.workspaceId, actorIdentityId);
+    if (!conversation) return undefined;
+    if (conversation.thread) throw new ConversationValidationError("Delete the parent Conversation instead");
+    if (conversation.name !== confirmedName) throw new ConversationConflictError("Conversation name changed; review the deletion confirmation again");
+    return conversation;
+  }
+
+  /** Private control transport only. Managed work must be fenced/stopped before archiving. */
+  async deleteConversation(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<void> {
+    return this.serializeConversation(conversationId, async () => {
+      const conversation = await this.authorizeConversationDeletion(conversationId, actorIdentityId, confirmedName);
+      if (!conversation) return;
+      if ((await this.storage.getConversationLifecycle(conversationId))?.state !== "settled") throw new ConversationConflictError("Conversation must be safely archived before deletion");
+      const claim = await this.storage.claimConversationDeletion(conversationId, actorIdentityId, confirmedName);
+      if (!claim) throw new ConversationConflictError("Conversation or deletion authority changed; retry");
+      this.notifyConversationUpdated(conversationId);
+      await this.finishConversationDeletion(conversationId);
+    });
+  }
+
+  async listPendingConversationDeletions(): Promise<string[]> { return this.storage.listPendingConversationDeletions(); }
+
+  /** Retry only an already accepted durable intent; never initiates a new deletion. */
+  async retryConversationDeletion(conversationId: string): Promise<void> {
+    return this.serializeConversation(conversationId, () => this.finishConversationDeletion(conversationId));
+  }
+
+  private async finishConversationDeletion(conversationId: string): Promise<void> {
+    const parent = await this.storage.getConversationMetadata(conversationId);
+    if (!parent) return;
+    if (!parent.deletionPending || parent.thread) throw new ConversationConflictError("No accepted deletion request");
+    const claim = await this.storage.getConversationDeletionClaim(conversationId);
+    if (!claim) throw new ConversationConflictError("Deletion claim unavailable");
+    await this.options.beforeConversationDeletion?.(claim.conversationIds);
+    if (claim.attachmentIds.length && !this.attachmentContentStore) throw new ConversationAttachmentStorageError("Image storage is unavailable");
+    for (const id of claim.attachmentIds) await this.attachmentContentStore!.delete(id);
+    await this.storage.completeConversationDeletion(conversationId);
+    for (const id of claim.conversationIds) this.notifyConversationUpdated(id);
+    for (const listeners of this.inboxListeners.values()) for (const listener of listeners) listener();
   }
 
   async updateConversation(conversationId: string, input: UpdateConversationInput): Promise<ConversationMetadata> {
@@ -1420,12 +1470,14 @@ export class ConversationService {
 
   async getConversation(conversationId: string): Promise<Conversation> {
     const conversation = await this.storage.getConversation(conversationId);
+    if (!conversation && await this.storage.getConversationDeletionReceipt(conversationId)) throw new ConversationGoneError("This Conversation has been permanently deleted");
     if (!conversation) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
     return conversation;
   }
 
   async getConversationMetadata(conversationId: string): Promise<ConversationMetadata> {
     const conversation = await this.storage.getConversationMetadata(conversationId);
+    if (!conversation && await this.storage.getConversationDeletionReceipt(conversationId)) throw new ConversationGoneError("This Conversation has been permanently deleted");
     if (!conversation) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
     return conversation;
   }

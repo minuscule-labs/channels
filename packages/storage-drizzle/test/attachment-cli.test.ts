@@ -19,7 +19,7 @@ async function start(directory: string, database = "channels.db") {
     const timer = setTimeout(() => { child.kill(); reject(new Error("CLI startup timed out")); }, 10_000);
     child.stdout.on("data", (chunk) => {
       output += String(chunk);
-      const match = /MinuChannels listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
+      const match = /MinuCrew listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
       if (match) { clearTimeout(timer); resolve(match[1]!); }
     });
     child.on("error", (error) => { clearTimeout(timer); reject(error); });

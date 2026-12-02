@@ -261,3 +261,30 @@ for(const configuredMinutes of [undefined,30,120]) {
     }finally{await f.close();}
   });
 }
+
+test("an adapter with a mandatory native call limit starts normally without the unbounded delegation tool", async () => {
+  const f = await fixture();
+  Object.defineProperty(f.runtime, "hostToolCapabilities", { value: { unboundedWait: false } });
+  try {
+    await f.client.setAgentTaskPolicy(f.parent.id, f.owner.id, "allowed");
+    await f.host.startConversationAgent(f.parent.id, f.agent.id, f.owner.id);
+    assert.equal(f.starts.length, 1);
+    assert.equal(f.starts[0].hostTools, undefined);
+    const binding = (await f.store.listConversationBindings(f.parent.id))[0];
+    assert.equal(f.targets.has(binding.runtimeSessionId), false);
+  } finally { await f.close(); }
+});
+
+test("a harness with a documented native maximum receives the tool and callback authority", async () => {
+  const f = await fixture();
+  Object.defineProperty(f.runtime, "hostToolCapabilities", { value: { unboundedWait: false, maxCallMs: 2_147_483_647 } });
+  try {
+    await f.client.setAgentTaskPolicy(f.parent.id, f.owner.id, "allowed");
+    await f.host.startConversationAgent(f.parent.id, f.agent.id, f.owner.id);
+    assert.match(f.starts[0].hostTools![0].description, /24\.9 days/);
+    await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "Delegate a check", to: [f.agent.id] });
+    await until(async () => (await f.client.listMessages(f.parent.id)).some(message => message.body === "Main continued after child result"));
+    assert.equal((await f.client.listThreads(f.parent.id)).filter(thread => thread.thread.task).length, 1);
+    assert.equal(f.starts[1].hostTools, undefined);
+  } finally { await f.close(); }
+});

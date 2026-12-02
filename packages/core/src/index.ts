@@ -21,6 +21,7 @@ export { MAX_ATTACHMENTS_PER_MESSAGE, MAX_IMAGE_BYTES, MAX_MESSAGE_ATTACHMENT_BY
 export {
   ConversationAttachmentStorageError,
   ConversationConflictError,
+  ConversationGoneError,
   ConversationNotFoundError,
   ConversationPayloadTooLargeError,
   ConversationService,

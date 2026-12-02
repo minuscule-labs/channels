@@ -13,6 +13,15 @@ export const NATIVE_TASK_TOOL = { name: "channels_delegate_task",
         { type: "array", maxItems: 12, items: { type: "string", maxLength: 1200 } }])) },
     required: ["requestId", "title", "objective", "constraints", "decisions", "acceptanceCriteria", "artifacts"] },
 };
+/** Keep native adapter limits explicit without changing the Workspace's execution policy. */
+export function nativeTaskToolOptions(runtime: { readonly hostToolCapabilities?: { unboundedWait: boolean; maxCallMs?: number } }): { hostTools?: Array<typeof NATIVE_TASK_TOOL> } {
+  const capability = runtime.hostToolCapabilities;
+  if (capability?.unboundedWait !== false) return { hostTools: [NATIVE_TASK_TOOL] };
+  const limit = capability.maxCallMs;
+  if (!Number.isSafeInteger(limit) || !limit || limit < 1 || limit > 2_147_483_647) return {};
+  return { hostTools: [{ ...NATIVE_TASK_TOOL, description: NATIVE_TASK_TOOL.description
+    + ` This harness also has a native maximum of ${limit} ms (about ${(limit / 86_400_000).toFixed(1)} days) per tool call. Workspace Indefinite removes the Channels deadline; it does not remove this native limit.` }] };
+}
 export interface NativeTaskCall { operationId: string; toolCallId: string; requestId: string; brief: TaskBrief }
 export function nativeTaskCall(value: unknown): NativeTaskCall {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
@@ -33,7 +42,7 @@ async function body(request: IncomingMessage): Promise<unknown> {
 }
 /** One process-private loopback server; a separate volatile capability for each binding generation. */
 export async function createNativeThreadTools() {
-  const handlers = new Map<string, { token: string; run(call: NativeTaskCall, signal: AbortSignal): Promise<unknown>; active: number }>();
+  const handlers = new Map<string, { token: string; run(call: NativeTaskCall, signal: AbortSignal): Promise<unknown>; calls: Set<AbortController> }>();
   const calls = new Set<AbortController>(); let authority = "", closed = false;
   const server = createServer((request, response) => { void (async () => {
     const send = (status: number, value: unknown) => { if (!response.destroyed && !response.writableEnded) {
@@ -43,17 +52,19 @@ export async function createNativeThreadTools() {
       && timingSafeEqual(Buffer.from(secret), Buffer.from(value.token)));
     if (closed || request.method !== "POST" || request.url !== "/invoke" || request.headers.host !== authority
       || request.headers.origin !== undefined || request.rawHeaders.filter((value,index) => index % 2 === 0 && value.toLowerCase() === "authorization").length !== 1 || !entry) { send(401, { error: "native_task_unavailable" }); return; }
-    if (entry.active >= 1 || calls.size >= 4) { send(503, { error: "native_task_unavailable" }); return; }
-    entry.active++; const controller = new AbortController(); calls.add(controller);
+    if (entry.calls.size >= 1 || calls.size >= 4) { send(503, { error: "native_task_unavailable" }); return; }
+    const controller = new AbortController(); calls.add(controller); entry.calls.add(controller);
     const abort = () => controller.abort(); response.once("close", abort);
     controller.signal.addEventListener("abort", () => { if (!request.complete) request.destroy(); }, { once: true });
     const timer = setTimeout(abort, 4 * 60_000);
     try {
       const call = nativeTaskCall(await body(request)); controller.signal.throwIfAborted();
+      // Parsing is bounded; the admitted task uses the Workspace execution deadline.
+      clearTimeout(timer);
       const value = await entry.run(call, controller.signal); controller.signal.throwIfAborted();
       if (Buffer.byteLength(JSON.stringify(value)) > 65536) throw new Error(); send(200, value);
     } catch { send(503, { error: "native_task_unavailable", message: "Task may have been created or completed. Inspect its thread; retry only the original requestId and brief." }); }
-    finally { clearTimeout(timer); response.off("close", abort); calls.delete(controller); entry.active--; }
+    finally { clearTimeout(timer); response.off("close", abort); calls.delete(controller); entry.calls.delete(controller); }
   })().catch(() => response.destroy()); });
   await new Promise<void>((resolve,reject) => { server.once("error",reject); server.listen(0,"127.0.0.1",resolve); });
   authority = `127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -62,10 +73,13 @@ export async function createNativeThreadTools() {
       if (closed) throw new Error("Native tools unavailable");
       const existing = handlers.get(key); if (existing) return { origin: `http://${authority}`, token: existing.token };
       if (handlers.size >= 256) throw new Error("Native tool capacity reached");
-      const token = randomBytes(32).toString("base64url"); handlers.set(key,{ token,run,active:0 });
+      const token = randomBytes(32).toString("base64url"); handlers.set(key,{ token,run,calls:new Set() });
       return { origin: `http://${authority}`, token };
     },
-    revoke(key: string) { handlers.delete(key); },
+    revoke(key: string) {
+      const entry = handlers.get(key); handlers.delete(key);
+      for (const call of entry?.calls ?? []) call.abort();
+    },
     async close() { closed = true; handlers.clear(); for (const call of calls) call.abort(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); },
   };
 }

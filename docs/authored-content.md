@@ -1,10 +1,10 @@
-# Authored workspace/channel instructions and playbooks
+# Authored workspace/conversation instructions and playbooks
 
 ## Shared-playbook message-time invocation
 
 The functional follow-up changes explicitly selected shared playbooks, not standing instructions or native Harness skills. A published Skill is captured by exact revision/hash when its message is accepted; it no longer needs to appear in the recipient session’s startup manifest. New or updated Skills can therefore be used in existing sessions, including manifest-free legacy sessions on supported stable-turn adapters, without a reset. Standing instructions remain session-scoped.
 
-Shared playbooks use ordinary message recipients and wake policies: sticky recipients, intentional mentions, human recipients, explicit Channel broadcasts and unaddressed messages. An empty recipient list remains empty; it is not expanded into every agent. An `all_messages` agent may respond under its ordinary policy even when not directly addressed. Muted/direct-mention policies remain enforced. Historical accepted invocations retain their original explicit-target/session-pin behavior.
+Shared playbooks use ordinary message recipients and wake policies: sticky recipients, intentional mentions, human recipients, explicit Conversation broadcasts and unaddressed messages. An empty recipient list remains empty; it is not expanded into every agent. An `all_messages` agent may respond under its ordinary policy even when not directly addressed. Muted/direct-mention policies remain enforced. Historical accepted invocations retain their original explicit-target/session-pin behavior.
 
 New sent messages carry public Skill-name/source/document/revision metadata, with a **name-only badge** in the timeline. This denotes attachment, not successful execution. Procedure bodies remain private. Two additive nullable columns preserve message metadata and distinguish message-routed invocations from historical records; no historical records or sessions are rewritten. Internal linkage, access/retirement checks, stable-turn admission, lease/Stop fences, exact-retry fingerprints and uncertain-publication recovery remain required.
 
@@ -18,9 +18,9 @@ See the [criteria and LEVVS evidence](verification/workspace-instructions-and-sk
 
 Settings authoring is Workspace-only: manage shared Instructions and Skills in Workspace Settings. Conversation settings contains no authored Instructions/Skills editors and does not automatically read their library, bodies or context. Presets supply task-specific instructions copied at creation, independently of the Workspace baseline; changing a preset does not rewrite existing Conversations. Global libraries are not introduced.
 
-Existing channel-scoped documents, snapshots, pinned invocations and active sessions are preserved. Removing their editors does not silently delete, migrate or disable their instructions. The legacy backend contract below remains compatible; this presentation change does not remove explicit skill invocation or selected-agent status in Diagnostics.
+Existing conversation-scoped documents, snapshots, pinned invocations and active sessions are preserved. Removing their editors does not silently delete, migrate or disable their instructions. The legacy backend contract below remains compatible; this presentation change does not remove explicit skill invocation or selected-agent status in Diagnostics.
 
-Documents are either `instructions` or `skill`, and belong to one workspace with an optional `conversationId` for channel scope. Scope and kind cannot be changed by editing. Workspace-scoped documents omit `conversationId`. A channel must belong to the specified workspace; thread-local authoring is rejected, and thread sessions inherit parent-channel publications.
+Documents are either `instructions` or `skill`, and belong to one workspace with an optional `conversationId` for conversation scope. Scope and kind cannot be changed by editing. Workspace-scoped documents omit `conversationId`. A conversation must belong to the specified workspace; thread-local authoring is rejected, and thread sessions inherit parent-conversation publications.
 
 All management operations, including body/history reads, require an authenticated local browser session whose identity is an active human owner/admin of the workspace. The actor is derived from that session, never from request data. Management-body and authoring access is not expanded by the separate member-use permission. This is an administrative library, not an operational per-session skill-availability catalog.
 
@@ -60,7 +60,7 @@ Create workspace instructions:
 }
 ```
 
-Legacy API example for a channel playbook (no longer exposed by the Settings editors):
+Legacy API example for a conversation playbook (no longer exposed by the Settings editors):
 
 ```json
 {
@@ -72,7 +72,7 @@ Legacy API example for a channel playbook (no longer exposed by the Settings edi
 }
 ```
 
-Creation produces an unpublished draft with `version: 1`. A skill requires a nonblank name; its draft description/procedure may be empty. Instruction names are generated from scope, not user-editable. There is one instructions document per workspace/channel scope, enforced by storage uniqueness, including concurrent creates.
+Creation produces an unpublished draft with `version: 1`. A skill requires a nonblank name; its draft description/procedure may be empty. Instruction names are generated from scope, not user-editable. There is one instructions document per workspace/conversation scope, enforced by storage uniqueness, including concurrent creates.
 
 Legacy API: save a complete replacement of the editable draft fields (the current editor uses `commit` instead):
 
@@ -126,7 +126,7 @@ POST requires an `Idempotency-Key` (opaque, nonblank, at most 255 bytes) and thi
 }
 ```
 
-Only workspace/channel sources are supported. Each selected recipient must be an active agent/service member and participant with an exact available pinned publication and stable binding generation. Empty, duplicate, ambiguous, foreign, unsupported, or partially unavailable selections fail without accepting work. Arguments are limited to 64 KiB UTF-8; the backend uses the explicit submitted recipient set and never reparses argument mentions to change it. No implicit agent starts or replacement sessions occur.
+Only workspace/conversation sources are supported. Each selected recipient must be an active agent/service member and participant with an exact available pinned publication and stable binding generation. Empty, duplicate, ambiguous, foreign, unsupported, or partially unavailable selections fail without accepting work. Arguments are limited to 64 KiB UTF-8; the backend uses the explicit submitted recipient set and never reparses argument mentions to change it. No implicit agent starts or replacement sessions occur.
 
 A 202 response acknowledges one immutable private operation, with actor, scope, skill identity/revision/name, arguments, explicit recipients, and acceptance time. It does not acknowledge dispatch or completion. Runtime/binding identifiers and procedure bodies are omitted. Requests are namespaced by Conversation + authenticated actor + request key; recipient order is normalized as a set, while arguments remain exact. A changed payload under an existing key conflicts.
 
@@ -138,11 +138,11 @@ Intent acceptance creates no public message and starts no worker; the separate a
 
 `GET /local/conversations/:conversationId/authored-skill-catalog` and typed `getConversationAuthoredSkillCatalog` expose a separate read-only member-use surface. Owner-only effective-context and draft/body/history/authoring endpoints are unchanged and are not reused for discovery.
 
-Cookie-derived active human members must participate in the requested Conversation; access and browser session are rechecked after I/O. A thread uses its parent channel. Only active published workspace/channel skills appear, with ID/source/published revision/hash/name/description from the immutable publication—not current draft metadata. No procedure or instruction body, private paths/owners, Runtime discovery or mutation. Publication heads are observed once; concurrent publish/archive changes do not invalidate the whole catalog. Discovery grants no execution permission: acceptance and delivery revalidate use, including retirement and recipient pins. Valid older pinned revisions retain existing acceptance semantics. Each publication history is read once and identity/hash checked; missing/corrupt publications fail unavailable without a draft/partial fallback.
+Cookie-derived active human members must participate in the requested Conversation; access and browser session are rechecked after I/O. A thread uses its parent conversation. Only active published workspace/conversation skills appear, with ID/source/published revision/hash/name/description from the immutable publication—not current draft metadata. No procedure or instruction body, private paths/owners, Runtime discovery or mutation. Publication heads are observed once; concurrent publish/archive changes do not invalidate the whole catalog. Discovery grants no execution permission: acceptance and delivery revalidate use, including retirement and recipient pins. Valid older pinned revisions retain existing acceptance semantics. Each publication history is read once and identity/hash checked; missing/corrupt publications fail unavailable without a draft/partial fallback.
 
 The DTO says `availability: "not_checked"`: discovery is not a send grant or completion. Optional agent hints contain public identity IDs, skill-only pinned references and sanitized configured Harness IDs; no binding/session IDs, owners, procedure/instruction bodies or Runtime calls. The endpoint is GET-only/no-store and accepts no query/actor/scope override.
 
-A leading `/` opens the searchable skill list above the composer using the existing mention-popup interaction; `/skills` remains an alias. Type to filter, use arrows and Enter/Tab to select, or Escape to dismiss without changing the draft. Selection attaches one removable chip inside the composer and returns focus to typing. There is no separate Skills button or modal. Chip details show only the selected publication's existing name/description/source/revision metadata, not instruction bodies, drafts or private Harness paths. Channel/Workspace/Harness provenance, duplicates and revisions remain distinct. Authored selection retains ID/source/revision/hash; selection never sends work. Review verdicts apply to their recorded source targets. Availability checks every actual selected recipient against current participation/live state and exact session pins. Latest unpinned revisions are Pending; retired/missing/unsupported choices are Unavailable, never replaced by a same-name procedure or a new session. Harness entries remain disabled without a supported invocation contract.
+A leading `/` opens the searchable skill list above the composer using the existing mention-popup interaction; `/skills` remains an alias. Type to filter, use arrows and Enter/Tab to select, or Escape to dismiss without changing the draft. Selection attaches one removable chip inside the composer and returns focus to typing. There is no separate Skills button or modal. Chip details show only the selected publication's existing name/description/source/revision metadata, not instruction bodies, drafts or private Harness paths. Conversation/Workspace/Harness provenance, duplicates and revisions remain distinct. Authored selection retains ID/source/revision/hash; selection never sends work. Review verdicts apply to their recorded source targets. Availability checks every actual selected recipient against current participation/live state and exact session pins. Latest unpinned revisions are Pending; retired/missing/unsupported choices are Unavailable, never replaced by a same-name procedure or a new session. Harness entries remain disabled without a supported invocation contract.
 
 Skill choice, arguments, explicit recipients and receipt state persist independently per human/conversation/thread. The composer has no recipient dropdown: skills use the ordinary mention and sticky-recipient rules. Active unquoted/non-code mentions select recipients; editing them updates the target set. With no active mentions, the human's existing sticky recipient applies. A single-recipient skill submission updates that sticky selection just like an ordinary submission; multi-recipient and broadcast messages do not replace it. Attaching/removing a skill preserves the current targets. Quoted/code context mentions stay inert, using the existing mention parser rather than a separate skill targeting system. Acceptance and publication use the existing safe APIs and persist original request/receipt identity and the publication-attempt marker before writes. Inspection is GET-only and never resends. `Publish accepted` requires a matching original draft/recipient set and current readiness; a publication attempt cannot be automatically repeated. Newer drafts survive inspection. Skill-plus-attachment/reply combinations block submission rather than silently dropping context.
 
@@ -172,7 +172,7 @@ Runtime turns already accepted under the stable Conversation/recipient/public-me
 
 ## Read-only publication-uncertainty inspection (partial T5)
 
-The server-private `inspectAuthoredInvocationPublication` accepts an authenticated Conversation/actor/request selector, not a public invocation ID. It requires current active human workspace membership and Conversation participation before private reads, verifies exact workspace/channel scope, then reads the existing operation/message-ID link and public message snapshot. Access is checked again after all inspection I/O; revocation during either private or public reads denies the result.
+The server-private `inspectAuthoredInvocationPublication` accepts an authenticated Conversation/actor/request selector, not a public invocation ID. It requires current active human workspace membership and Conversation participation before private reads, verifies exact workspace/conversation scope, then reads the existing operation/message-ID link and public message snapshot. Access is checked again after all inspection I/O; revocation during either private or public reads denies the result.
 
 The result contains only the accepted operation ID and:
 - `not_linked`: no private association was read; no public lookup is used to invent one.
@@ -248,9 +248,9 @@ Private migration `0020_authored_skill_invocations` adds immutable accepted-oper
 
 ## Session behavior
 
-- New sessions capture the current published workspace/channel instructions and scoped playbook references.
+- New sessions capture the current published workspace/conversation instructions and scoped playbook references.
 - Retirement requires no New session: it prevents new acceptance without changing retained bindings. The internal T5 Relay gate blocks accepted-but-not-started delivery while leaving running/completed work untouched; broader daemon/provider and assembled-flow validation remains separate, not an unnamed T5 blocker. Already supplied procedure knowledge cannot be erased from a transcript. Activation rules for newly published skills/revisions are unchanged in this chunk.
-- Standing instructions are appended alongside the existing persona/harness guidance; channel defaults specialize workspace defaults without granting access or overriding platform/project constraints.
+- Standing instructions are appended alongside the existing persona/harness guidance; conversation defaults specialize workspace defaults without granting access or overriding platform/project constraints.
 - Draft content and complete playbook procedures are not injected as standing instructions.
 - Retained Start, host restore, idle wake, and recovery keep the original manifest. Recovery-created workers resolve the pinned instruction revisions, not latest. Legacy recovery does not adopt new guidance.
 - Explicit New session/Fresh session use current publications. Fresh thread sessions inherit current instructions while omitting inherited chat background.
@@ -259,7 +259,7 @@ Private migration `0020_authored_skill_invocations` adds immutable accepted-oper
 
 ## Management UI
 
-Workspace Settings and channel Settings provide Markdown editing/preview, one Save action, explicit skill scope at creation, and skill archive. Revision numbers and history controls stay out of Settings; internal snapshots and conflict checks remain. Channel Settings keep the shared instruction editor without duplicating saved instruction bodies or displaying session state. Each agent's Inspect → Diagnostics view shows only that agent's instruction status; instruction bodies and other agents' references are not retained in its query cache. Existing agent menus still own New session actions.
+Workspace Settings and Conversation Settings provide Markdown editing/preview, one Save action, explicit skill scope at creation, and skill archive. Revision numbers and history controls stay out of Settings; internal snapshots and conflict checks remain. Conversation Settings keep the shared instruction editor without duplicating saved instruction bodies or displaying session state. Each agent's Inspect → Diagnostics view shows only that agent's instruction status; instruction bodies and other agents' references are not retained in its query cache. Existing agent menus still own New session actions.
 
 Stale writes preserve the local draft. Review latest shows current saved content; Keep draft on latest revision explicitly adopts its concurrency token without writing or replacing the local draft. Newer saved responses update only pristine editors, avoiding stale publication badges without overwriting unsaved work. Access-denied reads/writes stop management and remove private editor state. Private document queries are actor-scoped, ephemeral, and not persisted to browser storage.
 

@@ -411,7 +411,7 @@ export function AppShell() {
     };
   }, [activeConversationId, currentSession.data?.identityId, queryClient]);
   useEffect(() => {
-    document.title = unreadTotal ? `(${unreadTotal}) MinuChannels` : "MinuChannels";
+    document.title = unreadTotal ? `(${unreadTotal}) MinuCrew` : "MinuCrew";
   }, [unreadTotal]);
   useEffect(() => {
     if (routeWorkspaceId) localStorage.setItem("minu-channels:last-workspace", routeWorkspaceId);
@@ -426,7 +426,7 @@ export function AppShell() {
   }, [pathname, selectedWorkspaceId]);
 
   if (workspaces.isLoading) {
-    return <div className="grid min-h-screen place-items-center text-sm text-[var(--muted)]">Loading MinuChannels…</div>;
+    return <div className="grid min-h-screen place-items-center text-sm text-[var(--muted)]">Loading MinuCrew…</div>;
   }
   if (workspaces.error) {
     return (
@@ -445,7 +445,7 @@ export function AppShell() {
     return (
       <div className="grid min-h-screen place-items-center bg-[var(--bg)] p-6">
         <div className="empty-state max-w-lg text-center">
-          <h1 className="text-lg font-semibold">Welcome to MinuChannels</h1>
+          <h1 className="text-lg font-semibold">Welcome to MinuCrew</h1>
           <p>Choose a local source folder to create your first Workspace.</p>
         </div>
         <WorkspaceCreateDialog onboarding />
@@ -544,6 +544,7 @@ export function AppShell() {
         />}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
         <NotificationPreferencesContext.Provider value={currentSession.data ? { sound, onSoundChange: changeSound } : null}><Outlet /></NotificationPreferencesContext.Provider>
       </div>
       </div>
