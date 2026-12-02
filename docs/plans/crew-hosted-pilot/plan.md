@@ -21,9 +21,10 @@ The integration branch collects slices only after their required review/CI gates
 | Item | Current branch / merge target | State |
 | --- | --- | --- |
 | Integration | `codex/crew-hosted-pilot` -> `main` via [draft PR #152](https://github.com/minuscule-labs/channels/pull/152) | Draft milestone; starts from v0.0.51 main plus workflow documentation |
-| MC-05 | `codex/crew-account-foundation`, [PR #148](https://github.com/minuscule-labs/channels/pull/148) -> integration | Draft; required combined CI pending |
-| MC-06 | `codex/crew-team-access`, [PR #150](https://github.com/minuscule-labs/channels/pull/150) -> MC-05 temporarily, then integration | Draft; focused review/acceptance passed; dependency retained |
-| MC-07 onward | Fresh scoped task branches from the accepted integration head | Backlog until individually activated |
+| MC-05 | [PR #148](https://github.com/minuscule-labs/channels/pull/148) -> integration | Accepted at `2920450`; all required CI passed |
+| MC-06 | [PR #150](https://github.com/minuscule-labs/channels/pull/150) -> integration | Accepted at `78d2e3f`; all required CI passed |
+| MC-07 | `codex/crew-hosted-ingress` from accepted integration | [PR #153](https://github.com/minuscule-labs/channels/pull/153) implements first request/resource-policy slice; complete HTTP/SSE ingress pending |
+| MC-08 onward | Fresh scoped task branches from the accepted integration head | Backlog until individually activated |
 
 Keep at most two dependent open PRs; do not add another stacked layer before draining the current chain. Preserve #148 and #150 rather than replacing or duplicating their review history. Merging/squashing a parent requires refreshing the child and verifying affected contracts before retargeting it.
 
@@ -60,3 +61,9 @@ Verify: JSON parse/known task registry, relative documentation references, white
 ## Migration completion evidence — 2 December 2026
 
 Published the integration branch and draft milestone PR #152. PR #148 targets integration at unchanged head `076a8cc758b6d39ba43d277f771ce1793eae0197`; PR #150 remains stacked at unchanged head `d5346639742bfbe2891f1b0e31eb1bcba63b51c0`. Both remain draft. Updated and read back all 28 existing task notes plus the hub, specification, plan, parent and delivery log (33 notes total). Original task and native-session checkouts remain preserved. Required feature/integration CI and pilot acceptance remain pending; this migration changed documentation and routing only.
+
+## Build continuation — 2 December 2026
+
+MC-05 and MC-06 are accepted into integration after all seven required jobs passed on each exact task head/current base ([foundation CI](https://github.com/minuscule-labs/channels/actions/runs/46898035853), [team-access CI](https://github.com/minuscule-labs/channels/actions/runs/46901192212)). Published histories were refreshed with merges, not rewritten by rebase. Team-access CI found one historical public upgrade snapshot expectation; its expected empty receipt table was corrected with the failing case and receipt tests passing before fresh CI passed.
+
+MC-07 starts with provider-neutral request/resource guards, focused unit checks and real-session composition verification. It remains In Progress until public routes, actual write/output admission and revocable streams are wired and accepted. Main landing remains draft milestone #152; no hosted preview/deployment or installed-service change is claimed.

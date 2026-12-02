@@ -10,7 +10,8 @@ Approved scope: the hosted-small-team Phase 1 account/resource foundation, conti
 - [x] Verify two accounts/two workspaces, distinct authorship and server roles; actor/authority spoofing; session/account/member revocation; restart and concurrent/idempotent persistence; atomic rejection of binding collisions. Run affected Control/dependency compilation and explicit new tests. Check an existing standalone-local initialization path to retain compatibility.
 - [x] Independently review the exact implementation and document evidence/limits; authority-read and async-expiry findings corrected and verified.
 - [x] Open [draft PR #148](https://github.com/minuscule-labs/channels/pull/148) and move MC-05 to In Review after review and focused checks passed.
-- [ ] Required ready-PR CI and merge remain later gates; release/deployment and actual hosted sign-in/ingress acceptance are not completed by this foundation.
+- [x] Required current-target CI passed and #148 merged into pilot integration at `2920450`.
+- [ ] Main landing, release/deployment and complete hosted ingress remain separate gates.
 
 ## File inventory and checks
 
@@ -40,4 +41,4 @@ Owner authorized continuing the approved buildout after adopting the pilot integ
 - [x] Merge `origin/codex/crew-hosted-pilot` into the isolated MC-05 checkout; preserve existing source worktrees and PR history. Expected integration changes: release metadata, terminal preview port fixes and workflow docs. Resolve only demonstrated conflicts.
 - [x] Compile `packages/control` and dependencies; run `account-principals`, `account-principal`, the two previously affected historical migration fixture files and the existing local initialization/reopen case. These checks cover account persistence and current-main integration; broad verification stays in ready-PR CI.
 - [x] Review the combined diff, update this plan/summary and publish the existing PR head. Files edited directly: this plan and `summary.md`; source changes only if a concrete integration failure requires a scoped fix.
-- [ ] Mark #148 ready and require current-target CI before merging into `codex/crew-hosted-pilot`. Refresh #150 only after the parent lands; no third stacked PR. No release or installed-service change.
+- [x] Mark #148 ready and require current-target CI before merging into `codex/crew-hosted-pilot`. Refresh #150 only after the parent lands; no third stacked PR. No release or installed-service change.
