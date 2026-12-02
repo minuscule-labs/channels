@@ -1,12 +1,12 @@
 # MC-06 no-email team access
 
-Status: implementation, focused acceptance and independent source review passed; PR preparation in progress on `codex/crew-team-access`, isolated at `/private/tmp/channels-crew-team-access`. Stacked on current MC-05 PR148 head076a8cc and reconciled with main5a94041; original foundation/integration and local-login worktrees are preserved. No release, deployment or installed-service change.
+Status: In Review in [draft PR #150](https://github.com/minuscule-labs/channels/pull/150); implementation, focused acceptance and independent source review passed on `codex/crew-team-access`, isolated at `/private/tmp/channels-crew-team-access`. Stacked on current MC-05 PR148 head076a8cc and reconciled with main5a94041; original foundation/integration and local-login worktrees are preserved. No release, deployment or installed-service change.
 
 ## Product flow
 
 The owner specified no emails and manually shareable links. Use account-name/password sign-in, not email OTP, mail delivery or a typed-email ownership claim. Operator creates the first owner's setup proof outside public HTTP. Owner/admin-created invitation links show workspace, role and expiry; the recipient signs in/creates an account and explicitly accepts. Registration alone is not workspace membership. Used links cannot admit a second account or re-enable removed membership.
 
-Setup and invitation proofs use URL fragments, stripped before React renders and retained only in page memory across auth/account-switch/review. Fresh link creation may return its bearer URL once to an authorized administrator; lists/revocation/status never reveal stored raw proofs. Library provider/session credentials, internal email fields and session records remain private. Account/session responses are minimal DTOs.
+Setup and invitation proofs use URL fragments, stripped before React renders and retained only in page memory across auth/account-switch/review. Link creation and its authorized same-intent retry may return the same bearer URL to its creator; lists/revocation/status never reveal stored raw proofs. Library provider/session credentials, internal email fields and session records remain private. Account/session responses are minimal DTOs.
 
 ## Notes references
 
@@ -54,3 +54,5 @@ The isolated team spec is wired once into existing browser shard 1 after a produ
 Creation retries recover one frozen available grant; lists do not reveal its raw URL. An invitation already admitted to a specific account cannot be recalled by Revoke; callers get a conflict and may remove the resulting membership. Public preview always expires at its original deadline; only the verified pending claimant may resume within its persisted window of 10 minutes/current session. Completed or removed membership is never regranted by receipt replay. Reinstating existing disabled membership requires a separate explicit administration action; neither old nor new invitation links perform that action. Owner removal/transfer and operator password-recovery CLI are not exposed by this slice.
 
 No Notes source, original login/foundation worktree, production database or installed service was changed by this work. No deployment/release is claimed.
+
+Application implementation revision: `1290af65a191ee256b9f95503ed89999bce911e9`; following tracking edits are documentation only. MC-06 saved board status was freshly read back as In Review. Required full CI, merge and installed hosted acceptance remain pending.
