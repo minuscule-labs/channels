@@ -48,3 +48,10 @@ Owner authorized continuing the approved buildout. A focused pre-CI persistence 
 - [x] Rerun failing files and account-principals/team-auth migration checks after affected storage compilation. Independently inspect the fixture-only diff; document evidence in this plan/summary.
 - [x] Commit/publish the scoped #150 fixture fix (`0a38fb5`); #148 landed after required CI, and this task refreshed cleanly onto integration `2920450`.
 - [ ] Retarget #150 directly to integration, mark ready and require current-target CI before merge. No third stacked PR, release or installed-service change.
+
+## Required CI finding: public upgrade snapshot — 2 December 2026
+
+Current-target CI run46900188297 failed one public storage migration test: its complete post-upgrade schema snapshot lacks the new expected-empty `team_join_receipts` table. The migration itself succeeded and existing rows matched.
+
+- [x] Update only `packages/storage-drizzle/test/folder-storage.test.ts` expected post-upgrade snapshot to include empty `team_join_receipts`, keeping preservation/foreign-key/reopen assertions intact.
+- [x] Compile affected storage and rerun the failing test title plus existing `team-membership.test.ts` receipt persistence checks. Review exact diff, publish correction on #150, and require new-head CI. No production migration or assertion removal.

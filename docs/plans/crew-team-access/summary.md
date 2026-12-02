@@ -68,3 +68,9 @@ Writer verification: affected relay-storage TypeScript compilation and all 11 te
 MC-05 merged into `codex/crew-hosted-pilot` at `2920450143201ed2648f99e23a4b0375a5d276d7` after all seven required CI jobs passed in [run46898035853](https://github.com/minuscule-labs/channels/actions/runs/46898035853). Merged that accepted integration head into this task without conflicts/history rewriting. The refresh changed documentation only: the package, lockfile and CI diff from fixture-fix head `0a38fb5` is empty.
 
 Affected Control/dependency compilation and all11 real-session/setup/invitation/HTTP cases passed on the refreshed tree. The separate11-case storage fixture/migration pass and previous unchanged web/browser acceptance remain applicable; broad current-target CI is triggered on the retargeted ready PR. No deployment, release or installed-service change.
+
+## Current-target CI fixture correction — 2 December 2026
+
+Required [run46900188297](https://github.com/minuscule-labs/channels/actions/runs/46900188297) reported one Linux backend failure: the historical public folder-upgrade test expected a complete table snapshot without the newly introduced empty `team_join_receipts`. The upgrade and preserved old data matched. Added only that expected empty table; preserved all row, foreign-key, usability and reopen assertions. Production code/migrations unchanged.
+
+Writer passed affected public-storage compilation, the previously failing migration title and all3 existing receipt persistence tests. Coordinator reviewed the exact one-line test delta and whitespace. New-head required CI must pass before integration; the superseded failing run is not a pass.
