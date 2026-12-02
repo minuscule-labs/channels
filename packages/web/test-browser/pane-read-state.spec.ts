@@ -180,7 +180,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
     expect((await summary(parent.id))?.count).toBe(1);
 
     // Clicking/focusing a thread-navigation control must not acknowledge its contextual parent first.
-    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}: 1 replies`, exact: true }).click();
+    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect(panel.getByRole("article", { name: "Thread root", exact: true })).toContainText("PANE_SECOND_ROOT");
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
     expect((await summary(parent.id))?.count).toBe(1);
@@ -203,7 +203,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
     await painted();
     expect(reads.filter(read => read.id === second.id && read.sequence >= closingHeld.sequence)).toEqual([]);
     expect((await summary(second.id))?.count, "closing an inactive thread is navigation, not reading its pending reply").toBe(1);
-    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}: 2 replies`, exact: true }).click();
+    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
     await threadComposer.click();
     await parentLog.evaluate(element => { const scroll = element.closest<HTMLElement>(".minu-scroll")!; scroll.scrollTop = scroll.scrollHeight; });
@@ -219,7 +219,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
     await painted();
     expect(reads.filter(read => read.id === second.id && read.sequence >= escapeHeld.sequence)).toEqual([]);
     expect((await summary(second.id))?.count).toBe(1);
-    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}: 3 replies`, exact: true }).click();
+    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
     await threadComposer.click();
     // Opening the earlier thread root can scroll the parent away from its end once badges add height.

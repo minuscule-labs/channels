@@ -17,6 +17,7 @@ import { actionIsPending } from "../lib/agent-actions";
 import { writeReadSequence } from "../lib/conversation-notifications";
 import { useInboxQuery } from "../lib/inbox";
 import { ThreadMenu } from "./thread-menu";
+import { threadDisplayName } from "../lib/thread-display-name";
 import { isNearTimelineEnd } from "../lib/timeline";
 import { optionalLocalStorage } from "../lib/browser-storage";
 import { readThreadSelection, threadSelectionStorageKey, writeThreadSelection } from "../lib/thread-selection";
@@ -647,7 +648,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold" title={metadata.data.name}>{focusedTask ? metadata.data.name : activeThread ? "Thread" : `#${metadata.data.name}`}</h1>
+            <h1 className="truncate text-sm font-semibold" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : `#${metadata.data.name}`}</h1>
             <p className="truncate text-[11px] text-[var(--muted)]">Workspace: {workspace.data?.name ?? "Workspace"}</p>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>

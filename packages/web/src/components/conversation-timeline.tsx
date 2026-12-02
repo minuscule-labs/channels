@@ -4,6 +4,7 @@ import { hasChannelMentionCollision } from "@minu/channels-core/mentions";
 import { AlertCircle, ChevronDown, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ThreadUnreadBadge } from "./thread-unread-badge";
+import { threadDisplayName } from "../lib/thread-display-name";
 import { shortId } from "../lib/messages";
 import { participantHandle, participantLabel } from "../lib/participants";
 import { projectTimeline, type TimelineRow } from "../lib/timeline";
@@ -26,11 +27,11 @@ function MessageThreadLink({ message, thread, unread, onOpen }: {
   return <button data-thread-navigation type="button"
     className="mt-2 inline-flex max-w-full items-center gap-2 rounded text-left hover:underline"
     onClick={event => onOpen(message, event.currentTarget, thread)}
-    aria-label={thread.thread.task ? `Open thread ${thread.name} for message ${message.sequence}: ${thread.replyCount} replies`
-      : `Open thread for message ${message.sequence}: ${thread.replyCount} replies`}
+    aria-label={thread.thread.task ? `Open thread ${threadDisplayName(thread)} for message ${message.sequence}`
+      : `Open thread for message ${message.sequence}`}
     aria-describedby={unread ? unreadId : undefined}>
     <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-    <span className="min-w-0 break-words text-xs leading-5 text-[var(--accent)]">{thread.name} · {thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
+    <span className="min-w-0 break-words text-xs leading-5 text-[var(--accent)]">{threadDisplayName(thread)}</span>
     <ThreadUnreadBadge id={unreadId} count={unread} />
   </button>;
 }

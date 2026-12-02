@@ -174,8 +174,8 @@ describe("Conversation broadcast labels", () => {
     };
     const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
       threads={[thread]} onOpenThread={() => undefined} onCopy={() => undefined} canStartThread={false} />);
-    expect(html).toContain("2 replies");
-    expect(html).toContain('aria-label="Open thread for message 1: 2 replies"');
+    expect(html).not.toContain("2 replies");
+    expect(html).toContain('aria-label="Open thread for message 1"');
     expect(html.match(/aria-label="Open actions for message \d+"/g)).toHaveLength(messages.length);
     expect(html.match(/aria-haspopup="menu"/g)).toHaveLength(messages.length);
     expect(html).not.toContain("Start thread on message");
@@ -199,9 +199,9 @@ describe("Thread unread discovery", () => {
       { ...base, id: "verify", name: "Verify", thread: { ...base.thread, task } }];
     const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
       threads={threads} threadUnread={new Map([["review", { count: 2 }], ["verify", { count: 1 }]])} onOpenThread={() => undefined} />);
-    expect(html).toContain('aria-label="Open thread for message 1: 2 replies"');
-    expect(html).toContain('aria-label="Open thread Review for message 1: 2 replies"');
-    expect(html).toContain('aria-label="Open thread Verify for message 1: 2 replies"');
+    expect(html).toContain('aria-label="Open thread for message 1"');
+    expect(html).toContain('aria-label="Open thread Review for message 1"');
+    expect(html).toContain('aria-label="Open thread Verify for message 1"');
     expect(html).toContain('aria-label="2 unread replies"');
     expect(html).toContain('aria-label="1 unread reply"');
     expect(html.indexOf("Open thread Verify")).toBeLessThan(html.indexOf('aria-label="Message 2'));
