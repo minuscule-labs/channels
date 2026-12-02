@@ -6,11 +6,11 @@ Approved by the owner on 2 December 2026: use a dedicated feature integration br
 
 - [x] Inspect active Crew PRs, current main and existing worktrees; preserve unrelated/uncommitted work.
 - [x] Create `codex/crew-hosted-pilot` from main `5a94041a8a5b9b691ccad356c0021b9b2fa5b143` in `/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/crew-hosted-pilot`.
-- [ ] Publish the integration branch and open its draft milestone PR to main.
-- [ ] Retarget MC-05 PR #148 to the integration branch without changing its head or draft state.
-- [ ] Preserve MC-06 PR #150's dependency on #148 and existing reviewable head/draft state. After #148 lands, refresh #150 against integration and retarget it there before its merge.
-- [ ] Reconcile project specification/plan/registry and all Crew Notes task routing to this workflow, retaining historical implementation evidence and active task worktrees.
-- [ ] Verify remote refs/PR bases and unchanged feature heads, milestone draft status, documentation links/registry and clean worktree. No application tests are needed for this topology/documentation-only migration.
+- [x] Publish the integration branch and open its draft milestone PR to main.
+- [x] Retarget MC-05 PR #148 to the integration branch without changing its head or draft state.
+- [x] Preserve MC-06 PR #150's dependency on #148 and existing reviewable head/draft state. After #148 lands, refresh #150 against integration and retarget it there before its merge.
+- [x] Reconcile project specification/plan/registry and all Crew Notes task routing to this workflow, retaining historical implementation evidence and active task worktrees.
+- [x] Verify remote refs/PR bases and unchanged feature heads, milestone draft status, documentation links/registry and clean worktree. No application tests are needed for this topology/documentation-only migration.
 
 ## Delivery topology
 
@@ -20,7 +20,7 @@ The integration branch collects slices only after their required review/CI gates
 
 | Item | Current branch / merge target | State |
 | --- | --- | --- |
-| Integration | `codex/crew-hosted-pilot` -> `main` via the milestone PR | Draft milestone; starts from v0.0.51 main plus workflow documentation |
+| Integration | `codex/crew-hosted-pilot` -> `main` via [draft PR #152](https://github.com/minuscule-labs/channels/pull/152) | Draft milestone; starts from v0.0.51 main plus workflow documentation |
 | MC-05 | `codex/crew-account-foundation`, [PR #148](https://github.com/minuscule-labs/channels/pull/148) -> integration | Draft; required combined CI pending |
 | MC-06 | `codex/crew-team-access`, [PR #150](https://github.com/minuscule-labs/channels/pull/150) -> MC-05 temporarily, then integration | Draft; focused review/acceptance passed; dependency retained |
 | MC-07 onward | Fresh scoped task branches from the accepted integration head | Backlog until individually activated |
@@ -56,3 +56,7 @@ The milestone PR remains draft until the full pilot acceptance and required comb
 Changed files: this checklist/workflow, `docs/plans/hosted-small-team/{plan.md,tracking.json}` and `docs/minucrew-spec.md`; GitHub PR routing/descriptions; MinuCrew Notes hub, specification, plan, parent, delivery log and existing task routing metadata. No application source or tests change.
 
 Verify: JSON parse/known task registry, relative documentation references, whitespace; Git worktree/ref ownership; branch ancestry to baseline main; #148/#150 head IDs and draft states before/after; milestone target; readback of updated Notes content. Existing application verification remains attached to its exact task revision.
+
+## Migration completion evidence — 2 December 2026
+
+Published the integration branch and draft milestone PR #152. PR #148 targets integration at unchanged head `076a8cc758b6d39ba43d277f771ce1793eae0197`; PR #150 remains stacked at unchanged head `d5346639742bfbe2891f1b0e31eb1bcba63b51c0`. Both remain draft. Updated and read back all 28 existing task notes plus the hub, specification, plan, parent and delivery log (33 notes total). Original task and native-session checkouts remain preserved. Required feature/integration CI and pilot acceptance remain pending; this migration changed documentation and routing only.
