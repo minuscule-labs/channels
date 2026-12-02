@@ -30,7 +30,7 @@ function parsePort(value: string): number {
 async function main(): Promise<void> {
   const program = new Command()
     .name("minu-channels-server")
-    .description("Run the MinuChannels HTTP and SSE service")
+    .description("Run the MinuCrew HTTP and SSE service")
     .option("--port <number>", "HTTP port", parsePort, 47410)
     .addOption(new Option("--db <path>", "local libSQL database path").conflicts("dbUrl"))
     .addOption(new Option("--db-url <url>", "libSQL or Turso database URL").conflicts("db"))
@@ -71,7 +71,7 @@ async function main(): Promise<void> {
       .catch(() => undefined).finally(() => { cleanupTask = undefined; });
   }, 6 * 60 * 60 * 1000);
   cleanupTimer.unref();
-  console.log(`MinuChannels listening on ${server.endpoint}`);
+  console.log(`MinuCrew listening on ${server.endpoint}`);
   console.log(options.memory ? "Storage: memory" : `Storage: ${databaseUrl}`);
 
   let closing = false;

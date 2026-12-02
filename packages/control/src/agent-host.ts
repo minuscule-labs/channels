@@ -56,7 +56,7 @@ import { beginLifecycleObservation, type LifecycleDiagnostics } from "./lifecycl
 import type { RecordedOperation } from "./diagnostics-recorder.ts";
 import { authorizeDiagnosticAccess } from "./agent-diagnostic-reads.ts";
 import { taskBrief, taskResult, taskSeed, taskResultBody, taskTerminal, type TaskBrief, type TaskResult, type ConversationThread } from "@minu/channels-core";
-import { createNativeThreadTools, NATIVE_TASK_TOOL, type NativeTaskCall } from "./native-thread-tools.ts";
+import { createNativeThreadTools, nativeTaskToolOptions, type NativeTaskCall } from "./native-thread-tools.ts";
 
 export interface ManagedRuntimeStartConfig {
   cwd: string;
@@ -81,6 +81,7 @@ export interface LocalManagedRuntimePort extends LocalControlRuntimePort, Partia
   forceStopManaged?(managedSessionId: string, ownerId: string): Promise<void>;
   destroy?(managedSessionId: string, ownerId: string): Promise<void>;
   configureHostTools?(managedSessionId: string, ownerId: string, target: { origin: string; token: string } | undefined): Promise<void>;
+  readonly hostToolCapabilities?: { unboundedWait: boolean; maxCallMs?: number };
   capabilities?(config?: { cwd?: string }): Promise<{
     models: Array<Omit<LocalAgentRuntimeOptions["models"][number], "enabled">>;
     reasoningLevels: LocalAgentRuntimeOptions["reasoningLevels"];
@@ -957,7 +958,7 @@ export class LocalAgentHost {
               : {}),
             ...(agentConfig.reasoningLevel ? { reasoningLevel: agentConfig.reasoningLevel } : {}),
             ...(agentConfig.skillIds !== undefined ? { skillIds: [...agentConfig.skillIds] } : {}),
-            ...(!conversation.thread && runtime.configureHostTools && runtime.startManaged ? { hostTools: [NATIVE_TASK_TOOL] } : {}),
+            ...(!conversation.thread && runtime.configureHostTools && runtime.startManaged ? nativeTaskToolOptions(runtime) : {}),
           }, runtimeOwnerId);
           session = started.session;
           sessionOwnerId = started.runtimeOwnerId;
@@ -1154,7 +1155,7 @@ export class LocalAgentHost {
           ...(context.agentConfig.skillIds !== undefined
             ? { skillIds: [...context.agentConfig.skillIds] }
             : {}),
-          ...(!context.conversation.thread && runtime.configureHostTools && runtime.startManaged ? { hostTools: [NATIVE_TASK_TOOL] } : {}),
+          ...(!context.conversation.thread && runtime.configureHostTools && runtime.startManaged ? nativeTaskToolOptions(runtime) : {}),
         }, runtimeOwnerId);
         session = started.session;
         sessionOwnerId = started.runtimeOwnerId;
@@ -1551,7 +1552,9 @@ export class LocalAgentHost {
       let leaseLost = false;
       try {
         if (this.closed || this.quiescing) throw new LocalConfigurationRequestError("Agent host is unavailable", 409, "unavailable");
-        await this.assertConversationAdmission(conversationId);
+        // Stopping must remain available while a focused task owns execution.
+        // Restart still requires the normal admission check before any effects.
+        await this.assertConversationAdmission(conversationId, { allowRunningTask: !restart });
         const context = await this.baseContext(conversationId, agentIdentityId, actorIdentityId);
         workspaceId = context.conversation.workspaceId;
         const matches = context.bindings.filter(binding => binding.agentIdentityId === agentIdentityId);
@@ -1753,7 +1756,7 @@ export class LocalAgentHost {
           ? { model: { provider: context.agentConfig.modelProvider, id: context.agentConfig.modelId } } : {}),
         ...(context.agentConfig.reasoningLevel ? { reasoningLevel: context.agentConfig.reasoningLevel } : {}),
         ...(context.agentConfig.skillIds !== undefined ? { skillIds: [...context.agentConfig.skillIds] } : {}),
-        ...(!context.conversation.thread && context.runtime.configureHostTools ? { hostTools: [NATIVE_TASK_TOOL] } : {}),
+        ...(!context.conversation.thread && context.runtime.configureHostTools ? nativeTaskToolOptions(context.runtime) : {}),
       }, ownerId);
       session = started.session;
       observation?.event("launch_requested", "confirmed");
@@ -3098,7 +3101,7 @@ export class LocalAgentHost {
       const recoveryRecord = await this.options.store.getBinding(bindingId);
       if (!recoveryRecord) throw new Error("Agent binding disappeared during attachment");
       const nativeRuntime = this.options.runtimes[recoveryRecord.runtimeAdapter];
-      if (!conversation.thread && recoveryRecord.runtimeOwnerId && nativeRuntime?.configureHostTools) {
+      if (!conversation.thread && recoveryRecord.runtimeOwnerId && nativeRuntime?.configureHostTools && nativeTaskToolOptions(nativeRuntime).hostTools?.length) {
         const nativeKey = `${recoveryRecord.id}:${recoveryRecord.generation}`;
         let nativeBridge: Awaited<ReturnType<typeof createNativeThreadTools>> | undefined;
         binding.prepareNativeTurn = async (trigger, operationId) => {
@@ -3385,9 +3388,9 @@ export class LocalAgentHost {
     await relayToStop?.stop();
   }
 
-  private async assertConversationAdmission(conversationId: string): Promise<void> {
+  private async assertConversationAdmission(conversationId: string, options: { allowRunningTask?: boolean } = {}): Promise<void> {
     const conversation = await this.options.client.getConversation(conversationId);
-    if (conversation.thread?.task && (conversation.thread.task.closedAt || !taskTerminal(conversation.thread.task))) {
+    if (conversation.thread?.task && (conversation.thread.task.closedAt || (!options.allowRunningTask && !taskTerminal(conversation.thread.task)))) {
       throw new LocalConfigurationRequestError("Focused task is running or closed", 409, "unavailable");
     }
     if (this.conversationAdmissionFences.has(conversationId)

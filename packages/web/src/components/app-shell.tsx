@@ -1,6 +1,6 @@
 import type { ConversationMessage, ConversationMetadata, EffectiveConversationLifecycle } from "@minu/channels-core/types";
 import { useMutation, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
-import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { conversations, localControl } from "../lib/api";
@@ -33,6 +33,7 @@ export function AppShell() {
   const onSearchResults = /^\/app\/workspaces\/[^/]+\/search$/.test(pathname);
   useEffect(() => { if (!onSearchResults) returnHref.current = href; }, [href, onSearchResults]);
   const activityView = useRouterState({ select: state => state.location.search.view });
+  const routeParams = useParams({ strict: false });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -49,8 +50,8 @@ export function AppShell() {
     setCollapsedFolders(current => current[key] === collapsed ? current : { ...current, [key]: collapsed });
   }, []);
   const workspaces = useQuery({ queryKey: queryKeys.workspaces(), queryFn: () => conversations.listWorkspaces() });
-  const routeWorkspaceId = pathname.match(/\/app\/workspaces\/([^/]+)/)?.[1];
-  const settingsWorkspaceId = pathname.match(/^\/app\/workspaces\/([^/]+)\/(?:settings|agents)(?:\/|$)/)?.[1];
+  const routeWorkspaceId = routeParams.workspaceId;
+  const settingsWorkspaceId = /^\/app\/workspaces\/[^/]+\/(?:settings|agents)(?:\/|$)/.test(pathname) ? routeWorkspaceId : undefined;
   const selectedWorkspaceId = routeWorkspaceId
     ?? (workspaces.data ?? []).find((workspace) => workspace.id === optionalLocalStorage.getItem("minu-channels:last-workspace"))?.id
     ?? workspaces.data?.[0]?.id;
@@ -141,7 +142,7 @@ export function AppShell() {
     lifecycleAction.reset();
     lifecycleAction.mutate({ conversationId, ...input });
   };
-  const routeConversationId = pathname.match(/\/conversations\/([^/]+)/)?.[1];
+  const routeConversationId = routeParams.conversationId;
   const selectedConversationId = routeConversationId === "new" ? undefined : routeConversationId;
   const activeConversationId = /\/conversations\/[^/]+\/?$/.test(pathname) ? selectedConversationId : undefined;
   const observedConversations = useMemo(() => {
@@ -168,7 +169,7 @@ export function AppShell() {
       staleTime: Infinity,
     })),
   });
-  const activeAgentsWorkspaceId = pathname.match(/\/workspaces\/([^/]+)\/agents(?:\/|$)/)?.[1];
+  const activeAgentsWorkspaceId = /\/workspaces\/[^/]+\/agents(?:\/|$)/.test(pathname) ? routeWorkspaceId : undefined;
   const inbox = useInbox(currentSession.data?.identityId);
   const unreadStatus = currentSession.data?.identityId ? unreadSyncStatus(inbox.data, inbox.isError) : undefined;
   const allUnread = useMemo(() => new Map((inbox.data ?? []).map(summary => [summary.conversationId, summary])), [inbox.data]);
@@ -423,7 +424,7 @@ export function AppShell() {
     };
   }, [activeConversationId, currentSession.data?.identityId, queryClient]);
   useEffect(() => {
-    document.title = unreadTotal ? `(${unreadTotal}) MinuChannels` : "MinuChannels";
+    document.title = unreadTotal ? `(${unreadTotal}) MinuCrew` : "MinuCrew";
   }, [unreadTotal]);
   useEffect(() => {
     if (routeWorkspaceId) optionalLocalStorage.setItem("minu-channels:last-workspace", routeWorkspaceId);
@@ -438,7 +439,7 @@ export function AppShell() {
   }, [pathname, selectedWorkspaceId]);
 
   if (workspaces.isLoading) {
-    return <div className="grid min-h-screen place-items-center text-sm text-[var(--muted)]">Loading MinuChannels…</div>;
+    return <div className="grid min-h-screen place-items-center text-sm text-[var(--muted)]">Loading MinuCrew…</div>;
   }
   if (workspaces.error) {
     return (
@@ -457,7 +458,7 @@ export function AppShell() {
     return (
       <div className="grid min-h-screen place-items-center bg-[var(--bg)] p-6">
         <div className="empty-state max-w-lg text-center">
-          <h1 className="text-lg font-semibold">Welcome to MinuChannels</h1>
+          <h1 className="text-lg font-semibold">Welcome to MinuCrew</h1>
           <p>Choose a local source folder to create your first Workspace.</p>
         </div>
         <WorkspaceCreateDialog onboarding />
@@ -569,6 +570,7 @@ export function AppShell() {
         />}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
         <NotificationPreferencesContext.Provider value={currentSession.data ? { sound, onSoundChange: changeSound } : null}><Outlet /></NotificationPreferencesContext.Provider>
       </div>
       </div>

@@ -62,7 +62,7 @@ test("Channels CLI black box: per-agent Codex, restart without replay, existing 
     const child=spawn(process.execPath,[cli,"run","--no-open","--data-dir",join(directory,"data"),"--cwd",workspace,"--web-dir",web,"--conversations-port",String(ports[0]),"--control-port",String(ports[1]),"--web-port",String(ports[2]),"--runtime-module",fixture("cli-black-box-pi"),"--codex-runtime-module",fixture("cli-black-box-codex")],{env,stdio:["ignore","pipe","pipe"]});
     const exit=once(child,"exit");void exit.catch(()=>{});let output="";
     const capture=(chunk:Buffer)=>{output=(output+chunk.toString()).slice(-65536);};child.stdout!.on("data",capture);child.stderr!.on("data",capture);
-    try{await until(()=>{assert.equal(child.exitCode,null,`CLI exited during startup: ${output}`);return output.includes("Press Ctrl-C to stop MinuChannels.");},`CLI did not become ready: ${output}`);}catch(error){child.kill("SIGTERM");await exit;throw error;}
+    try{await until(()=>{assert.equal(child.exitCode,null,`CLI exited during startup: ${output}`);return output.includes("Press Ctrl-C to stop MinuCrew.");},`CLI did not become ready: ${output}`);}catch(error){child.kill("SIGTERM");await exit;throw error;}
     const endpoint=`http://127.0.0.1:${ports[2]}`,match=output.match(/http:\/\/[^\s]+\/local\/session\/bootstrap\?[^\s]+/);assert.ok(match,"CLI must print its one-time browser launch URL");
     const url=new URL(match[0]);url.hostname="127.0.0.1";
     const response=await fetch(url,{redirect:"manual"});assert.equal(response.status,303);const cookie=response.headers.get("set-cookie")?.split(";",1)[0];assert.ok(cookie);

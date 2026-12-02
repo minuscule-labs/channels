@@ -89,18 +89,18 @@ async function currentVersion(): Promise<string> {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  throw new Error("Unable to determine the installed MinuChannels version");
+  throw new Error("Unable to determine the installed MinuCrew version");
 }
 
 function printUpdate(update: UpdateCheck, json: boolean): void {
   if (json) return void console.log(JSON.stringify(update, null, 2));
   if (update.updateAvailable) {
-    console.log(`MinuChannels ${update.latestVersion} is available (installed: ${update.currentVersion}).`);
+    console.log(`MinuCrew ${update.latestVersion} is available (installed: ${update.currentVersion}).`);
     console.log(`Release: ${update.releaseUrl}`);
     console.log("Run `minu-channels update`; a running background service will be coordinated safely.");
   } else {
     const qualifier = compareVersions(update.currentVersion, update.latestVersion) > 0 ? ` (latest release: ${update.latestVersion})` : "";
-    console.log(`MinuChannels ${update.currentVersion} is up to date${qualifier}.`);
+    console.log(`MinuCrew ${update.currentVersion} is up to date${qualifier}.`);
   }
 }
 
@@ -142,7 +142,7 @@ async function utilityCommand(args: string[]): Promise<boolean> {
       const before = await service.status();
       if (before.running) {
         const previousPid = await service.processId();
-        if (previousPid === undefined) throw new Error("MinuChannels service state could not be verified");
+        if (previousPid === undefined) throw new Error("MinuCrew service state could not be verified");
         const preparation = await requestServiceRestart(dataDirectory, {
           waitForIdle: Boolean(options.whenIdle),
           timeoutMs: options.whenIdle ? 135_000 : 10_000,
@@ -165,7 +165,7 @@ async function utilityCommand(args: string[]): Promise<boolean> {
     } else status = await service.status();
     if (options.json) console.log(JSON.stringify(status));
     else if (command === "open") console.log("Opened the authenticated local Workspace in your browser.");
-    else console.log(`MinuChannels is ${serviceStatusSummary(status)}${status.loginEnabled ? " and enabled at login" : ""}.`);
+    else console.log(`MinuCrew is ${serviceStatusSummary(status)}${status.loginEnabled ? " and enabled at login" : ""}.`);
     return true;
   }
   if (command !== "paths" && command !== "doctor" && command !== "update") return false;
@@ -197,7 +197,7 @@ async function utilityCommand(args: string[]): Promise<boolean> {
     checks.push({ name: "Platform", ok: process.platform === "darwin" || process.platform === "linux", detail: `${process.platform}/${process.arch}` });
     if (options.json) console.log(JSON.stringify({ ok: checks.every(({ ok }) => ok), checks }, null, 2));
     else checks.forEach((check) => console.log(`${check.ok ? "ok" : "failed"}  ${check.name}: ${check.detail}`));
-    if (checks.some(({ ok }) => !ok)) throw new Error("MinuChannels doctor found problems");
+    if (checks.some(({ ok }) => !ok)) throw new Error("MinuCrew doctor found problems");
     return true;
   }
   const update = await checkForUpdate({ currentVersion: await currentVersion() });
@@ -210,7 +210,7 @@ async function utilityCommand(args: string[]): Promise<boolean> {
     }) : undefined;
     const installed = await coordinateConversationsUpdate(update, { dataDirectory, service });
     if (options.json) console.log(JSON.stringify(installed));
-    else console.log(`Updated MinuChannels from ${installed.previousVersion} to ${installed.version}${installed.serviceRestarted ? " and restarted the background service" : ""}.`);
+    else console.log(`Updated MinuCrew from ${installed.previousVersion} to ${installed.version}${installed.serviceRestarted ? " and restarted the background service" : ""}.`);
   } else {
     console.log("Update cancelled.");
   }
@@ -224,7 +224,7 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(0, 2).concat(runArguments);
   const program = new Command()
     .name("minu-channels")
-    .description("Start the persistent local MinuChannels product")
+    .description("Start the persistent local MinuCrew product")
     .argument("[directory]", "Workspace source directory shortcut")
     .option("--conversations-port <number>", "internal Conversations API port", port, DEFAULT_CHANNELS_PORT)
     .option("--control-port <number>", "internal authenticated control port", port, DEFAULT_CONTROL_PORT)
@@ -354,7 +354,7 @@ Other commands:
         { onQuiesced: exitAfterQuiesce },
       );
     }
-    output("MinuChannels is ready");
+    output("MinuCrew is ready");
     output(`  Web:      ${webUrl}`);
     output(`  Data:     ${app.dataDirectory}`);
     output(`  Workspace: ${workspaceRoot ?? "choose or create one in the browser"}`);
@@ -373,7 +373,7 @@ Other commands:
         output("Open this one-time URL within 60 seconds:");
         output(launchUrl);
       }
-      output("Press Ctrl-C to stop MinuChannels.");
+      output("Press Ctrl-C to stop MinuCrew.");
     }
   } catch (error) {
     await close();
@@ -386,7 +386,7 @@ Other commands:
 
 main().catch(async (error) => {
   const message = error instanceof Error ? error.message : String(error);
-  if (backgroundServiceLog) await backgroundServiceLog.append(`MinuChannels stopped: ${message}`).catch(() => undefined);
+  if (backgroundServiceLog) await backgroundServiceLog.append(`MinuCrew stopped: ${message}`).catch(() => undefined);
   else console.error(message);
   // A launchd job that cannot initialize exits successfully so KeepAlive does not
   // turn a persistent configuration or lock conflict into a restart loop.

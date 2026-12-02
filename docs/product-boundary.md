@@ -1,4 +1,4 @@
-# MinuChannels Product Boundary
+# MinuCrew Product Boundary
 
 **Status:** Accepted MVP direction
 
@@ -12,14 +12,14 @@ The local MCP delivery exposes the existing status API through one stdio tool an
 
 ## BLUF
 
-MinuChannels ships as one complete product from human UI through agent execution. Relay, private bindings, local control, and Runtime lifecycle are internal modular subsystems until real non-Conversations consumers justify extraction. MinuRuntime remains independently reusable; the public Conversations core remains communication-only and never executes agents directly.
+MinuCrew ships as one complete product from human UI through agent execution. Relay, private bindings, local control, and Runtime lifecycle are internal modular subsystems until real non-Conversations consumers justify extraction. MinuRuntime remains independently reusable; the public Conversations core remains communication-only and never executes agents directly.
 
 ## User mental model
 
 Users install and operate one product:
 
 ```text
-MinuChannels
+MinuCrew
 ├── Web UI
 ├── Conversations server
 ├── Workspace, Conversation, human, and agent administration
@@ -61,7 +61,7 @@ The browser presents the familiar broadcast mention as `@channel`. Browser and s
 
 ## Product ownership
 
-MinuChannels owns:
+MinuCrew owns:
 
 - reusable human, agent, and service identities;
 - Workspaces and named Conversations;

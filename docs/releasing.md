@@ -1,4 +1,4 @@
-# Releasing MinuChannels
+# Releasing MinuCrew
 
 Releases use an annotated `v<version>` Git tag. No local GitHub CLI session is required: pushing the tag triggers `.github/workflows/release.yml`, which requires successful main CI for that exact commit, then builds, smoke-tests, checksums, and prepares a draft GitHub Release. Publication as latest is a separate step after exact-artifact acceptance. Non-draft pull-request CI runs the same package and smoke path on Ubuntu so release-only failures are caught before tagging.
 

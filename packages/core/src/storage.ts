@@ -125,6 +125,11 @@ export interface ConversationStorage extends ConversationCursorStore, MessageAdm
   updateConversationFolderName(folderId: string, name: string, updatedAt: string): Promise<ConversationFolder | undefined>;
   assignConversationFolder(conversationId: string, folderId: string | null): Promise<ConversationMetadata | undefined>;
   createConversation(conversation: Conversation): Promise<Conversation>;
+  getConversationDeletionReceipt(conversationId: string): Promise<{ workspaceId: string } | undefined>;
+  listPendingConversationDeletions(): Promise<string[]>;
+  claimConversationDeletion(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<{ conversationIds: string[]; attachmentIds: string[] } | undefined>;
+  getConversationDeletionClaim(conversationId: string): Promise<{ conversationIds: string[]; attachmentIds: string[] } | undefined>;
+  completeConversationDeletion(conversationId: string): Promise<void>;
   commitHumanThread(conversation: Conversation, options: HumanThreadCommitOptions): Promise<{ conversation: Conversation; created: boolean }>;
   setAgentTaskPolicy(conversationId: string, actorIdentityId: string, policy: "approval_required" | "allowed"): Promise<void>;
   commitFocusedThread(input: FocusedTaskCommit): Promise<FocusedTaskReceipt>;
@@ -568,7 +573,49 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return await this.getConversationMetadata(conversationId);
   }
 
+  private readonly deletedConversations = new Map<string, { workspaceId: string }>();
+  async getConversationDeletionReceipt(conversationId: string) { return this.deletedConversations.get(conversationId); }
+
+  async listPendingConversationDeletions(): Promise<string[]> {
+    return [...this.conversations.values()].filter(c => !c.thread && c.deletionPending).map(c => c.id);
+  }
+
+  async claimConversationDeletion(conversationId: string, actorIdentityId: string, confirmedName: string) {
+    const parent = this.conversations.get(conversationId);
+    if (!parent || parent.thread || parent.name !== confirmedName || this.lifecycles.get(parent.id)?.state !== "settled") return undefined;
+    const member = this.workspaceMembers.get(`${parent.workspaceId}:${actorIdentityId}`);
+    const actor = this.identities.get(actorIdentityId);
+    if (actor?.type !== "human" || actor.status !== "active" || member?.status !== "active" || !["owner", "admin"].includes(member.accessRole)) return undefined;
+    const scopes = [...this.conversations.values()].filter(c => c.id === conversationId || c.thread?.parentConversationId === conversationId);
+    for (const conversation of scopes) conversation.deletionPending = true;
+    const conversationIds = scopes.map(c => c.id);
+    const attachments = [...this.attachments.values()].filter(a => conversationIds.includes(a.conversationId));
+    for (const attachment of attachments) attachment.status = "deleting";
+    return { conversationIds, attachmentIds: attachments.map(a => a.id) };
+  }
+
+  async getConversationDeletionClaim(conversationId: string) {
+    const parent = this.conversations.get(conversationId);
+    if (!parent?.deletionPending || parent.thread) return undefined;
+    const conversationIds = [...this.conversations.values()].filter(c => c.id === parent.id || c.thread?.parentConversationId === parent.id).map(c => c.id);
+    return { conversationIds, attachmentIds: [...this.attachments.values()].filter(a => conversationIds.includes(a.conversationId)).map(a => a.id) };
+  }
+
+  async completeConversationDeletion(conversationId: string): Promise<void> {
+    const parent = this.conversations.get(conversationId);
+    if (!parent?.deletionPending || parent.thread) return;
+    const ids = new Set([...this.conversations.values()].filter(c => c.id === conversationId || c.thread?.parentConversationId === conversationId).map(c => c.id));
+    for (const id of ids) { this.deletedConversations.set(id, { workspaceId: parent.workspaceId }); this.conversations.delete(id); this.lifecycles.delete(id); }
+    for (const [key, a] of this.attachments) if (ids.has(a.conversationId)) this.attachments.delete(key);
+    for (const [key, r] of this.messageRequests) if (ids.has(r.message.conversationId)) this.messageRequests.delete(key);
+    for (const [key, r] of this.responses) if (ids.has(r.conversationId)) this.responses.delete(key);
+    for (const [key, r] of this.taskRequests) if (ids.has(r.threadId)) this.taskRequests.delete(key);
+    for (const [key, r] of this.steeringIntents) if (ids.has(r.conversationId)) this.steeringIntents.delete(key);
+    for (const map of [this.cursors, this.humanReadCursors]) for (const key of map.keys()) if ([...ids].some(id => key.startsWith(`${id}:`))) map.delete(key);
+  }
+
   async createConversation(conversation: Conversation): Promise<Conversation> {
+    if (this.deletedConversations.has(conversation.id)) throw new Error("Conversation id was retired");
     if (conversation.thread?.task) throw new ThreadTaskUnavailableError("Focused tasks require their atomic commit");
     this.assertFolderAssignment(conversation, conversation.folderId);
     if (this.conversations.has(conversation.id)) throw new Error(`Conversation id already exists: ${conversation.id}`);
@@ -601,13 +648,13 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     }
     const existing = [...this.conversations.values()].find(c => c.thread?.parentConversationId === parent.id && c.thread.rootMessageId === origin!.rootMessageId && !c.thread.task);
     // No yield between the current authority check and publication in this adapter.
-    if (existing) return { conversation: copyConversation(existing), created: false };
+    if (existing) return { conversation: (await this.getConversation(existing.id))!, created: false };
     if (this.conversations.has(candidate.id)) throw new ConversationThreadUnavailableError("Thread id is unavailable");
     const attributed = { ...candidate, thread: { ...origin!, createdBy: threadCreationAttribution(actor.id, admission) } };
     this.sealThreadContext(origin!.parentConversationId, origin!.context);
 
     this.conversations.set(candidate.id, copyConversation(attributed));
-    return { conversation: copyConversation(attributed), created: true };
+    return { conversation: (await this.getConversation(attributed.id))!, created: true };
   }
 
   private assertTaskAuthority(parentId: string, actorId: string, agentId?: string, task?: FocusedThreadTask): Conversation {
@@ -691,19 +738,8 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
   }
 
   async listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]> {
-    return [...this.conversations.values()]
-      .filter((conversation) => conversation.workspaceId === workspaceId)
-      .map((conversation) => ({
-        id: conversation.id,
-        workspaceId: conversation.workspaceId,
-        name: conversation.name,
-        folderId: conversation.folderId ?? null,
-        createdAt: conversation.createdAt,
-        rosterRevision: conversation.rosterRevision,
-        ...(conversation.agentTaskPolicy ? { agentTaskPolicy: conversation.agentTaskPolicy } : {}),
-        ...(conversation.thread ? { thread: structuredClone(conversation.thread) } : {}),
-        participants: conversation.participants.map((participant) => ({ ...participant })),
-      }));
+    return Promise.all([...this.conversations.values()].filter(c => c.workspaceId === workspaceId)
+      .map(async c => (await this.getConversationMetadata(c.id))!));
   }
 
   async getConversation(conversationId: string): Promise<Conversation | undefined> {
@@ -715,6 +751,8 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
       if (!parent) throw new Error("Thread parent is unavailable");
       copy.participants = parent.participants;
       copy.rosterRevision = parent.rosterRevision;
+      delete copy.deletionPending;
+      if (parent.deletionPending) copy.deletionPending = true;
     }
     return copy;
   }
@@ -746,6 +784,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
       folderId: conversation.folderId ?? null,
       createdAt: conversation.createdAt,
       rosterRevision: conversation.rosterRevision,
+      ...(conversation.deletionPending ? { deletionPending: true } : {}),
       ...(conversation.agentTaskPolicy ? { agentTaskPolicy: conversation.agentTaskPolicy } : {}),
       ...(conversation.thread ? { thread: structuredClone(conversation.thread) } : {}),
       participants: conversation.participants.map((participant) => ({ ...participant })),

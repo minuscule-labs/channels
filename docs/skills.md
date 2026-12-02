@@ -1,10 +1,10 @@
 # Agent Skills
 
-**Status:** Harness discovery, per-agent selection, persistence, and loading for newly started sessions and **New session** replacements are implemented. [Authored workspace/channel instructions and playbooks](authored-content.md) now have private management APIs/UI. Published standing instructions load into newly created sessions with pinned manifests and Applied/Pending reporting. Explicit authored-playbook invocation, `/skills`, and dynamic mutation remain unfinished.
+**Status:** Harness discovery, per-agent selection, persistence, and loading for newly started sessions and **New session** replacements are implemented. [Authored workspace/conversation instructions and playbooks](authored-content.md) now have private management APIs/UI. Published standing instructions load into newly created sessions with pinned manifests and Applied/Pending reporting. Explicit authored-playbook invocation, `/skills`, and dynamic mutation remain unfinished.
 
 ## BLUF
 
-MinuChannels selects which harness-provided skills an agent may use; the harness remains responsible for discovering, loading, and executing them. Selected skills are fixed when a Runtime session starts. Agents may use enabled skills autonomously through normal harness behavior. MinuChannels does not create its own executable skill format for MVP.
+MinuCrew selects which harness-provided skills an agent may use; the harness remains responsible for discovering, loading, and executing them. Selected skills are fixed when a Runtime session starts. Agents may use enabled skills autonomously through normal harness behavior. MinuCrew does not create its own executable skill format for MVP.
 
 ## MVP contract
 
@@ -39,7 +39,7 @@ Configuration changes apply only to newly started sessions and **New session** r
 
 ## Context behavior
 
-Enabling a skill does not require placing its complete contents in every prompt. A harness may expose compact name/description metadata to the model and load the complete instructions only when the model determines that the skill applies. MinuChannels should preserve this harness-native lazy-loading behavior rather than expanding every skill into the Conversation transcript or agent instructions.
+Enabling a skill does not require placing its complete contents in every prompt. A harness may expose compact name/description metadata to the model and load the complete instructions only when the model determines that the skill applies. MinuCrew should preserve this harness-native lazy-loading behavior rather than expanding every skill into the Conversation transcript or agent instructions.
 
 An enabled skill is available for autonomous agent use. User-directed invocation is a separate interaction feature and is not necessary for the initial execution contract.
 
@@ -68,7 +68,7 @@ Workspaces can now store and publish instruction-only playbooks through authenti
 
 ### Conversation-derived skills
 
-Explicitly authored channel-scoped playbooks are included in the same private management foundation, following the requested channel/workspace feature direction. They are not inferred from messages: ordinary conversation history, linked documents, and Conversation instructions do not become skills automatically. Launch manifests now pin scoped revisions and threads inherit their parent channel's instructions. Operational playbook discovery/invocation remains a later slice; publishing alone changes no running agent.
+Explicitly authored conversation-scoped playbooks are included in the same private management foundation, following the requested conversation/workspace feature direction. They are not inferred from messages: ordinary conversation history, linked documents, and Conversation instructions do not become skills automatically. Launch manifests now pin scoped revisions and threads inherit their parent conversation's instructions. Operational playbook discovery/invocation remains a later slice; publishing alone changes no running agent.
 
 ### Executable skills and installation
 
@@ -82,7 +82,7 @@ If Conversations later supports multiple skill sources, the durable reference sh
 (runtimeAdapter, source, skillId, version?)
 ```
 
-Possible sources are `harness`, `workspace`, and `conversation`. Only `harness` is currently wired to agent execution; private authored documents can already be persisted at workspace/channel scope. This shape should not require exposing local skill paths or adopting Pi-specific command names as global identifiers.
+Possible sources are `harness`, `workspace`, and `conversation`. Only `harness` is currently wired to agent execution; private authored documents can already be persisted at workspace/conversation scope. This shape should not require exposing local skill paths or adopting Pi-specific command names as global identifiers.
 
 ## Promotion rule
 

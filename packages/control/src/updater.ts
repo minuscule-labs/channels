@@ -80,7 +80,7 @@ export async function registerInstallationInstance(options: InstallationInstance
   const directory = coordinationDirectory(options.packageRoot);
   await prepareCoordinationDirectory(directory);
   const lock = join(directory, "update.lock");
-  if (await pathExists(lock)) throw new Error("MinuChannels is being updated; try again after the update finishes");
+  if (await pathExists(lock)) throw new Error("MinuCrew is being updated; try again after the update finishes");
   const token = randomBytes(16).toString("hex");
   const marker = join(directory, `instance-${process.pid}-${token}.json`);
   await writeFile(marker, `${JSON.stringify({
@@ -93,7 +93,7 @@ export async function registerInstallationInstance(options: InstallationInstance
   await chmod(marker, 0o600);
   if (await pathExists(lock)) {
     await rm(marker, { force: true });
-    throw new Error("MinuChannels is being updated; try again after the update finishes");
+    throw new Error("MinuCrew is being updated; try again after the update finishes");
   }
   let closed = false;
   return { async close() { if (!closed) { closed = true; await rm(marker, { force: true }); } } };
@@ -121,7 +121,7 @@ async function acquireUpdateCoordination(
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       const lockMetadata = await lstat(lock);
       if (!lockMetadata.isDirectory() || lockMetadata.isSymbolicLink()) {
-        throw new Error("The MinuChannels update lock is invalid");
+        throw new Error("The MinuCrew update lock is invalid");
       }
       let pid: number | undefined;
       let observedOwner: string | undefined;
@@ -131,29 +131,29 @@ async function acquireUpdateCoordination(
         if (typeof owner.pid === "number" && Number.isSafeInteger(owner.pid)) pid = owner.pid;
       } catch {
         if (Date.now() - (await stat(lock)).mtimeMs < 30_000) {
-          throw new Error("Another MinuChannels update is initializing");
+          throw new Error("Another MinuCrew update is initializing");
         }
       }
-      if (pid !== undefined && processIsRunning(pid)) throw new Error("Another MinuChannels update is already in progress");
+      if (pid !== undefined && processIsRunning(pid)) throw new Error("Another MinuCrew update is already in progress");
       let claim;
       try {
         claim = await open(join(lock, "recovery.claim"), "wx", 0o600);
         await claim.close();
       } catch {
         await claim?.close().catch(() => {});
-        throw new Error("Another MinuChannels update is recovering an interrupted update");
+        throw new Error("Another MinuCrew update is recovering an interrupted update");
       }
       const currentOwner = await readFile(join(lock, "owner.json"), "utf8").catch(() => undefined);
       if (currentOwner !== observedOwner) {
         await rm(join(lock, "recovery.claim"), { force: true }).catch(() => {});
-        throw new Error("Another MinuChannels update acquired the installation lock");
+        throw new Error("Another MinuCrew update acquired the installation lock");
       }
       const quarantine = `${lock}.stale-${process.pid}-${Date.now()}`;
       await rename(lock, quarantine);
       await rm(quarantine, { recursive: true, force: true });
     }
   }
-  if (!acquired) throw new Error("Unable to acquire the MinuChannels update lock");
+  if (!acquired) throw new Error("Unable to acquire the MinuCrew update lock");
   try {
     await writeFile(join(lock, "owner.json"), `${JSON.stringify({ pid: process.pid })}\n`, { mode: 0o600 });
     await assertInstallationInstances(directory, allowedServiceDataDirectoryId);
@@ -214,10 +214,10 @@ export async function installUpdate(update: UpdateCheck, options: {
     try {
       installed = await runCommand(process.execPath, [join(packageRoot, "dist", "bin", "minu-channels.js"), "--version"]);
     } catch {
-      throw new Error("The updated MinuChannels version could not be verified");
+      throw new Error("The updated MinuCrew version could not be verified");
     }
     if (installed.stdout.trim() !== update.latestVersion) {
-      throw new Error(`The updated MinuChannels version did not match ${update.latestVersion}`);
+      throw new Error(`The updated MinuCrew version did not match ${update.latestVersion}`);
     }
     return { previousVersion: update.currentVersion, version: update.latestVersion };
   } finally {
@@ -238,12 +238,12 @@ export function compareVersions(left: string, right: string): number {
 async function assertGlobalNpmInstall(packageRoot: string, npm: string, run: RunCommand, version: string): Promise<void> {
   let globalRoot: string;
   try { globalRoot = (await run(npm, ["root", "-g"])).stdout.trim(); }
-  catch { throw new Error("Unable to inspect the global npm installation. Update from the installer or source checkout that installed MinuChannels."); }
+  catch { throw new Error("Unable to inspect the global npm installation. Update from the installer or source checkout that installed MinuCrew."); }
   if (!globalRoot) throw new Error("npm returned an empty global package root");
   let installed: string; let global: string;
   try { [installed, global] = await Promise.all([realpath(packageRoot), realpath(globalRoot)]); }
   catch { throw new Error("Unable to resolve the installed package and global npm paths"); }
-  if (!isWithin(global, installed)) throw new Error("This MinuChannels installation is not managed by global npm. Update it with the installer or source checkout that installed it.");
+  if (!isWithin(global, installed)) throw new Error("This MinuCrew installation is not managed by global npm. Update it with the installer or source checkout that installed it.");
   try { await Promise.all([access(installed, constants.W_OK), access(dirname(installed), constants.W_OK)]); }
   catch { throw new Error(`The global npm installation is not writable. Install manually from the v${version} GitHub Release.`); }
 }
@@ -263,7 +263,7 @@ async function assertInstallationInstances(
         await rm(marker, { force: true });
         continue;
       }
-      throw new Error("An unverified MinuChannels instance blocks this update");
+      throw new Error("An unverified MinuCrew instance blocks this update");
     }
     const pid = Number(match[1]);
     if (!Number.isSafeInteger(pid) || pid < 1 || !processIsRunning(pid)) {
@@ -285,7 +285,7 @@ async function assertInstallationInstances(
     } catch {
       // A live but malformed or legacy marker is intentionally conservative.
     }
-    throw new Error("Another MinuChannels instance is still running; stop it before updating");
+    throw new Error("Another MinuCrew instance is still running; stop it before updating");
   }
 }
 
@@ -293,7 +293,7 @@ async function prepareCoordinationDirectory(directory: string): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const metadata = await lstat(directory);
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
-    throw new Error("The MinuChannels update coordination directory is invalid");
+    throw new Error("The MinuCrew update coordination directory is invalid");
   }
   await chmod(directory, 0o700);
 }

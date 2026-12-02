@@ -1,3 +1,4 @@
+import { canonicalBrowserPath, encodeBrowserId } from "@minu/channels-core/browser-urls";
 import { expect, test } from "@playwright/test";
 import type { ConversationMetadata } from "@minu/channels-core/types";
 
@@ -34,7 +35,7 @@ test("Activity and its badge stay in the selected workspace across switching, pa
     }
     messages.push(rows);
   }
-  const activityPath = (index: number) => `/app/workspaces/${workspaces[index].id}/activity`;
+  const activityPath = (index: number) => canonicalBrowserPath(`/app/workspaces/${workspaces[index].id}/activity`);
   await page.addInitScript(id => localStorage.setItem("minu-channels:last-workspace", id), workspaces[0].id);
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?actor=member&destination=${encodeURIComponent("/app/activity")}`)).json();
   const other = await context.newPage();
@@ -131,7 +132,7 @@ test("Activity receives unsubscribed thread replies, keeps full unread counts, a
     expect(await count(thread.id)).toBe(2);
     await page.bringToFront();
     await row.getByRole("link").click();
-    await expect(page).toHaveURL(new RegExp(`/conversations/${conversation.id}\\?.*#message-${root.sequence}$`));
+    await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}\\?.*#message-${root.sequence}$`));
     expect(new URL(page.url()).searchParams.get("threadId")).toBe(thread.id);
     await expect(page.getByRole("dialog", { name: "Thread", exact: true }).getByRole("log").locator('[data-message-sequence="1"]')).toBeFocused();
     await expect(page.getByText("Activity arrived without a thread subscription", { exact: true })).toBeVisible();
@@ -219,7 +220,7 @@ test("Activity badge counts only unread notifications, works on mobile, and hide
   } })).json();
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?actor=member&destination=${encodeURIComponent(`/app/workspaces/${workspace.id}/activity`)}`)).json();
   await page.goto(launchUrl);
-  const activityLink = () => page.getByRole("navigation", { name: "Workspaces and Conversations" }).locator(`a[href="/app/workspaces/${workspace.id}/activity"]`);
+  const activityLink = () => page.getByRole("navigation", { name: "Workspaces and Conversations" }).locator(`a[href="${canonicalBrowserPath(`/app/workspaces/${workspace.id}/activity`)}"]`);
   const badge = () => activityLink().getByLabel(/unread Activity notification/);
   await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible();
   await expect(badge()).toHaveCount(0);
@@ -282,7 +283,7 @@ test("a side thread opened from a parent Activity link ignores the parent's mess
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(`/app/workspaces/${workspace.id}/activity`)}`)).json();
   await page.goto(launchUrl);
   await page.locator(`[data-activity-id="${mention.id}"]`).getByRole("link").click();
-  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation.id}\\?threadId=null#message-3$`));
+  await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}\\?threadId=null#message-3$`));
   const threadUnread = () => page.evaluate(async id => {
     const { summaries } = await (await fetch("/identities/me/inbox")).json();
     return summaries.find((item: { conversationId: string }) => item.conversationId === id)?.count;
@@ -294,7 +295,7 @@ test("a side thread opened from a parent Activity link ignores the parent's mess
   await expect(panel.getByText("The visible side-thread reply", { exact: true })).toBeInViewport();
   await panel.getByRole("combobox", { name: "Thread reply", exact: true }).focus();
   await expect.poll(threadUnread).toBe(0);
-  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation.id}\\?threadId=${thread.id}#message-${root.sequence}$`));
+  await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}\\?threadId=${thread.id}#message-${root.sequence}$`));
 });
 
 test("mobile Activity title stays clear of the navigation button", async ({ page, request }) => {
@@ -371,7 +372,7 @@ for (const recovery of ["stream", "polling"] as const) {
     expect((await summary())?.count).toBe(1);
     expect(attempts).toBe(1);
     const badge = page.getByRole("navigation", { name: "Workspaces and Conversations" })
-      .locator(`a[href="/app/workspaces/${workspace.id}/activity"]`).getByLabel(/unread Activity notification/);
+      .locator(`a[href="${canonicalBrowserPath(`/app/workspaces/${workspace.id}/activity`)}"]`).getByLabel(/unread Activity notification/);
     if (recovery === "stream") expect((await request.post(`${fixture}/disconnect?createMessage=false`)).ok()).toBe(true);
     // No browser online/focus/scroll event or new message in this scope triggers the retry.
     await expect.poll(async () => (await summary())?.count, { timeout: 15_000 }).toBe(0);

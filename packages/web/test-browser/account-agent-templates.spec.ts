@@ -1,3 +1,4 @@
+import { canonicalBrowserPath } from "@minu/channels-core/browser-urls";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
@@ -15,7 +16,7 @@ async function setup(page: Page, request: APIRequestContext, suffix: string) {
   const owner = members.find((m: { mentionHandle: string }) => m.mentionHandle === "david").identityId;
   const { workspace } = await (await request.post(`${api}/workspaces`, { data: { name: `Template ${suffix}`, slug: `template-${suffix}` } })).json();
   expect((await request.post(`${api}/workspaces/${workspace.id}/members`, { data: { identityId: owner, mentionHandle: "owner", accessRole: "owner" } })).ok()).toBe(true);
-  const root = `/app/workspaces/${workspace.id}/agents`;
+  const root = canonicalBrowserPath(`/app/workspaces/${workspace.id}/agents`);
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(`${root}/new`)}`)).json();
   await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
   expect((await call(page, `/local/workspaces/${workspace.id}/config`, "PUT", { rootUri: "/tmp" })).status).toBe(200);

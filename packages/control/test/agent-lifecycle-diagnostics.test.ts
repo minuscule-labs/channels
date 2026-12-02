@@ -727,6 +727,48 @@ test("replacement rechecks authority after its asynchronous launch and cleans up
   } finally { await f.close(); }
 });
 
+for (const state of ["starting", "running"] as const) {
+  test(`Runtime Stop shuts down an uncertain ${state} focused task without admitting Restart`, async () => {
+    const f = await fixture();
+    try {
+      await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+      const original = (await f.store.listConversationBindings(f.conversation.id))[0]!;
+      const root = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, body: "Verify selected behavior" });
+      const child = await f.client.createFocusedTask(f.conversation.id, {
+        actorIdentityId: f.owner.id, agentIdentityId: f.agent.id, rootMessageId: root.id,
+        requestId: `focused-stop-${state}-0001`,
+        brief: { title: "Verify", objective: "Check selected behavior", constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] },
+      });
+      await f.client.transitionFocusedTask(child.id, { actorIdentityId: f.owner.id, expectedStates: ["pending"], state });
+      const session = await f.runtime.startManaged({ cwd: f.directory }, original.runtimeOwnerId!);
+      const target = { ...original, id: "uncertain-task-binding", conversationId: child.id, runtimeSessionId: session.id, state: "stopping" as const,
+        leaseOwner: undefined, leaseExpiresAt: undefined };
+      await f.store.putBinding(target);
+      f.runtime.unreachable.add(target.runtimeSessionId);
+
+      await assert.rejects(f.host.recoverConversationAgent(child.id, f.agent.id, f.owner.id, true), /Focused task is running or closed/);
+      await assert.rejects(f.host.recoverConversationAgent(child.id, f.agent.id, f.agent.id, false), /owner or admin/);
+      assert.equal(f.runtime.forceStops.length, 0);
+
+      await f.host.recoverConversationAgent(child.id, f.agent.id, f.owner.id, false);
+      const stopped = await f.store.getBinding(target.id);
+      assert.equal(stopped?.state, "paused");
+      assert.equal(stopped?.generation, target.generation);
+      assert.equal(stopped?.runtimeSessionId, target.runtimeSessionId);
+      assert.deepEqual(f.runtime.forceStops, [target.runtimeSessionId]);
+      assert.equal(await f.runtime.status(target.runtimeSessionId), "offline");
+      assert.equal(f.runtime.resumes, 0);
+      assert.equal(f.runtime.starts, 2);
+      assert.equal(f.host.isAttached(child.id, f.agent.id), false);
+      assert.equal((await f.client.getConversation(child.id)).thread?.task?.state, state);
+
+      await f.client.updateConversationLifecycle(f.conversation.id, { actorIdentityId: f.owner.id, state: "settled" });
+      await assert.rejects(f.host.recoverConversationAgent(child.id, f.agent.id, f.owner.id, false), /not active/);
+      assert.equal(f.runtime.forceStops.length, 1);
+    } finally { await f.close(); }
+  });
+}
+
 test("Runtime recovery stops an active turn before resuming and rejects unauthorized or archived requests", async () => {
   const f = await fixture();
   try {

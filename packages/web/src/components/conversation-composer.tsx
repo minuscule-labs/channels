@@ -590,7 +590,7 @@ export function ConversationComposer({
               <Popover.Portal><Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className="z-30 max-w-sm rounded-md border border-[var(--border)] bg-[var(--panel-elevated)] p-3 text-sm shadow-xl">
                 <div className="font-medium">{skill.name}</div>
                 <p className="mt-1 text-[var(--muted)]">{skill.description}</p>
-                <div className="mt-2 text-xs">{skill.source === "channel" ? "Channel" : "Workspace"} · r{skill.revision}</div>
+                <div className="mt-2 text-xs">{skill.source === "channel" ? "Conversation" : "Workspace"} · r{skill.revision}</div>
                 <button type="button" className="button-secondary mt-2" aria-label="Remove skill" disabled={!canAttach} onClick={removeSkill}>Remove skill</button>
               </Popover.Content></Popover.Portal>
             </Popover.Root>
@@ -681,11 +681,11 @@ export function ConversationComposer({
             aria-activedescendant={showSkillPicker && selectableSkills.length ? `${skillListId}-${activeSkillIndex}` : suggestions.length ? `${mentionListId}-${activeSuggestionIndex}` : undefined}
             role="combobox"
             placeholder={readOnlyReason ?? (authorReady
-              ? thread ? "Reply in thread" : "Message #Channel"
+              ? thread ? "Reply in thread" : "Message #Conversation"
               : identityStatus === "loading"
                 ? "Loading your browser identity…"
                 : identityStatus === "unavailable"
-                  ? "Relaunch MinuChannels to restore your browser identity."
+                  ? "Relaunch MinuCrew to restore your browser identity."
                   : "You are not an active human participant in this Conversation.")}
             disabled={Boolean(readOnlyReason) || !activeAuthorId || !authorReady}
             readOnly={mutation.isPending || skillMutation.isPending || steeringBusy}
