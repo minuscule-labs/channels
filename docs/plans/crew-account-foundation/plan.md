@@ -32,3 +32,12 @@ Read-only references in `/Users/davidkennedy/Workspaces/minuscule-labs/notes`:
 ## Boundaries
 
 No new public auth/hosted route is enabled here. This resolver is the server boundary consumed by MC-06/MC-07; it is not a complete hosted deployment. Existing local launcher/authentication remains active and unchanged. No new external dependency (only an explicit dependency on the existing core workspace package), ID rewrite, CLI rename, account-library migration, external-host connector, release, installation or restart. Service identity follows the private database rather than endpoint URL; restored state retains its authority. Deliberately forking a copied installation requires a separately specified identity/reset workflow.
+
+## Hosted-pilot continuation — 2 December 2026
+
+Owner authorized continuing the approved buildout after adopting the pilot integration workflow. Refresh the existing task history by merging integration rather than rewriting published commits.
+
+- [x] Merge `origin/codex/crew-hosted-pilot` into the isolated MC-05 checkout; preserve existing source worktrees and PR history. Expected integration changes: release metadata, terminal preview port fixes and workflow docs. Resolve only demonstrated conflicts.
+- [x] Compile `packages/control` and dependencies; run `account-principals`, `account-principal`, the two previously affected historical migration fixture files and the existing local initialization/reopen case. These checks cover account persistence and current-main integration; broad verification stays in ready-PR CI.
+- [x] Review the combined diff, update this plan/summary and publish the existing PR head. Files edited directly: this plan and `summary.md`; source changes only if a concrete integration failure requires a scoped fix.
+- [ ] Mark #148 ready and require current-target CI before merging into `codex/crew-hosted-pilot`. Refresh #150 only after the parent lands; no third stacked PR. No release or installed-service change.
