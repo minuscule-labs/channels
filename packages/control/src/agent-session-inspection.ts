@@ -5,11 +5,14 @@ import { conversationAgentConfiguration } from "@minu/channels-relay";
 import { authorizeDiagnosticAccess } from "./agent-diagnostic-reads.ts";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import { safeSessionEvents } from "./agent-session-events.ts";
+import { NATIVE_TASK_TOOL_VERSION, nativeTaskToolOptions } from "./native-thread-tools.ts";
 import { safeSessionIntegrations, unsupportedSessionIntegrations } from "./agent-session-integrations.ts";
 import { LOCAL_CONTROL_PROTOCOL_VERSION, type LocalAgentSessionInspection, type LocalAgentSessionEvents, type LocalRuntimeSessionProfile, type LocalReasoningLevel } from "./contracts.ts";
 
 type Directory = Pick<ConversationClient, "getConversation" | "getWorkspace" | "listWorkspaceMembers" | "getIdentity">;
 export interface SessionProfilePort {
+  configureHostTools?: unknown;
+  readonly hostToolCapabilities?: { unboundedWait: boolean; maxCallMs?: number };
   inspectSessionProfile?(id: string, owner: string, options?: { signal?: AbortSignal }): Promise<unknown>;
   inspectSessionEvents?(id: string, owner: string, options?: { signal?: AbortSignal }): Promise<unknown>;
   inspectSessionIntegrations?(id: string, owner: string, options?: { signal?: AbortSignal }): Promise<unknown>;
@@ -64,7 +67,7 @@ export function bindingFence(binding: ConversationAgentBindingRecord | undefined
 export function activationFence(row: RuntimeSessionHistoryRecord | undefined) {
   return row && JSON.stringify([row.id, row.workspaceId, row.conversationId, row.agentIdentityId, row.bindingId, row.bindingGeneration,
     row.runtimeAdapter, row.mapping, row.managedSessionId, row.runtimeOwnerId, row.legacyRuntimeSessionRef, row.state,
-    row.origin, row.contextMode, row.conversationSequenceAtActivation, row.activatedAt]);
+    row.origin, row.contextMode, row.conversationSequenceAtActivation, row.activatedAt, row.nativeTaskToolVersion]);
 }
 
 /** No Runtime creation/discovery, transcript/manifest access, cursor inference, lifecycle locks or writes. */
@@ -149,6 +152,9 @@ export class LocalAgentSessionInspections {
             ...(time(activation.activatedAt) ? { activatedAt: activation.activatedAt } : {}),
           };
           const runtime = this.options.runtimes[binding.runtimeAdapter];
+          if (!conversation.thread && managed && typeof runtime?.configureHostTools === "function" && nativeTaskToolOptions(runtime).hostTools?.length) {
+            result.recorded.delegation = activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION ? "current" : "requires_new_session";
+          }
           if (managed && !["sleeping", "waking", "offline", "replacing", "stopping", "disabled"].includes(binding.state) && runtime?.inspectSessionProfile) {
             try {
               const raw = await runtime.inspectSessionProfile(binding.runtimeSessionId, binding.runtimeOwnerId!, { signal: controller.signal });

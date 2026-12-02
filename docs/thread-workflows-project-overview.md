@@ -110,7 +110,7 @@ Migration [0016_focused_tasks](../packages/storage-drizzle/drizzle/0016_focused_
 
 The existing one-discussion-thread-per-parent-message rule now applies to normal discussion threads. Multiple focused tasks can attach to the same parent message, with a separate unique request identity preventing duplicate task records.
 
-Public context uses `thread_context_json`. The original request remains in its starting message; child output and parent reports use normal message records. No duplicate seed message is created. The simplified working contract deliberately removes the old structured brief/result format; existing-record migration and older-client compatibility are deferred decisions, not implemented here.
+Public context uses `thread_context_json`. The original request remains in its starting message; child output and parent reports use normal message records. New tasks create no duplicate seed message. A one-time startup migration converts completed legacy records, retaining their historical messages and materializing metadata-only results as ordinary child messages. Unfinished or broken legacy records stop conversion for inspection. Older clients are unsupported. Saved parent sessions require explicit **New session with context** to adopt the new native declarations; reconnect never silently replaces them. See [upgrade behavior](native-thread-workflow.md#upgrade-existing-installations).
 
 ## Permissions and v1 limits
 

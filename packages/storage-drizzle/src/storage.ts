@@ -297,12 +297,17 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       await client.execute("PRAGMA busy_timeout = 5000");
     }
     const database = drizzle(client, { schema });
-    await migrate(database, {
-      migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
-    });
-    // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
-    await backfillMessageSearchText(client);
-    return new DrizzleLibSqlConversationStorage(client, database, options.url);
+    try {
+      await migrate(database, {
+        migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
+      });
+      // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
+      await backfillMessageSearchText(client);
+      return new DrizzleLibSqlConversationStorage(client, database, options.url);
+    } catch (error) {
+      client.close();
+      throw error;
+    }
   }
 
   async createIdentity(identity: Identity): Promise<Identity> {

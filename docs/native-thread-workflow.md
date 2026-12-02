@@ -23,7 +23,17 @@ The working source uses message-backed delegation. Instructions, constraints, ac
 
 There is no stored structured brief, synthetic seed message, or required JSON result. The child returns ordinary Markdown. Core atomically stores that message and its execution reference; parent reporting reuses the saved result and is idempotent. `completed` means the runtime turn completed, not that checks passed or that deployment was approved. Large parent reports and native responses carry a bounded preview; native responses explicitly flag truncation, and the complete result remains in the linked thread.
 
-The execution record contains creator, initiator, agent, `inputMessageId`, state, optional `resultMessageId`, optional `reportMessageId`, and optional `closedAt`. Request-key/fingerprint checks, authority, quotas, timeouts and explicit Close remain in place. Titles are optional and fall back to the normal starting-message preview in the UI. This replaces the previous brief/result API outright. Existing saved records and older callers have no compatibility adapter or migration in this change; that is a separate decision before adoption.
+The execution record contains creator, initiator, agent, `inputMessageId`, state, optional `resultMessageId`, optional `reportMessageId`, and optional `closedAt`. Request-key/fingerprint checks, authority, quotas, timeouts and explicit Close remain in place. Titles are optional and fall back to the normal starting-message preview in the UI. This replaces the previous brief/result API outright; older callers are unsupported. Existing saved tasks receive the one-time conversion below.
+
+### Upgrade existing installations
+
+Let delegated work finish before upgrading. Startup migration `0022_message_task_contract` converts terminal legacy tasks in one transaction before serving requests. It refuses pending, starting or running legacy tasks and broken starting-message, instruction, result or report references. Resolve those through the previous version's task/session controls; do not edit the installed databases manually or replay uncertain work. A refusal leaves the conversion unapplied.
+
+The migration retains thread IDs, titles, saved public context, instruction messages, attachments, existing result/report messages, read cursors and retry keys/fingerprints. It sets `inputMessageId` to the parent starting message. Existing source messages become result references; a result stored only in metadata is preserved in one unaddressed ordinary message in that child, including its original recorded details. This can add one historical reply to that thread. No parent report, agent turn or notification is emitted by conversion. Old request identities are retained; attempting to reuse one with the changed contract conflicts instead of executing again. Removed fields are deleted, and database guards reject writers that try to restore them. Reopening does not duplicate conversion messages.
+
+The local startup path already snapshots both product databases and attachments before pending migrations under its data-directory lock; see [local update and backup behavior](local-release.md). Restore the complete pre-upgrade directory with a compatible previous binary to roll back. Do not run an older binary against converted data.
+
+Runtime tool declarations are fixed at session creation. Reconnect and Stop/Start refresh callback credentials but keep the saved declarations. Private activation history now records the declaration version for newly created parent sessions. An older/unversioned parent remains the same session, but native delegation returns `native_task_session_refresh_required` without creating or restarting work; session inspection explains the required **New session with context** action. This action explicitly creates a new activation with the current tool schema. Other conversation work is not blocked, and sessions are never replaced automatically. Thread worker sessions do not receive delegation tools.
 
 ## User workflow
 
@@ -144,7 +154,7 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   its actual current operation ID. Neither prompts nor manifests get a user key.
 - Human users create ordinary threads. Their message menus provide Copy link
   and Copy message, with Start/Open thread in main. Explicit task creation is an
-  agent action. Adoption of older task records is a separate compatibility decision.
+  agent action. Older task records use the one-time startup conversion described above.
 - Owner/admin delegation policy in Conversation settings defaults to approval required. This MVP blocks
   native delegation until Allowed is selected; it does not offer an approval queue
   or approve-once path. Allowed covers create, execute, report and same-turn return.

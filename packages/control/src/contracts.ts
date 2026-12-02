@@ -626,6 +626,7 @@ export interface LocalAgentSessionInspection {
   capturedAt: string;
   availability: "available" | "unbound" | "unavailable" | "changed" | "conflict" | "legacy";
   recorded?: {
+    delegation?: "current" | "requires_new_session";
     bindingState: "connected" | "sleeping" | "waking" | "offline" | "replacing" | "stopping" | "paused" | "disabled";
     origin: "started" | "resumed" | "forked" | "restored" | "attached" | "migrated" | "unknown";
     adapter?: string;

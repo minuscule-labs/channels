@@ -9,6 +9,7 @@ import { InMemoryRelayBindingStore, type RuntimePortMessage, type RuntimePortTur
 import { LocalAgentHost, type LocalManagedRuntimePort, type ManagedRuntimeStartConfig } from "../src/agent-host.ts";
 import { createNativeThreadTools,nativeTaskCall } from "../src/native-thread-tools.ts";
 import { LocalAgentHostConfiguration } from "../src/configuration.ts";
+import { LocalAgentSessionInspections } from "../src/agent-session-inspection.ts";
 
 const title = "Focused feature check";
 const resultBody = "Focused check failed on fixture revision abc. See [test evidence](https://example.com/check). Full suite not run.";
@@ -112,6 +113,47 @@ test("native main turn delegates child with normal thread context, publishes one
     await f.host.closeConversationTask(children[0].id,f.owner.id);
     assert.ok((await f.client.getConversation(children[0].id)).thread?.task?.closedAt);
   } finally {await f.close();}
+});
+
+test("restored legacy parent sessions keep their identity but require explicit replacement before message-based delegation", {timeout:15000}, async () => {
+  const f = await fixture(); let restored: LocalAgentHost | undefined;
+  try {
+    await f.client.setAgentTaskPolicy(f.parent.id, f.owner.id, "allowed");
+    await f.host.startConversationAgent(f.parent.id, f.agent.id, f.owner.id);
+    const original = (await f.store.listConversationBindings(f.parent.id))[0]!;
+    await f.host.close();
+    const inspect = f.store.getSessionInspectionRecords.bind(f.store);
+    f.store.getSessionInspectionRecords = async (...args) => {
+      const records = await inspect(...args);
+      // Model an activation created before native declaration versions were recorded.
+      if (records.activation?.bindingGeneration === original.generation) records.activation.nativeTaskToolVersion = undefined;
+      return records;
+    };
+    restored = new LocalAgentHost({client:f.client, store:f.store, runtimes:{fake:f.runtime}, onError:error=>f.errors.push(error)});
+    await restored.restore();
+    const inspector = new LocalAgentSessionInspections({client:f.client, store:f.store, runtimes:{fake:f.runtime}});
+    assert.equal((await inspector.read(f.parent.id, f.agent.id, f.owner.id)).recorded?.delegation, "requires_new_session");
+    assert.equal((await f.store.listConversationBindings(f.parent.id))[0]!.runtimeSessionId, original.runtimeSessionId);
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Delegate this check",to:[f.agent.id]});
+    await until(()=>f.parentResults.length === 1);
+    assert.equal((f.parentResults[0] as {error:string}).error, "native_task_session_refresh_required");
+    assert.equal((await f.client.listThreads(f.parent.id)).length, 0);
+    assert.equal(f.starts.length, 1, "reconnect never replaces a saved Runtime session");
+    await until(()=>restored!.agentWorkSnapshot(f.parent.id, f.agent.id)?.activeTurns === 0);
+    await restored.replaceConversationAgent(f.parent.id, f.agent.id, f.owner.id, "with_context");
+    const current = (await f.store.listConversationBindings(f.parent.id))[0]!;
+    assert.equal(current.generation, original.generation + 1);
+    assert.notEqual(current.runtimeSessionId, original.runtimeSessionId);
+    assert.equal((await inspector.read(f.parent.id, f.agent.id, f.owner.id)).recorded?.delegation, "current");
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Delegate using the updated contract",to:[f.agent.id]});
+    await until(()=>f.parentResults.length === 2);
+    assert.equal((f.parentResults[1] as {state:string}).state,"completed");
+    assert.equal((await f.client.listThreads(f.parent.id)).length,1);
+    assert.equal(f.starts.filter(config => config.hostTools?.length).length,2,"only explicit replacement creates another parent with delegation tools");
+    assert.equal((await f.store.listConversationBindings((await f.client.listThreads(f.parent.id))[0]!.id)).length,1);
+    await until(()=>restored!.agentWorkSnapshot(f.parent.id, f.agent.id)?.activeTurns === 0);
+    assert.deepEqual(f.errors,[]);
+  } finally { await restored?.close(); await f.close(); }
 });
 
 test("an untitled native run returns bounded text while retaining the full normal result message", {timeout:15000}, async () => {

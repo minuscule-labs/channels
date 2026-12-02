@@ -58,7 +58,7 @@ import { beginLifecycleObservation, type LifecycleDiagnostics } from "./lifecycl
 import type { RecordedOperation } from "./diagnostics-recorder.ts";
 import { authorizeDiagnosticAccess } from "./agent-diagnostic-reads.ts";
 import { taskTitle, taskSeed, taskTerminal, threadResultPreview, type ThreadExecutionReceipt, type ConversationThread } from "@minu/channels-core";
-import { createNativeThreadTools, nativeTaskToolOptions, type NativeTaskCall } from "./native-thread-tools.ts";
+import { NATIVE_TASK_TOOL_VERSION, createNativeThreadTools, nativeTaskToolOptions, type NativeTaskCall } from "./native-thread-tools.ts";
 
 export interface ManagedRuntimeStartConfig {
   cwd: string;
@@ -975,6 +975,7 @@ export class LocalAgentHost {
             conversationSequenceAtActivation: conversationSequence,
             contextMode,
             authoredContext: authored.snapshot,
+            nativeTaskToolVersion: !conversation.thread && sessionOwnerId && runtime.configureHostTools && nativeTaskToolOptions(runtime).hostTools?.length ? NATIVE_TASK_TOOL_VERSION : undefined,
             origin: "started",
           });
           bindingId = binding.id;
@@ -1171,6 +1172,7 @@ export class LocalAgentHost {
           conversationSequenceAtActivation: conversationSequence,
           contextMode,
           authoredContext: authored.snapshot,
+          nativeTaskToolVersion: !context.conversation.thread && sessionOwnerId && runtime.configureHostTools && nativeTaskToolOptions(runtime).hostTools?.length ? NATIVE_TASK_TOOL_VERSION : undefined,
           origin: "started",
         });
         committed = true;
@@ -1769,6 +1771,7 @@ export class LocalAgentHost {
         runtimeOwnerId: started.runtimeOwnerId, conversationSequenceAtActivation: sequence,
         contextMode: activation.contextMode, authoredContext: authored.snapshot,
         origin: "started", recoveryLeaseOwner: previous.leaseOwner,
+        nativeTaskToolVersion: !context.conversation.thread && context.runtime.configureHostTools && nativeTaskToolOptions(context.runtime).hostTools?.length ? NATIVE_TASK_TOOL_VERSION : undefined,
       });
       committed = true;
       observation?.correlate({ targetBinding: { id: replaced.id, generation: replaced.generation } });
@@ -3116,6 +3119,10 @@ export class LocalAgentHost {
       if (!recoveryRecord) throw new Error("Agent binding disappeared during attachment");
       const nativeRuntime = this.options.runtimes[recoveryRecord.runtimeAdapter];
       if (!conversation.thread && recoveryRecord.runtimeOwnerId && nativeRuntime?.configureHostTools && nativeTaskToolOptions(nativeRuntime).hostTools?.length) {
+        const { activation } = await this.options.store.getSessionInspectionRecords(conversation.workspaceId, conversationId, recoveryRecord.agentIdentityId);
+        const currentContract = activation?.bindingId === recoveryRecord.id && activation.bindingGeneration === recoveryRecord.generation
+          && activation.managedSessionId === recoveryRecord.runtimeSessionId && activation.runtimeOwnerId === recoveryRecord.runtimeOwnerId
+          && activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION;
         const nativeKey = `${recoveryRecord.id}:${recoveryRecord.generation}`;
         let nativeBridge: Awaited<ReturnType<typeof createNativeThreadTools>> | undefined;
         binding.prepareNativeTurn = async (trigger, operationId) => {
@@ -3123,7 +3130,7 @@ export class LocalAgentHost {
             if (this.closed || this.quiescing) return;
             const tools = await (this.nativeTools ??= createNativeThreadTools());
             nativeBridge = tools;
-            const target = tools.register(nativeKey, (call, signal) => this.invokeNativeTask(recoveryRecord, call, signal));
+            const target = tools.register(nativeKey, (call, signal) => this.invokeNativeTask(recoveryRecord, call, signal), !currentContract);
             await nativeRuntime.configureHostTools!(recoveryRecord.runtimeSessionId, recoveryRecord.runtimeOwnerId!, target);
             if (this.closed || this.quiescing) { tools.revoke(nativeKey); return; }
             this.nativeScopes.set(nativeKey, { trigger, operationId });

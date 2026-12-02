@@ -2,6 +2,8 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { taskTitle } from "@minu/channels-core";
 
+/** Saved with the activation; reconnecting cannot change Runtime declarations. */
+export const NATIVE_TASK_TOOL_VERSION = 2;
 export const NATIVE_TASK_TOOL = { name: "channels_delegate_task",
   // Control owns the workspace deadline; Runtime still fences cancellation and turn ownership.
   timeoutMs: 0,
@@ -43,7 +45,7 @@ async function body(request: IncomingMessage): Promise<unknown> {
 }
 /** One process-private loopback server; a separate volatile capability for each binding generation. */
 export async function createNativeThreadTools() {
-  const handlers = new Map<string, { token: string; run(call: NativeTaskCall, signal: AbortSignal): Promise<unknown>; calls: Set<AbortController> }>();
+  const handlers = new Map<string, { token: string; requiresNewSession: boolean; run(call: NativeTaskCall, signal: AbortSignal): Promise<unknown>; calls: Set<AbortController> }>();
   const calls = new Set<AbortController>(); let authority = "", closed = false;
   const server = createServer((request, response) => { void (async () => {
     const send = (status: number, value: unknown) => { if (!response.destroyed && !response.writableEnded) {
@@ -53,6 +55,10 @@ export async function createNativeThreadTools() {
       && timingSafeEqual(Buffer.from(secret), Buffer.from(value.token)));
     if (closed || request.method !== "POST" || request.url !== "/invoke" || request.headers.host !== authority
       || request.headers.origin !== undefined || request.rawHeaders.filter((value,index) => index % 2 === 0 && value.toLowerCase() === "authorization").length !== 1 || !entry) { send(401, { error: "native_task_unavailable" }); return; }
+    if (entry.requiresNewSession) {
+      send(200, { error: "native_task_session_refresh_required", message: "This session has older delegation tools. Ask a human to choose New session with context before delegating. No task was created or restarted." });
+      return;
+    }
     if (entry.calls.size >= 1 || calls.size >= 4) { send(503, { error: "native_task_unavailable" }); return; }
     const controller = new AbortController(); calls.add(controller); entry.calls.add(controller);
     const abort = () => controller.abort(); response.once("close", abort);
@@ -70,11 +76,11 @@ export async function createNativeThreadTools() {
   await new Promise<void>((resolve,reject) => { server.once("error",reject); server.listen(0,"127.0.0.1",resolve); });
   authority = `127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
-    register(key: string, run: (call: NativeTaskCall, signal: AbortSignal) => Promise<unknown>) {
+    register(key: string, run: (call: NativeTaskCall, signal: AbortSignal) => Promise<unknown>, requiresNewSession = false) {
       if (closed) throw new Error("Native tools unavailable");
       const existing = handlers.get(key); if (existing) return { origin: `http://${authority}`, token: existing.token };
       if (handlers.size >= 256) throw new Error("Native tool capacity reached");
-      const token = randomBytes(32).toString("base64url"); handlers.set(key,{ token,run,calls:new Set() });
+      const token = randomBytes(32).toString("base64url"); handlers.set(key,{ token,run,requiresNewSession,calls:new Set() });
       return { origin: `http://${authority}`, token };
     },
     revoke(key: string) {
