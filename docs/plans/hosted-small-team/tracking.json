@@ -135,7 +135,7 @@
       "createdAt": "2026-12-01T14:58:56.365Z",
       "updatedAt": "2026-12-01T14:58:56.365Z",
       "code": "MC-07",
-      "status": "In Progress",
+      "status": "In Review",
       "deps": [
         "MC-05",
         "MC-06"
@@ -517,19 +517,26 @@
         "scope": "request/resource policy only; complete ingress pending",
         "mergeCommit": "aa110ff3e5289f6b127b580101a2c989b5b288f3",
         "ciRun": 46904286322
+      },
+      {
+        "number": 154,
+        "base": "codex/crew-hosted-pilot",
+        "implementationCommit": "1d201cae08a0f9d5c360e4583063f453612ddb03",
+        "state": "ready-for-ci",
+        "task": "MC-07",
+        "scope": "closed hosted collaboration HTTP/SSE"
       }
     ],
     "milestoneUrl": "https://github.com/minuscule-labs/channels/pull/152",
     "activeTask": {
       "code": "MC-07",
-      "branch": "codex/crew-hosted-ingress",
-      "worktree": "/private/tmp/channels-crew-hosted-ingress",
-      "scope": "First provider-neutral resource-policy slice; complete HTTP/SSE ingress remains pending",
-      "implementationCommit": "1795818",
-      "pullRequest": 153,
-      "verifiedHead": "8a1e10e5f460e82e8294f55b91fbe6c5e9e07db7",
-      "state": "policy-accepted-full-ingress-pending",
-      "nextPlan": "docs/plans/crew-hosted-ingress/http-plan.md"
+      "branch": "codex/crew-hosted-http",
+      "worktree": "/private/tmp/channels-crew-hosted-http",
+      "scope": "Closed actual-session HTTP/SSE factory and admission/output authorization; execution/deployment separate",
+      "implementationCommit": "1d201cae08a0f9d5c360e4583063f453612ddb03",
+      "pullRequest": 154,
+      "state": "ready-for-ci",
+      "plan": "docs/plans/crew-hosted-ingress/http-plan.md"
     },
     "acceptedApplicationHead": "aa110ff3e5289f6b127b580101a2c989b5b288f3"
   },
