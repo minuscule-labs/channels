@@ -47,6 +47,10 @@ Authored-skill invocation messages remain ineligible for edit, cancel or convers
 
 Each adapter advertises exact-turn support only after verification of its public, managed-worker and native boundaries. Legacy session-only steering is insufficient. Fixture tests do not establish genuine-provider acceptance.
 
+The pinned Runtime implements text steering for eligible owned Codex, Pi and Claude Code workers. Pi holds later input until native steering requests finish and the native queue is verified empty; ambiguous or leftover input makes that worker unavailable pending explicit recovery. Claude Code binds guidance to its native prompt ID and delivers through same-turn tool/Stop hooks. Acceptance does not guarantee model application.
+
+Older workers, attached Pi sessions and native producers without verified targeting remain unavailable for exact steering. Updating Channels does not replace an existing worker automatically; eligibility follows the actual running worker's capability. Existing recovery and session-replacement controls govern adoption.
+
 ## Verification
 
 Follow [AGENTS.md](../AGENTS.md): compile affected packages and run focused storage, authorization, Relay and adapter tests. Admission and mutation tests cover durable races, multiple recipients, thread capture, migration/reopen and uncertain recovery. UI checks cover draft preservation, keyboard/menu wiring and representative eligibility/outcome states with one browser worker. Required CI supplies broad integration coverage; release and genuine-provider acceptance remain separate gates.
