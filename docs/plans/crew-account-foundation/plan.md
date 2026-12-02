@@ -8,7 +8,9 @@ Approved scope: the hosted-small-team Phase 1 account/resource foundation, conti
 - [x] Add durable singleton service identity and unique provider-subject/account/human bindings to private Relay storage. Preserve existing migrations, data and local Runtime owner identity. Support disabled accounts and idempotent binding without reassignment.
 - [x] Implement a server-only resolver over an injected verified-session provider plus current identity/membership reads. Fail closed on missing/expired sessions, disabled or unmapped accounts, wrong authority, spoofed actor, unavailable membership and insufficient role. Re-resolve current membership per operation; do not cache role in session claims.
 - [x] Verify two accounts/two workspaces, distinct authorship and server roles; actor/authority spoofing; session/account/member revocation; restart and concurrent/idempotent persistence; atomic rejection of binding collisions. Run affected Control/dependency compilation and explicit new tests. Check an existing standalone-local initialization path to retain compatibility.
-- [ ] Independently review the exact implementation and document evidence/limits. Open a focused draft PR and move MC-05 to In Review only when review and focused checks pass; broad integration remains required CI when ready.
+- [x] Independently review the exact implementation and document evidence/limits; authority-read and async-expiry findings corrected and verified.
+- [x] Open [draft PR #148](https://github.com/minuscule-labs/channels/pull/148) and move MC-05 to In Review after review and focused checks passed.
+- [ ] Required ready-PR CI and merge remain later gates; release/deployment and actual hosted sign-in/ingress acceptance are not completed by this foundation.
 
 ## File inventory and checks
 
