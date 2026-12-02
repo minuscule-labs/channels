@@ -1,6 +1,6 @@
 # MC-07 next slice: closed actual-session HTTP and event ingress
 
-Implemented in isolated `codex/crew-hosted-http` via [PR #154](https://github.com/minuscule-labs/channels/pull/154), building from accepted pilot `0e48546` and policy PR #153. Focused review/verification passed; required current-target CI and integration acceptance remain pending. This factory is separate from the installed local service. Keep the first pilot bounded; native execution/configuration remains closed until explicit policy.
+Implemented in isolated `codex/crew-hosted-http` via [PR #154](https://github.com/minuscule-labs/channels/pull/154), building from accepted pilot `0e48546` and policy PR #153. Focused review/verification and all required CI passed; accepted into pilot integration at `9fdffd3`. This factory is separate from the installed local service. Keep the first pilot bounded; native execution/configuration remains closed until explicit policy.
 
 - [x] Create a fresh task branch/worktree from accepted integration. Keep this checklist and the main task plan current; confirm the precise file inventory before source changes.
 - [x] Factor reusable closed team-access request handling only as needed for a single approved-origin listener, preserving the access-only factory and tests. Explicitly route `/team/*` through that access boundary; collaboration gets a separate allowlisted prefix. No generic proxy to internal collaboration or local-control servers, raw Better Auth handler or service-token conversion.
@@ -13,7 +13,7 @@ Implemented in isolated `codex/crew-hosted-http` via [PR #154](https://github.co
 - [x] Focused real-session/SQLite HTTP tests: two users and foreign workspace; legitimate routes and participant boundaries; spoofed authors/destinations; service/local credential bypass and unsupported controls; revocation during blocked body/query/content and queued write admission. Reuse core ordinary-logic tests; avoid duplicating the whole operation matrix through browsers.
 - [x] Focused stream tests: initial subscriber race; event and idle-heartbeat revocation; bounded backlog/backpressure; close-before-subscribe, error and shutdown cleanup. One representative actual-session client integration proves scoped headers/cookies and reconnect state; browser interaction only if new UI wiring is in scope.
 - [x] Independently review complete exposure inventory/source, run affected checks and record results/limits and tracking.
-- [ ] Require ready-PR CI before integration. Full hosted composition/real-agent pilot remains MC-08/MC-09.
+- [x] Require ready-PR CI before integration. Full hosted composition/real-agent pilot remains MC-08/MC-09.
 
 ## Expected file inventory, confirmed before implementation
 

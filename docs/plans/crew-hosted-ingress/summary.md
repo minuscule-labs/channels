@@ -1,4 +1,10 @@
-# MC-07 first slice: request and resource authorization policy
+# MC-07: closed hosted collaboration API and event ingress
+
+Current status: Done on `codex/crew-hosted-pilot`. [PR #154](https://github.com/minuscule-labs/channels/pull/154) accepted at `9fdffd3` after all seven required [CI checks](https://github.com/minuscule-labs/channels/actions/runs/46950226359) passed for head `3674bfb` against `0e48546`. Focused verification covered 34 backend cases, independent security/local compatibility checks and both real hosted account browser flows. MC-08 shared execution grants and MC-09 runnable hosted composition are next; the main milestone #152 remains draft.
+
+The sections below preserve earlier policy/HTTP implementation checkpoints and their exact evidence. Their pending-state language records those earlier checkpoints.
+
+## Earlier policy slice — PR #153
 
 Status: server-only policy implemented and reviewed, then refreshed onto accepted MC-06 integration `78d2e3f`. This policy slice passed required CI and is accepted into integration at `aa110ff`; complete public ingress remains pending. This adds no enabled public route, installed service change or execution grant.
 
@@ -65,3 +71,7 @@ Reviewed source/test snapshot SHA-256 (sorted relative path + NUL + content + NU
 Scoped HTTP/SSE [PR #154](https://github.com/minuscule-labs/channels/pull/154) targets pilot integration. Implementation commit `1d201cae08a0f9d5c360e4583063f453612ddb03`; follow-up tracking/document edits do not alter the reviewed source snapshot. Required current-target CI remains pending.
 
 Final test review corrected a catch block that could swallow its own shutdown assertion. The real SSE case now drains buffered frames to EOF/recognized transport termination under a cleared two-second deadline. Writer and coordinator each passed the corrected real-session case after affected compilation. Production source and browser fixture are unchanged, so earlier backend/browser/local evidence remains applicable; required new-head CI verifies the corrected test tree.
+
+## Closed-ingress acceptance — 2 December 2026
+
+All seven required current-target jobs passed in CI run46950226359, attempt2. Two unfinished browser jobs were selectively retried after slow Ubuntu mirror package downloads; completed same-head results were retained. PR #154 merged at `9fdffd37e5a883e4d5b2994ce4c6d0a6ba780290`. Final follow-up changes are documentation/tracking only. The source/test snapshot above matches the accepted application patch. Full hosted installation, Runtime turn and recovery acceptance remain MC-08 through MC-10.

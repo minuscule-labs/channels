@@ -1,6 +1,6 @@
 # Hosted ingress exposure inventory
 
-Status: HTTP/SSE implementation in isolated `codex/crew-hosted-http` from accepted pilot `0e48546`; focused verification/review passed; required current-target CI acceptance is pending. Accepted policy foundation remains PR #153. The installed local service and main Conversation UI are not changed by this factory-only composition.
+Status: HTTP/SSE accepted into pilot integration via PR #154 at `9fdffd3`, after focused review/verification and all required current-target CI passed. The isolated source branch is `codex/crew-hosted-http` from pilot `0e48546`. Accepted policy foundation remains PR #153. The installed local service and main Conversation UI are not changed by this factory-only composition.
 
 ## Public account boundary
 

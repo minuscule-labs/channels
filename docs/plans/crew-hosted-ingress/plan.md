@@ -1,4 +1,6 @@
-# MC-07: hosted resource policy, then closed ingress
+# MC-07: hosted resource policy and closed ingress
+
+Current status: Done on pilot integration via #153/#154. HTTP/SSE PR #154 accepted at `9fdffd3` after all required CI passed. Main/release, shared execution grants and runnable hosted deployment remain separate gates.
 
 Owner authorized continuing the Crew buildout on 2 December 2026. MC-05 is accepted at integration `2920450`; MC-06 PR #150 has since been accepted at `78d2e3f` after current-target CI. This first reviewable policy slice depends only on accepted MC-05. Full HTTP/SSE composition remains dependent on MC-06; no third stacked PR or unaccepted public routes.
 
@@ -11,7 +13,7 @@ Owner authorized continuing the Crew buildout on 2 December 2026. MC-05 is accep
 - [x] Reconcile accepted MC-06 integration before a reviewable task PR; verify the shared provider/resource contract with one real password-session/SQLite composition case in new `packages/control/test/hosted-authorization-team.test.ts` using the accepted team fixture. This checks an integration risk absent from injected verifier tests; do not repeat the whole matrix.
 - [x] Open [scoped PR #153](https://github.com/minuscule-labs/channels/pull/153) to integration after checks. Update existing MC-07, parent/log/registry with exact scope; do not mark full ingress Done.
 - [x] Required current-target CI passed and #153 merged into integration at `aa110ff`.
-- [ ] Subsequent MC-07 slice ([concrete HTTP/SSE checklist](http-plan.md)): explicitly compose actual team sessions with public HTTP routes, body/write admission guards, filtered search/attachments and revocable bounded streams. Apply focused real-session/HTTP tests before claiming complete ingress. Settings/native controls stay default-denied until separately authorized; no generic proxy of internal/local HTTP routes.
+- [x] Subsequent MC-07 slice ([concrete HTTP/SSE checklist](http-plan.md)): explicitly compose actual team sessions with public HTTP routes, body/write admission guards, filtered search/attachments and revocable bounded streams. Apply focused real-session/HTTP tests before claiming complete ingress. Settings/native controls stay default-denied until separately authorized; no generic proxy of internal/local HTTP routes.
 
 ## File inventory
 
@@ -37,7 +39,7 @@ The owner requested continuing after accepted policy PR #153. This activates the
 - [x] Compile affected Control/dependencies, explicit new/changed backend files plus smallest existing mutation/local compatibility checks. Existing production team-access browser spec is appropriate once if handler/UI-serving composition changes; one worker, no full browser matrix. Broader verification stays in required ready-PR CI.
 - [x] Independently inspect the full source/exposure boundary and resolve findings; record actual local verification and remaining limits.
 - [x] Publish [PR #154](https://github.com/minuscule-labs/channels/pull/154) to pilot integration and reconcile current task tracking.
-- [ ] Require current-target CI before merge. No deployment, release or installed-service change.
+- [x] Require current-target CI before merge. No deployment, release or installed-service change.
 
 Files owned by the write agent: new Control `hosted-server.ts`, `hosted-routes.ts`, `hosted-events.ts`, optional `hosted-http.ts`; modified Control `team-access-server.ts`, `hosted-authorization.ts`; new Control tests `hosted-server.test.ts`, `hosted-events.test.ts`, optional `hosted-http-fixture.ts`; directly affected existing `team-access-server.test.ts`, `hosted-authorization.test.ts`; Core `conversation-service.ts` and optional focused `hosted-admission.test.ts`. Coordinator owns this plan plus `http-plan.md`, `exposure.md`, `summary.md`, Notes and Git/PR coordination. Any further production file requires a concrete demonstrated gap and plan update first. No dependency/version, migration, Runtime, unrelated UI or installed launcher edits.
 
@@ -66,3 +68,7 @@ The existing concurrent invitation acceptance/replay test deterministically fail
 ### Final shutdown-test proof correction
 
 Coordinator review found that the real SSE shutdown test caught its own `assert.equal(done, true)` failure as an acceptable Error, allowing a buffered heartbeat or still-open stream to look successful. Correct only `packages/control/test/hosted-events.test.ts` to drain with a bounded deadline and keep assertions outside the transport-error catch. Clear its deadline timer. Compile affected Control and rerun that explicit real-session SSE title; independently inspect/repeat the corrected case. Publish the corrected test head and require fresh exact-head CI. Application behavior and previous browser/local compatibility evidence remain unchanged.
+
+## HTTP/SSE acceptance — 2 December 2026
+
+PR #154 accepted at `9fdffd37e5a883e4d5b2994ce4c6d0a6ba780290` after all seven required current-target checks passed for head `3674bfb` against base `0e48546` in [CI run 46950226359](https://github.com/minuscule-labs/channels/actions/runs/46950226359). Attempt2 retried only two browser jobs delayed by slow Ubuntu package downloads; same-head passing Linux/macOS/package/browser2 results were retained. No CI gate was waived and application code did not change during that retry. MC-07 is Done; MC-08 execution policy is next.
