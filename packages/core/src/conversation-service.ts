@@ -275,7 +275,7 @@ export class ConversationService {
       if (before !== undefined && before.length > 512) throw new Error("Cursor too long");
       activityBoundary(before);
     } catch { throw new ConversationValidationError("Invalid Activity cursor"); }
-    if (view !== undefined && view !== "all" && view !== "mentions" && view !== "threads") {
+    if (view !== undefined && view !== "all" && view !== "mentions" && view !== "threads" && view !== "unread") {
       throw new ConversationValidationError("Invalid Activity view");
     }
     return this.storage.listActivity(identityId, before, workspaceId, view as ActivityView | undefined);

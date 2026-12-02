@@ -4,6 +4,94 @@ import { expect, test } from "@playwright/test";
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
 
+test("Unread includes ordinary messages and all threads, while opening a thread reads only that thread", async ({ page, request }, info) => {
+  const { identities } = await (await request.get(`${api}/identities`)).json();
+  const human = identities.find((person: { displayName: string }) => person.displayName === "Workspace Member");
+  const agent = identities.find((person: { displayName: string }) => person.displayName === "Builder Agent");
+  const { workspace } = await (await request.post(`${api}/workspaces`, { data: { name: "Unread discovery", slug: "unread-discovery" } })).json();
+  for (const [index, person] of [human, agent].entries()) expect((await request.post(`${api}/workspaces/${workspace.id}/members`, { data: {
+    identityId: person.id, mentionHandle: `person${index}`, accessRole: person.type === "human" ? "owner" : "member",
+  } })).ok()).toBe(true);
+  const { conversation: parent } = await (await request.post(`${api}/conversations`, { data: {
+    workspaceId: workspace.id, name: "Unread discovery", participantIds: [human.id, agent.id],
+  } })).json();
+  const post = async (id: string, body: string, to: string[] = []) => {
+    const response = await request.post(`${api}/conversations/${id}/messages`, { data: { participantId: agent.id, body, to } });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).message;
+  };
+  const root = await post(parent.id, "READ_AGENT_STARTING_MESSAGE");
+  const acknowledge = async (id: string, sequence: number) => expect((await request.post(`${api}/conversations/${id}/read`, {
+    headers: { "x-minu-actor-id": human.id }, data: { sequence },
+  })).ok()).toBe(true);
+  const inbox = async () => (await (await request.get(`${api}/identities/me/inbox`, { headers: { "x-minu-actor-id": human.id } })).json()).summaries;
+  const count = async (id: string) => (await inbox()).find((item: { conversationId: string }) => item.conversationId === id)?.count;
+  await acknowledge(parent.id, root.sequence);
+  expect((await request.patch(`${api}/conversations/${parent.id}/task-policy`, { data: {
+    actorIdentityId: human.id, policy: "allowed",
+  } })).ok()).toBe(true);
+  const created = await request.post(`${api}/conversations/${parent.id}/tasks`, { data: {
+    actorIdentityId: agent.id, agentIdentityId: agent.id, rootMessageId: root.id, requestId: "unread-delegation-0001",
+    brief: { title: "Unread agent work", objective: "Check evidence", constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] },
+  } });
+  expect(created.ok()).toBe(true);
+  const { thread: delegated } = await created.json();
+  const { thread: discussion } = await (await request.post(`${api}/conversations/${parent.id}/threads`, { data: {
+    actorIdentityId: human.id, rootMessageId: root.id,
+  } })).json();
+  await post(discussion.id, "UNJOINED_DISCUSSION_REPLY");
+  const ordinary = await post(parent.id, "ORDINARY_UNREAD_MESSAGE");
+  const mentioned = await post(parent.id, "MENTIONED_UNREAD_MESSAGE", [human.id]);
+  const before = await inbox();
+  const path = `/app/workspaces/${workspace.id}/activity`;
+  const { launchUrl } = await (await request.get(`${fixture}/control-launch?actor=member&destination=${encodeURIComponent(`${path}?view=unread`)}`)).json();
+  try {
+    await page.goto(launchUrl);
+    const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+    const rows = page.locator("[data-activity-id]");
+    const delegatedRow = page.locator(`[data-activity-conversation="${delegated.id}"]`);
+    await expect(tab("Unread")).toHaveAttribute("aria-selected", "true");
+    await expect(rows).toHaveCount(4);
+    await expect(page.locator(`[data-activity-id="${ordinary.id}"]`)).toContainText("Message · Unread discovery");
+    await expect(delegatedRow).toContainText("Unread agent work");
+    await expect(page.getByText("READ_AGENT_STARTING_MESSAGE", { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("activity-unread.png") });
+    await tab("Threads").click();
+    await expect(rows).toHaveCount(0); // Unjoined, unmentioned threads stay out of the personal feed.
+    await expect(delegatedRow).toHaveCount(0);
+    await tab("All").click();
+    await expect(rows).toHaveCount(1);
+    await tab("Mentions").click();
+    await expect(rows).toHaveCount(1);
+    await expect(page.locator(`[data-activity-id="${mentioned.id}"]`)).toBeVisible();
+    expect(await inbox()).toEqual(before);
+    await tab("Unread").click();
+    await delegatedRow.getByRole("link").click();
+    const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+    await expect(panel.getByLabel("Thread status")).toContainText("pending");
+    await expect.poll(() => count(delegated.id)).toBe(0);
+    expect(await count(parent.id)).toBe(2);
+    expect(await count(discussion.id)).toBe(1);
+    await page.goBack();
+    await expect(tab("Unread")).toHaveAttribute("aria-selected", "true");
+    await expect(rows).toHaveCount(3);
+    await expect(delegatedRow).toHaveCount(0);
+    await acknowledge(parent.id, mentioned.sequence);
+    await acknowledge(discussion.id, 1);
+    await expect(page.getByText("You’re all caught up.", { exact: true })).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await tab("Threads").click();
+    await expect(rows).toHaveCount(0);
+  } finally {
+    for (const person of [human, agent]) {
+      if (person.type !== "human") continue;
+      for (const item of (await inbox()).filter((item: { workspaceId: string }) => item.workspaceId === workspace.id)) {
+        if (item.latestSequence > 0) await acknowledge(item.conversationId, item.latestSequence);
+      }
+    }
+  }
+});
+
 test("Activity tabs group replies without changing notification counts, read scopes or workspace isolation", async ({ page, request }) => {
   const { identities } = await (await request.get(`${api}/identities`)).json();
   const human = identities.find((person: { displayName: string }) => person.displayName === "Workspace Member");
@@ -79,7 +167,7 @@ test("Activity tabs group replies without changing notification counts, read sco
     await expect(grouped).toHaveAttribute("data-activity-id", mention.id); // non-mention does not replace the filtered representative
     await expect(grouped.getByLabel("1 unread notification", { exact: true })).toBeVisible();
     await tab("Mentions").focus();
-    await page.keyboard.press("End");
+    await page.keyboard.press("ArrowRight");
     await expect(tab("Threads")).toHaveAttribute("aria-selected", "true");
     await expect(rows).toHaveCount(2);
     await expect(grouped).toHaveAttribute("data-activity-id", fresh.id);
@@ -108,7 +196,7 @@ test("Activity tabs group replies without changing notification counts, read sco
     await page.getByLabel("Selected Workspace", { exact: true }).selectOption(workspace.id);
     await tab("Mentions").click();
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const name of ["All", "Mentions", "Threads"]) await expect(tab(name)).toBeVisible();
+    for (const name of ["All", "Mentions", "Threads", "Unread"]) await expect(tab(name)).toBeVisible();
     await expect(grouped).toContainText(longName);
     expect(await page.getByRole("region", { name: "Activity", exact: true }).evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.setViewportSize({ width: 1280, height: 720 });

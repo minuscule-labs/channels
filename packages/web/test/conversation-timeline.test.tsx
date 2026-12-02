@@ -187,6 +187,25 @@ describe("Conversation broadcast labels", () => {
 });
 
 describe("Thread unread discovery", () => {
+  it("keeps discussion and multiple delegated threads on their shared starting message", () => {
+    const base = { workspaceId: "workspace", participants: [human, builder], rosterRevision: 1,
+      createdAt: messages[0]!.createdAt, replyCount: 2,
+      thread: { parentConversationId: "conversation-id", rootMessageId: messages[0]!.id, context: [] } };
+    const task = { creatorIdentityId: builder.id, initiator: "agent" as const, agentIdentityId: builder.id,
+      brief: { title: "Review", objective: "Check", constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] },
+      seedMessageId: "seed", state: "completed" as const };
+    const threads = [{ ...base, id: "discussion", name: "Thread #1" },
+      { ...base, id: "review", name: "Review", thread: { ...base.thread, task } },
+      { ...base, id: "verify", name: "Verify", thread: { ...base.thread, task } }];
+    const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
+      threads={threads} threadUnread={new Map([["review", { count: 2 }], ["verify", { count: 1 }]])} onOpenThread={() => undefined} />);
+    expect(html).toContain('aria-label="Open thread for message 1: 2 replies"');
+    expect(html).toContain('aria-label="Open thread Review for message 1: 2 replies"');
+    expect(html).toContain('aria-label="Open thread Verify for message 1: 2 replies"');
+    expect(html).toContain('aria-label="2 unread replies"');
+    expect(html).toContain('aria-label="1 unread reply"');
+    expect(html.indexOf("Open thread Verify")).toBeLessThan(html.indexOf('aria-label="Message 2'));
+  });
   it("renders server counts beside links without showing zero or loading badges", () => {
     const thread = { id: "child", workspaceId: "workspace", name: "Thread", participants: [human, builder], rosterRevision: 1,
       createdAt: messages[0]!.createdAt, replyCount: 2,

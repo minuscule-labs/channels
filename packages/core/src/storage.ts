@@ -344,12 +344,14 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
       const floor = this.humanReadCursors.get(`${conversation.id}:${identityId}`) ?? 0;
       const root = conversation.thread?.context.find(message => message.id === conversation.thread!.rootMessageId);
       if (view === "threads" && !conversation.thread) continue;
-      const matching = conversation.messages.filter(message => activityKind(conversation, message, identityId)
+      const matching = conversation.messages.filter(message => (view === "unread"
+        ? message.participantId !== identityId && message.sequence > floor : activityKind(conversation, message, identityId))
         && (view !== "mentions" || message.to.includes(identityId) || message.to.includes("@conversation")));
       const grouped = view !== undefined && Boolean(conversation.thread);
       const representatives = grouped ? [...matching].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(0, 1) : matching;
       for (const message of representatives) {
-        const kind = activityKind(conversation, message, identityId);
+        const kind = activityKind(conversation, message, identityId)
+          ?? (view === "unread" ? conversation.thread ? "thread-reply" : "message" : undefined);
         if (!kind) continue;
         items.push({ id: message.id, conversationId: conversation.id, workspaceId: conversation.workspaceId,
           parentConversationId: conversation.thread?.parentConversationId, rootSequence: root?.sequence,

@@ -4,6 +4,8 @@ Threads are side discussions attached to top-level messages. Choose **Start thre
 
 The browser remembers the open thread separately for each user and channel. Returning to that channel or reloading restores the panel; closing it (including Escape) clears that selection. Only the thread ID is stored locally, not its messages. Restoring a panel never starts an agent.
 
+A persistent **Threads** control in the Conversation header lists all threads, their starting-message previews, reply counts, unread counts, and execution status when applicable. It can open a thread or jump to its starting message without scrolling through history. Each starting message also keeps a separate link for every attached thread, including agent-created threads; multiple threads from the same message do not overwrite one another.
+
 Unread reply counts appear beside thread links. They use the same server read
 state as Activity, stay independent of the parent's read cursor, and contribute once to the parent's sidebar badge. Zero and loading counts
 have no badge; a failed read-state fetch shows one retry notice. Reading a preview
@@ -55,7 +57,7 @@ human Focused task action in the current UI.
 Agents can still delegate bounded work into task threads, return a linked result,
 and continue in main. Workspace owners/admins who actively participate in the
 parent conversation can enable this in **Conversation settings → Agent delegation**.
-Delegated task progress and human Close remain visible. See the [native
+Delegated work uses the same Threads UI. Execution progress and the human **Close thread to replies** action remain visible. Activity keeps its mention/participation rules for All and Threads. **Unread** includes all unread thread replies and ordinary Conversation messages regardless of participation. See the [native
 workflow](native-thread-workflow.md).
 
 The simplified menus and settings placement require a packaged update after
