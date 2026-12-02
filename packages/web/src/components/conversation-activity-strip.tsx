@@ -15,10 +15,10 @@ export function queuedTurnsSummary(
 ): string {
   if (!activity.queuedTurnsExact) {
     return activity.queuedTurns > 0
-      ? `At least ${activity.queuedTurns} queued`
-      : "Checking backlog";
+      ? `At least ${activity.queuedTurns} pending message${activity.queuedTurns === 1 ? "" : "s"}`
+      : "";
   }
-  return activity.queuedTurns > 0 ? `${activity.queuedTurns} queued` : "";
+  return activity.queuedTurns > 0 ? `${activity.queuedTurns} pending message${activity.queuedTurns === 1 ? "" : "s"}` : "";
 }
 
 export function activitySummaryItems(

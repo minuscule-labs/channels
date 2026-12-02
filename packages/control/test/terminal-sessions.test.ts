@@ -172,3 +172,31 @@ test("shell exit retains cleanup ownership of a normal surviving background job"
     process.kill(unrelated.pid!, 0);
   }
 });
+
+
+test("deletion fences parent and child terminals, waits for Stop cleanup and purges only their replay", async t => {
+  const sessions = new TerminalSessions();
+  t.after(() => sessions.close());
+  const child = { ...scope, identityId: "other-human", conversationId: "child" };
+  const outside = { ...scope, conversationId: "outside" };
+  const terminal = sessions.create(child, process.cwd(), { cols: 80, rows: 24 });
+  sessions.create(outside, process.cwd(), { cols: 80, rows: 24 });
+  assert.throws(() => sessions.fenceConversationDeletion([scope.conversationId, "child"]), /Stop this Conversation/);
+  assert.throws(() => sessions.purgeConversations(["child"]), /Stop this Conversation/);
+  sessions.stop(child, terminal.id);
+  const beforeDeletion = sessions.creationVersion();
+  let release: (() => void) | undefined;
+  await waitFor(() => {
+    try { release = sessions.fenceConversationDeletion([scope.conversationId, "child"]); return true; }
+    catch { return false; }
+  });
+  try {
+    assert.throws(() => sessions.create(scope, process.cwd(), { cols: 80, rows: 24 }), /deletion is in progress/);
+    assert.throws(() => sessions.create(child, process.cwd(), { cols: 80, rows: 24 }), /deletion is in progress/);
+    sessions.purgeConversations([scope.conversationId, "child"]);
+    assert.deepEqual(sessions.list(child), []);
+    assert.throws(() => sessions.attach(child, terminal.id, 0, () => {}), /not found/);
+    assert.equal(sessions.list(outside)[0]!.state, "running");
+  } finally { release?.(); }
+  assert.throws(() => sessions.create(child, process.cwd(), { cols: 80, rows: 24 }, beforeDeletion), /scope changed/);
+});

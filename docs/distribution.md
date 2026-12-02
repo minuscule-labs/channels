@@ -1,4 +1,4 @@
-# MinuChannels Distribution and Startup
+# MinuCrew Distribution and Startup
 
 **Status:** The foreground product command, self-contained GitHub Release package, release automation, and a genuine Pi response from an isolated packaged installation are implemented. Clean-account macOS/Linux validation and publication remain.
 
@@ -171,7 +171,7 @@ npx t3 service uninstall
 
 Its installer does not point a boot service at the ephemeral npx cache. It installs the exact application version into persistent application storage, writes a stable launcher, configures a per-user macOS `launchd` agent or Linux `systemd` service, records logs, and activates the service. Updates stage and verify another pinned version before switching.
 
-A future MinuChannels equivalent could be:
+A future MinuCrew equivalent could be:
 
 ```bash
 pnpm dlx @minu/channels service install
@@ -195,7 +195,7 @@ Do not implement this for the foreground MVP. Add it only when users need agents
 
 ## Database distribution boundary
 
-One user on one machine should use local libSQL by default. No hosted database is required to install or run MinuChannels.
+One user on one machine should use local libSQL by default. No hosted database is required to install or run MinuCrew.
 
 Collaboration persistence is behind a storage interface and may use local libSQL, the existing Turso adapter, or future PostgreSQL/other adapters. Restricted agent-host state remains local for the local product unless a future authenticated host supplies an equivalent private store. Database portability must not complicate the first-run command.
 

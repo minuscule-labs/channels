@@ -4,7 +4,7 @@
 
 ## BLUF
 
-MinuChannels owns the execution-configuration experience, while Conversations core remains communication-only. A Workspace provides the source and reusable agent defaults. A Conversation may later narrow the working directory beneath that source. Each Conversation-agent binding still receives an isolated Runtime session.
+MinuCrew owns the execution-configuration experience, while Conversations core remains communication-only. A Workspace provides the source and reusable agent defaults. A Conversation may later narrow the working directory beneath that source. Each Conversation-agent binding still receives an isolated Runtime session.
 
 ```text
 Workspace
@@ -86,7 +86,7 @@ Profiles belong to restricted Workspace execution configuration. The current and
 3. Workspace agent default profile; and
 4. a future Conversation-agent binding override only if real usage requires it.
 
-Model names, reasoning levels, provider options, and effective launch defaults must come from adapter capabilities or validated adapter schemas. MinuChannels should not hard-code Pi-specific controls into the collaboration domain. Credentials remain write-only and must never enter collaboration data, messages, SSE, audit values, or ordinary browser responses.
+Model names, reasoning levels, provider options, and effective launch defaults must come from adapter capabilities or validated adapter schemas. MinuCrew should not hard-code Pi-specific controls into the collaboration domain. Credentials remain write-only and must never enter collaboration data, messages, SSE, audit values, or ordinary browser responses.
 
 ### Runtime and harness extensibility
 
@@ -116,9 +116,9 @@ A native Codex harness should register as its own MinuRuntime adapter and implem
 
 Configuration changes apply only to newly started sessions and **New session** replacements. Existing sessions retain the launch specification with which they were created. Harness-discovered, per-agent skill selection follows the same lifecycle; [`skills.md`](skills.md) defines its MVP boundary and documents later invocation and Conversations-authored skill options.
 
-## Shared workspace/channel instructions
+## Shared workspace/conversation instructions
 
-[Authored content](authored-content.md) adds private published workspace/channel defaults alongside each agent's existing persona. Newly created sessions capture immutable publication references; threads inherit their parent's channel scope. Retained sessions and recovery keep their original manifest, while explicit New session applies current publications. The owner/admin effective-context view distinguishes current publications from the revisions supplied at launch. Drafts and full playbook procedures are not injected into standing instructions; explicit playbook invocation remains unfinished.
+[Authored content](authored-content.md) adds private published workspace/conversation defaults alongside each agent's existing persona. Newly created sessions capture immutable publication references; threads inherit their parent's conversation scope. Retained sessions and recovery keep their original manifest, while explicit New session applies current publications. The owner/admin effective-context view distinguishes current publications from the revisions supplied at launch. Drafts and full playbook procedures are not injected into standing instructions; explicit playbook invocation remains unfinished.
 
 ## Current implementation
 
@@ -147,7 +147,7 @@ It does **not** yet support:
 
 ## Ownership boundary
 
-- **MinuChannels UI:** dedicated Workspace-agent administration combining readable public routing metadata with authenticated private launch configuration, selection, and lifecycle guidance. Saved inline instructions and launch selections are readable only on the local single-agent detail page; list and public Conversation responses remain redacted. Conversation-specific lifecycle actions remain in Conversations.
+- **MinuCrew UI:** dedicated Workspace-agent administration combining readable public routing metadata with authenticated private launch configuration, selection, and lifecycle guidance. Saved inline instructions and launch selections are readable only on the local single-agent detail page; list and public Conversation responses remain redacted. Conversation-specific lifecycle actions remain in Conversations.
 - **Private agent host:** authorization, validation, persistence, launch-spec resolution, audit metadata, and binding lifecycle.
 - **MinuRuntime adapter:** capability declaration and faithful execution of validated launch options.
 - **Conversations core:** identities, membership, Conversations, messages, targets, and events only; it never stores private launch configuration or executes agents.

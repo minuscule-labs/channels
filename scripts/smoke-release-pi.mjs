@@ -98,7 +98,7 @@ async function start(environment) {
   ], { env: environment, cwd: project });
   child.stdout.on("data", (chunk) => { output += chunk; });
   child.stderr.on("data", (chunk) => { output += chunk; });
-  for (let attempt = 0; attempt < 120 && !output.includes("Press Ctrl-C to stop MinuChannels."); attempt += 1) await sleep(250);
+  for (let attempt = 0; attempt < 120 && !output.includes("Press Ctrl-C to stop MinuCrew."); attempt += 1) await sleep(250);
   const launch = output.match(/http:\/\/[^\s]+\/local\/session\/bootstrap\?[^\s]+/)?.[0];
   assert.ok(launch, `Packaged app must issue a browser launch URL\n${output}`);
   const launchUrl = new URL(launch);

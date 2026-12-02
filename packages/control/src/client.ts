@@ -259,6 +259,12 @@ export class LocalControlClient {
     )).lifecycle;
   }
 
+  async deleteConversation(conversationId: string, confirmedName: string): Promise<void> {
+    await this.request(`/local/conversations/${encodeURIComponent(conversationId)}`, {
+      method: "DELETE", body: JSON.stringify({ confirmedName }),
+    }, this.lifecycleTimeoutMs);
+  }
+
   async getConversationWorkingFolders(conversationId: string): Promise<LocalConversationWorkingFolders> {
     return this.get<LocalConversationWorkingFolders>(
       `/local/conversations/${encodeURIComponent(conversationId)}/working-folders`,

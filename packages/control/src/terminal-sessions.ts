@@ -70,6 +70,8 @@ function shell(): { file: string; args: string[] } {
 export class TerminalSessions {
   private readonly sessions = new Map<string, ManagedSession>();
   private closed = false;
+  private readonly deletionFences = new Set<string>();
+  private creationGeneration = 0;
   private ownershipTimer?: NodeJS.Timeout;
 
   support(): LocalTerminalSupport { return terminalAdapter().support; }
@@ -78,8 +80,12 @@ export class TerminalSessions {
     return [...this.sessions.values()].filter(session => this.matches(session, scope)).map(view);
   }
 
-  create(scope: TerminalSessionScope, cwd: string, dimensions: { cols: number; rows: number }): TerminalSessionView {
+  creationVersion(): number { return this.creationGeneration; }
+
+  create(scope: TerminalSessionScope, cwd: string, dimensions: { cols: number; rows: number }, admissionVersion = this.creationGeneration): TerminalSessionView {
     if (this.closed) throw new TerminalSessionError("Terminal host is shutting down", 409);
+    if (admissionVersion !== this.creationGeneration) throw new TerminalSessionError("Terminal scope changed; retry", 409);
+    if (this.deletionFences.has(scope.conversationId)) throw new TerminalSessionError("Conversation deletion is in progress", 409);
     validateDimensions(dimensions.cols, dimensions.rows);
     if (this.sessions.size >= TERMINAL_MAX_SESSIONS) {
       const oldestEnded = [...this.sessions.values()].find(session => session.state !== "running" && !session.cleanup && !session.owned.size);
@@ -169,6 +175,34 @@ export class TerminalSessions {
     if (session.state === "running") session.state = "stopped";
     this.beginCleanup(session);
     return view(session);
+  }
+
+  fenceConversationDeletion(conversationIds: string[]): () => void {
+    this.assertConversationsIdle(conversationIds);
+    this.creationGeneration++;
+    for (const id of conversationIds) this.deletionFences.add(id);
+    return () => { for (const id of conversationIds) this.deletionFences.delete(id); };
+  }
+
+  purgeConversations(conversationIds: string[]): void {
+    // Invalidate creates whose asynchronous authorization began before this cleanup,
+    // including a newly claimed child absent from an earlier scope listing.
+    this.creationGeneration++;
+    this.assertConversationsIdle(conversationIds);
+    for (const [id, session] of this.sessions) {
+      if (!conversationIds.includes(session.conversationId)) continue;
+      session.listeners.clear();
+      session.replay = [];
+      this.sessions.delete(id);
+    }
+  }
+
+  private assertConversationsIdle(conversationIds: string[]): void {
+    this.refreshOwnership();
+    if ([...this.sessions.values()].some(session => conversationIds.includes(session.conversationId)
+      && (session.state === "running" || session.cleanup || session.owned.size))) {
+      throw new TerminalSessionError("Stop this Conversation's terminals before deleting it", 409);
+    }
   }
 
   async close(): Promise<void> {

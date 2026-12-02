@@ -1,6 +1,7 @@
 import { createClient, type Client, type ResultSet } from "@libsql/client";
 import { randomUUID } from "node:crypto";
 import type {
+  PendingMessageBatch,
   ConversationSettings,
   ConversationPreset,
   ConversationCreationSetup,
@@ -33,7 +34,7 @@ import type {
   WorkspaceAgentConfig,
 } from "@minu/channels-relay";
 import { reviseAccountLibraryItem, AuthoredContextUnavailableError, validateAuthoredContext, invocationDocumentMatches, invocationTargetMatches, reviseAuthoredDocument, prepareAuthoredDocumentCreation, validateConversationWorkingFolders } from "@minu/channels-relay";
-import { and, asc, desc, eq, gt, isNull, lte, lt, ne, or, sql, type ExtractTablesWithRelations } from "drizzle-orm";
+import { and, asc, desc, inArray, eq, gt, isNull, lte, lt, ne, or, sql, type ExtractTablesWithRelations } from "drizzle-orm";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import type { SQLiteTransaction } from "drizzle-orm/sqlite-core";
@@ -176,12 +177,11 @@ async function assertManagedSessionReusable(
   transaction: RelayStorageTransaction,
   record: ConversationAgentBindingRecord,
 ): Promise<void> {
-  if (!record.runtimeOwnerId) return;
   const blocked = await transaction.select({ id: schema.conversationAgentSessionHistory.id })
     .from(schema.conversationAgentSessionHistory)
     .where(and(
       eq(schema.conversationAgentSessionHistory.runtimeAdapter, record.runtimeAdapter),
-      eq(schema.conversationAgentSessionHistory.runtimeOwnerId, record.runtimeOwnerId),
+      record.runtimeOwnerId === undefined ? undefined : eq(schema.conversationAgentSessionHistory.runtimeOwnerId, record.runtimeOwnerId),
       eq(schema.conversationAgentSessionHistory.managedSessionId, record.runtimeSessionId),
       eq(schema.conversationAgentSessionHistory.mapping, "managed"),
       eq(schema.conversationAgentSessionHistory.state, "retired"),
@@ -320,6 +320,75 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
       .where(and(eq(table.workspaceId, workspaceId), eq(table.id, presetId), eq(table.revision, expectedRevision)))
       .returning({ id: table.id });
     return rows.length === 1;
+  }
+
+  async prepareConversationSessionDeletion(conversationIds: string[]): Promise<Array<{ runtimeAdapter: string; sessionId: string; ownerId: string }>> {
+    if (!conversationIds.length) return [];
+    return this.database.transaction(async tx => {
+      const scoped = await tx.select().from(schema.conversationAgentSessionHistory).where(inArray(schema.conversationAgentSessionHistory.conversationId, conversationIds));
+      const groups = new Map<string, typeof scoped>();
+      for (const row of scoped) {
+        if (row.mapping !== "managed" || !row.runtimeOwnerId || !row.managedSessionId) continue;
+        const key = JSON.stringify([row.runtimeAdapter, row.runtimeOwnerId, row.managedSessionId]);
+        groups.set(key, [...(groups.get(key) ?? []), row]);
+      }
+      const targets: Array<{ runtimeAdapter: string; sessionId: string; ownerId: string }> = [];
+      for (const rows of groups.values()) {
+        const row = rows[0]!;
+        if (rows.every(r => r.retentionStatus === "destroyed")) continue;
+        // Imported/attached history is not proof that Channels created the session.
+        if (rows.some(r => r.origin === "attached") || !rows.some(r => r.origin === "started" || r.origin === "forked")) continue;
+        // Legacy references use the same Runtime session IDs without an owner.
+        // Missing owner metadata cannot establish exclusive ownership.
+        const references = await tx.select({ conversationId: schema.conversationAgentSessionHistory.conversationId,
+          mapping: schema.conversationAgentSessionHistory.mapping }).from(schema.conversationAgentSessionHistory).where(and(
+          eq(schema.conversationAgentSessionHistory.runtimeAdapter, row.runtimeAdapter),
+          or(eq(schema.conversationAgentSessionHistory.managedSessionId, row.managedSessionId!),
+            eq(schema.conversationAgentSessionHistory.legacyRuntimeSessionRef, row.managedSessionId!))));
+        const bindings = await tx.select({ conversationId: schema.conversationAgentBindings.conversationId, state: schema.conversationAgentBindings.state }).from(schema.conversationAgentBindings).where(and(
+          eq(schema.conversationAgentBindings.runtimeAdapter, row.runtimeAdapter),
+          eq(schema.conversationAgentBindings.runtimeSessionId, row.managedSessionId!)));
+        if (references.some(ref => ref.mapping === "legacy_unmapped")
+          || [...references, ...bindings].some(ref => !conversationIds.includes(ref.conversationId))) continue;
+        if (bindings.some(binding => !["paused", "disabled"].includes(binding.state))) throw new Error("Managed sessions must be stopped before deletion");
+        await tx.update(schema.conversationAgentSessionHistory).set({ state: "retired", retiredAt: new Date().toISOString(), retirementReason: "conversation_retired", retentionStatus: "destroy_pending", cleanupAction: "none", cleanupStatus: "not_required" })
+          .where(inArray(schema.conversationAgentSessionHistory.id, rows.map(r => r.id)));
+        targets.push({ runtimeAdapter: row.runtimeAdapter, sessionId: row.managedSessionId!, ownerId: row.runtimeOwnerId! });
+      }
+      return targets;
+    });
+  }
+
+  async recordConversationSessionDestroyed(target: { runtimeAdapter: string; sessionId: string; ownerId: string }): Promise<void> {
+    await this.database.update(schema.conversationAgentSessionHistory).set({ retentionStatus: "destroyed", cleanupAction: "none", cleanupStatus: "succeeded" }).where(and(
+      eq(schema.conversationAgentSessionHistory.runtimeAdapter, target.runtimeAdapter), eq(schema.conversationAgentSessionHistory.runtimeOwnerId, target.ownerId),
+      eq(schema.conversationAgentSessionHistory.managedSessionId, target.sessionId), eq(schema.conversationAgentSessionHistory.retentionStatus, "destroy_pending")));
+  }
+
+  async purgeConversationData(conversationIds: string[]): Promise<void> {
+    if (!conversationIds.length) return;
+    await this.database.transaction(async tx => {
+      const documents = await tx.select({ id: schema.authoredDocuments.id }).from(schema.authoredDocuments)
+        .where(inArray(schema.authoredDocuments.conversationId, conversationIds));
+      const invocations = await tx.select({ id: schema.authoredSkillInvocations.id }).from(schema.authoredSkillInvocations)
+        .where(inArray(schema.authoredSkillInvocations.conversationId, conversationIds));
+      if (invocations.length) await tx.delete(schema.authoredInvocationMessageLinks)
+        .where(inArray(schema.authoredInvocationMessageLinks.invocationId, invocations.map(r => r.id)));
+      await tx.delete(schema.authoredSkillInvocations).where(inArray(schema.authoredSkillInvocations.conversationId, conversationIds));
+      if (documents.length) await tx.delete(schema.authoredDocumentRevisions)
+        .where(inArray(schema.authoredDocumentRevisions.documentId, documents.map(r => r.id)));
+      await tx.delete(schema.authoredDocuments).where(inArray(schema.authoredDocuments.conversationId, conversationIds));
+      await tx.delete(schema.conversationCreationSetups).where(inArray(schema.conversationCreationSetups.conversationId, conversationIds));
+      await tx.delete(schema.conversationSettings).where(inArray(schema.conversationSettings.conversationId, conversationIds));
+      await tx.delete(schema.conversationWorkingFolders).where(inArray(schema.conversationWorkingFolders.conversationId, conversationIds));
+      await tx.delete(schema.agentHostCursors).where(inArray(schema.agentHostCursors.conversationId, conversationIds));
+      await tx.delete(schema.pendingMessageBatches).where(inArray(schema.pendingMessageBatches.conversationId, conversationIds));
+      await tx.delete(schema.turnFailureDiagnostics).where(inArray(schema.turnFailureDiagnostics.conversationId, conversationIds));
+      await tx.delete(schema.turnFailureFinalizationTombstones).where(inArray(schema.turnFailureFinalizationTombstones.conversationId, conversationIds));
+      await tx.delete(schema.deliveryDeadLetters).where(inArray(schema.deliveryDeadLetters.conversationId, conversationIds));
+      await tx.delete(schema.conversationAgentSessionHistory).where(inArray(schema.conversationAgentSessionHistory.conversationId, conversationIds));
+      await tx.delete(schema.conversationAgentBindings).where(inArray(schema.conversationAgentBindings.conversationId, conversationIds));
+    });
   }
 
   async getConversationCreationSetup(workspaceId: string, conversationId: string): Promise<ConversationCreationSetup | undefined> {
@@ -1147,6 +1216,38 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     });
   }
 
+  async getPendingMessageBatch(
+    conversationId: string, participantId: string, scope: string,
+  ): Promise<PendingMessageBatch | undefined> {
+    const [row] = await this.database.select().from(schema.pendingMessageBatches).where(and(
+      eq(schema.pendingMessageBatches.conversationId, conversationId),
+      eq(schema.pendingMessageBatches.participantId, participantId),
+      eq(schema.pendingMessageBatches.scope, scope),
+    ));
+    return row?.definition;
+  }
+
+  async reservePendingMessageBatch(batch: PendingMessageBatch): Promise<PendingMessageBatch> {
+    await this.database.insert(schema.pendingMessageBatches).values({
+      conversationId: batch.conversationId,
+      participantId: batch.participantId,
+      scope: batch.scope,
+      definition: batch,
+    }).onConflictDoNothing();
+    const saved = await this.getPendingMessageBatch(batch.conversationId, batch.participantId, batch.scope);
+    if (!saved) throw new Error("Message group reservation unavailable");
+    return saved;
+  }
+
+  async clearPendingMessageBatch(batch: PendingMessageBatch): Promise<void> {
+    await this.database.delete(schema.pendingMessageBatches).where(and(
+      eq(schema.pendingMessageBatches.conversationId, batch.conversationId),
+      eq(schema.pendingMessageBatches.participantId, batch.participantId),
+      eq(schema.pendingMessageBatches.scope, batch.scope),
+      sql`json_extract(${schema.pendingMessageBatches.definition}, '$.triggerMessageId') = ${batch.triggerMessageId}`,
+    ));
+  }
+
   async getCursor(conversationId: string, participantId: string): Promise<number> {
     const row = await this.database.query.agentHostCursors.findFirst({
       where: and(
@@ -1158,17 +1259,24 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
   }
 
   async setCursor(conversationId: string, participantId: string, sequence: number): Promise<void> {
-    await this.database.insert(schema.agentHostCursors).values({
-      conversationId: conversationId,
-      participantId,
-      lastProcessedSequence: sequence,
-      updatedAt: new Date().toISOString(),
-    }).onConflictDoUpdate({
-      target: [schema.agentHostCursors.conversationId, schema.agentHostCursors.participantId],
-      set: {
-        lastProcessedSequence: sql`max(${schema.agentHostCursors.lastProcessedSequence}, ${sequence})`,
+    await this.database.transaction(async (transaction) => {
+      await transaction.insert(schema.agentHostCursors).values({
+        conversationId,
+        participantId,
+        lastProcessedSequence: sequence,
         updatedAt: new Date().toISOString(),
-      },
+      }).onConflictDoUpdate({
+        target: [schema.agentHostCursors.conversationId, schema.agentHostCursors.participantId],
+        set: {
+          lastProcessedSequence: sql`max(${schema.agentHostCursors.lastProcessedSequence}, ${sequence})`,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      await transaction.delete(schema.pendingMessageBatches).where(and(
+        eq(schema.pendingMessageBatches.conversationId, conversationId),
+        eq(schema.pendingMessageBatches.participantId, participantId),
+        sql`json_extract(${schema.pendingMessageBatches.definition}, '$.triggerSequence') <= ${sequence}`,
+      ));
     });
   }
 

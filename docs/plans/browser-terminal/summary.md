@@ -55,3 +55,11 @@ Sites that reject framing or run in browsers without credentialless support may 
 The passing independent dark repository flow captured the Conversation beside an active app preview with terminal and browser tabs visible. This is the disposable test fixture, not the installed service. The subsequent sequencing-only T1 fix did not change rendered markup/styles; screenshot provenance and limits remain in tabs-verification.md.
 
 ![Conversation beside browser-style work tabs](artifacts/tabs-verified-dark.png)
+
+## Main integration follow-up — 2026-12-01
+
+The exact reviewed source fingerprint `0f4527b78915b9faa9cebb71d2e5fd8ef3821fd5217d113b029ac516ba72d172` was preserved on `codex/crew-work-surfaces-integration`, leaving its original worktree untouched. Current main was then integrated, retaining copied-data preview, conversation deletion, compact URLs, MinuCrew naming and native delegation.
+
+Deletion integration now rejects live/cleaning-up terminals before agent Stop/archive, fences new terminal creation across parent/child scopes, blocks execution after an accepted deletion while preserving explicit Stop, and purges ended terminal replay during cleanup. A creation-generation check rejects requests whose asynchronous admission began before deletion, even after cleanup releases the temporary fence. Unrelated sessions are preserved. No shell is silently killed by a Delete attempt.
+
+Affected Control/dependency compilation, web typechecking, 31 terminal/HTTP/working-directory/deletion cases, seven targeted late-admission/deletion follow-up cases, 18 tab/policy/header logic cases and both retained Chromium flows passed with one worker on separate fixture data. Production anti-embedding and native-unavailable compatibility checks are recorded with the integration verification. Original independent review/verification remains applicable to the unchanged feature baseline; these new integration corrections have coordinator-authored checks and remain subject to PR review and required CI. This is source integration only, not a release/install or Linux native-delivery claim. Private note capability URLs/content/screenshots remain outside the repository.

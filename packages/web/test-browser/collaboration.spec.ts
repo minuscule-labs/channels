@@ -1,3 +1,4 @@
+import { canonicalBrowserPath, encodeBrowserId, decodeBrowserId } from "@minu/channels-core/browser-urls";
 import { openParticipantSection } from "./participant-menu";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { mockActionRequests } from "./agent-action-fixtures";
@@ -79,7 +80,7 @@ test("redirects an authenticated legacy Channel link to its Conversation", async
 
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/channels/${conversationId}`);
 
-  await expect(page).toHaveURL(new RegExp(`/app/workspaces/${workspaceId}/conversations/${conversationId}$`));
+  await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(`/app/workspaces/${workspaceId}/conversations/${conversationId}`)}$`));
   await expect(page.getByLabel("Live updates live")).toBeVisible();
 });
 
@@ -216,7 +217,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
   const composer = page.getByRole("combobox", { name: "Conversation message" });
   await expect(composer).toHaveAttribute("rows", "2");
-  await expect(composer).toHaveAttribute("placeholder", "Message #Channel");
+  await expect(composer).toHaveAttribute("placeholder", "Message #Conversation");
   const sendButton = page.getByRole("button", { name: "Send message", exact: true });
   await expect(sendButton).toHaveText("");
   await expect(page.getByText(/@mention wakes an agent|Sending as @david/)).toHaveCount(0);
@@ -227,7 +228,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
     value: agent.identityId,
   });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(composer).toHaveAttribute("placeholder", "Message #Channel");
+  await expect(composer).toHaveAttribute("placeholder", "Message #Conversation");
   await expect(page.getByText("Sending as @david", { exact: true })).toHaveCount(0);
 
   const compactHeight = await composer.evaluate((element) => element.clientHeight);
@@ -348,7 +349,7 @@ test("tracks durable unread mentions and plays only opt-in contextual sound", as
   const unread = page.getByLabel(/1 unread message, 1 direct mention/).first();
   await expect(unread).toBeVisible({ timeout: 10_000 });
   await expect(page.getByLabel("Selected Workspace").first().locator("option:checked")).toContainText("1 unread");
-  await expect(page).toHaveTitle(/\(1\) MinuChannels/);
+  await expect(page).toHaveTitle(/\(1\) MinuCrew/);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __soundCount: number }).__soundCount)).toBe(0);
 
   await changeNotificationSound(page, workspace.name, "mentions");
@@ -359,7 +360,7 @@ test("tracks durable unread mentions and plays only opt-in contextual sound", as
   await page.getByRole("link", { name: /browser-collaboration/ }).first().click();
   await expect(page.getByText("Agent reply", { exact: true })).toBeVisible();
   await expect(page.getByLabel(/unread message/)).toHaveCount(0);
-  await expect(page).toHaveTitle("MinuChannels");
+  await expect(page).toHaveTitle("MinuCrew");
   await changeNotificationSound(page, workspace.name, "off");
   await page.getByRole("link", { name: /alternate-collaboration/ }).first().click();
   await request.post(`${fixtureBase}/peer-message?body=Muted%20agent%20reply`);
@@ -448,7 +449,7 @@ test("tracks an inactive visited Workspace incrementally with cursor-bounded req
   await request.post(`${fixtureBase}/peer-message?workspace=inactive&body=Subsequent%20live`);
   await expect(page.getByLabel("Selected Workspace").first().locator(`option[value="${secondary.id}"]`)).toContainText("2 unread", { timeout: 10_000 });
   await expect.poll(() => page.evaluate(() => (window as unknown as { __soundCount: number }).__soundCount)).toBe(2);
-  await expect(page).toHaveTitle(/\(2\) MinuChannels/);
+  await expect(page).toHaveTitle(/\(2\) MinuCrew/);
   await expect.poll(() => messageRequests.some((requestUrl) => {
     const url = new URL(requestUrl);
     return url.searchParams.has("afterSequence") && url.searchParams.get("limit") === "100";
@@ -575,6 +576,8 @@ test("hides identity-scoped notification preferences when session capability is 
 });
 
 test("summarizes Conversation-wide agent activity below the composer", async ({ page, request }) => {
+  // Seven sequential activity changes can each wait for the five-second Runtime poll.
+  test.setTimeout(60_000);
   const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json() as { workspaces: Array<{ id: string; name: string }> };
   const workspaceId = workspaces.find(({ name }) => name === "Browser Test")!.id;
   const { conversations } = await (await request.get(`${conversationsBase}/workspaces/${workspaceId}/conversations`)).json() as {
@@ -582,28 +585,31 @@ test("summarizes Conversation-wide agent activity below the composer", async ({ 
   };
   const conversationId = conversations.find(({ name }) => name === "browser-collaboration")!.id;
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversationId}`);
-  await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2`);
   const strip = page.getByRole("region", { name: "Conversation agent activity" });
-  await expect(strip).toContainText(/@builder is working · 1m \d+s · 2 queued/, { timeout: 10_000 });
-  await expect(page.getByTitle("Runtime: Working · activity unavailable")).toBeVisible();
-  await expect(strip).not.toContainText(/Verify the browser collaboration flow|message_|tool|prompt|error/i);
-  expect((await strip.boundingBox())!.y).toBeGreaterThan((await page.getByRole("combobox", { name: "Conversation message" }).boundingBox())!.y);
+  try {
+    await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2`);
+    await expect(strip).toContainText(/@builder is working · 1m \d+s · 2 pending messages/, { timeout: 10_000 });
+    await expect(page.getByTitle("Runtime: Working · activity unavailable")).toBeVisible();
+    await expect(strip).not.toContainText(/Verify the browser collaboration flow|message_|tool|prompt|error/i);
+    expect((await strip.boundingBox())!.y).toBeGreaterThan((await page.getByRole("combobox", { name: "Conversation message" }).boundingBox())!.y);
 
-  await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2&exact=false`);
-  await expect(strip).toContainText("At least 2 queued", { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=running&queued=0&exact=false`);
-  await expect(strip).toContainText("Checking backlog", { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=using_tools&queued=1`);
-  await expect(strip).toContainText(/@builder is using tools.*1 queued/, { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=responding&queued=1`);
-  await expect(strip).toContainText(/@builder is responding.*1 queued/, { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=retrying&queued=1`);
-  await expect(strip).toContainText(/@builder is retrying \(attempt 2\).*1 queued/, { timeout: 10_000 });
-  await openParticipantActions(page, "Builder Agent");
-  await openParticipantSection(page, "Agent");
-  await page.getByRole("menuitem", { name: "Cancel current", exact: true }).click();
-  await expect(strip).toContainText("@builder is canceling", { timeout: 10_000 });
-  await request.post(`${fixtureBase}/agent-activity?phase=idle`);
+    await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2&exact=false`);
+    await expect(strip).toContainText("At least 2 pending messages", { timeout: 10_000 });
+    await request.post(`${fixtureBase}/agent-activity?phase=running&queued=0&exact=false`);
+    await expect(strip.locator("li")).toHaveText(/@builder is working · 1m \d+s$/, { timeout: 10_000 });
+    await request.post(`${fixtureBase}/agent-activity?phase=using_tools&queued=1`);
+    await expect(strip).toContainText(/@builder is using tools.*1 pending message/, { timeout: 10_000 });
+    await request.post(`${fixtureBase}/agent-activity?phase=responding&queued=1`);
+    await expect(strip).toContainText(/@builder is responding.*1 pending message/, { timeout: 10_000 });
+    await request.post(`${fixtureBase}/agent-activity?phase=retrying&queued=1`);
+    await expect(strip).toContainText(/@builder is retrying \(attempt 2\).*1 pending message/, { timeout: 10_000 });
+    await openParticipantActions(page, "Builder Agent");
+    await openParticipantSection(page, "Agent");
+    await page.getByRole("menuitem", { name: "Cancel current", exact: true }).click();
+    await expect(strip).toContainText("@builder is canceling", { timeout: 10_000 });
+  } finally {
+    await request.post(`${fixtureBase}/agent-activity?phase=idle`);
+  }
   await expect(strip).toHaveCount(0, { timeout: 10_000 });
 });
 
@@ -1262,7 +1268,7 @@ test("creates and renames a Workspace with a private source path", async ({ page
 
   await expect(page.getByRole("heading", { name: "#General", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Browser Workspace", exact: true })).toBeVisible();
-  const createdWorkspaceId = new URL(page.url()).pathname.match(/\/workspaces\/([^/]+)/)?.[1];
+  const createdWorkspaceId = decodeBrowserId(new URL(page.url()).pathname.match(/\/workspaces\/([^/]+)/)?.[1] ?? "", "workspace");
   expect(createdWorkspaceId).toBeTruthy();
   await expect.poll(() => page.evaluate(async (workspaceId) => {
     const response = await fetch(`/local/workspaces/${workspaceId}/config`);
@@ -1313,7 +1319,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   const createResponse = await createResponsePromise;
   expect(createResponse.ok()).toBe(true);
   const { conversation } = await createResponse.json() as { conversation: { id: string } };
-  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation.id}$`));
+  await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}$`));
   await expect(page.getByRole("heading", { name: "#roster-administration" })).toBeVisible();
   const startResponsePromise = page.waitForResponse((response) =>
     response.request().method() === "POST"
@@ -1522,7 +1528,7 @@ test("uses accessible mobile navigation and participant drawers", async ({ page,
   await expect(navigation).toBeVisible();
   await navigation.getByRole("link", { name: /browser-collaboration/ }).click();
   await expect(navigation).toBeHidden();
-  await expect(page).toHaveURL(new RegExp(`/app/workspaces/${workspaceId}/conversations/${conversationId}$`));
+  await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(`/app/workspaces/${workspaceId}/conversations/${conversationId}`)}$`));
 
   await page.getByRole("button", { name: "Show participants" }).click();
   const participants = page.getByRole("dialog", { name: "Participants" });
@@ -1544,7 +1550,7 @@ test("moves a Conversation through Snoozed, Archive, and Reopen navigation", asy
   await dialog.getByLabel("Conversation name").fill(name);
   await dialog.getByRole("button", { name: "Create Conversation" }).click();
   await expect(page.getByRole("heading", { name: `#${name}` })).toBeVisible();
-  const conversationId = new URL(page.url()).pathname.match(/\/conversations\/([^/]+)$/)?.[1];
+  const conversationId = decodeBrowserId(new URL(page.url()).pathname.match(/\/conversations\/([^/]+)$/)?.[1] ?? "", "conversation");
   expect(conversationId).toBeTruthy();
 
   const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name, exact: true }) });
@@ -1613,7 +1619,7 @@ test("preloads agent pages on intent before navigation", async ({ page, request 
   const agentsLink = page.getByRole("link", { name: "Agents", exact: true });
   await agentsLink.hover();
   await expect.poll(() => moduleRequests.length).toBeGreaterThan(0);
-  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation.id}$`));
+  await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}$`));
   await agentsLink.click();
   await expect(page.getByRole("heading", { name: "Workspace agents", exact: true })).toBeVisible();
 });

@@ -86,9 +86,9 @@ async function openBrowser(url: string): Promise<void> {
 async function main(): Promise<void> {
   const program = new Command()
     .name("minu-channels-control")
-    .description("Run the authenticated loopback MinuChannels control daemon")
+    .description("Run the authenticated loopback MinuCrew control daemon")
     .option("--port <number>", "loopback control port", integer, DEFAULT_CONTROL_PORT)
-    .option("--conversations-url <url>", "MinuChannels HTTP endpoint", `http://127.0.0.1:${DEFAULT_CHANNELS_PORT}`)
+    .option("--conversations-url <url>", "MinuCrew HTTP endpoint", `http://127.0.0.1:${DEFAULT_CHANNELS_PORT}`)
     .requiredOption("--conversations-service-token <token>", "private Conversations service credential", process.env.MINU_CHANNELS_SERVICE_TOKEN)
     .option("--relay-db <path>", "private local Relay database path")
     .option("--web-url <url>", "loopback web client URL", localConversationsUrl(DEFAULT_WEB_PORT))
@@ -125,7 +125,7 @@ async function main(): Promise<void> {
   });
   try {
     const launchUrl = daemon.issueBrowserLaunchUrl();
-    console.log(`MinuChannels control listening on ${daemon.endpoint}`);
+    console.log(`MinuCrew control listening on ${daemon.endpoint}`);
     if (options.open) {
       await openBrowser(launchUrl);
       console.log(`Opened authenticated web client at ${options.webUrl}`);

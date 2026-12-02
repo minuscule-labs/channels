@@ -9,9 +9,13 @@ requires a subsequent packaged update.
 The user wants ordinary discussion threads and focused threads for a bounded
 task, such as testing a feature, reporting back, and letting the main conversation
 continue. Both use the normal saved public parent context by default. This works
-natively inside Channels. External MCP/API access remains another entry point; it is not a prerequisite for native use.
+natively inside MinuCrew. External MCP/API access remains another entry point; it is not a prerequisite for native use.
 
 For a project-lead overview, see [thread workflows](thread-workflows-project-overview.md).
+Codex and Claude Code delegation is implemented in isolated working source; see
+the [other-harness plan](plans/focused-tasks-other-harnesses/plan.md) and
+[verification](verification/focused-tasks-other-harnesses.md). It is not yet in the
+merged consumer Runtime pin or an installed release.
 
 ## User workflow
 
@@ -73,9 +77,9 @@ entry and the native tool result must refer to the same durable result identity.
 
 ## Native authority and execution
 
-Channels derives the caller, parent, agent, binding and current turn from trusted
+MinuCrew derives the caller, parent, agent, binding and current turn from trusted
 execution scope. The model supplies task data, not those authority fields. Runtime
-forwards the scoped invocation and result; it receives no Channels administrator
+forwards the scoped invocation and result; it receives no MinuCrew administrator
 key or database credential. Merely observing a tool-activity event is insufficient.
 
 Creation, execution and return need distinct checks even if presented as one
@@ -124,7 +128,7 @@ Native Pi delegation is verified with a genuine in-conversation caller that can
 create the focused child, execute an authorized task, return one result and
 continue in the original main session. Creation-only evidence is insufficient.
 External MCP/API support for the same focused workflow can follow through the
-shared Channels operations with its own explicit capabilities and actor mapping.
+shared MinuCrew operations with its own explicit capabilities and actor mapping.
 Do not automatically upgrade existing API keys.
 
 See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
@@ -132,12 +136,16 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
 
 ## Implemented entry points and limits
 
-- Newly started/replaced owned Pi main sessions register `channels_delegate_task`.
+- The merged/pinned baseline registers `channels_delegate_task` on newly
+  started/replaced owned Pi main sessions. Isolated working source extends this
+  to Codex and Claude Code; see the verification link above.
   Existing workers are not silently replaced; start a new session explicitly to
   adopt the tool. Native callers delegate to a separate session of the same agent.
-  Other Runtime adapters do not yet expose native caller tools.
+  Codex and Claude Code support requires the new Runtime source and explicit
+  new-session adoption. Claude has a native maximum of about 24.9 days per tool
+  call; Workspace Indefinite does not remove that native ceiling.
 - The native tool accepts a retry ID and explicit title/objective/constraints/
-  decisions/acceptance criteria/artifact references. Channels derives the parent,
+  decisions/acceptance criteria/artifact references. MinuCrew derives the parent,
   agent, trigger and current binding from its Relay admission; Runtime supplies
   its actual current operation ID. Neither prompts nor manifests get a user key.
 - Human users create ordinary threads. Their message menus provide Copy link
@@ -157,7 +165,7 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   to Control, while still cancelling on turn replacement, revocation or caller
   cancellation. No background parallel mode is added to the native caller.
 - The child gets its explicit brief, the normal saved public parent snapshot,
-  configured persona, published workspace/channel instructions and working-folder
+  configured persona, published workspace/conversation instructions and working-folder
   guidance. It does not get sibling history or main Runtime memory. The snapshot
   remains untrusted reference data. Published rules are preserved independently of
   conversation context. Configured native skills/repository instructions retain

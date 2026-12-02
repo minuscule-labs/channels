@@ -70,9 +70,9 @@ const MAX_RECENT_CONTEXT_MESSAGES = 100;
 const HARNESS_SETUP_MESSAGES: Record<string, string | undefined> = Object.freeze({
   __proto__: null as never,
   ClaudeCodeAuthRequiredError: "Claude Code is not logged in; run `claude` to sign in",
-  ClaudeCodeNotInstalledError: "Claude Code is not installed; install `claude` and restart Channels",
+  ClaudeCodeNotInstalledError: "Claude Code is not installed; install `claude` and restart MinuCrew",
   ClaudeCodeUnsupportedVersionError: "This Claude Code version is not supported; update `claude`",
-  CodexNotInstalledError: "Codex is not installed; install `codex` and restart Channels",
+  CodexNotInstalledError: "Codex is not installed; install `codex` and restart MinuCrew",
   CodexAuthRequiredError: "Codex is not logged in; run `codex login`",
 });
 
@@ -1309,7 +1309,7 @@ export class LocalAgentHostConfiguration {
     }
     return {
       name: kind === "skill" ? requiredString(input.name, "name", 200).trim()
-        : conversationId ? "Channel instructions" : "Workspace instructions",
+        : conversationId ? "Conversation instructions" : "Workspace instructions",
       description: kind === "skill" ? (input.description as string | undefined) ?? "" : "",
       content: input.content,
     };
@@ -1441,7 +1441,7 @@ export class LocalAgentHostConfiguration {
   async resolveConversationWorkingDirectory(
     conversationId: string,
     actorIdentityId: string,
-  ): Promise<{ workspaceId: string; conversationId: string; cwd: string }> {
+  ): Promise<{ workspaceId: string; conversationId: string; cwd: string; executionAllowed: boolean }> {
     const conversation = await this.authorizeConversation(conversationId, actorIdentityId);
     if (!conversation.participants.some(participant => participant.id === actorIdentityId && participant.status === "active")) {
       throw new LocalConfigurationRequestError("Active Conversation participation is required", 403, "forbidden");
@@ -1460,7 +1460,7 @@ export class LocalAgentHostConfiguration {
     if (relativePathWithinWorkspace(workspaceRoot, cwd) === undefined && cwd !== workspaceRoot) {
       throw new LocalConfigurationRequestError("Working folder must be inside the Workspace source folder", 409, "unavailable");
     }
-    return { workspaceId: conversation.workspaceId, conversationId, cwd };
+    return { workspaceId: conversation.workspaceId, conversationId, cwd, executionAllowed: !conversation.deletionPending };
   }
 
   async previewConversationWorkingFolder(

@@ -1,3 +1,4 @@
+import { deleteConversationSessions, retryConversationDeletions } from "./conversation-deletion.ts";
 import { AgentThreadCreates } from "./agent-threads.ts";
 import { ConversationClient } from "@minu/channels-core/client";
 import {
@@ -16,7 +17,7 @@ import {
   type LocalAgentHostWorkSnapshot,
   type LocalManagedRuntimePort,
 } from "./agent-host.ts";
-import { LocalAgentHostConfiguration } from "./configuration.ts";
+import { LocalAgentHostConfiguration, LocalConfigurationRequestError } from "./configuration.ts";
 import { DEFAULT_CHANNELS_PORT, DEFAULT_WEB_PORT, localConversationsUrl } from "./local-host.ts";
 import { resolveConversationsDataDirectory } from "./local-paths.ts";
 import {
@@ -34,7 +35,7 @@ import { AgentInspectionAuthorization } from "./agent-inspection-authorization.t
 import { AgentConversationAuthorization } from "./agent-conversation-authorization.ts";
 import { AgentMessageReads } from "./agent-messages.ts";
 import { AgentStatusInspection } from "./agent-inspection-status.ts";
-import { TerminalSessions } from "./terminal-sessions.ts";
+import { TerminalSessions, TerminalSessionError } from "./terminal-sessions.ts";
 
 export interface LocalControlDaemonOptions {
   currentHumanIdentityId: string;
@@ -66,6 +67,7 @@ export interface LocalControlDaemonOptions {
 }
 
 export interface LocalControlDaemon {
+  deleteConversationData(conversationIds: string[]): Promise<void>;
   endpoint: string;
   issueBrowserLaunchUrl(destinationPath?: string): string;
   authenticateBrowser(cookieHeader: string | undefined): { identityId: string; renewalCookie?: string } | undefined;
@@ -95,6 +97,9 @@ export async function createLocalControlDaemon(
   let agentHost: LocalAgentHost | undefined;
   let diagnostics: DiagnosticRecorder | undefined;
   const terminalSessions = new TerminalSessions();
+  let deletionCleanupTimer: ReturnType<typeof setInterval> | undefined;
+  let initialCleanupTimer: ReturnType<typeof setTimeout> | undefined;
+  let deletionCleanupTask: Promise<unknown> | undefined;
   try {
     for (const path of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) {
       await chmod(path, 0o600).catch((error: NodeJS.ErrnoException) => {
@@ -145,6 +150,13 @@ export async function createLocalControlDaemon(
       bindings: store,
       runtimes: options.runtimes ?? {},
       lifecycle: agentHost,
+      fenceConversationDeletion(ids) {
+        try { return terminalSessions.fenceConversationDeletion(ids); }
+        catch (error) {
+          if (error instanceof TerminalSessionError) throw new LocalConfigurationRequestError(error.message, 409, "unavailable");
+          throw error;
+        }
+      },
       diagnosticReads: new LocalAgentDiagnosticReads({ client, store, reader: diagnostics, now: options.now, sessionInspections }),
       sessionInspections,
       deliveryReads: new LocalDeliveryReads({ client, store, reader: diagnostics, now: options.now }),
@@ -189,7 +201,21 @@ export async function createLocalControlDaemon(
         },
       }) }),
     });
+    const cleanup = () => {
+      if (!deletionCleanupTask) deletionCleanupTask = retryConversationDeletions(client)
+        .catch(() => undefined).finally(() => { deletionCleanupTask = undefined; });
+      return deletionCleanupTask;
+    };
+    deletionCleanupTimer = setInterval(() => { void cleanup(); }, 60_000);
+    deletionCleanupTimer.unref();
+    initialCleanupTimer = setTimeout(() => { void cleanup(); }, 0);
+    initialCleanupTimer.unref();
     return {
+      deleteConversationData: async ids => {
+        terminalSessions.purgeConversations(ids);
+        await deleteConversationSessions(store, options.runtimes ?? {}, ids);
+        await store.purgeConversationData(ids);
+      },
       endpoint: server.endpoint,
       issueBrowserLaunchUrl: (destinationPath) =>
         browserSessions.issueLaunchUrl(server!.endpoint, destinationPath),
@@ -198,6 +224,9 @@ export async function createLocalControlDaemon(
       diagnosticsStatus: () => ({ available: diagnostics?.available ?? false, recordingGap: diagnostics?.recordingGap ?? true }),
       waitForQuiesced: () => agentHost!.waitForQuiesced(),
       async close() {
+        clearInterval(deletionCleanupTimer);
+        clearTimeout(initialCleanupTimer);
+        await deletionCleanupTask;
         try {
           await terminalSessions.close();
           await server!.close();

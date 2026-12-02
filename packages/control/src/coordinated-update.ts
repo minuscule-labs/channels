@@ -43,7 +43,7 @@ export async function coordinateConversationsUpdate(
         if (!serviceWasRunning || !options.service) return;
         const previousPid = await options.service.processId();
         if (previousPid === undefined) {
-          throw new Error("MinuChannels service state could not be verified for update");
+          throw new Error("MinuCrew service state could not be verified for update");
         }
         serviceProcessId = previousPid;
         const deadline = performance.now() + 135_000;
@@ -55,7 +55,7 @@ export async function coordinateConversationsUpdate(
           onUpdateStopClaimed() { serviceNeedsRestart = true; },
         });
         if (preparation.status !== "ready") {
-          throw new Error("MinuChannels could not become ready for update");
+          throw new Error("MinuCrew could not become ready for update");
         }
         // Custom test ports may return directly instead of exercising the file handshake.
         serviceNeedsRestart = true;
@@ -82,7 +82,7 @@ export async function coordinateConversationsUpdate(
       await options.service.start();
     } catch {
       throw new Error(
-        `Updated MinuChannels to ${installed.version}, but the background service did not restart. `
+        `Updated MinuCrew to ${installed.version}, but the background service did not restart. `
         + "Run `minu-channels start`.",
       );
     }

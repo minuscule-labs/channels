@@ -21,7 +21,7 @@ export async function confirmConversationsUpdate(options: {
   const prompt = createInterface({ input, output });
   try {
     const answer = await prompt.question(
-      "MinuChannels will verify the release and safely coordinate any running background service.\n" +
+      "MinuCrew will verify the release and safely coordinate any running background service.\n" +
       "Install this update? [y/N] ",
     );
     return /^(?:y|yes)$/i.test(answer.trim());
