@@ -244,3 +244,11 @@ The existing workspace's source-folder restriction prevents selecting this exter
 ### UI specialist added
 
 At the user's request on 2026-12-01, the existing **Opus UI** (`@opus-ui`) agent was added to this engineering conversation using its saved Claude Code/Opus configuration. Foreman routes UI design, layout, interactions and frontend implementation to Opus UI; sol-med handles backend/contracts and coordinates mixed-scope boundaries with it. Coworker remains reviewer and verifier remains responsible for focused acceptance. The current writer finishes before the next UI handoff; completed tasks are not reopened merely because the team expanded. The saved conversation guidance and coordination manifest record this role; workspace-wide agent settings and the reusable Engineering preset were preserved.
+
+## Integration of completed slices — 2026-12-01
+
+The completed UP-00/01/02/03/04/13/14/15/21 source was preserved byte-for-byte on `codex/ui-polish-integration` at commit `17054fa`, leaving the original working tree unchanged. This integrates those completed slices, not the unfinished bulk-menu UI, lifecycle timeline/compaction/handoff roadmap or long-history redesign.
+
+Current main was merged with its deletion, naming, compact-URL and native-delegation work. The navigation conflict preserves the Retry action and canonical URL assertion. Newly added navigation cases now assert canonical compact URLs too. The unread Retry case waits for the observer's initial ready refresh to fail before switching the network fixture to success and uses actual keyboard activation; this avoids automatic recovery racing a pointer click while keeping all synchronization/cursor assertions.
+
+Affected backend compilation and web typechecking passed. Forty-six affected action/storage/thread/diagnostic checks, two bulk context-mode checks and 26 web logic cases passed. Eight affected navigation/unread browser cases passed with one worker, plus the retained collapsed/expanded failure/read-ack case. Earlier independently attributed focused skill-send and lifecycle coverage remains applicable to unchanged source. Required CI is the broad integration gate. No migration, release or installed-service update is introduced.

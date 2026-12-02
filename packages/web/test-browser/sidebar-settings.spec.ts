@@ -36,7 +36,7 @@ for (const staleStatus of [200, 503]) {
     // Drain response handling before checking that neither navigation nor an
     // obsolete error escaped the generation guard.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await expect(page).toHaveURL(new RegExp(`${destination}$`));
+    await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(destination)}$`));
     await expect(page.getByRole("alert")).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem("minu-channels:last-workspace"))).toBe(primary.id);
   });
@@ -55,12 +55,12 @@ test("workspace selection failure keeps the current chat and retries the failed 
   await page.route(lookup, route => route.fulfill({ status: 503, json: { error: "Workspace lookup unavailable" } }));
   await page.getByLabel("Selected Workspace").selectOption(secondary.id);
   await expect(page.getByRole("alert")).toContainText("Workspace lookup unavailable");
-  await expect(page).toHaveURL(new RegExp(`${destination}$`));
+  await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(destination)}$`));
   await expect(page.getByRole("heading", { name: `#${conversations[0].name}`, exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("minu-channels:last-workspace"))).toBe(primary.id);
   await page.unroute(lookup);
   await page.getByRole("alert").getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/app/workspaces/${secondary.id}/conversations/`));
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(secondary.id, "workspace")}/conversations/`));
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("minu-channels:last-workspace"))).toBe(secondary.id);
 });
@@ -87,11 +87,11 @@ test("navigation works with full optional storage and a malformed remembered-cha
   await expect(page.getByLabel("Selected Workspace")).toHaveValue(primary.id);
   // Remembering the selection fails; the Workspace still loads without a false lookup error.
   await page.getByLabel("Selected Workspace").selectOption(secondary.id);
-  await expect(page).toHaveURL(new RegExp(`/app/workspaces/${secondary.id}/`));
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(secondary.id, "workspace")}/`));
   await expect(page.getByLabel("Selected Workspace")).toHaveValue(secondary.id);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByLabel("Selected Workspace").selectOption(primary.id);
-  await expect(page).toHaveURL(new RegExp(`/app/workspaces/${primary.id}/conversations/`));
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(primary.id, "workspace")}/conversations/`));
   await expect(page.getByRole("log", { name: "Conversation messages" })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -108,7 +108,7 @@ test("index workspace lookup exposes Retry after a failed initial load", async (
   await expect(page.getByRole("alert")).toContainText("Index lookup unavailable");
   await page.unroute(lookup);
   await page.getByRole("alert").getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/app/workspaces/${primary.id}/conversations/`));
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${encodeBrowserId(primary.id, "workspace")}/conversations/`));
 });
 
 test("notification sound remains editable without Workspace configuration access", async ({ page, request }) => {
