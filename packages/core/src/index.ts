@@ -1,3 +1,4 @@
+export { TeamJoinError, teamJoinFingerprint, validateTeamJoin, type TeamJoinRequest, type TeamJoinResult, type TeamJoinStorage } from "./team-membership.ts";
 export { AccountBindingConflictError } from "./account-principal.ts";
 export type { ServiceIdentity, AccountBinding, AccountPrincipalStorage, VerifiedAccountSession, AccountSessionVerifier, AccountPrincipal, ResolvedAccountSession, AccountResourceReader, AccountWorkspaceAction, AccountWorkspaceAccess } from "./account-principal.ts";
 export {

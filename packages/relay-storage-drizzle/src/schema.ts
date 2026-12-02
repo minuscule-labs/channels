@@ -1,3 +1,4 @@
+export * from "./team-auth-schema.ts";
 import type { PendingMessageBatch } from "@minu/channels-relay";
 import { sql } from "drizzle-orm";
 import type { AgentCredentialRecord } from "./agent-credentials.ts";

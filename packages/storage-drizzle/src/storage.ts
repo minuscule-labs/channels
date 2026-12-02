@@ -1,3 +1,4 @@
+import { TeamJoinError, teamJoinFingerprint, validateTeamJoin, type TeamJoinRequest, type TeamJoinResult } from "@minu/channels-core";
 import { mutableDeliveryActor } from "./delivery-authority.ts";
 import { createIntent, readIntent, claimIntent, settleIntent } from "./steering.ts";
 import type { SteeringIntent, SteeringSubmission } from "@minu/channels-core";
@@ -405,11 +406,12 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     const key = `${this.storageKey}:${member.workspaceId}`;
     const prior = pendingWorkspaceMemberUpdates.get(key) ?? Promise.resolve();
     const operation = prior.catch(() => undefined).then(
-      () => this.updateWorkspaceMemberOnce(member, participant, expectedUpdatedAt),
+      () => this.updateWorkspaceMemberOnce(member, participant, expectedUpdatedAt, teamActorIdentityId),
     );
     pendingWorkspaceMemberUpdates.set(key, operation);
     try {
@@ -425,8 +427,18 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     return await this.database.transaction(async (transaction) => {
+      if (teamActorIdentityId !== undefined) {
+        const [actor] = await transaction.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, member.workspaceId), eq(schema.workspaceMembers.identityId, teamActorIdentityId))).limit(1);
+        const [identity] = await transaction.select().from(schema.identities).where(eq(schema.identities.id, teamActorIdentityId)).limit(1);
+        const [workspace] = await transaction.select().from(schema.workspaces).where(eq(schema.workspaces.id, member.workspaceId)).limit(1);
+        const [target] = await transaction.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, member.workspaceId), eq(schema.workspaceMembers.identityId, member.identityId))).limit(1);
+        if (workspace?.status !== "active" || identity?.type !== "human" || identity.status !== "active" || actor?.status !== "active"
+          || !["owner", "admin"].includes(actor.accessRole) || target?.accessRole === "owner" || (actor.accessRole === "admin" && target?.accessRole !== "member")
+          || member.status !== "disabled" || member.accessRole !== target?.accessRole) throw new TeamJoinError("forbidden");
+      }
       const updated = await transaction.update(schema.workspaceMembers).set({
         mentionHandle: member.mentionHandle,
         accessRole: member.accessRole,
@@ -486,6 +498,33 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         rosters.push({ conversationId, rosterRevision: revisions[0]!.rosterRevision });
       }
       return { member: { ...member }, rosters };
+    }, { behavior: "immediate" });
+  }
+
+  async commitTeamJoin(request: TeamJoinRequest): Promise<TeamJoinResult> {
+    return this.database.transaction(async transaction => {
+      const fingerprint = teamJoinFingerprint(request);
+      const [receipt] = await transaction.select().from(schema.teamJoinReceipts).where(eq(schema.teamJoinReceipts.id, request.id)).limit(1);
+      const [existing] = await transaction.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, request.member.workspaceId), eq(schema.workspaceMembers.identityId, request.member.identityId))).limit(1);
+      const current = existing ? { ...existing, roleLabel: existing.roleLabel ?? undefined, profileOverride: existing.profileOverride ?? undefined } : undefined;
+      if (receipt) {
+        if (receipt.request !== fingerprint) throw new TeamJoinError("conflict");
+        return current?.status === "active" ? { state: "already-joined", member: current } : { state: "removed" };
+      }
+      const [identity] = await transaction.select().from(schema.identities).where(eq(schema.identities.id, request.member.identityId)).limit(1);
+      const [workspace] = await transaction.select().from(schema.workspaces).where(eq(schema.workspaces.id, request.member.workspaceId)).limit(1);
+      const [issuer] = request.issuerIdentityId ? await transaction.select().from(schema.identities).where(eq(schema.identities.id, request.issuerIdentityId)).limit(1) : [];
+      const [issuerMember] = request.issuerIdentityId ? await transaction.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, request.member.workspaceId), eq(schema.workspaceMembers.identityId, request.issuerIdentityId))).limit(1) : [];
+      validateTeamJoin(request, {
+        identity: identity ? { ...identity, displayName: identity.displayName ?? undefined, publicProfile: identity.publicProfile ?? undefined } : undefined,
+        workspace: workspace ? { ...workspace, description: workspace.description ?? undefined } : undefined,
+        issuer: issuer ? { ...issuer, displayName: issuer.displayName ?? undefined, publicProfile: issuer.publicProfile ?? undefined } : undefined,
+        issuerMember: issuerMember ? { ...issuerMember, roleLabel: issuerMember.roleLabel ?? undefined, profileOverride: issuerMember.profileOverride ?? undefined } : undefined, member: current,
+      });
+      if (request.bootstrapWorkspace) await transaction.insert(schema.workspaces).values(request.bootstrapWorkspace);
+      if (!existing) await transaction.insert(schema.workspaceMembers).values(request.member);
+      await transaction.insert(schema.teamJoinReceipts).values({ id: request.id, request: fingerprint });
+      return { state: existing ? "already-joined" : "joined", member: current ?? request.member };
     }, { behavior: "immediate" });
   }
 

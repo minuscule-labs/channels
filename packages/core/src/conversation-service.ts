@@ -698,6 +698,7 @@ export class ConversationService {
     workspaceId: string,
     identityId: string,
     input: UpdateWorkspaceMemberInput,
+    teamPolicy = false,
   ): Promise<WorkspaceMember> {
     const workspace = await this.getWorkspace(workspaceId);
     if (workspace.status !== "active") throw new ConversationValidationError("Workspace is archived");
@@ -796,7 +797,7 @@ export class ConversationService {
         role: member.roleLabel,
         profile: member.profileOverride ?? identity.publicProfile,
         status: member.status,
-      }, target.updatedAt);
+      }, target.updatedAt, teamPolicy ? input.actorIdentityId : undefined);
     } catch (error) {
       if (error instanceof Error && error.message.includes("retain an active owner")) {
         throw new ConversationValidationError("A Workspace must retain an active owner");
