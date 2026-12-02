@@ -15,6 +15,27 @@ class ResponseFixture extends EventEmitter {
 const event = (body = "PRIVATE_EVENT", conversationId = "c"): ConversationEvent => ({ id: "event_1", type: "message.created", conversationId, createdAt: "2026-12-02", message: { body } } as ConversationEvent);
 const waitFor = async (predicate: () => boolean) => { const deadline = Date.now() + 2000; while (!predicate()) { assert.ok(Date.now() < deadline, "condition timed out"); await new Promise(resolve => setTimeout(resolve, 5)); } };
 
+async function drainUntilClosed(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const drain = async () => {
+    for (;;) {
+      let result: ReadableStreamReadResult<Uint8Array>;
+      try { result = await reader.read(); }
+      catch (error) {
+        // Node fetch reports an abruptly closed HTTP response as this transport error.
+        if (error instanceof TypeError && error.message === "terminated") return;
+        throw error;
+      }
+      if (result.done) return;
+    }
+  };
+  try {
+    await Promise.race([drain(), new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => reject(new Error("stream stayed open")), 2000);
+    })]);
+  } finally { clearTimeout(deadline); }
+}
+
 test("stream setup releases late subscriptions on early close and suppresses revoked setup data", async () => {
   for (const revoke of [false, true]) {
     const response = new ResponseFixture(), entered = deferred(), resume = deferred();
@@ -73,10 +94,9 @@ test("real-session hosted SSE sends reload readiness and live events then closes
   let live = "";
   while (!live.includes("Live shared event")) { const value = await reader.read(); assert.equal(value.done, false); live += new TextDecoder().decode(value.value); }
   await f.membership.remove(new Headers(f.ownerHeaders), f.owner.value.workspace.id, f.coworkerId);
-  const closed = (async () => { try { while (!(await reader.read()).done) {} } catch {} })();
-  await Promise.race([closed, new Promise((_, reject) => { const timeout = setTimeout(() => reject(new Error("revoked stream stayed open")), 2000); timeout.unref(); })]);
+  await drainUntilClosed(reader);
   assert.equal((await f.call(`${f.api}/events`, undefined, f.coworkerHeaders)).status, 403);
   const ownerStream = await f.call(`${f.api}/events`), ownerReader = ownerStream.body!.getReader();
   await ownerReader.read(); await f.server.close();
-  try { assert.equal((await ownerReader.read()).done, true); } catch (error) { assert.ok(error instanceof Error); }
+  await drainUntilClosed(ownerReader);
 });
