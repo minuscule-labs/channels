@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { isBrowserNavigation } from "@minu/channels-core/browser-urls";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -55,6 +56,7 @@ export default defineConfig(({ mode }) => {
   };
   return {
     plugins: [preventEmbedding, react(), tailwindcss()],
+    build: { rollupOptions: { input: { main: fileURLToPath(new URL("./index.html", import.meta.url)), team: fileURLToPath(new URL("./team.html", import.meta.url)) } } },
     server: { allowedHosts: ["minu-channels.localhost"], headers: embeddingHeaders, proxy },
     preview: { headers: embeddingHeaders, proxy },
   };

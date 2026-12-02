@@ -1,3 +1,5 @@
+export { TeamAuthStorage, type TeamAuthDatabase, type TeamInvitationRecord } from "./team-auth-storage.ts";
+export { teamAuthAdapterSchema } from "./team-auth-schema.ts";
 export { AccountPrincipalStorage } from "./account-principals.ts";
 export { AgentCredentialStorage, type AgentCredentialRecord, type AgentCredentialScope } from "./agent-credentials.ts";
 export { DiagnosticJournal, DiagnosticQueryError } from "./diagnostics.ts";

@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { AccountBindingConflictError, type AccountBinding, type AccountPrincipalStorage as AccountPrincipalStoragePort, type ServiceIdentity } from "@minu/channels-core";
 import { and, eq } from "drizzle-orm";
+import type { ResultSet } from "@libsql/client";
+import type { SQLiteTransaction } from "drizzle-orm/sqlite-core";
+import type { ExtractTablesWithRelations } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import * as schema from "./schema.ts";
 
@@ -12,7 +15,7 @@ function identifier(value: string): void {
 
 /** Trusted private persistence; this does not authenticate a credential or grant workspace access. */
 export class AccountPrincipalStorage implements AccountPrincipalStoragePort {
-  constructor(private readonly database: LibSQLDatabase<typeof schema>) {}
+  constructor(private readonly database: LibSQLDatabase<typeof schema> | SQLiteTransaction<"async", ResultSet, typeof schema, ExtractTablesWithRelations<typeof schema>>) {}
 
   async getServiceIdentity(): Promise<ServiceIdentity> {
     const table = schema.serviceIdentity;
