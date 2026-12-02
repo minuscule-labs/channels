@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createServer } from "node:https";
+import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -7,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-const port = Number(process.env.MINU_TEST_REMOTE_PREVIEW_PORT ?? 58416);
-const remote = `https://remote-preview.test:${port}`;
+let port = Number(process.env.MINU_TEST_REMOTE_PREVIEW_PORT ?? 0);
+let remote = "";
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
 const core = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const basic = `Basic ${Buffer.from("preview-fixture:fixture-password").toString("base64")}`;
@@ -49,7 +50,12 @@ test.beforeAll(async () => {
     </script>`);
   });
   server.on("connection", socket => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
-  await new Promise<void>(resolve => server.listen(port, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  port = (server.address() as AddressInfo).port;
+  remote = `https://remote-preview.test:${port}`;
 });
 test.afterAll(async () => {
   if (server) await new Promise<void>(resolve => { server.close(() => resolve()); for (const socket of sockets) socket.destroy(); });
