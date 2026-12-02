@@ -50,10 +50,11 @@ export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, on
                 className="w-full rounded p-2 text-left hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                 onClick={() => navigate(() => { if (triggerRef.current) onOpenThread(thread, triggerRef.current); })}>
                 <span className="block break-words text-sm font-medium">{name}</span>
-                {thread.thread.task || unread.get(thread.id)?.count ? <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
                   {thread.thread.task ? <span>{thread.thread.task.closedAt ? "Closed" : thread.thread.task.state}</span> : null}
+                  <span>{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
                   <ThreadUnreadBadge count={unread.get(thread.id)?.count} />
-                </span> : null}
+                </span>
               </button>
               {root ? <button data-thread-navigation type="button" className="mt-1 w-full rounded px-2 py-1 text-left text-xs text-[var(--muted)] hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                 aria-label={`View starting message ${root.sequence} for ${name}`}

@@ -32,6 +32,14 @@ function render(participants: Participant[]) {
 }
 
 describe("Conversation broadcast labels", () => {
+  it.each([human, builder])("omits visible sequence labels for $type messages while retaining navigation anchors", participant => {
+    const message = { ...messages[1]!, sequence: 71, participantId: participant.id };
+    const html = renderToStaticMarkup(<ConversationTimeline messages={[message]} participants={[human, builder]} />);
+    expect(html).not.toContain('>#71<');
+    expect(html).toContain('data-message-sequence="71"');
+    expect(html).toContain(`aria-label="Message 71 from ${participant.displayName}"`);
+    expect(html).toContain(message.createdAt);
+  });
   it("renders a name-only sent Skill badge while retaining revision metadata on the message", () => {
     const message: ConversationMessage = { ...messages[1]!, authoredInvocationId: "invocation",
       authoredSkill: { name: "Development Playbook", documentId: "skill-doc", source: "workspace", revision: 7 } };
@@ -174,7 +182,7 @@ describe("Conversation broadcast labels", () => {
     };
     const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
       threads={[thread]} onOpenThread={() => undefined} onCopy={() => undefined} canStartThread={false} />);
-    expect(html).not.toContain("2 replies");
+    expect(html).toContain("2 replies");
     expect(html).toContain('aria-label="Open thread for message 1"');
     expect(html.match(/aria-label="Open actions for message \d+"/g)).toHaveLength(messages.length);
     expect(html.match(/aria-haspopup="menu"/g)).toHaveLength(messages.length);
@@ -214,9 +222,9 @@ describe("Thread unread discovery", () => {
     expect(show(2)).toContain('aria-label="2 unread replies"');
     expect(show(2)).toContain('aria-describedby=');
     expect(show(0)).not.toContain('unread replies');
-    expect(show(0)).not.toContain('aria-describedby=');
+    expect(show(0)).toContain('>2 replies</span>');
     expect(show()).not.toContain('unread replies');
-    expect(show()).not.toContain('aria-describedby=');
+    expect(show()).toContain('>2 replies</span>');
   });
 });
 

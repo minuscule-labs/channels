@@ -29,9 +29,10 @@ function MessageThreadLink({ message, thread, unread, onOpen }: {
     onClick={event => onOpen(message, event.currentTarget, thread)}
     aria-label={thread.thread.task ? `Open thread ${threadDisplayName(thread)} for message ${message.sequence}`
       : `Open thread for message ${message.sequence}`}
-    aria-describedby={unread ? unreadId : undefined}>
+    aria-describedby={`${unreadId}-count${unread ? ` ${unreadId}` : ""}`}>
     <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
     <span className="min-w-0 break-words text-xs leading-5 text-[var(--accent)]">{threadDisplayName(thread)}</span>
+    <span id={`${unreadId}-count`} className="shrink-0 text-xs leading-5 text-[var(--accent)]">{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
     <ThreadUnreadBadge id={unreadId} count={unread} />
   </button>;
 }
@@ -117,7 +118,6 @@ function MessageRow({
           {!continuation ? (
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <strong className="text-sm">{participantLabel(author, message.participantId)}</strong>
-              <span className="font-mono text-[10px] text-[var(--muted)]">#{message.sequence}</span>
               <time className="text-[11px] text-[var(--muted)]" dateTime={message.createdAt}>{timestamp}</time>
             </div>
           ) : null}

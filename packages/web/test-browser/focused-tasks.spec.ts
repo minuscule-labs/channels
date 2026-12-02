@@ -57,8 +57,7 @@ test('task threads stay accessible at the latest message and link to their start
   await expect(menu).toContainText('Started from message #1');
   await expect(menu).toContainText(root.body);
   await expect(menu.getByRole('button', { name: root.body, exact: false }).first()).toBeVisible();
-  await expect(menu).not.toContainText('1 reply');
-  await expect(menu).not.toContainText('1 replies');
+  await expect(menu.getByText('1 reply', { exact: true })).toHaveCount(2);
   expect(await unread()).toBe(1); // Browsing tasks does not acknowledge their messages.
   await page.screenshot({ path: info.outputPath('task-thread-navigation-desktop.png') });
   await page.keyboard.press('Escape');
@@ -68,8 +67,10 @@ test('task threads stay accessible at the latest message and link to their start
   await expect(menu).toHaveCount(0);
   await expect(startingMessage).toBeInViewport();
   await expect(startingMessage).toBeFocused();
+  await expect(startingMessage.getByText('#1', { exact: true })).toHaveCount(0);
   expect(await unread()).toBe(1);
   await expect(startingMessage.getByRole('button', { name: 'Open thread for message 1', exact: true })).toBeVisible();
+  await expect(startingMessage.getByRole('button', { name: 'Open thread for message 1', exact: true })).toContainText('1 reply');
   await expect(startingMessage.getByRole('button', { name: 'Open thread Review extraction evidence for message 1', exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('thread-origin-links.png') });
   await trigger.click();
