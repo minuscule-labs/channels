@@ -31,7 +31,9 @@ test("real PTY accepts input, resize, bounded replay, scope checks, and explicit
   });
   sessions.resize(scope, created.id, 100, 30);
   sessions.input(scope, created.id, "printf '%s%s\\n' __PTY_ READY__\n");
-  await waitFor(() => output.join("").includes("\r\n__PTY_READY__\r\n"));
+  // Bash can emit prompt-control sequences directly before command output.
+  // The split printf arguments keep this marker distinct from echoed input.
+  await waitFor(() => output.join("").includes("__PTY_READY__\r\n"));
   assert.throws(() => sessions.input({ ...scope, conversationId: "conversation-2" }, created.id, "x"), /outside this resource scope/);
 
   sessions.input(scope, created.id, `node -e "process.stdout.write('x'.repeat(${TERMINAL_REPLAY_BYTES + 32_768}))"\n`);

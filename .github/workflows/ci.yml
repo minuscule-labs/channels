@@ -87,6 +87,10 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # pnpm 8 bundles node-gyp 9, which imports distutils on Python 3.12.
+      # The browser image omits setuptools and native build prerequisites.
+      - name: Install terminal native build prerequisites
+        run: apt-get update && apt-get install -y --no-install-recommends python3-setuptools make g++
       - run: pnpm install --frozen-lockfile
       - run: pnpm web:test:browser --shard=${{ matrix.shard }}/3 --reporter=line,json
         env:
