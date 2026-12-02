@@ -1,6 +1,6 @@
 # MC-05 account foundation
 
-Status: implementation and focused review/checks passed; [draft PR #148](https://github.com/minuscule-labs/channels/pull/148) is available on `codex/crew-account-foundation`, baseline main `5f4b4508d42b244125a09cc3d56df7672cadb198`. This is a server-only prerequisite for sign-in/invitations and closed hosted ingress. No public authentication route or deployed hosted product is claimed.
+Status: implementation and focused review/checks passed; [PR #148](https://github.com/minuscule-labs/channels/pull/148) is available on `codex/crew-account-foundation`, baseline main `5f4b4508d42b244125a09cc3d56df7672cadb198`. This is a server-only prerequisite for sign-in/invitations and closed hosted ingress. No public authentication route or deployed hosted product is claimed.
 
 ## MinuNotes examples applied
 
@@ -36,3 +36,7 @@ Coordinator independent execution on the final application patch:
 Implementation commit: `19154b2909481ab59edb8be40ea86a9c64895d76`; subsequent documentation-only tracking changes do not alter that application patch.
 
 These are 10 distinct focused tests overall, with two security cases independently repeated. The account tests use real private SQLite persistence plus an injected verified-session provider and resource fixtures. They do not prove genuine identity-provider login, invitation delivery, complete public-route authorization or immediate transport cancellation. MC-06/MC-07 must supply and accept that composition. No UI changed, so browser checks were not added. Broad integration remains required CI once the PR is ready; no full-suite/release acceptance is claimed.
+
+## Current-main merge preparation — 1 December 2026
+
+Integrated main `a91e9b4b237b95b1811596ff7862c8ff15f9c693` in an isolated checkout, preserving the author’s final tracking update and original worktree. The complete foundation delta was inspected; it adds no public route or credential verifier. Locked installation, affected Control/dependency compilation, all nine account/persistence tests and the existing local initialization/reopen case passed on the combined tree. The PR is being marked ready for required full integration CI; these focused checks do not claim a full-suite pass or hosted login acceptance.
