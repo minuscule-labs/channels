@@ -1,6 +1,6 @@
 # MC-07 first slice: request and resource authorization policy
 
-Status: server-only policy implemented and reviewed, then refreshed onto accepted MC-06 integration `78d2e3f`. Complete public ingress and this slice's required CI acceptance remain pending. This adds no enabled public route, installed service change or execution grant.
+Status: server-only policy implemented and reviewed, then refreshed onto accepted MC-06 integration `78d2e3f`. This policy slice passed required CI and is accepted into integration at `aa110ff`; complete public ingress remains pending. This adds no enabled public route, installed service change or execution grant.
 
 ## Behavior
 
@@ -29,3 +29,7 @@ Added one actual provider/resource composition case, `hosted-authorization-team.
 Writer passed frozen installation with unchanged lockfile, affected Control/dependency compilation and all9 composition/policy cases on the accepted combined tree (8 existing policy cases plus1 real-session case). Coordinator inspected the complete new composition test and confirmed it calls the real accepted APIs and checks actual revocation outcomes. Existing five resolver cases and the coordinator's three independently selected policy checks remain applicable; no production change followed their pass. Required broad CI remains for the ready policy PR; no public-ingress, installed-service or release acceptance is claimed.
 
 Scoped policy [PR #153](https://github.com/minuscule-labs/channels/pull/153) targets the accepted pilot integration branch. Canonical tracking updates were merged before ready-PR CI; they change documentation only. MC-07 stays In Progress pending actual public ingress wiring.
+
+## Policy acceptance on integration — 2 December 2026
+
+All seven required current-target jobs passed for head `8a1e10e` against integration `7e50b0b` in [CI run 46904286322](https://github.com/minuscule-labs/channels/actions/runs/46904286322). PR #153 merged at `aa110ff3e5289f6b127b580101a2c989b5b288f3`. This accepts the guard-only slice; MC-07 remains In Progress pending [actual closed HTTP/SSE ingress](http-plan.md). Documentation-only acceptance/tracking updates do not change the CI-accepted application patch. No main release, hosted deployment or installed-service change.

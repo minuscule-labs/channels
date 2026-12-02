@@ -23,7 +23,7 @@ The integration branch collects slices only after their required review/CI gates
 | Integration | `codex/crew-hosted-pilot` -> `main` via [draft PR #152](https://github.com/minuscule-labs/channels/pull/152) | Draft milestone; starts from v0.0.51 main plus workflow documentation |
 | MC-05 | [PR #148](https://github.com/minuscule-labs/channels/pull/148) -> integration | Accepted at `2920450`; all required CI passed |
 | MC-06 | [PR #150](https://github.com/minuscule-labs/channels/pull/150) -> integration | Accepted at `78d2e3f`; all required CI passed |
-| MC-07 | `codex/crew-hosted-ingress` from accepted integration | [PR #153](https://github.com/minuscule-labs/channels/pull/153) implements first request/resource-policy slice; complete HTTP/SSE ingress pending |
+| MC-07 | `codex/crew-hosted-ingress` from accepted integration | [PR #153](https://github.com/minuscule-labs/channels/pull/153) accepted first request/resource-policy slice at `aa110ff` after required CI; complete HTTP/SSE ingress pending |
 | MC-08 onward | Fresh scoped task branches from the accepted integration head | Backlog until individually activated |
 
 Keep at most two dependent open PRs; do not add another stacked layer before draining the current chain. Preserve #148 and #150 rather than replacing or duplicating their review history. Merging/squashing a parent requires refreshing the child and verifying affected contracts before retargeting it.
@@ -67,3 +67,5 @@ Published the integration branch and draft milestone PR #152. PR #148 targets in
 MC-05 and MC-06 are accepted into integration after all seven required jobs passed on each exact task head/current base ([foundation CI](https://github.com/minuscule-labs/channels/actions/runs/46898035853), [team-access CI](https://github.com/minuscule-labs/channels/actions/runs/46901192212)). Published histories were refreshed with merges, not rewritten by rebase. Team-access CI found one historical public upgrade snapshot expectation; its expected empty receipt table was corrected with the failing case and receipt tests passing before fresh CI passed.
 
 MC-07 starts with provider-neutral request/resource guards, focused unit checks and real-session composition verification. It remains In Progress until public routes, actual write/output admission and revocable streams are wired and accepted. Main landing remains draft milestone #152; no hosted preview/deployment or installed-service change is claimed.
+
+The first MC-07 policy slice is accepted via [PR #153](https://github.com/minuscule-labs/channels/pull/153) at `aa110ff` after all seven [required CI jobs](https://github.com/minuscule-labs/channels/actions/runs/46904286322) passed. Next implementation checklist: [closed HTTP/SSE ingress](../crew-hosted-ingress/http-plan.md). MC-07 remains In Progress; MC-08 through MC-10 pilot gates remain open.

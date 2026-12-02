@@ -10,8 +10,8 @@ Owner authorized continuing the Crew buildout on 2 December 2026. MC-05 is accep
 - [x] Compile affected Control/dependencies and run the explicit policy/resolver files. Independently review source and record exact results/limits in `docs/plans/crew-hosted-ingress/summary.md`; no broad local suite or browser test for this server-only policy.
 - [x] Reconcile accepted MC-06 integration before a reviewable task PR; verify the shared provider/resource contract with one real password-session/SQLite composition case in new `packages/control/test/hosted-authorization-team.test.ts` using the accepted team fixture. This checks an integration risk absent from injected verifier tests; do not repeat the whole matrix.
 - [x] Open [scoped PR #153](https://github.com/minuscule-labs/channels/pull/153) to integration after checks. Update existing MC-07, parent/log/registry with exact scope; do not mark full ingress Done.
-- [ ] Required current-target CI and integration merge for this policy slice.
-- [ ] Subsequent MC-07 slice: explicitly compose actual team sessions with public HTTP routes, body/write admission guards, filtered search/attachments and revocable bounded streams. Apply focused real-session/HTTP tests before claiming complete ingress. Settings/native controls stay default-denied until separately authorized; no generic proxy of internal/local HTTP routes.
+- [x] Required current-target CI passed and #153 merged into integration at `aa110ff`.
+- [ ] Subsequent MC-07 slice ([concrete HTTP/SSE checklist](http-plan.md)): explicitly compose actual team sessions with public HTTP routes, body/write admission guards, filtered search/attachments and revocable bounded streams. Apply focused real-session/HTTP tests before claiming complete ingress. Settings/native controls stay default-denied until separately authorized; no generic proxy of internal/local HTTP routes.
 
 ## File inventory
 
