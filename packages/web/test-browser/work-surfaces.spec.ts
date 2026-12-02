@@ -46,8 +46,19 @@ test("real terminal serves an isolated preview, survives detach, and explicitly 
   const html = `<h1>PTY app ready</h1><output id="storage"></output><button id="popup">Try popup</button><output id="popup-result"></output><script>try { document.getElementById("storage").textContent = "ambient=" + localStorage.getItem("ambient-preview"); } catch(e) { document.getElementById("storage").textContent = "blocked:" + e.name; } document.getElementById("popup").onclick = () => { const popup = window.open("/popup", "_blank"); document.getElementById("popup-result").textContent = popup === null ? "blocked" : "opened"; };</script>`;
   const app = `let popups=0;require("http").createServer((q,s)=>{if(q.url==="/stats"){s.setHeader("content-type","application/json");s.end(JSON.stringify({popups}));return;}if(q.url==="/popup")popups++;s.setHeader("content-type","text/html");s.end(${JSON.stringify(html)}+"<pre>cookie="+(q.headers.cookie||"")+";authorization="+(q.headers.authorization||"")+";referer="+(q.headers.referer||"")+"</pre>")}).listen(${previewPort},"127.0.0.1")`;
   const activeTerminal = page.getByLabel("Interactive terminal");
-  await activeTerminal.locator("textarea").pressSequentially(`node -e '${app}'`);
+  // Exercise pasted input under latency without issuing one HTTP request per
+  // character of this large fixture. Enter's response fences the input queue.
+  await page.route("**/terminals/*/input", async route => {
+    await new Promise(resolve => setTimeout(resolve, 15));
+    await route.continue();
+  });
+  await activeTerminal.locator("textarea").focus();
+  await page.keyboard.insertText(`node -e '${app}'`);
+  const entered = page.waitForResponse(response => response.request().method() === "POST"
+    && new URL(response.url()).pathname.endsWith("/input")
+    && response.request().postDataJSON()?.data === "\r");
   await activeTerminal.locator("textarea").press("Enter");
+  expect((await entered).status()).toBe(204);
   await expect.poll(async () => { try { return (await request.get(`http://127.0.0.1:${previewPort}`)).status(); } catch { return 0; } }).toBe(200);
   // Same-site subdomain plus explicit Lax eligibility: prove this actual browser
   // sends the controlled cookie in an otherwise identical non-credentialless frame.
