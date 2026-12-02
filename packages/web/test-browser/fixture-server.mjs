@@ -22,6 +22,7 @@ import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "../../relay-stor
 import { AgentCredentialService } from "../../control/dist/src/agent-credentials.js";
 import { AgentInspectionAuthorization } from "../../control/dist/src/agent-inspection-authorization.js";
 import { AgentStatusInspection } from "../../control/dist/src/agent-inspection-status.js";
+import { TerminalSessions } from "../../control/dist/src/terminal-sessions.js";
 
 const conversationsPort = Number(process.env.MINU_TEST_CHANNELS_PORT ?? 58410);
 const controlPort = Number(process.env.MINU_TEST_CONTROL_PORT ?? 58411);
@@ -304,11 +305,18 @@ const controlService = new LocalControlService({
   }),
 });
 const agentCredentials = new AgentCredentialService({ client: conversationClient, store: credentialStore.agentCredentials });
+const terminalSessions = new TerminalSessions();
 const localControl = await createLocalControlHttpServer({
   port: controlPort,
   selectLocalFolder: async () => "/tmp",
   allowedOrigins: [browserSessions.browserOrigin],
   browserSessions,
+  terminalSessions,
+  async resolveTerminalScope(conversationId, identityId) {
+    const metadata = await service.getConversationMetadata(conversationId);
+    if (identityId !== human.id || !metadata.participants.some(participant => participant.id === human.id && participant.status === "active")) throw new Error("Forbidden");
+    return { workspaceId: metadata.workspaceId, conversationId, cwd: process.cwd() };
+  },
   agentCredentials,
   agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: conversationClient,
     async canCreateTarget(principalIdentityId, target) {
@@ -503,6 +511,7 @@ console.log(JSON.stringify({ workspaceId: workspace.id, conversationId: conversa
 const close = async () => {
   await gateway.close();
   await conversationServer.close().catch(() => undefined);
+  await terminalSessions.close();
   await localControl.close().catch(() => undefined);
   await privateStore.close().catch(() => undefined);
   await credentialStore.close().catch(() => undefined);

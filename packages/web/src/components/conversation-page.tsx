@@ -5,7 +5,7 @@ import type { ConversationMessage, ConversationThread, Participant } from "@minu
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, RefreshCw, Search, Users, X } from "lucide-react";
+import { AlertCircle, PanelRightOpen, RefreshCw, Search, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { conversations, localControl } from "../lib/api";
 import { useLiveConversation } from "../lib/live-conversation";
@@ -36,6 +36,7 @@ import { mergeMessages } from "../lib/messages";
 import { latestEditablePendingMessage, withDeliveries } from "../lib/steering";
 import { resolvePendingMessageControl, resolveSteeringControl } from "../lib/steering-control";
 import { MessageDeliveryControls, type MessageDeliveryContext } from "./steering-controls";
+import { ConversationWorkPane } from "./conversation-work-pane";
 
 export function ConversationPage() {
   const { workspaceId, conversationId } = useParams({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
@@ -63,6 +64,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   // Parent and thread sequences are independent. A nested thread only owns its explicit target.
   const viewHash = onCloseThread ? (targetSequence === undefined ? "" : `message-${targetSequence}`) : location.hash;
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [workPaneOpen, setWorkPaneOpen] = useState(false);
   const [taskCloseError,setTaskCloseError]=useState<string>();
   const [taskClosing,setTaskClosing]=useState(false);
   const [copyFeedback,setCopyFeedback]=useState<string>();
@@ -661,6 +663,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           {searchHere ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             aria-label="Search this Conversation" aria-keyshortcuts={isMacPlatform() ? "Meta+F" : "Control+F"} title={`Search this Conversation (${isMacPlatform() ? "⌘F" : "Ctrl+F"})`}
             onClick={event => searchHere(event.currentTarget)}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
+          {!activeThread ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            aria-label={workPaneOpen ? "Hide work pane" : "Show work pane"} aria-pressed={workPaneOpen} onClick={() => setWorkPaneOpen(open => !open)}>
+            <PanelRightOpen aria-hidden="true" className="h-4 w-4" />
+          </button> : null}
           <Drawer
             open={rosterOpen}
             onOpenChange={setRosterOpen}
@@ -863,7 +869,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           readOnlyReason={taskClosed ? "This focused task is closed." : taskBusy ? "The focused task is running. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />
       </section>
-      {!activeThread && !selectedThread ? <div className="hidden lg:block">
+      {!activeThread && workPaneOpen ? <ConversationWorkPane key={conversationId} conversationId={conversationId} onClose={() => setWorkPaneOpen(false)} /> : null}
+      {!activeThread && !selectedThread && !workPaneOpen ? <div className="hidden lg:block">
         <MemberRoster
           participants={participants}
           currentHumanIdentityId={currentSession.data?.identityId}

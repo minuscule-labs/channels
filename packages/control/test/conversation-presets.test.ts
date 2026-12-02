@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -420,4 +420,30 @@ test("settings reads keep fields and revision coherent during the first concurre
   assert.deepEqual([before.guidance, before.revision], [f.input.guidance, 0]);
   const after = (await f.config.getConversationSettings(f.input.id, f.owner.id)).settings;
   assert.deepEqual([after.guidance, after.revision], ["Concurrent guidance", 1]);
+});
+
+
+test("terminal working directory requires an active human owner participant and canonical in-workspace folder", async t => {
+  const f = await fixture(t);
+  const root = await mkdtemp(join(tmpdir(), "terminal-scope-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "project"));
+  const now = new Date().toISOString();
+  await f.store.putWorkspaceConfig({ workspaceId: f.workspace.id, rootUri: pathToFileURL(root).href, createdAt: now, updatedAt: now });
+  await f.config.createConversationWithSetup(f.workspace.id, f.owner.id, { ...f.input, workingFolder: { relativePath: "project" } });
+  const target = await f.config.resolveConversationWorkingDirectory(f.input.id, f.owner.id);
+  assert.equal(target.cwd, await realpath(join(root, "project")));
+  assert.equal(target.workspaceId, f.workspace.id);
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.member.id), { status: 403 });
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.agent.id), { status: 403 });
+  await f.client.updateWorkspaceMember(f.workspace.id, f.member.id, { actorIdentityId: f.owner.id, accessRole: "admin" });
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.member.id), { status: 403 });
+  const removed = await f.client.updateConversationParticipants(f.input.id, { actorIdentityId: f.member.id,
+    participantIds: [f.member.id, f.agent.id], expectedRosterRevision: (await f.client.getConversation(f.input.id)).rosterRevision });
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.owner.id), { status: 403 });
+  await f.client.updateConversationParticipants(f.input.id, { actorIdentityId: f.member.id,
+    participantIds: [f.member.id, f.owner.id, f.agent.id], expectedRosterRevision: removed.rosterRevision });
+  await rm(join(root, "project"), { recursive: true });
+  await symlink(tmpdir(), join(root, "project"));
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.owner.id), { status: 409 });
 });

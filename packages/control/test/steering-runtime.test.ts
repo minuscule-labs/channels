@@ -16,7 +16,10 @@ test("Relay exact reviewed token reaches the built Codex managed worker/native t
   const fixture = resolve(root, "packages/codex/dist/test/fixtures/app-server.js");
   await access(fixture);
   const loaded = await import(pathToFileURL(resolve(root, "packages/codex/dist/src/index.js")).href);
-  type Runtime = AgentRuntimePort & { startManaged(config: { cwd: string }, owner: string): Promise<{ id: string }>; stop(id: string): Promise<void> };
+  type Runtime = AgentRuntimePort & {
+    startManaged(config: { cwd: string }, owner: string): Promise<{ id: string }>;
+    forceStopManaged(id: string, owner: string): Promise<void>;
+  };
   const Constructor = loaded.CodexAgentRuntime as new (options: object) => Runtime;
   const directory = await realpath(await mkdtemp(join(tmpdir(), "steering-runtime-")));
   const logPath = join(directory, "native.jsonl");
@@ -26,8 +29,9 @@ test("Relay exact reviewed token reaches the built Codex managed worker/native t
   const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
   let sessionId: string | undefined;
   let relay: ConversationRuntimeRelay | undefined;
+  const owner = "steering-integration-owner";
   try {
-    const session = await runtime.startManaged({ cwd: directory }, "steering-integration-owner");
+    const session = await runtime.startManaged({ cwd: directory }, owner);
     sessionId = session.id;
     const conversation = await client.createConversation({ participants: [{ id: "human", type: "human" }, { id: "agent", type: "agent" }] });
     relay = new ConversationRuntimeRelay({ client, conversationId: conversation.id,
@@ -51,7 +55,9 @@ test("Relay exact reviewed token reaches the built Codex managed worker/native t
   } finally {
     if (sessionId) await runtime.interrupt!(sessionId).catch(() => undefined);
     await relay?.stop();
-    if (sessionId) await runtime.stop(sessionId);
+    // Native-stop acknowledgement can precede the managed worker's last writes.
+    // Prove worker absence before removing its registry and temporary directory.
+    if (sessionId) await runtime.forceStopManaged(sessionId, owner);
     await server.close(); await rm(directory, { recursive: true, force: true });
   }
 });

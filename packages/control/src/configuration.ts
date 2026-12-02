@@ -1438,6 +1438,31 @@ export class LocalAgentHostConfiguration {
     };
   }
 
+  async resolveConversationWorkingDirectory(
+    conversationId: string,
+    actorIdentityId: string,
+  ): Promise<{ workspaceId: string; conversationId: string; cwd: string; executionAllowed: boolean }> {
+    const conversation = await this.authorizeConversation(conversationId, actorIdentityId);
+    if (!conversation.participants.some(participant => participant.id === actorIdentityId && participant.status === "active")) {
+      throw new LocalConfigurationRequestError("Active Conversation participation is required", 403, "forbidden");
+    }
+    const sourceConversationId = conversation.thread?.parentConversationId ?? conversationId;
+    const workspaceConfig = await this.options.store.getWorkspaceConfig(conversation.workspaceId);
+    if (!workspaceConfig?.rootUri) {
+      throw new LocalConfigurationRequestError("Workspace source folder is unavailable", 409, "unavailable");
+    }
+    const workspaceRoot = await canonicalDirectory(workspaceConfig.rootUri, "Workspace source folder");
+    const folders = await this.options.store.getConversationWorkingFolders(conversation.workspaceId, sourceConversationId);
+    const primary = folders.find(folder => folder.primary) ?? folders[0];
+    const cwd = primary
+      ? await canonicalDirectory(resolve(workspaceRoot, primary.relativePath), "Working folder")
+      : workspaceRoot;
+    if (relativePathWithinWorkspace(workspaceRoot, cwd) === undefined && cwd !== workspaceRoot) {
+      throw new LocalConfigurationRequestError("Working folder must be inside the Workspace source folder", 409, "unavailable");
+    }
+    return { workspaceId: conversation.workspaceId, conversationId, cwd, executionAllowed: !conversation.deletionPending };
+  }
+
   async previewConversationWorkingFolder(
     conversationId: string,
     actorIdentityId: string,
