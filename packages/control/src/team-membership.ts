@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { ConversationService, TeamJoinError } from "@minu/channels-core";
+import { ConversationService, TeamJoinError, type AccountWorkspaceAccess, type ResolvedAccountSession } from "@minu/channels-core";
 import type { TeamInvitationRecord } from "@minu/channels-relay-storage-drizzle";
+import { AccountPrincipalResolver } from "./account-principal.ts";
 import { TeamAuth, TeamAccessError, proofHash, teamHandle, validProof, TEAM_AUTH_PROVIDER } from "./team-auth.ts";
 import type { TeamAcceptResult, TeamInvitation, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamInvitationCreateInput, TeamMemberList, TeamWorkspaceList } from "./team-access-contracts.ts";
 
@@ -11,6 +12,31 @@ export class TeamMembership {
     if (invite.revokedAt) return "revoked";
     if (invite.claimedUserId) return Date.parse(invite.recoveryExpiresAt!) > this.auth.now() ? "joining" : "expired";
     return Date.parse(invite.expiresAt) > this.auth.now() ? "available" : "expired";
+  }
+  private scopedResolver(initial: ResolvedAccountSession, storage: typeof this.auth.options.storage): AccountPrincipalResolver {
+    if (storage === this.auth.options.storage) return this.auth.resolver;
+    // The request already verified its cookie with the real provider. Inside a private transaction,
+    // revalidate only that server-pinned durable session; do not renew through another provider context.
+    return new AccountPrincipalResolver({ storage: storage.accounts, resources: this.auth.options.publicStorage,
+      sessions: { verifySession: async () => {
+        const row = await storage.database.query.teamAuthSessions.findFirst({ columns: { id: true, userId: true, expiresAt: true }, where: (session, { eq }) => eq(session.id, initial.sessionId) });
+        return row ? { providerId: TEAM_AUTH_PROVIDER, subject: row.userId, sessionId: row.id, expiresAt: row.expiresAt.toISOString() } : undefined;
+      } } });
+  }
+  private async currentSession(headers: Headers, initial: ResolvedAccountSession, storage = this.auth.options.storage): Promise<ResolvedAccountSession> {
+    const current = await this.scopedResolver(initial, storage).authenticate(headers);
+    if ((headers.has("x-minu-team-account") && headers.get("x-minu-team-account") !== current.principal.accountId)
+      || (headers.has("x-minu-team-service") && headers.get("x-minu-team-service") !== current.principal.serviceId)
+      || current.sessionId !== initial.sessionId || current.principal.accountId !== initial.principal.accountId
+      || current.principal.identityId !== initial.principal.identityId || current.principal.serviceId !== initial.principal.serviceId) throw new TeamAccessError("unauthorized", 401, "Account changed. Refresh before continuing.");
+    return current;
+  }
+  private async currentIssuer(headers: Headers, workspaceId: string, initial: AccountWorkspaceAccess, storage = this.auth.options.storage): Promise<AccountWorkspaceAccess> {
+    const current = await this.scopedResolver(initial, storage).requireWorkspaceAccess({ headers, workspaceId, action: "manage-members", serviceId: initial.principal.serviceId, actorIdentityId: initial.principal.identityId });
+    if ((headers.has("x-minu-team-account") && headers.get("x-minu-team-account") !== current.principal.accountId)
+      || (headers.has("x-minu-team-service") && headers.get("x-minu-team-service") !== current.principal.serviceId)
+      || current.sessionId !== initial.sessionId || current.principal.accountId !== initial.principal.accountId) throw new TeamAccessError("unauthorized", 401, "Account changed. Refresh before continuing.");
+    return current;
   }
   private view(invite: TeamInvitationRecord): TeamInvitation { return { id: invite.id, role: invite.role, expiresAt: invite.expiresAt, createdAt: invite.createdAt, status: this.state(invite) }; }
   private requireAvailable(invite?: TeamInvitationRecord): asserts invite is TeamInvitationRecord {
@@ -42,7 +68,7 @@ export class TeamMembership {
     }
     return { members: result, role: access.role };
   }
-  async create(headers: Headers, workspaceId: string, input: TeamInvitationCreateInput): Promise<TeamInvitationCreated> {
+  async create(headers: Headers, workspaceId: string, input: TeamInvitationCreateInput, admit?: () => void): Promise<TeamInvitationCreated> {
     const access = await this.auth.resolver.requireWorkspaceAccess({ headers, workspaceId, action: "manage-members" });
     const hours = input.expiresInHours ?? 24;
     if (!["admin", "member"].includes(input.role) || !Number.isInteger(hours) || hours < 1 || hours > 168) throw new TeamAccessError("invalid-input", 400, "Choose member/admin access and an expiry of 1–168 hours.");
@@ -56,11 +82,15 @@ export class TeamMembership {
         if (existing.role !== input.role || existing.expiresInHours !== hours) throw new TeamAccessError("conflict", 409, "Invitation creation changed. Start a new request.");
         if (this.state(existing) !== "available") throw new TeamAccessError("conflict", 409, "This creation request no longer has an available invitation.");
         if (existing.tokenHash !== proofHash(derive(existing.id))) throw new TeamAccessError("unavailable", 503, "Invitation link recovery is unavailable.");
+        const fresh = await this.currentIssuer(headers, workspaceId, access, store);
+        if (existing.role === "admin" && fresh.role !== "owner") throw new TeamAccessError("forbidden", 403, "Only an owner may invite an administrator.");
         return existing;
       }
       const now = this.auth.now(), id = randomUUID();
       const record: TeamInvitationRecord = { id, workspaceId, issuerIdentityId: access.principal.identityId, requestId: input.requestId, expiresInHours: hours, role: input.role, tokenHash: proofHash(derive(id)), createdAt: new Date(now).toISOString(), expiresAt: new Date(now + hours * 60 * 60_000).toISOString(), revokedAt: null, claimedUserId: null, claimedIdentityId: null, claimedAt: null, recoveryExpiresAt: null, completedAt: null };
-      await store.createInvitation(record); return record;
+      const fresh = await this.currentIssuer(headers, workspaceId, access, store);
+      if (record.role === "admin" && fresh.role !== "owner") throw new TeamAccessError("forbidden", 403, "Only an owner may invite an administrator.");
+      admit?.(); await store.createInvitation(record); return record;
     });
     return { invitation: this.view(record), invitationUrl: `${this.auth.origin}/team/invite#invite=${derive(record.id)}` };
   }
@@ -69,14 +99,16 @@ export class TeamMembership {
     await this.auth.resolver.requireWorkspaceAccess({ headers, workspaceId, action: "manage-members" });
     return { invitations: (await this.auth.options.storage.invitations(workspaceId)).map(invite => this.view(invite)) };
   }
-  async revoke(headers: Headers, workspaceId: string, invitationId: string): Promise<{ revoked: true }> {
+  async revoke(headers: Headers, workspaceId: string, invitationId: string, admit?: () => void): Promise<{ revoked: true }> {
     const access = await this.auth.resolver.requireWorkspaceAccess({ headers, workspaceId, action: "manage-members" });
     await this.auth.options.storage.transaction(async store => {
       const invite = await store.invitation(invitationId);
       if (!invite || invite.workspaceId !== workspaceId) throw new TeamAccessError("not-found", 404, "Invitation unavailable.");
       if (invite.role === "admin" && access.role !== "owner") throw new TeamAccessError("forbidden", 403, "Only an owner may revoke administrator invitations.");
       if (invite.claimedUserId) throw new TeamAccessError("conflict", 409, "Invitation has already been admitted. Remove membership after joining completes.");
-      await store.updateInvitation(invitationId, { revokedAt: new Date(this.auth.now()).toISOString() });
+      const fresh = await this.currentIssuer(headers, workspaceId, access, store);
+      if (invite.role === "admin" && fresh.role !== "owner") throw new TeamAccessError("forbidden", 403, "Only an owner may revoke administrator invitations.");
+      admit?.(); await store.updateInvitation(invitationId, { revokedAt: new Date(this.auth.now()).toISOString() });
     });
     return { revoked: true };
   }
@@ -89,13 +121,18 @@ export class TeamMembership {
     if (!invite.claimedUserId) await this.issuerAllowed(invite);
     const workspace = await this.auth.options.publicStorage.getWorkspace(invite.workspaceId);
     if (!workspace || workspace.status !== "active") throw new TeamAccessError("not-found", 404, "Invitation unavailable.");
-    const state = this.state(invite);
+    if (!invite.claimedUserId) await this.issuerAllowed(invite);
+    const fresh = await this.auth.options.storage.invitationByHash(proofHash(token));
+    this.requireAvailable(fresh);
+    if (fresh.id !== invite.id || fresh.workspaceId !== invite.workspaceId || fresh.role !== invite.role
+      || !Number.isFinite(Date.parse(fresh.expiresAt)) || Date.parse(fresh.expiresAt) <= this.auth.now()) throw new TeamAccessError("invitation-expired", 410, "Invitation has expired.");
+    const state = this.state(fresh);
     if (state === "expired") throw new TeamAccessError("invitation-expired", 410, "Invitation has expired.");
     return { invitation: { workspace: { id: workspace.id, name: workspace.name }, role: invite.role, expiresAt: invite.expiresAt, status: state === "accepted" ? "accepted" : state === "joining" ? "joining" : "available" } };
   }
   /** Private continuation preview. Its expiry is the admitted operation's recovery deadline. */
   async resumePreview(headers: Headers, token: string): Promise<{ invitation: TeamInvitationPreview }> {
-    const session = await this.auth.requireSession(headers);
+    const session = await this.auth.resolver.authenticate(headers);
     if (!validProof(token)) throw new TeamAccessError("not-found", 404, "Invitation unavailable.");
     const invite = await this.auth.options.storage.invitationByHash(proofHash(token));
     if (!invite || !invite.claimedUserId || !invite.claimedIdentityId || invite.revokedAt || invite.completedAt) throw new TeamAccessError("invitation-used", 409, "No pending invitation admission is available.");
@@ -110,30 +147,41 @@ export class TeamMembership {
     ]);
     if (!workspace || workspace.status !== "active") throw new TeamAccessError("not-found", 404, "Invitation unavailable.");
     if (target?.status === "disabled") throw new TeamAccessError("invitation-used", 409, "This invitation cannot restore removed membership.");
+    await this.issuerAllowed(invite);
+    const currentSession = await this.auth.resolver.authenticate(headers);
+    if (currentSession.sessionId !== session.sessionId || currentSession.principal.accountId !== session.principal.accountId) throw new TeamAccessError("unauthorized", 401, "Account changed. Refresh before continuing.");
+    const fresh = await this.auth.options.storage.invitationByHash(proofHash(token));
+    if (!fresh || fresh.id !== invite.id || fresh.workspaceId !== invite.workspaceId || fresh.role !== invite.role
+      || fresh.claimedUserId !== invite.claimedUserId || fresh.claimedIdentityId !== session.principal.identityId
+      || fresh.revokedAt || fresh.completedAt || fresh.recoveryExpiresAt !== invite.recoveryExpiresAt) throw new TeamAccessError("invitation-used", 409, "No pending invitation admission is available.");
     if (deadline <= this.auth.now() || Date.parse(session.expiresAt) <= Date.now()) throw new TeamAccessError("invitation-expired", 410, "Invitation recovery window has expired.");
     return { invitation: { workspace: { id: workspace.id, name: workspace.name }, role: invite.role, expiresAt: invite.recoveryExpiresAt!, status: "joining" } };
   }
 
-  async accept(headers: Headers, token: string): Promise<TeamAcceptResult> {
+  async accept(headers: Headers, token: string, admit?: () => void): Promise<TeamAcceptResult> {
     if (!validProof(token)) throw new TeamAccessError("not-found", 404, "Invitation unavailable.");
-    const session = await this.auth.requireSession(headers);
+    const session = await this.auth.resolver.authenticate(headers);
     const raw = await this.auth.library(this.auth.options.storage).api.getSession({ headers: this.auth.headers(headers.get("cookie") ?? undefined) });
     if (!raw) throw new TeamAccessError("unauthorized", 401, "Sign in to continue.");
+    const rawAccount = await this.auth.options.storage.accounts.getAccount(TEAM_AUTH_PROVIDER, raw.user.id);
+    if (rawAccount?.accountId !== session.principal.accountId || rawAccount.identityId !== session.principal.identityId) throw new TeamAccessError("unauthorized", 401, "Account changed. Refresh before continuing.");
     const admitted = await this.auth.options.storage.transaction(async store => {
       const invite = await store.invitationByHash(proofHash(token)); this.requireAvailable(invite);
       if (invite.claimedUserId && invite.claimedUserId !== raw.user.id) throw new TeamAccessError("invitation-used", 409, "Invitation has already been used by another account.");
       if (invite.claimedUserId) {
         if (!invite.completedAt && Date.parse(invite.recoveryExpiresAt!) <= this.auth.now()) throw new TeamAccessError("invitation-expired", 410, "Invitation recovery window has expired.");
-        return invite;
+        await this.currentSession(headers, session, store); admit?.(); return invite;
       }
       await this.issuerAllowed(invite);
       const claim = { claimedUserId: raw.user.id, claimedIdentityId: session.principal.identityId, claimedAt: new Date(this.auth.now()).toISOString(), recoveryExpiresAt: new Date(this.auth.now() + 10 * 60_000).toISOString() };
       if (Date.parse(invite.expiresAt) <= this.auth.now()) throw new TeamAccessError("invitation-expired", 410, "Invitation has expired.");
+      await this.currentSession(headers, session, store); admit?.();
       await store.updateInvitation(invite.id, claim);
       return { ...invite, ...claim };
     });
     let joined;
     try {
+      await this.currentSession(headers, session); admit?.();
       joined = await this.auth.options.publicStorage.commitTeamJoin({ id: `invite:${admitted.id}`, issuerIdentityId: admitted.issuerIdentityId,
         expiresAt: new Date(Math.min(Date.parse(admitted.recoveryExpiresAt!), Date.parse(session.expiresAt))).toISOString(),
         member: { workspaceId: admitted.workspaceId, identityId: admitted.claimedIdentityId!, mentionHandle: teamHandle(admitted.claimedIdentityId!), accessRole: admitted.role, status: "active", joinedAt: admitted.claimedAt!, updatedAt: admitted.claimedAt! } });
@@ -147,11 +195,17 @@ export class TeamMembership {
     const workspace = (await this.auth.options.publicStorage.getWorkspace(admitted.workspaceId))!;
     return { workspace: { id: workspace.id, name: workspace.name, role: access.role }, alreadyAccepted: joined.state === "already-joined" };
   }
-  async remove(headers: Headers, workspaceId: string, identityId: string): Promise<{ removed: true }> {
+  async remove(headers: Headers, workspaceId: string, identityId: string, admit?: () => void): Promise<{ removed: true }> {
     const access = await this.auth.resolver.requireWorkspaceAccess({ headers, workspaceId, action: "manage-members" });
     const target = await this.auth.options.publicStorage.getWorkspaceMember(workspaceId, identityId);
     if (!target || target.accessRole === "owner" || (access.role === "admin" && target.accessRole !== "member")) throw new TeamAccessError("forbidden", 403, "You cannot remove this member.");
-    if (target.status === "active") await new ConversationService(this.auth.options.publicStorage).updateWorkspaceMember(workspaceId, identityId, { actorIdentityId: access.principal.identityId, status: "disabled" }, true);
+    const current = async () => {
+      const target = await this.auth.options.publicStorage.getWorkspaceMember(workspaceId, identityId), issuer = await this.currentIssuer(headers, workspaceId, access);
+      if (!target || target.accessRole === "owner" || (issuer.role === "admin" && target.accessRole !== "member")) throw new TeamAccessError("forbidden", 403, "You cannot remove this member.");
+      admit?.();
+    };
+    await current();
+    if (target.status === "active") await new ConversationService(this.auth.options.publicStorage).updateWorkspaceMember(workspaceId, identityId, { actorIdentityId: access.principal.identityId, status: "disabled" }, true, current);
     return { removed: true };
   }
 }

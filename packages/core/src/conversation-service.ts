@@ -312,7 +312,8 @@ export class ConversationService {
     return { items, ...(hits.length > size ? { nextCursor: searchCursor(fingerprint, items.at(-1)!) } : {}) };
   }
 
-  async acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number> {
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
+  async acknowledgeRead(conversationId: string, identityId: string, sequence: number, admit?: () => Promise<void>): Promise<number> {
     await this.assertInboxHuman(identityId);
     const conversation = await this.getConversationMetadata(conversationId);
     const member = await this.storage.getWorkspaceMember(conversation.workspaceId, identityId);
@@ -323,6 +324,7 @@ export class ConversationService {
     if (sequence > 0 && (await this.storage.listMessages(conversationId, { afterSequence: sequence - 1, limit: 1 }))?.[0]?.sequence !== sequence) {
       throw new ConversationValidationError("Read sequence must identify a persisted message");
     }
+    await admit?.();
     const readSequence = await this.storage.acknowledgeRead(conversationId, identityId, sequence);
     for (const listener of this.inboxListeners.get(identityId) ?? []) listener();
     return readSequence;
@@ -387,16 +389,18 @@ export class ConversationService {
       ?? (storage instanceof InMemoryConversationStorage ? new InMemoryAttachmentContentStore() : undefined);
   }
 
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
   async uploadAttachment(
     conversationId: string,
     participantId: string,
     filename: string,
     claimedMimeType: string,
     bytes: Uint8Array,
+    admit?: () => Promise<void>,
   ): Promise<MessageAttachment> {
     return this.withConversationMessageAdmission(conversationId, () => this.serializeConversation(
       conversationId,
-      () => this.uploadAttachmentOnce(conversationId, participantId, filename, claimedMimeType, bytes),
+      async () => { await admit?.(); return this.uploadAttachmentOnce(conversationId, participantId, filename, claimedMimeType, bytes, admit); },
     ));
   }
 
@@ -406,6 +410,7 @@ export class ConversationService {
     filename: string,
     claimedMimeType: string,
     bytes: Uint8Array,
+    admit?: () => Promise<void>,
   ): Promise<MessageAttachment> {
     if (!this.attachmentContentStore) throw new ConversationAttachmentStorageError("Image storage is not configured");
     const conversation = await this.storage.getConversation(conversationId);
@@ -439,10 +444,17 @@ export class ConversationService {
       status: "staged",
       createdAt: new Date().toISOString(),
     };
+    await admit?.();
     try {
       await this.attachmentContentStore.put(id, bytes);
     } catch {
       throw new ConversationAttachmentStorageError("Image content could not be stored");
+    }
+    try {
+      await admit?.();
+    } catch (error) {
+      await this.attachmentContentStore.delete(id).catch(() => undefined);
+      throw error;
     }
     try {
       await this.storage.stageAttachment(attachment);
@@ -694,12 +706,15 @@ export class ConversationService {
     return await this.storage.listWorkspaceMembers(workspaceId);
   }
 
+  /** Trusted admission guards are repeatable; the final check precedes the membership storage mutation. */
   async updateWorkspaceMember(
     workspaceId: string,
     identityId: string,
     input: UpdateWorkspaceMemberInput,
     teamPolicy = false,
+    admit?: () => Promise<void>,
   ): Promise<WorkspaceMember> {
+    await admit?.();
     const workspace = await this.getWorkspace(workspaceId);
     if (workspace.status !== "active") throw new ConversationValidationError("Workspace is archived");
     if (!input || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
@@ -789,6 +804,7 @@ export class ConversationService {
     };
     let result: WorkspaceMemberUpdateResult | undefined;
     try {
+      await admit?.();
       result = await this.storage.updateWorkspaceMember(member, {
         id: identity.id,
         handle: member.mentionHandle,
@@ -833,8 +849,10 @@ export class ConversationService {
     }));
   }
 
-  async createThread(conversationId: string, input: CreateThreadInput): Promise<ConversationThread> {
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
+  async createThread(conversationId: string, input: CreateThreadInput, admit?: () => Promise<void>): Promise<ConversationThread> {
     return this.withConversationMessageAdmission(conversationId, () => this.serializeConversation(conversationId, async () => {
+      await admit?.();
       const parent = await this.getConversation(conversationId);
       if (parent.thread) throw new ConversationValidationError("Nested threads are not supported");
       await this.assertConversationMutable(conversationId);
@@ -851,6 +869,7 @@ export class ConversationService {
       const context = threadContext(parent, root.id);
       if (input.administratorAdmission && (typeof input.administratorAdmission.workspaceId !== "string"
         || typeof input.administratorAdmission.expiresAt !== "string")) throw new ConversationValidationError("Invalid thread admission");
+      await admit?.();
       const committed = await this.storage.commitHumanThread({
         id: createResourceId("conversation"),
         workspaceId: parent.workspaceId,
@@ -1208,7 +1227,8 @@ export class ConversationService {
     });
   }
 
-  async createConversation(input: CreateConversationInput): Promise<Conversation> {
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
+  async createConversation(input: CreateConversationInput, admit?: () => Promise<void>): Promise<Conversation> {
     if (!input || typeof input !== "object" || Array.isArray(input)
       || (input.participantIds === undefined && input.participants === undefined)) {
       throw new ConversationValidationError("participantIds must be an array");
@@ -1258,6 +1278,7 @@ export class ConversationService {
       if (input.workspaceId && input.workspaceId !== LEGACY_WORKSPACE_ID) {
         throw new ConversationValidationError("legacy participants cannot be used with an explicit Workspace");
       }
+      await admit?.();
       const legacy = input.participants!.map(validateParticipant);
       // Legacy participant ids become mention handles, bypassing addWorkspaceMember.
       for (const participant of legacy) assertUnreservedMentionHandle(participant.id);
@@ -1315,6 +1336,7 @@ export class ConversationService {
     if (input.id !== undefined && (await this.storage.getConversationDeletionReceipt(input.id) || await this.storage.getConversationMetadata(input.id))) {
       throw new ConversationConflictError(`Conversation id already exists: ${input.id}`);
     }
+    await admit?.();
     return await this.storage.createConversation({
       id: conversationId,
       workspaceId: workspaceId!,
@@ -1569,14 +1591,16 @@ export class ConversationService {
     }
   }
 
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
   async createMessage(
     conversationId: string,
     input: CreateMessageInput,
     idempotencyKey?: string,
+    admit?: () => Promise<void>,
   ): Promise<ConversationMessage> {
     return this.withConversationMessageAdmission(conversationId, () => this.serializeConversation(
       conversationId,
-      () => this.createMessageOnce(conversationId, input, idempotencyKey),
+      () => this.createMessageOnce(conversationId, input, idempotencyKey, admit),
     ));
   }
 
@@ -1584,7 +1608,9 @@ export class ConversationService {
     conversationId: string,
     input: CreateMessageInput,
     idempotencyKey?: string,
+    admit?: () => Promise<void>,
   ): Promise<ConversationMessage> {
+    await admit?.();
     const validatedKey = validateIdempotencyKey(idempotencyKey);
     if (input?.id !== undefined && (!isResourceId(input.id, "message") || validatedKey === undefined)) {
       throw new ConversationValidationError("A caller-stable message ID requires a valid message ID and idempotency key");
@@ -1654,6 +1680,7 @@ export class ConversationService {
     };
     let result: MessageCommitResult;
     try {
+      await admit?.();
       result = validatedKey === undefined
         ? { message: await this.storage.appendMessage(pendingMessage, attachmentIds), outcome: "created" as const }
         : await this.storage.commitMessage(

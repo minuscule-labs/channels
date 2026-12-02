@@ -20,6 +20,8 @@ export interface HostedConversationGuard extends HostedWorkspaceGuard {
 }
 export interface HostedRequestAuthorization {
   readonly principal: Readonly<AccountPrincipal>;
+  /** Revalidate the pinned account/session after non-resource I/O. */
+  check(): Promise<Readonly<AccountPrincipal>>;
   workspace(workspaceId: string, action: HostedResourceAction): Promise<HostedWorkspaceGuard>;
   conversation(conversationId: string, action: HostedResourceAction): Promise<HostedConversationGuard>;
 }
@@ -94,6 +96,7 @@ export class HostedAuthorization {
       };
       const request: HostedRequestAuthorization = {
         principal,
+        check: () => safe(async () => { requireSameSession(await this.options.resolver.authenticate(credentials())); return principal; }),
         workspace: async (workspaceId, action) => safe(async () => {
           const check = () => safe(() => workspaceCheck(workspaceId, action));
           await check();
