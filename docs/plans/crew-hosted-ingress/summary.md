@@ -1,6 +1,6 @@
 # MC-07 first slice: request and resource authorization policy
 
-Status: server-only policy implemented and reviewed on accepted MC-05 integration `2920450`. Complete public ingress and required CI acceptance remain pending. This adds no enabled public route, installed service change or execution grant.
+Status: server-only policy implemented and reviewed, then refreshed onto accepted MC-06 integration `78d2e3f`. Complete public ingress and this slice's required CI acceptance remain pending. This adds no enabled public route, installed service change or execution grant.
 
 ## Behavior
 
@@ -18,4 +18,12 @@ Coordinator: inspected both complete new source/test files and the exposure inve
 
 These guards are explicit admission/output primitives. They are not a storage transaction, lock or transport cancellation mechanism. Independent reads cannot prevent a later change after the final freshness check. No HTTP handler, message/attachment commit, search response or event stream uses this file yet. The next slice must invoke guards after body/content I/O and at actual queued write admission/output boundaries, apply real team sessions and close/clear streams on authority loss; actual-session HTTP/SSE tests are required before claiming complete hosted ingress.
 
-The task starts from accepted foundation rather than stacking on unaccepted MC-06. Refresh against accepted team-access integration before the combined task PR. Main landing, first genuine hosted agent turn, deployment and release remain separate pilot acceptance gates.
+The task starts from accepted foundation rather than stacking on unaccepted MC-06. Accepted team-access integration is merged into this task. The scoped policy PR targets integration directly; future HTTP wiring remains a separate reviewable slice. Main landing, first genuine hosted agent turn, deployment and release remain separate pilot acceptance gates.
+
+## Accepted real-session composition — 2 December 2026
+
+Merged accepted MC-06 integration `78d2e3fe742bc38988a80b56c39e8b2a312fba13` without conflict. Both prerequisite PRs passed all required current-target CI before integration. No published history was rewritten.
+
+Added one actual provider/resource composition case, `hosted-authorization-team.test.ts`, using the accepted real Better Auth password sessions and private/public SQLite fixture. Two distinct accounts explicitly join a workspace, obtain valid participant guards, retain workspace-visible read versus participant-write boundaries, lose access on real membership removal, and lose owner session authority on actual sign-out. This tests the shared adapter contract absent from injected verifier tests; it is not a repeated HTTP/browser matrix.
+
+Writer passed frozen installation with unchanged lockfile, affected Control/dependency compilation and all9 composition/policy cases on the accepted combined tree (8 existing policy cases plus1 real-session case). Coordinator inspected the complete new composition test and confirmed it calls the real accepted APIs and checks actual revocation outcomes. Existing five resolver cases and the coordinator's three independently selected policy checks remain applicable; no production change followed their pass. Required broad CI remains for the ready policy PR; no public-ingress, installed-service or release acceptance is claimed.
