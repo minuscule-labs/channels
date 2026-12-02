@@ -2,7 +2,7 @@ import type { PendingMessageBatch } from "@minu/channels-relay";
 import { sql } from "drizzle-orm";
 import type { AgentCredentialRecord } from "./agent-credentials.ts";
 import type { WorkspaceComposition, WorkspaceAgentConfig, AccountLibraryItem, AuthoredInvocationTarget } from "@minu/channels-relay";
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const agentCredentials = sqliteTable("agent_credentials", {
   id: text("id").primaryKey(),
@@ -359,3 +359,23 @@ export const pendingMessageBatches = sqliteTable("pending_message_batches", {
   scope: text("scope").notNull(),
   definition: text("definition", { mode: "json" }).$type<PendingMessageBatch>().notNull(),
 }, table => [primaryKey({ columns: [table.conversationId, table.participantId, table.scope] })]);
+
+// Account authority lives in private Relay state, separately from public identities and credentials.
+export const serviceIdentity = sqliteTable("service_identity", {
+  singleton: text("singleton").primaryKey(),
+  serviceId: text("service_id").notNull().unique(),
+  createdAt: text("created_at").notNull(),
+}, table => [check("service_identity_singleton", sql`${table.singleton} = 'authority'`)]);
+
+export const accountPrincipals = sqliteTable("account_principals", {
+  accountId: text("account_id").primaryKey(),
+  providerId: text("provider_id").notNull(),
+  subject: text("subject").notNull(),
+  identityId: text("identity_id").notNull().unique(),
+  status: text("status", { enum: ["active", "disabled"] }).notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, table => [
+  uniqueIndex("account_principals_subject_unique").on(table.providerId, table.subject),
+  check("account_principals_status", sql`${table.status} in ('active', 'disabled')`),
+]);

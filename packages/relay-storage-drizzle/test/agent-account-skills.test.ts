@@ -32,6 +32,8 @@ test("agent account reference migration preserves existing configs, defaults to 
     const before = await store.putAgentConfig(config);
     await store.close();
     const client = createClient({ url });
+    await client.execute("DROP TABLE account_principals");
+    await client.execute("DROP TABLE service_identity");
     await client.execute("DROP TABLE pending_message_batches");
     await client.execute("DROP TABLE agent_credentials");
     await client.execute("DROP TABLE workspace_compositions");
