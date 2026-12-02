@@ -118,3 +118,103 @@ test("pending continuation expires after its persisted recovery window", async t
   await assert.rejects(f.membership.accept(aliceHeaders, proof), code("invitation-expired"));
   assert.equal(await f.publicStore.getWorkspaceMember(owner.value.workspace.id, alice.value.session.principal.identityId), undefined);
 });
+
+test("invitation create and revoke recheck current issuer inside the private transaction", async t => {
+  const { ConversationService } = await import("@minu/channels-core");
+  const { deferred } = await import("./hosted-http-fixture.ts");
+  for (const operation of ["create", "revoke"] as const) {
+    const f = await teamFixture(t), owner = await f.bootstrap(), ownerHeaders = f.auth.headers(cookie(owner)), workspaceId = owner.value.workspace.id;
+    const invite = await f.membership.create(ownerHeaders, workspaceId, { requestId: randomUUID(), role: "admin" });
+    const admin = await f.auth.register({ ...credentials("adminuser"), token: token(invite.invitationUrl) }), headers = f.auth.headers(cookie(admin));
+    await f.membership.accept(headers, token(invite.invitationUrl));
+    const existing = await f.membership.create(headers, workspaceId, { requestId: randomUUID(), role: "member" });
+    const entered = deferred(), resume = deferred(), transaction = f.privateStore.teamAuth.transaction.bind(f.privateStore.teamAuth);
+    type Store = typeof f.privateStore.teamAuth;
+    t.mock.method(f.privateStore.teamAuth, "transaction", async <T>(callback: (store: Store) => Promise<T>) => transaction(async store => {
+      if (operation === "create") {
+        const read = store.invitationByRequest.bind(store);
+        store.invitationByRequest = async (...args) => { const result = await read(...args); entered.release(); await resume.promise; return result; };
+      } else {
+        const read = store.invitation.bind(store);
+        store.invitation = async (...args) => { const result = await read(...args); entered.release(); await resume.promise; return result; };
+      }
+      return callback(store);
+    }));
+    const pending = operation === "create" ? f.membership.create(headers, workspaceId, { requestId: randomUUID(), role: "member" }) : f.membership.revoke(headers, workspaceId, existing.invitation.id);
+    await entered.promise;
+    await new ConversationService(f.publicStore).updateWorkspaceMember(workspaceId, admin.value.session.principal.identityId, { actorIdentityId: owner.value.session.principal.identityId, accessRole: "member" });
+    resume.release(); await assert.rejects(pending);
+    assert.equal((await f.privateStore.teamAuth.invitation(existing.invitation.id))?.revokedAt, null);
+    assert.equal((await f.privateStore.teamAuth.invitations(workspaceId)).length, 2);
+  }
+});
+
+test("public and pending invitation previews recheck the grant after blocked metadata I/O", async t => {
+  const { deferred } = await import("./hosted-http-fixture.ts");
+  for (const pendingClaim of [false, true]) {
+    const f = await teamFixture(t), owner = await f.bootstrap(), headers = f.auth.headers(cookie(owner)), workspaceId = owner.value.workspace.id;
+    const invite = await f.membership.create(headers, workspaceId, { requestId: randomUUID(), role: "member" }), proof = token(invite.invitationUrl);
+    const alice = await f.auth.register({ ...credentials("alice"), token: proof }), aliceHeaders = f.auth.headers(cookie(alice));
+    if (pendingClaim) {
+      const fail = t.mock.method(f.publicStore, "commitTeamJoin", async () => { throw new Error("interrupted grant"); });
+      await assert.rejects(f.membership.accept(aliceHeaders, proof), /interrupted grant/); fail.mock.restore();
+    }
+    const entered = deferred(), resume = deferred(), getWorkspace = f.publicStore.getWorkspace.bind(f.publicStore);
+    t.mock.method(f.publicStore, "getWorkspace", async (id: string) => { const value = await getWorkspace(id); entered.release(); await resume.promise; return value; });
+    const reading = pendingClaim ? f.membership.resumePreview(aliceHeaders, proof) : f.membership.preview(proof);
+    await entered.promise; await f.privateStore.teamAuth.updateInvitation(invite.invitation.id, { revokedAt: new Date().toISOString() }); resume.release();
+    await assert.rejects(reading, code(pendingClaim ? "invitation-used" : "invitation-revoked"));
+  }
+});
+
+test("logout during member removal and invitation admission prevents unadmitted public effects", async t => {
+  const { deferred } = await import("./hosted-http-fixture.ts");
+  for (const operation of ["remove", "claim", "join"] as const) {
+    const f = await teamFixture(t), owner = await f.bootstrap(), ownerHeaders = f.auth.headers(cookie(owner)), workspaceId = owner.value.workspace.id;
+    const invite = await f.membership.create(ownerHeaders, workspaceId, { requestId: randomUUID(), role: "member" }), proof = token(invite.invitationUrl);
+    const alice = await f.auth.register({ ...credentials("alice"), token: proof }), aliceHeaders = f.auth.headers(cookie(alice));
+    const entered = deferred(), resume = deferred();
+    let pending: Promise<unknown>, logout: Headers;
+    if (operation === "remove") {
+      await f.membership.accept(aliceHeaders, proof);
+      const list = f.publicStore.listWorkspaceMembers.bind(f.publicStore);
+      t.mock.method(f.publicStore, "listWorkspaceMembers", async (id: string) => { const result = await list(id); entered.release(); await resume.promise; return result; });
+      pending = f.membership.remove(ownerHeaders, workspaceId, alice.value.session.principal.identityId); logout = ownerHeaders;
+    } else if (operation === "claim") {
+      const read = f.privateStore.teamAuth.accounts.getAccount.bind(f.privateStore.teamAuth.accounts); let calls = 0;
+      t.mock.method(f.privateStore.teamAuth.accounts, "getAccount", async (...args: Parameters<typeof read>) => { const value = await read(...args); if (++calls === 2) { entered.release(); await resume.promise; } return value; });
+      pending = f.membership.accept(aliceHeaders, proof); logout = aliceHeaders;
+    } else {
+      const transaction = f.privateStore.teamAuth.transaction.bind(f.privateStore.teamAuth); type Store = typeof f.privateStore.teamAuth;
+      t.mock.method(f.privateStore.teamAuth, "transaction", async <T>(callback: (store: Store) => Promise<T>) => { const value = await transaction(callback); entered.release(); await resume.promise; return value; });
+      pending = f.membership.accept(aliceHeaders, proof); logout = aliceHeaders;
+    }
+    await entered.promise; await f.auth.signOut(logout); resume.release();
+    await assert.rejects(pending);
+    const member = await f.publicStore.getWorkspaceMember(workspaceId, alice.value.session.principal.identityId);
+    if (operation === "remove") assert.equal(member?.status, "active"); else assert.equal(member, undefined);
+    if (operation === "claim") assert.equal((await f.privateStore.teamAuth.invitation(invite.invitation.id))?.claimedUserId, null);
+    if (operation === "join") assert.ok((await f.privateStore.teamAuth.invitation(invite.invitation.id))?.claimedUserId, "a pre-existing private admission can remain recoverable without committing membership after logout");
+  }
+});
+
+test("invitation metadata does not retain a former issuer grant across blocked workspace reads", async t => {
+  const { deferred } = await import("./hosted-http-fixture.ts");
+  for (const pendingClaim of [false, true]) {
+    const f = await teamFixture(t), owner = await f.bootstrap(), ownerHeaders = f.auth.headers(cookie(owner)), workspaceId = owner.value.workspace.id;
+    const adminInvite = await f.membership.create(ownerHeaders, workspaceId, { requestId: randomUUID(), role: "admin" }), adminProof = token(adminInvite.invitationUrl);
+    const admin = await f.auth.register({ ...credentials("adminuser"), token: adminProof }), adminHeaders = f.auth.headers(cookie(admin));
+    await f.membership.accept(adminHeaders, adminProof);
+    const invite = await f.membership.create(adminHeaders, workspaceId, { requestId: randomUUID(), role: "member" }), proof = token(invite.invitationUrl);
+    const alice = await f.auth.register({ ...credentials("alice"), token: proof }), aliceHeaders = f.auth.headers(cookie(alice));
+    if (pendingClaim) {
+      const fail = t.mock.method(f.publicStore, "commitTeamJoin", async () => { throw new Error("interrupted grant"); });
+      await assert.rejects(f.membership.accept(aliceHeaders, proof), /interrupted grant/); fail.mock.restore();
+    }
+    const entered = deferred(), resume = deferred(), read = f.publicStore.getWorkspace.bind(f.publicStore); let blocked = false;
+    t.mock.method(f.publicStore, "getWorkspace", async (id: string) => { const result = await read(id); if (!blocked) { blocked = true; entered.release(); await resume.promise; } return result; });
+    const pending = pendingClaim ? f.membership.resumePreview(aliceHeaders, proof) : f.membership.preview(proof);
+    await entered.promise; await f.membership.remove(ownerHeaders, workspaceId, admin.value.session.principal.identityId); resume.release();
+    await assert.rejects(pending, code("forbidden"));
+  }
+});

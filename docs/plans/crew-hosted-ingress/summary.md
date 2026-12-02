@@ -33,3 +33,35 @@ Scoped policy [PR #153](https://github.com/minuscule-labs/channels/pull/153) tar
 ## Policy acceptance on integration — 2 December 2026
 
 All seven required current-target jobs passed for head `8a1e10e` against integration `7e50b0b` in [CI run 46904286322](https://github.com/minuscule-labs/channels/actions/runs/46904286322). PR #153 merged at `aa110ff3e5289f6b127b580101a2c989b5b288f3`. This accepts the guard-only slice; MC-07 remains In Progress pending [actual closed HTTP/SSE ingress](http-plan.md). Documentation-only acceptance/tracking updates do not change the CI-accepted application patch. No main release, hosted deployment or installed-service change.
+
+## Closed HTTP/SSE implementation — 2 December 2026
+
+Status: implemented and independently reviewed in isolated `codex/crew-hosted-http` from accepted integration `0e48546`. Required current-target CI and integration acceptance remain pending. The implementation creates an explicit loopback hosted factory with real password sessions, same-origin access UI/API and allowlisted `/api/crew/` collaboration routes; [the exact exposure inventory](exposure.md) records methods, fields, authorization and closed controls.
+
+The boundary derives acting humans, validates actual workspace/conversation relationships, checks pinned current authority after I/O/before private output, and calls repeatable guards at queued operation entry and final storage admission. It covers conversations/messages/threads/read cursors, scoped search, staged image privacy and content, and bounded revocable SSE with reload readiness. Existing protected invitation/member endpoints also revalidate current role/session/grant at their actual boundaries. The default local caller path remains compatible.
+
+### Verification attribution
+
+Writer: frozen installation with unchanged lockfile; affected `pnpm exec tsc -b packages/control --pretty false`; six explicit backend files passed all **34 tests**: hosted-server9, hosted-events5, team-membership10 (including four new in-flight regressions), existing access-server1 and existing policy/composition9. Focused failures were corrected before this pass; no broad local suite or packaging routine was run.
+
+Coordinator: independently inspected the complete new HTTP/SSE/factory/helper and changed policy/team/core mutation code and test composition. Independently passed four selected real-session/admission/stream/invitation mutation cases plus the existing standalone local initialization/persistent-reopen test. Web production build/typecheck and both existing team-access Chromium flows passed once with **one worker**, disposable ports/data, and the actual hosted factory; no new frontend flow or browser matrix. Whitespace and exact file inventory checks passed.
+
+### Findings resolved before review
+
+- Search now retains the optional conversation guard and verifies current hit/parent scope after query I/O.
+- Private output, invitation metadata, issuer role, acceptance/recovery and member removal recheck after awaited work or before mutation. Intentional sign-out remains valid after its own revocation.
+- Provisional queue-entry checks avoid stale core membership error taxonomy; the final guard remains the write-admission decision. Post-admission output denial reports conservative unknown outcome and preserves private data.
+- A deterministic existing concurrent acceptance/replay failure exposed competing provider work inside a private transaction. Transaction-local durable revalidation selects only the initially provider-verified private session id/userId/expiry and reuses AccountPrincipalResolver. This never authenticates a caller-supplied session ID or renews another provider context inside the transaction; outside transactions the genuine verifier remains active. The formerly failing concurrency case and affected flows passed.
+- Stream bytes remain counted during async checks; idle revocation runs under transport backpressure; early close releases late subscription, and explicit limits/deadlines clean up stalled work.
+
+No unresolved actionable finding remains within this backend factory/closed-ingress scope.
+
+### Limits
+
+The factory is not wired into the installed launcher or main Conversation UI. MC-08 must enforce shared execution grants, including message-triggered Runtime delivery, before MC-09 composes a runnable hosted service; native/configuration/internal endpoints remain default-closed here. Auth and collaboration stores are independent; checks are fresh admission decisions, not distributed transactions or rollback guarantees. Already admitted work can complete after revocation and uncertain responses require stable-ID/key reconciliation. Streams require authoritative reload on reconnect; replay is explicitly unsupported. Controlled SQLite/HTTP/browser fixtures are not a genuine hosted Runtime turn, operator backup/restore, main release or installed-artifact acceptance.
+
+Reviewed source/test snapshot SHA-256 (sorted relative path + NUL + content + NUL across the 13 changed non-document files): `568232632f8fab6187a8a9e77093afdf535ceac060cb9789adb7d4dfc0f85fe8`. Later documentation-only updates do not alter this patch.
+
+Scoped HTTP/SSE [PR #154](https://github.com/minuscule-labs/channels/pull/154) targets pilot integration. Implementation commit `1d201cae08a0f9d5c360e4583063f453612ddb03`; follow-up tracking/document edits do not alter the reviewed source snapshot. Required current-target CI remains pending.
+
+Final test review corrected a catch block that could swallow its own shutdown assertion. The real SSE case now drains buffered frames to EOF/recognized transport termination under a cleared two-second deadline. Writer and coordinator each passed the corrected real-session case after affected compilation. Production source and browser fixture are unchanged, so earlier backend/browser/local evidence remains applicable; required new-head CI verifies the corrected test tree.

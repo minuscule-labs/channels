@@ -1,0 +1,54 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { ConversationService } from "@minu/channels-core";
+import { HostedAuthorization } from "./hosted-authorization.ts";
+import { HostedEventStream } from "./hosted-events.ts";
+import { createHostedRoutes } from "./hosted-routes.ts";
+import { requestTarget, securityHeaders, sendError } from "./hosted-http.ts";
+import { createTeamAccessHandler, type TeamAccessServerOptions } from "./team-access-server.ts";
+
+export interface HostedServerOptions extends TeamAccessServerOptions {
+  service: ConversationService;
+  heartbeatIntervalMs?: number;
+  maxQueuedEvents?: number;
+  maxQueuedBytes?: number;
+}
+/** Explicit loopback application ingress behind the approved HTTPS origin; no internal/local proxy. */
+export async function createHostedServer(options: HostedServerOptions) {
+  if (options.auth.options.publicStorage !== options.service.storage || options.membership.auth !== options.auth
+    || options.auth.origin !== options.origin || !["127.0.0.1", "::1"].includes(options.host ?? "127.0.0.1")) throw new Error("Hosted composition mismatch");
+  for (const value of [options.heartbeatIntervalMs, options.maxQueuedEvents, options.maxQueuedBytes]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new RangeError("Invalid stream bounds");
+  }
+  if ((options.heartbeatIntervalMs ?? 15_000) > 60_000 || (options.maxQueuedEvents ?? 128) > 4096 || (options.maxQueuedBytes ?? 1024 * 1024) > 16 * 1024 * 1024) throw new RangeError("Invalid stream bounds");
+  const policy = new HostedAuthorization({ resolver: options.auth.resolver, resources: options.service.storage });
+  const streams = new Set<HostedEventStream>();
+  let closing = false, shutdown: Promise<void> | undefined;
+  const team = createTeamAccessHandler(options), routes = createHostedRoutes({ ...options, policy, streams });
+  const server = createServer(async (request, response) => {
+    securityHeaders(response);
+    const deadline = setTimeout(() => response.destroy(), 15_000); deadline.unref();
+    const clearDeadline = () => clearTimeout(deadline);
+    response.once("finish", clearDeadline); response.once("close", clearDeadline);
+    try {
+      if (closing) { response.writeHead(503); response.end(); return; }
+      const url = requestTarget(request, options.origin);
+      if (url.pathname.startsWith("/api/crew/")) await routes(request, response, url, clearDeadline);
+      else await team(request, response);
+    } catch (error) { sendError(response, error); }
+  });
+  server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject); server.listen(options.port ?? 0, options.host ?? "127.0.0.1", () => { server.off("error", reject); resolve(); });
+  });
+  const address = server.address() as AddressInfo;
+  return {
+    endpoint: `http://${address.family === "IPv6" ? "[::1]" : "127.0.0.1"}:${address.port}`,
+    close(): Promise<void> {
+      if (shutdown) return shutdown;
+      closing = true; for (const stream of streams) stream.close();
+      shutdown = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      server.closeAllConnections(); return shutdown;
+    },
+  };
+}

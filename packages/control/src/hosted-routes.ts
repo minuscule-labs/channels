@@ -1,0 +1,130 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { MAX_IMAGE_BYTES, type CreateConversationInput, type CreateMessageInput } from "@minu/channels-core";
+import { AccountAccessError } from "./account-principal.ts";
+import type { HostedAuthorization, HostedWorkspaceGuard } from "./hosted-authorization.ts";
+import { HostedEventStream } from "./hosted-events.ts";
+import {
+  integerQuery, mutationOrigin, onlyFields, queryFields, readBytes, readObject,
+  requestHeaders, sendError, sendJson,
+} from "./hosted-http.ts";
+import { TeamAccessError } from "./team-auth.ts";
+import type { HostedServerOptions } from "./hosted-server.ts";
+
+export function createHostedRoutes(options: HostedServerOptions & { policy: HostedAuthorization; streams: Set<HostedEventStream> }) {
+  return async (request: IncomingMessage, response: ServerResponse, url: URL, streamReady?: () => void): Promise<void> => {
+    // A successful provisional guard is not a commit receipt; report later errors conservatively as uncertain.
+    let admitted = false;
+    try {
+      if (request.method !== "GET" && request.method !== "POST") throw new TeamAccessError("invalid-input", 405, "Method not allowed.");
+      if (request.method === "POST") mutationOrigin(request, options.origin);
+      if (request.headers["last-event-id"] !== undefined) throw new TeamAccessError("invalid-input", 400, "Event replay is unavailable. Reload authoritative state.");
+      const scope = await options.policy.authenticate(requestHeaders(request));
+      const path = url.pathname.slice("/api/crew".length), service = options.service, actor = scope.principal.identityId;
+      const reply = async (value: unknown, guard: HostedWorkspaceGuard, status = 200) => { await guard.check(); sendJson(response, value, status); };
+      const admission = (guard: HostedWorkspaceGuard, admin = false) => async () => {
+        const access = await guard.check();
+        if (admin && access.role !== "owner" && access.role !== "admin") throw new AccountAccessError("forbidden");
+        if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable", 503, "Request closed.");
+        admitted = true;
+      };
+      if (path === "/workspaces" && request.method === "GET") {
+        queryFields(url, []);
+        const result = await options.membership.workspaces(options.auth.headers(request.headers.cookie)), workspaces = [];
+        for (const item of result.workspaces) {
+          try { const access = await (await scope.workspace(item.id, "read")).check(); workspaces.push({ ...item, role: access.role }); }
+          catch (error) { if (!(error instanceof AccountAccessError) || error.code !== "forbidden") throw error; }
+        }
+        await scope.check(); sendJson(response, { workspaces }); return;
+      }
+      const workspace = /^\/workspaces\/([^/]+)\/(conversations|messages\/search)$/.exec(path);
+      if (workspace) {
+        const id = decodeURIComponent(workspace[1]!), action = request.method === "POST" ? "participate" : "read";
+        const guard = await scope.workspace(id, action);
+        if (workspace[2] === "messages/search" && request.method === "GET") {
+          queryFields(url, ["q", "conversationId", "participantId", "since", "until", "cursor"]);
+          const conversationId = url.searchParams.get("conversationId") ?? undefined;
+          const conversationGuard = conversationId ? await scope.conversation(conversationId, "read") : undefined;
+          if (conversationGuard && conversationGuard.workspaceId !== id) throw new AccountAccessError("forbidden");
+          const value = (name: string) => url.searchParams.get(name) ?? undefined;
+          const result = await service.searchMessages(actor, id, { query: value("q"), conversationId, participantId: value("participantId"), since: value("since"), until: value("until"), cursor: value("cursor") });
+          if (conversationGuard) await conversationGuard.check();
+          for (const hit of result.items) {
+            if (hit.workspaceId !== id || (await scope.conversation(hit.conversationId, "read")).workspaceId !== id
+              || (hit.parentConversationId && (await scope.conversation(hit.parentConversationId, "read")).workspaceId !== id)) throw new AccountAccessError("forbidden");
+          }
+          await reply(result, guard); return;
+        }
+        if (workspace[2] === "conversations") {
+          queryFields(url, []);
+          if (request.method === "GET") {
+            const conversations = await service.listWorkspaceConversations(id);
+            for (const item of conversations) if ((await scope.conversation(item.id, "read")).workspaceId !== id) throw new AccountAccessError("forbidden");
+            await reply({ conversations }, guard); return;
+          }
+          const body = await readObject(request); onlyFields(body, ["id", "name", "participantIds", "folderId"]);
+          // A caller-stable ID permits lookup/reconciliation after an uncertain create response.
+          if (typeof body.id !== "string") throw new TeamAccessError("invalid-input", 400, "A caller-stable conversation ID is required.");
+          const current = await guard.check();
+          if (current.role !== "owner" && current.role !== "admin") throw new AccountAccessError("forbidden");
+          const result = await service.createConversation({ ...body, workspaceId: id, actorIdentityId: actor } as unknown as CreateConversationInput, admission(guard, true));
+          await reply({ conversation: result }, guard, 201); return;
+        }
+      }
+      const conversation = /^\/conversations\/([^/]+)(?:\/(messages|threads|read|attachments|events)(?:\/([^/]+)\/(content))?)?$/.exec(path);
+      if (conversation) {
+        const id = decodeURIComponent(conversation[1]!), route = conversation[2], attachmentId = conversation[3] ? decodeURIComponent(conversation[3]) : undefined;
+        const guard = await scope.conversation(id, request.method === "POST" ? "participate" : "read");
+        if (!route && request.method === "GET") { queryFields(url, []); await reply({ conversation: await service.getConversationMetadata(id) }, guard); return; }
+        if (route === "messages" && !attachmentId) {
+          queryFields(url, request.method === "GET" ? ["afterSequence", "beforeSequence", "limit"] : []);
+          if (request.method === "GET") {
+            const messages = await service.listMessages(id, { afterSequence: integerQuery(url, "afterSequence", undefined, 0, Number.MAX_SAFE_INTEGER), beforeSequence: integerQuery(url, "beforeSequence", undefined, 0, Number.MAX_SAFE_INTEGER), limit: integerQuery(url, "limit", 100, 1, 100) });
+            await reply({ messages }, guard); return;
+          }
+          const body = await readObject(request); onlyFields(body, ["id", "body", "to", "replyTo", "attachmentIds"]);
+          const key = request.headers["idempotency-key"];
+          if (typeof key !== "string" || !key.trim()) throw new TeamAccessError("invalid-input", 400, "An idempotency key is required.");
+          const result = await service.createMessage(id, { ...body, participantId: actor } as unknown as CreateMessageInput, key, admission(guard));
+          await reply({ message: result }, guard, 201); return;
+        }
+        if (route === "threads" && !attachmentId) {
+          queryFields(url, []);
+          if (request.method === "GET") { await reply({ threads: await service.listThreads(id) }, guard); return; }
+          const body = await readObject(request); onlyFields(body, ["rootMessageId"]);
+          const result = await service.createThread(id, { rootMessageId: body.rootMessageId as string, actorIdentityId: actor }, admission(guard));
+          await reply({ thread: result }, guard, 201); return;
+        }
+        if (route === "read" && request.method === "POST" && !attachmentId) {
+          queryFields(url, []); const body = await readObject(request); onlyFields(body, ["sequence"]);
+          const sequence = await service.acknowledgeRead(id, actor, body.sequence as number, admission(guard));
+          await reply({ sequence }, guard); return;
+        }
+        if (route === "attachments") {
+          if (attachmentId && request.method === "GET") {
+            queryFields(url, []);
+            const content = await service.readAttachmentContent(id, attachmentId, actor); await guard.check();
+            response.writeHead(200, { "content-type": content.mimeType, "content-length": content.bytes.byteLength, "content-security-policy": "default-src 'none'; sandbox", "content-disposition": "inline" });
+            response.end(Buffer.from(content.bytes)); return;
+          }
+          if (!attachmentId && request.method === "POST") {
+            queryFields(url, ["filename"]); const filename = url.searchParams.get("filename") ?? "";
+            const contentType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+            const bytes = await readBytes(request, MAX_IMAGE_BYTES);
+            const attachment = await service.uploadAttachment(id, actor, filename, contentType, bytes, admission(guard));
+            await reply({ attachment }, guard, 201); return;
+          }
+        }
+        if (route === "events" && request.method === "GET" && !attachmentId) {
+          queryFields(url, []);
+          if (options.streams.size >= 64) throw new TeamAccessError("rate-limited", 429, "Too many live streams. Close another connection and retry.");
+          const stream = new HostedEventStream({ response, conversationId: id, check: guard.check,
+            subscribe: listener => service.subscribe(id, listener), heartbeatIntervalMs: options.heartbeatIntervalMs,
+            maxQueuedEvents: options.maxQueuedEvents, maxQueuedBytes: options.maxQueuedBytes,
+            onReady: streamReady, onClose: () => options.streams.delete(stream) });
+          options.streams.add(stream); await stream.open(); return;
+        }
+      }
+      throw new TeamAccessError("not-found", 404, "Unknown hosted route.");
+    } catch (error) { sendError(response, error, admitted); }
+  };
+}

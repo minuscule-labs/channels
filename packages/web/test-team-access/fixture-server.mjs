@@ -8,7 +8,8 @@ import { DrizzleLibSqlConversationStorage, localLibSqlUrl } from "../../storage-
 import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "../../relay-storage-drizzle/dist/src/storage.js";
 import { TeamAuth } from "../../control/dist/src/team-auth.js";
 import { TeamMembership } from "../../control/dist/src/team-membership.js";
-import { createTeamAccessServer } from "../../control/dist/src/team-access-server.js";
+import { createHostedServer } from "../../control/dist/src/hosted-server.js";
+import { ConversationService } from "../../core/dist/src/conversation-service.js";
 
 const port = Number(process.env.MINU_TEST_TEAM_PORT ?? 59432);
 const fixturePort = Number(process.env.MINU_TEST_TEAM_FIXTURE_PORT ?? 59433);
@@ -31,7 +32,7 @@ async function open() {
   };
   privateStore = await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(join(directory, "private.db")) });
   auth = new TeamAuth({ storage: privateStore.teamAuth, publicStorage: collaboration, origin, secret, now: () => clockBase + clockOffsetMs });
-  access = await createTeamAccessServer({ auth, membership: new TeamMembership(auth), origin, webDirectory: fileURLToPath(new URL("../dist", import.meta.url)), host: "127.0.0.1", port });
+  access = await createHostedServer({ service: new ConversationService(collaboration), auth, membership: new TeamMembership(auth), origin, webDirectory: fileURLToPath(new URL("../dist", import.meta.url)), host: "127.0.0.1", port });
 }
 async function close() { await access?.close(); await privateStore?.close(); await collaboration?.close(); }
 await open();
