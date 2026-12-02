@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.0.52
+
+Release overview: [Discoverable threads and message-based delegation](docs/releases/v0.0.52.md).
+
+- Add a persistent Threads menu for ordinary and delegated threads, with reply totals, unread badges, starting-message previews and jump links. Keep a separate link for every thread beneath its starting message.
+- Use optional thread titles with starting-message previews as the default. Hide per-message sequence labels beside the author and timestamp while retaining reply totals and navigation identifiers.
+- Add Activity → Unread for accessible incoming parent messages and thread replies. Preserve the existing mention/participation filters in All and Threads and independent parent/thread read state.
+- Replace structured task briefs and mandatory JSON results with selected instruction messages, attachments, artifact links and ordinary result messages. Retain retry protection, permission checks, quotas, timeouts, Stop and reliable result reporting. Execution completion does not assert that checks passed.
+- Add public migration `0022_message_task_contract` and private Relay migration `0031_native_task_tool_version`. Preserve terminal legacy task history and retry identities; refuse unfinished tasks or broken references before conversion. Older callers are unsupported. Existing parent sessions need explicit New session with context to adopt the changed tool schema; reconnect never silently replaces them.
+- Correct upgrade-test schema rewind fixtures and browser expectations for restored reply totals. Keep Runtime pinned to `713ad793c811d21df7e98a1eee1db35656065d8d`.
+
 ## 0.0.51
 
 Release overview: [MinuCrew work tabs, delegation and reliability](docs/releases/v0.0.51.md).
