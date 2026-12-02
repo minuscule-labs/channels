@@ -41,6 +41,7 @@ import type { SQLiteTransaction } from "drizzle-orm/sqlite-core";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "./schema.ts";
+import { AccountPrincipalStorage } from "./account-principals.ts";
 import { AgentCredentialStorage } from "./agent-credentials.ts";
 
 export interface DrizzleLibSqlRelayStorageOptions {
@@ -405,12 +406,14 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     return (await this.getConversationCreationSetup(setup.workspaceId, setup.conversationId))!;
   }
 
+  readonly accountPrincipals: AccountPrincipalStorage;
   readonly agentCredentials: AgentCredentialStorage;
 
   private constructor(
     private readonly client: Client,
     private readonly database: LibSQLDatabase<typeof schema>,
   ) {
+    this.accountPrincipals = new AccountPrincipalStorage(database);
     this.agentCredentials = new AgentCredentialStorage(database);
   }
 
