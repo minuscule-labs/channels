@@ -34,6 +34,7 @@ import { AgentInspectionAuthorization } from "./agent-inspection-authorization.t
 import { AgentConversationAuthorization } from "./agent-conversation-authorization.ts";
 import { AgentMessageReads } from "./agent-messages.ts";
 import { AgentStatusInspection } from "./agent-inspection-status.ts";
+import { TerminalSessions } from "./terminal-sessions.ts";
 
 export interface LocalControlDaemonOptions {
   currentHumanIdentityId: string;
@@ -93,6 +94,7 @@ export async function createLocalControlDaemon(
   let server: LocalControlHttpServer | undefined;
   let agentHost: LocalAgentHost | undefined;
   let diagnostics: DiagnosticRecorder | undefined;
+  const terminalSessions = new TerminalSessions();
   try {
     for (const path of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) {
       await chmod(path, 0o600).catch((error: NodeJS.ErrnoException) => {
@@ -130,6 +132,13 @@ export async function createLocalControlDaemon(
     });
     await agentHost.restore();
     const sessionInspections = new LocalAgentSessionInspections({ client, store, runtimes: options.runtimes ?? {}, now: options.now });
+    const configuration = new LocalAgentHostConfiguration({
+      client,
+      store,
+      runtimes: options.runtimes ?? {},
+      now: options.now,
+      onAudit: options.onAudit,
+    });
     const service = new LocalControlService({
       conversations: client,
       withConversationMessageAdmission: options.withConversationMessageAdmission,
@@ -139,13 +148,7 @@ export async function createLocalControlDaemon(
       diagnosticReads: new LocalAgentDiagnosticReads({ client, store, reader: diagnostics, now: options.now, sessionInspections }),
       sessionInspections,
       deliveryReads: new LocalDeliveryReads({ client, store, reader: diagnostics, now: options.now }),
-      configuration: new LocalAgentHostConfiguration({
-        client,
-        store,
-        runtimes: options.runtimes ?? {},
-        now: options.now,
-        onAudit: options.onAudit,
-      }),
+      configuration,
       statusTimeoutMs: options.statusTimeoutMs,
       authoredSkillPublicationEnabled: options.authoredSkillPublicationEnabled ?? true,
     });
@@ -165,6 +168,8 @@ export async function createLocalControlDaemon(
       port: options.port,
       allowedOrigins: [browserSessions.browserOrigin],
       browserSessions,
+      terminalSessions,
+      resolveTerminalScope: (conversationId, identityId) => configuration.resolveConversationWorkingDirectory(conversationId, identityId),
       agentCredentials,
       agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: client,
         async canCreateTarget(principalIdentityId, target) {
@@ -194,6 +199,7 @@ export async function createLocalControlDaemon(
       waitForQuiesced: () => agentHost!.waitForQuiesced(),
       async close() {
         try {
+          await terminalSessions.close();
           await server!.close();
           await agentHost!.close();
         } finally {
@@ -203,6 +209,7 @@ export async function createLocalControlDaemon(
       },
     };
   } catch (error) {
+    await terminalSessions.close().catch(() => undefined);
     await server?.close().catch(() => undefined);
     await agentHost?.close().catch(() => undefined);
     await diagnostics?.close().catch(() => undefined);

@@ -19,6 +19,8 @@ import type { AddressInfo } from "node:net";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import { DEFAULT_CONTROL_PORT, isLocalConversationsHostname } from "./local-host.ts";
 import { LocalControlBrowserSessions, type LocalControlBrowserSession } from "./session.ts";
+import { handleTerminalHttp, type TerminalConversationScope } from "./terminal-http.ts";
+import type { TerminalSessions } from "./terminal-sessions.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -1552,6 +1554,8 @@ export interface LocalControlHttpServerOptions {
   agentInspection?: AgentStatusInspection;
   agentMessages?: AgentMessageReads;
   agentThreads?: AgentThreadCreates;
+  terminalSessions?: TerminalSessions;
+  resolveTerminalScope?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
 }
 
 export interface LocalControlHttpServer {
@@ -1691,6 +1695,7 @@ export async function createLocalControlHttpServer(
       || /^\/local\/workspaces\/[^/]+\/conversations$/.test(requestPath)
       || /^\/local\/workspaces\/[^/]+\/authored-documents$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/working-folders\/preview$/.test(requestPath)
+      || /^\/local\/conversations\/[^/]+\/terminals(?:\/[^/]+\/(?:input|resize|stop))?$/.test(requestPath)
     );
     const isAllowedDelete = request.method === "DELETE"
       && /^\/local\/workspaces\/[^/]+\/conversation-presets\/[^/]+$/.test(requestPath);
@@ -1729,6 +1734,11 @@ export async function createLocalControlHttpServer(
         return;
       }
       if (browserSession?.renewalCookie) response.setHeader("set-cookie", browserSession.renewalCookie);
+      if (browserSession && options.terminalSessions && options.resolveTerminalScope
+        && await handleTerminalHttp(request, response, browserSession.identityId, {
+          sessions: options.terminalSessions, resolveScope: options.resolveTerminalScope, origin,
+          authenticated: () => options.browserSessions?.authenticate(request.headers.cookie)?.identityId === browserSession.identityId,
+        })) return;
       if (path === "/local/session" && request.method === "GET") {
         if (!browserSession) {
           json(response, 404, { error: "Browser session binding unavailable" }, origin);

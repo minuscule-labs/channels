@@ -5,6 +5,13 @@ import type { AddressInfo, Socket } from "node:net";
 import { extname, resolve, sep } from "node:path";
 import { DEFAULT_WEB_PORT, isLocalConversationsHostname } from "./local-host.ts";
 
+const CREW_FRAME_POLICY = "frame-ancestors 'none'";
+
+function denyEmbedding(response: ServerResponse): void {
+  response.setHeader("content-security-policy", CREW_FRAME_POLICY);
+  response.setHeader("x-frame-options", "DENY");
+}
+
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -100,6 +107,12 @@ function proxy(
     }
     // Preserve a renewed browser credential instead of letting an upstream response clear it.
     const responseHeaders = { ...incomingResponse.headers };
+    // Multiple CSP policies are enforced together. Keep upstream directives,
+    // while preventing a proxied document from weakening Crew's own boundary.
+    const upstreamCsp = responseHeaders["content-security-policy"];
+    responseHeaders["content-security-policy"] = upstreamCsp
+      ? [...(Array.isArray(upstreamCsp) ? upstreamCsp : [upstreamCsp]), CREW_FRAME_POLICY] : CREW_FRAME_POLICY;
+    responseHeaders["x-frame-options"] = "DENY";
     if (response.hasHeader("set-cookie")) responseHeaders["set-cookie"] = [String(response.getHeader("set-cookie"))];
     response.writeHead(incomingResponse.statusCode ?? 502, responseHeaders);
     incomingResponse.pipe(response);
@@ -196,6 +209,7 @@ export async function createLocalWebServer(
   }
   const sockets = new Set<Socket>();
   const server = createServer((request, response) => {
+    denyEmbedding(response);
     void (async () => {
       if (!loopbackRequestHost(request)) {
         response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });

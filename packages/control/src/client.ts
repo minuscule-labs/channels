@@ -31,6 +31,8 @@ import type {
   LocalConversationAgentsResponse,
   LocalConversationWorkingFolders,
   LocalConversationWorkingFolderPreview,
+  LocalTerminalSession,
+  LocalTerminalSessions,
   LocalConversationTurnFailuresResponse,
   LocalControlCapabilities,
   LocalControlHealth,
@@ -281,6 +283,37 @@ export class LocalControlClient {
       `/local/conversations/${encodeURIComponent(conversationId)}/working-folders`,
       { method: "PUT", body: JSON.stringify(input) },
     );
+  }
+
+  async listTerminalSessions(conversationId: string): Promise<LocalTerminalSessions> {
+    return this.get(`/local/conversations/${encodeURIComponent(conversationId)}/terminals`);
+  }
+
+  async createTerminalSession(conversationId: string, dimensions: { cols: number; rows: number }): Promise<LocalTerminalSession> {
+    return (await this.request<{ session: LocalTerminalSession }>(
+      `/local/conversations/${encodeURIComponent(conversationId)}/terminals`,
+      { method: "POST", body: JSON.stringify(dimensions) },
+    )).session;
+  }
+
+  async writeTerminalSession(conversationId: string, sessionId: string, data: string): Promise<void> {
+    await this.request(`/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/input`,
+      { method: "POST", body: JSON.stringify({ data }) });
+  }
+
+  async resizeTerminalSession(conversationId: string, sessionId: string, dimensions: { cols: number; rows: number }): Promise<void> {
+    await this.request(`/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/resize`,
+      { method: "POST", body: JSON.stringify(dimensions) });
+  }
+
+  async stopTerminalSession(conversationId: string, sessionId: string): Promise<LocalTerminalSession> {
+    return (await this.request<{ session: LocalTerminalSession }>(
+      `/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/stop`, { method: "POST" },
+    )).session;
+  }
+
+  terminalEventsUrl(conversationId: string, sessionId: string, after?: number): string {
+    return `${this.endpoint}/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/events${after === undefined ? "" : `?after=${after}`}`;
   }
 
   async startAllConversationAgents(conversationId: string): Promise<LocalBulkAgentLifecycleResponse> {

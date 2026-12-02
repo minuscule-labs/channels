@@ -359,6 +359,25 @@ export interface UpdateLocalConversationWorkingFoldersInput {
   }>;
 }
 
+/** Presentation-safe view of a private local PTY. Output and absolute paths are never Conversation events. */
+export interface LocalTerminalSession {
+  id: string;
+  workspaceId: string;
+  conversationId: string;
+  host: "local";
+  state: "running" | "exited" | "stopped";
+  createdAt: string;
+  endedAt?: string;
+  exitCode?: number;
+  signal?: number;
+  firstSequence: number;
+  nextSequence: number;
+}
+
+/** Native module availability only; successful shell creation is separate. */
+export interface LocalTerminalSupport { state: "available" | "unavailable"; message?: string }
+export interface LocalTerminalSessions { sessions: LocalTerminalSession[]; support: LocalTerminalSupport }
+
 export interface UpdateLocalWorkspaceAgentConfigurationInput {
   /** Complete replacement selection from the authenticated account. Empty clears. */
   accountSkillIds?: string[];
