@@ -834,6 +834,101 @@ async function bulkFixture(diagnostics: LifecycleDiagnostics | undefined, count 
   return { f, agents, conversation };
 }
 
+for (const mode of ["fresh", "with_context"] as const) {
+  test(`bulk session replacement preserves bound, paused and unbound modes with partial skips (${mode})`, async () => {
+    const collector = new LifecycleCollector();
+    const { f, agents, conversation } = await bulkFixture(collector, 5);
+    try {
+      const root = await f.client.postMessage(conversation.id, { participantId: f.owner.id, body: "BULK_INHERITED_PARENT_CONTEXT" });
+      const thread = await f.client.createThread(conversation.id, { actorIdentityId: f.owner.id, rootMessageId: root.id });
+      for (const agent of agents.slice(0, 3)) await f.host.startConversationAgent(thread.id, agent.id, f.owner.id);
+      await f.host.stopConversationAgent(thread.id, agents[1]!.id, f.owner.id);
+      const previous = await f.store.listConversationBindings(thread.id);
+      f.runtime.setWorking(previous.find(binding => binding.agentIdentityId === agents[2]!.id)!.runtimeSessionId);
+      const unconfigured = (await f.store.getWorkspaceAgentConfig(f.workspace.id, agents[4]!.id))!;
+      await f.store.putAgentConfig({ ...unconfigured, status: "disabled" });
+      const head = await f.client.postMessage(thread.id, { participantId: f.owner.id, body: "BEFORE_BULK_BOUNDARY", to: [] });
+      const results = await f.host.replaceAllConversationAgents(thread.id, f.owner.id, mode);
+      assert.deepEqual(results, [
+        { identityId: agents[0]!.id, outcome: "started" },
+        { identityId: agents[1]!.id, outcome: "started" },
+        { identityId: agents[2]!.id, outcome: "skipped", reason: "busy" },
+        { identityId: agents[3]!.id, outcome: "started" },
+        { identityId: agents[4]!.id, outcome: "skipped", reason: "unconfigured" },
+      ]);
+      assert.equal(f.runtime.resumes, 0, "paused targets receive a new session, never resume");
+      const bindings = await f.store.listConversationBindings(thread.id);
+      for (const index of [0, 1, 3]) {
+        const binding = bindings.find(item => item.agentIdentityId === agents[index]!.id)!;
+        assert.notEqual(binding.runtimeSessionId, previous.find(item => item.agentIdentityId === agents[index]!.id)?.runtimeSessionId);
+        const activation = (await f.store.getSessionInspectionRecords(f.workspace.id, thread.id, agents[index]!.id)).activation!;
+        assert.equal(activation.contextMode, mode);
+        assert.ok(activation.conversationSequenceAtActivation! >= head.sequence);
+        const config = f.runtime.startConfigs[Number(binding.runtimeSessionId.split("-").at(-1)) - 1]!;
+        if (mode === "fresh") assert.doesNotMatch(config.appendSystemPrompt ?? "", /BULK_INHERITED_PARENT_CONTEXT/);
+        else assert.match(config.appendSystemPrompt ?? "", /BULK_INHERITED_PARENT_CONTEXT/);
+      }
+      const active = bindings.find(item => item.agentIdentityId === agents[0]!.id)!;
+      await f.client.postMessage(thread.id, { participantId: f.owner.id, body: "AFTER_BULK_BOUNDARY", to: [agents[0]!.id] });
+      await until(() => f.runtime.sentInputs.some(input => input.id === active.runtimeSessionId && input.input.includes("AFTER_BULK_BOUNDARY")));
+      if (mode === "fresh") {
+        const input = f.runtime.sentInputs.find(input => input.id === active.runtimeSessionId && input.input.includes("AFTER_BULK_BOUNDARY"))!;
+        assert.doesNotMatch(input.input, /BULK_INHERITED_PARENT_CONTEXT|BEFORE_BULK_BOUNDARY/);
+      }
+      assert.equal((await f.store.listConversationBindings(conversation.id)).length, 0, "bulk scope never includes the parent");
+      const aggregate = collector.operations.find(operation => operation.action === (mode === "fresh" ? "bulk_replace_fresh" : "bulk_replace"))!;
+      assert.equal(aggregate.bulk?.completed, 5);
+      assert.equal(aggregate.bulk?.started, 3);
+      assert.equal(collector.operations.filter(operation => operation.parentOperationId === aggregate.operationId).length, 5);
+    } finally { await f.close(); }
+  });
+}
+
+test("bulk session replacement reports post-fence launch failure as uncertain, never safe failed-target retry", async () => {
+  const { f, agents, conversation } = await bulkFixture(undefined, 1);
+  try {
+    await f.host.startConversationAgent(conversation.id, agents[0]!.id, f.owner.id);
+    f.runtime.start = async () => { throw new Error("PRIVATE_LAUNCH_FAILURE"); };
+    const results = await f.host.replaceAllConversationAgents(conversation.id, f.owner.id, "fresh");
+    assert.deepEqual(results, [{ identityId: agents[0]!.id, outcome: "skipped", reason: "uncertain" }]);
+    assert.doesNotMatch(JSON.stringify(results), /PRIVATE/);
+    assert.equal(f.runtime.starts, 1);
+  } finally { await f.close(); }
+});
+
+test("bulk session replacement retains the no-binding snapshot fence", async () => {
+  const { f, agents, conversation } = await bulkFixture(undefined, 1);
+  try {
+    const internals = f.host as unknown as { bulkTargets(conversationId: string, actorId: string): Promise<unknown> };
+    const discover = internals.bulkTargets.bind(f.host);
+    internals.bulkTargets = async (...args) => {
+      const targets = await discover(...args);
+      await f.host.startConversationAgent(conversation.id, agents[0]!.id, f.owner.id);
+      return targets;
+    };
+    const results = await f.host.replaceAllConversationAgents(conversation.id, f.owner.id, "fresh");
+    assert.deepEqual(results, [{ identityId: agents[0]!.id, outcome: "skipped", reason: "uncertain" }]);
+    assert.equal(f.runtime.starts, 1);
+  } finally { await f.close(); }
+});
+
+test("bulk session replacement does not replace a newer binding generation", async () => {
+  const { f, agents, conversation } = await bulkFixture(undefined, 1);
+  try {
+    await f.host.startConversationAgent(conversation.id, agents[0]!.id, f.owner.id);
+    const internals = f.host as unknown as { bulkTargets(conversationId: string, actorId: string): Promise<unknown> };
+    const discover = internals.bulkTargets.bind(f.host);
+    internals.bulkTargets = async (...args) => {
+      const targets = await discover(...args);
+      await f.host.replaceConversationAgent(conversation.id, agents[0]!.id, f.owner.id, "fresh");
+      return targets;
+    };
+    assert.deepEqual(await f.host.replaceAllConversationAgents(conversation.id, f.owner.id, "fresh"),
+      [{ identityId: agents[0]!.id, outcome: "skipped", reason: "uncertain" }]);
+    assert.equal(f.runtime.starts, 2, "only the initial and intervening sessions were launched");
+  } finally { await f.close(); }
+});
+
 test("actual host restoration wires managed message trails through the existing journal worker without changing public chat", async () => {
   const f = await fixture();
   const recorder = new DiagnosticRecorder({ path: join(f.directory, "diagnostics.db") });

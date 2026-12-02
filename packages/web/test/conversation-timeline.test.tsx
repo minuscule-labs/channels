@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ConversationTimeline } from "../src/components/conversation-timeline";
+import { groupTurnFailureNotices, summarizeFailedAgents } from "../src/lib/turn-failure-notices";
 import { MessageDeliveryControls, type MessageDeliveryContext } from "../src/components/steering-controls";
 import type { DeliveredMessage } from "../src/lib/steering-contract";
 
@@ -91,6 +92,78 @@ describe("Conversation broadcast labels", () => {
     expect(memberHtml).toContain('aria-label="Issue notice for Builder"');
     expect(memberHtml).toContain("An owner or admin can review the details.");
     expect(memberHtml).not.toContain('aria-label="View Runtime issue details for Builder"');
+  });
+
+  it("keeps only the latest retry notice per agent and loaded trigger, without appending old failures", () => {
+    const notice: LocalTurnFailureNotice = { participant: { identityId: builder.id, displayLabel: "Builder" },
+      triggerSequence: 2, failedAt: "2025-01-01T10:02:00.000Z" };
+    const latest = { ...notice, failedAt: "2025-01-01T10:03:00.000Z" };
+    const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
+      turnFailureNotices={[latest, notice, latest,
+        { ...notice, triggerSequence: 1 },
+        { ...notice, participant: { identityId: "other-agent", displayLabel: "Other agent" } },
+        { ...notice, triggerSequence: 99, participant: { identityId: "unloaded", displayLabel: "Unloaded trigger" } }]} />);
+    // Trigger 1 keeps Builder's own notice; trigger 2 collapses Builder + Other agent into one summary.
+    expect(html.match(/Something went wrong with Builder/g)).toHaveLength(1);
+    expect(html.match(/Something went wrong with 2 agents/g)).toHaveLength(1);
+    expect(html).toContain("Runtime turns failed for Other agent and Builder.");
+    expect(html).not.toContain("Unloaded trigger");
+    expect(html.match(/dateTime="2025-01-01T10:03:00.000Z"/g)).toHaveLength(2); // summary + Builder's latest row
+    // Builder's superseded trigger-2 retry is gone: 10:02 remains only on trigger 1 and Other agent's row.
+    expect(html.match(/dateTime="2025-01-01T10:02:00.000Z"/g)).toHaveLength(2);
+    expect(html.indexOf("Historical update")).toBeLessThan(html.indexOf("Something went wrong with Builder"));
+    expect(html.indexOf("Something went wrong with Builder")).toBeLessThan(html.indexOf("Broadcast"));
+    expect(html.indexOf("Broadcast")).toBeLessThan(html.indexOf("Something went wrong with 2 agents"));
+    expect(html.indexOf("Something went wrong with 2 agents")).toBeLessThan(html.indexOf("Continued broadcast"));
+    const empty = renderToStaticMarkup(<ConversationTimeline messages={[]} participants={[human, builder]}
+      turnFailureNotices={[notice]} hideEmptyState />);
+    expect(empty).toBe("");
+  });
+
+  it("collapses several agents failing one trigger into a single summary with per-agent detail targets", () => {
+    const failed = (index: number, minute: number): LocalTurnFailureNotice => ({
+      participant: { identityId: `agent-${index}`, displayLabel: `Agent ${index}` },
+      triggerSequence: 2, failedAt: `2025-01-01T10:0${minute}:00.000Z`,
+    });
+    const notices = [failed(0, 2), failed(1, 4), failed(2, 3), failed(3, 2), failed(4, 2)];
+    const ownerHtml = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
+      turnFailureNotices={notices} canOpenIssueDetails onViewIssueDetails={() => undefined} />);
+    expect(ownerHtml.match(/aria-label="Issue notices for 5 agents"/g)).toHaveLength(1);
+    expect(ownerHtml).toContain("Something went wrong with 5 agents");
+    expect(ownerHtml).toContain("Runtime turns failed for Agent 0, Agent 3, Agent 4 and 2 others.</p>");
+    expect(ownerHtml).toMatch(/<time[^>]*dateTime="2025-01-01T10:04:00.000Z"[^>]*>[^<]*<\/time><\/div><p/); // latest failure in summary
+    expect(ownerHtml).toMatch(/<button type="button"[^>]*aria-expanded="false" aria-controls="([^"]+)"[^>]*>.*Show 5 issues<\/button><ul id="\1" hidden=""/);
+    for (let index = 0; index < 5; index += 1) {
+      expect(ownerHtml.match(new RegExp(`aria-label="View Runtime issue details for Agent ${index}"`, "g"))).toHaveLength(1);
+    }
+    expect(ownerHtml).not.toContain("Something went wrong with Agent");
+    expect(ownerHtml).not.toContain("An owner or admin can review the details.");
+
+    const memberHtml = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
+      turnFailureNotices={notices} />);
+    expect(memberHtml).toContain("An owner or admin can review the details.");
+    expect(memberHtml).not.toContain("View Runtime issue details");
+    expect(memberHtml).toContain("Show 5 issues");
+  });
+
+  it("groups only loaded triggers and keeps each agent's latest retry, regardless of idle status", () => {
+    const notice = (identityId: string, triggerSequence: number, failedAt: string): LocalTurnFailureNotice =>
+      ({ participant: { identityId, displayLabel: identityId }, triggerSequence, failedAt });
+    const groups = groupTurnFailureNotices(messages, [
+      notice("b", 2, "2025-01-01T10:05:00.000Z"),
+      notice("a", 2, "2025-01-01T10:02:00.000Z"),
+      notice("a", 2, "2025-01-01T10:04:00.000Z"),
+      notice("a", 2, "2025-01-01T10:03:00.000Z"),
+      notice("a", 1, "2025-01-01T10:01:00.000Z"),
+      notice("c", 99, "2025-01-01T10:06:00.000Z"),
+    ]);
+    expect([...groups.keys()]).toEqual([1, 2]);
+    expect(groups.get(1)!.map(item => item.failedAt)).toEqual(["2025-01-01T10:01:00.000Z"]);
+    expect(groups.get(2)!.map(item => `${item.participant.identityId}@${item.failedAt.slice(14, 16)}`)).toEqual(["a@04", "b@05"]);
+    expect(groupTurnFailureNotices([], [notice("a", 1, "2025-01-01T10:01:00.000Z")]).size).toBe(0);
+    expect(summarizeFailedAgents([notice("a", 1, ""), notice("b", 1, "")])).toBe("a and b");
+    expect(summarizeFailedAgents([notice("a", 1, ""), notice("b", 1, ""), notice("c", 1, "")])).toBe("a, b and c");
+    expect(summarizeFailedAgents(["a", "b", "c", "d"].map(id => notice(id, 1, "")))).toBe("a, b, c and 1 other");
   });
 
   it("keeps thread creation on parent timelines and offers copy menus in threads", () => {

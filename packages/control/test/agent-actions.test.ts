@@ -17,7 +17,10 @@ const input = { requestId: "request-1", action: "replace-fresh" as const, identi
 test("participant action input requires an exact action, ID and individual or bulk scope", () => {
   assert.deepEqual(agentActionInput(input), input);
   for (const action of ["stop-runtime", "restart-runtime"] as const) assert.deepEqual(agentActionInput({ ...input, action }), { ...input, action });
-  assert.deepEqual(agentActionInput({ requestId: "bulk", action: "stop-all" }), { requestId: "bulk", action: "stop-all" });
+  for (const action of ["start-all", "stop-all", "replace-all", "replace-all-fresh"] as const) {
+    assert.deepEqual(agentActionInput({ requestId: "bulk", action }), { requestId: "bulk", action });
+    assert.throws(() => agentActionInput({ requestId: "bulk", action, identityId: "agent" }), LocalConfigurationRequestError);
+  }
   for (const value of [null, [], {}, { ...input, requestId: "../secret" }, { ...input, action: "destroy" }, { ...input, identityId: undefined }, { ...input, action: "stop-all" }, { ...input, contextMode: "fresh" }]) {
     assert.throws(() => agentActionInput(value), LocalConfigurationRequestError);
   }
@@ -104,6 +107,11 @@ async function fixture() {
       if (rejectFresh) throw new LocalConfigurationRequestError("Runtime is busy; stop the agent first", 409, "unavailable");
       entered.release(); await held.promise;
     },
+    async replaceAllConversationAgents(_conversationId, _actor, contextMode) {
+      calls.push({ identityId: "bulk", contextMode });
+      entered.release(); await held.promise;
+      return [{ identityId: agent.id, outcome: "started" }, { identityId: otherAgent.id, outcome: "skipped", reason: "busy" }];
+    },
     async stopConversationAgent() {},
     async recoverConversationAgent(_conversationId, identityId, _actor, restart) {
       calls.push({ identityId, contextMode: restart ? "restart-runtime" : "stop-runtime" });
@@ -124,6 +132,31 @@ async function fixture() {
   return { client, owner, member, agent, otherAgent, workspace, conversation, store, sessions, server, path, headers, held, entered, calls, submit, read,
     rejectFresh() { rejectFresh = true; }, unreadableStatus() { unreadableStatus = true; },
     async close() { held.release(); await server.close(); await publicServer.close(); await store.close(); } };
+}
+
+for (const action of ["replace-all", "replace-all-fresh"] as const) {
+  test(`HTTP ${action} reconciles ignored acceptance with exact mode, mixed results and conversation admission`, async () => {
+    const f = await fixture();
+    const body = { requestId: "bulk-session-request", action };
+    const submit = (value: unknown = body) => fetch(f.path, { method: "POST", headers: f.headers, body: JSON.stringify(value) });
+    try {
+      assert.equal((await fetch(f.path, { method: "POST", body: JSON.stringify(body) })).status, 401);
+      assert.equal((await submit()).status, 202); // Treat the acceptance body as lost.
+      await f.entered.promise;
+      const pending = await f.read(body.requestId);
+      assert.equal(pending.state, "pending"); assert.equal(pending.action, action);
+      assert.equal(pending.identityId, undefined);
+      assert.equal((await submit()).status, 202, "same request never repeats replacements");
+      assert.equal((await submit({ ...body, action: action === "replace-all" ? "replace-all-fresh" : "replace-all" })).status, 409);
+      assert.equal((await submit({ ...input, requestId: "conflicting-individual", identityId: f.agent.id })).status, 409);
+      f.held.release();
+      const completed = await f.read(body.requestId);
+      assert.equal(completed.state, "succeeded"); assert.equal(completed.action, action);
+      assert.deepEqual(completed.results, [{ identityId: f.agent.id, outcome: "started" }, { identityId: f.otherAgent.id, outcome: "skipped", reason: "busy" }]);
+      assert.equal((await submit()).status, 202);
+      assert.deepEqual(f.calls, [{ identityId: "bulk", contextMode: action === "replace-all-fresh" ? "fresh" : "with_context" }]);
+    } finally { await f.close(); }
+  });
 }
 
 for (const action of ["stop-runtime", "restart-runtime"] as const) {

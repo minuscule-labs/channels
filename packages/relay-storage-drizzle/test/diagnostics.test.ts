@@ -23,6 +23,31 @@ async function fixture() {
   return { directory, path, journal, async close(clean = true) { try { await journal.close(clean); } finally { await rm(directory, { recursive: true, force: true }); } } };
 }
 
+test("bulk replacement diagnostics retain exact-mode parent relations and target reasons", async () => {
+  const f = await fixture();
+  try {
+    for (const fresh of [false, true]) {
+      const parentId = fresh ? "fresh-parent" : "context-parent";
+      const parent = terminal(parentId, { participantIdentityId: "human-a", action: fresh ? "bulk_replace_fresh" : "bulk_replace",
+        bulk: { targets: 2, completed: 2, started: 1, stopped: 0, skipped: 1, failed: 0, unknown: 0, childrenUnrecorded: 0 } });
+      assert.equal(await f.journal.put(parent), true);
+      const child = terminal(`${parentId}-child`, { action: fresh ? "replace_fresh" : "replace", parentOperationId: parentId,
+        bulkTarget: { outcome: "skipped", reason: "busy" } });
+      assert.equal(await f.journal.put(child), true);
+      const startScope = { ...scope, participantIdentityId: `${parentId}-new-agent` };
+      assert.equal(await f.journal.put(terminal(`${parentId}-start`, { ...startScope, action: "start", parentOperationId: parentId, bulkTarget: { outcome: "started" } })), true);
+      assert.equal((await f.journal.detail(scope, parentId))?.operation.action, parent.action);
+      assert.equal((await f.journal.detail(scope, child.operationId))?.operation.parentOperationId, parentId);
+      assert.ok(await f.journal.detail(startScope, parentId));
+      assert.equal(await f.journal.detail({ ...scope, participantIdentityId: "unrelated-agent" }, parentId), undefined);
+      const wrongScope = { ...scope, participantIdentityId: `${parentId}-wrong-mode` };
+      assert.equal(await f.journal.put(terminal(`${parentId}-wrong-child`, { ...wrongScope, action: fresh ? "replace" : "replace_fresh", parentOperationId: parentId, bulkTarget: { outcome: "started" } })), true);
+      assert.equal((await f.journal.detail(wrongScope, `${parentId}-wrong-child`))?.operation.parentOperationId, undefined);
+      assert.equal(await f.journal.detail(wrongScope, parentId), undefined);
+    }
+  } finally { await f.close(); }
+});
+
 test("bulk totals and target results are allowlisted, immutable in scope, and monotonic", async () => {
   const f = await fixture();
   try {

@@ -1,5 +1,5 @@
 /** Diagnostic observations only. These records are never lifecycle authority. */
-export const DIAGNOSTIC_ACTIONS = ["start", "resume", "stop", "runtime_stop", "runtime_restart", "reconnect", "cancel_current", "replace", "replace_fresh", "bulk_start", "bulk_stop", "cleanup"] as const;
+export const DIAGNOSTIC_ACTIONS = ["start", "resume", "stop", "runtime_stop", "runtime_restart", "reconnect", "cancel_current", "replace", "replace_fresh", "bulk_start", "bulk_stop", "bulk_replace", "bulk_replace_fresh", "cleanup"] as const;
 export const DIAGNOSTIC_STAGES = ["accepted", "delivery_fenced", "interrupt_requested", "interrupt_acknowledged", "turn_settled", "pause_committed", "route_detached", "session_verified", "resume_requested", "runtime_verified", "route_attached", "handoff_prepared", "activation_boundary", "launch_requested", "binding_committed", "cleanup_requested", "cleanup_recorded", "bulk_progress", "completed", "observer_lost"] as const;
 export const DIAGNOSTIC_REASONS = ["not_required", "fresh_context", "unavailable", "uncertain", "observer_lost", "recording_gap", "target_changed", "already_settled", "already_requested", "suspend", "destroy", "session_metadata_unavailable", "session_transcript_invalid", "session_resume_failed"] as const;
 export type DiagnosticAction = typeof DIAGNOSTIC_ACTIONS[number];
@@ -28,7 +28,7 @@ export interface DiagnosticBulkProgress {
   unknown: number;
   childrenUnrecorded: number;
 }
-export const DIAGNOSTIC_TARGET_REASONS = ["already_running", "already_idle", "offline", "uncertain", "unconfigured", "new_session_required", "unavailable"] as const;
+export const DIAGNOSTIC_TARGET_REASONS = ["already_running", "already_idle", "busy", "offline", "uncertain", "unconfigured", "new_session_required", "unavailable"] as const;
 export interface DiagnosticTargetResult {
   outcome: "started" | "stopped" | "skipped" | "failed";
   reason?: typeof DIAGNOSTIC_TARGET_REASONS[number];
@@ -184,20 +184,20 @@ export function diagnosticRecord(input: unknown): DiagnosticRecord {
   if (outcome === "unknown" && value.finishedAt !== undefined) throw new Error("Unknown diagnostic cannot assert a finish time");
   let bulk: DiagnosticBulkProgress | undefined;
   if (value.bulk !== undefined) {
-    if (!value.bulk || typeof value.bulk !== "object" || !["bulk_start", "bulk_stop"].includes(String(value.action))) throw new Error("Invalid diagnostic bulk");
+    if (!value.bulk || typeof value.bulk !== "object" || !["bulk_start", "bulk_stop", "bulk_replace", "bulk_replace_fresh"].includes(String(value.action))) throw new Error("Invalid diagnostic bulk");
     const raw = value.bulk as Record<string, unknown>;
     bulk = { targets: number(raw.targets), completed: number(raw.completed), started: number(raw.started), stopped: number(raw.stopped),
       skipped: number(raw.skipped), failed: number(raw.failed), unknown: number(raw.unknown), childrenUnrecorded: number(raw.childrenUnrecorded) };
     if (bulk.completed > bulk.targets || bulk.started + bulk.stopped + bulk.skipped + bulk.failed !== bulk.completed
       || bulk.unknown > bulk.completed || bulk.childrenUnrecorded > bulk.completed
-      || (value.action === "bulk_start" && bulk.stopped !== 0) || (value.action === "bulk_stop" && bulk.started !== 0)
+      || (["bulk_start", "bulk_replace", "bulk_replace_fresh"].includes(String(value.action)) && bulk.stopped !== 0) || (value.action === "bulk_stop" && bulk.started !== 0)
       || ((outcome === "succeeded" || outcome === "failed") && bulk.completed !== bulk.targets)
       || (outcome === "succeeded" && (bulk.unknown !== 0 || bulk.failed !== 0))) throw new Error("Invalid diagnostic bulk totals");
   }
   let bulkTarget: DiagnosticTargetResult | undefined;
   if (value.bulkTarget !== undefined) {
     if (!value.bulkTarget || typeof value.bulkTarget !== "object" || value.parentOperationId === undefined || bulk !== undefined
-      || !["start", "resume", "stop"].includes(String(value.action))) throw new Error("Invalid diagnostic bulk target");
+      || !["start", "resume", "stop", "replace", "replace_fresh"].includes(String(value.action))) throw new Error("Invalid diagnostic bulk target");
     const raw = value.bulkTarget as Record<string, unknown>;
     bulkTarget = { outcome: member(raw.outcome, ["started", "stopped", "skipped", "failed"]),
       ...(raw.reason === undefined ? {} : { reason: member(raw.reason, DIAGNOSTIC_TARGET_REASONS) }) };
