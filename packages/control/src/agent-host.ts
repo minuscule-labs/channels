@@ -743,6 +743,14 @@ export class LocalAgentHost {
     return this.runBulkLifecycle("start", conversationId, actorIdentityId);
   }
 
+  async replaceAllConversationAgents(
+    conversationId: string,
+    actorIdentityId: string,
+    contextMode: RuntimeSessionContextMode,
+  ): Promise<LocalBulkAgentLifecycleResult[]> {
+    return this.runBulkLifecycle("replace", conversationId, actorIdentityId, contextMode);
+  }
+
   async stopAllConversationAgents(
     conversationId: string,
     actorIdentityId: string,
@@ -1049,6 +1057,7 @@ export class LocalAgentHost {
     actorIdentityId: string,
     contextMode: RuntimeSessionContextMode = "with_context",
     expectedBinding?: Pick<ConversationAgentBindingRecord, "id" | "generation" | "state">,
+    diagnostic?: BulkDiagnosticContext,
   ): Promise<void> {
     return this.exclusive(this.bindingKey(conversationId, agentIdentityId), async () => {
       let session: ManagedRuntimeSession | undefined;
@@ -1091,7 +1100,7 @@ export class LocalAgentHost {
         previousSessionId = previous.runtimeSessionId;
         await this.assertBindingsIdle([previous], previous.id);
         const authored = await this.authoredLaunchContext(context.conversation, context.agentConfig);
-        observation = this.observeLifecycle(workspaceId, conversationId, agentIdentityId, contextMode === "fresh" ? "replace_fresh" : "replace", previous);
+        observation = this.observeLifecycle(workspaceId, conversationId, agentIdentityId, contextMode === "fresh" ? "replace_fresh" : "replace", previous, undefined, diagnostic);
         mutationStarted = true;
         // Fence the old route durably before selecting the activation boundary. A
         // failed launch stays fenced and can be resolved by explicit replacement.
@@ -2227,28 +2236,31 @@ export class LocalAgentHost {
   }
 
   private async runBulkLifecycle(
-    action: "start" | "stop",
+    action: "start" | "stop" | "replace",
     conversationId: string,
     actorIdentityId: string,
+    contextMode: RuntimeSessionContextMode = "with_context",
   ): Promise<LocalBulkAgentLifecycleResult[]> {
     let workspaceId: string | undefined;
     let observation: RecordedOperation | undefined;
     const progress: DiagnosticBulkProgress = { targets: 0, completed: 0, started: 0, stopped: 0, skipped: 0, failed: 0, unknown: 0, childrenUnrecorded: 0 };
     let unfulfilled = false;
-    const aggregateAction = action === "start" ? "agents.bulk-started" : "agents.bulk-stopped";
-    const itemAction = action === "start" ? "agent.session.bulk-started" : "agent.session.bulk-stopped";
+    const aggregateAction = action === "replace" ? "agents.bulk-replaced" : action === "start" ? "agents.bulk-started" : "agents.bulk-stopped";
+    const itemAction = action === "replace" ? "agent.session.bulk-replaced" : action === "start" ? "agent.session.bulk-started" : "agent.session.bulk-stopped";
     try {
       const targets = await this.bulkTargets(conversationId, actorIdentityId);
       workspaceId = targets.workspaceId;
       // The aggregate is scoped to its initiating human; children retain each target's scope.
-      observation = this.observeLifecycle(workspaceId, conversationId, actorIdentityId, action === "start" ? "bulk_start" : "bulk_stop");
+      observation = this.observeLifecycle(workspaceId, conversationId, actorIdentityId, action === "replace" ? contextMode === "fresh" ? "bulk_replace_fresh" : "bulk_replace" : action === "start" ? "bulk_start" : "bulk_stop");
       progress.targets = targets.targets.length;
       observation?.bulkProgress(progress);
       const results = await this.mapBounded(targets.targets, 3, async (target) => {
         const diagnostic: BulkDiagnosticContext = { parentOperationId: observation?.operationId };
         let result: LocalBulkAgentLifecycleResult;
         try {
-          result = action === "start"
+          result = action === "replace"
+            ? await this.bulkReplaceOne(conversationId, targets.workspaceId, target, actorIdentityId, contextMode, diagnostic)
+            : action === "start"
             ? await this.bulkStartOne(conversationId, targets.workspaceId, target, actorIdentityId, diagnostic)
             : await this.bulkStopOne(conversationId, target, actorIdentityId, diagnostic);
         } catch {
@@ -2258,11 +2270,11 @@ export class LocalAgentHost {
         }
         const knownSatisfied = result.outcome === "started" || result.outcome === "stopped"
           || (result.outcome === "skipped" && (result.reason === "already_idle" || result.reason === "already_running"));
-        const outcome = diagnostic.outcome ?? (knownSatisfied ? "succeeded" : result.reason === "unconfigured" || result.reason === "new_session_required" ? "failed" : "unknown");
+        const outcome = diagnostic.outcome ?? (knownSatisfied ? "succeeded" : result.reason === "unconfigured" || result.reason === "new_session_required" || result.reason === "busy" ? "failed" : "unknown");
         if (!diagnostic.operation) {
           // Skips and pre-admission snapshot/configuration failures still get explicit children.
           diagnostic.operation = this.observeLifecycle(targets.workspaceId, conversationId, target.identityId,
-            action === "stop" ? "stop" : !target.duplicate && target.binding?.state === "paused" ? "resume" : "start", target.duplicate ? undefined : target.binding,
+            action === "replace" ? contextMode === "fresh" ? "replace_fresh" : "replace" : action === "stop" ? "stop" : !target.duplicate && target.binding?.state === "paused" ? "resume" : "start", target.duplicate ? undefined : target.binding,
             { parentOperationId: diagnostic.parentOperationId });
           diagnostic.operation?.requestFinished("not_applicable");
           diagnostic.operation?.targetResult(result);
@@ -2387,6 +2399,49 @@ export class LocalAgentHost {
       return error instanceof BulkSnapshotChangedError
         ? { identityId, outcome: "skipped", reason: "uncertain" }
         : { identityId, outcome: "failed", reason: "unavailable" };
+    }
+  }
+
+  private async bulkReplaceOne(
+    conversationId: string,
+    workspaceId: string,
+    target: BulkLifecycleTarget,
+    actorIdentityId: string,
+    contextMode: RuntimeSessionContextMode,
+    diagnostic: BulkDiagnosticContext,
+  ): Promise<LocalBulkAgentLifecycleResult> {
+    const { identityId, binding } = target;
+    if (target.duplicate || binding?.state === "replacing" || binding?.state === "stopping") {
+      return { identityId, outcome: "skipped", reason: "uncertain" };
+    }
+    const conversation = await this.options.client.getConversation(conversationId);
+    const config = await conversationAgentConfiguration(this.options.store, workspaceId,
+      conversation.thread?.parentConversationId ?? conversationId, identityId);
+    if (!config || config.status !== "active" || !config.runtimeAdapter
+      || !launchableRuntime(this.options.runtimes[config.runtimeAdapter])) {
+      return { identityId, outcome: "skipped", reason: "unconfigured" };
+    }
+    if (binding) {
+      const runtime = this.options.runtimes[binding.runtimeAdapter];
+      if (!launchableRuntime(runtime)) return { identityId, outcome: "skipped", reason: "unavailable" };
+      try {
+        if (binding.state !== "disabled" && await this.runtimeStatus(runtime, binding.runtimeSessionId) === "working") {
+          return { identityId, outcome: "skipped", reason: "busy" };
+        }
+      } catch { return { identityId, outcome: "skipped", reason: "uncertain" }; }
+    }
+    try {
+      // Paused bindings are deliberately replaced, never resumed, in either mode.
+      // Individual operations revalidate authority/configuration and the exact
+      // binding snapshot under their existing per-target admission fence.
+      if (binding) await this.replaceConversationAgent(conversationId, identityId, actorIdentityId, contextMode, binding, diagnostic);
+      else await this.startConversationAgent(conversationId, identityId, actorIdentityId, contextMode, null, diagnostic);
+      return { identityId, outcome: "started" };
+    } catch (error) {
+      if (error instanceof BulkSnapshotChangedError || (error instanceof LocalConfigurationRequestError && error.actionOutcome === "unconfirmed")) {
+        return { identityId, outcome: "skipped", reason: "uncertain" };
+      }
+      return { identityId, outcome: "failed", reason: "unavailable" };
     }
   }
 

@@ -23,6 +23,7 @@ import {
   missingSkillsMessage,
 } from "../lib/launch-profile";
 import { queryKeys } from "../lib/query-keys";
+import { clearConfigurationWarning, optionalLocalStorage, readConfigurationWarning, rememberConfigurationWarning } from "../lib/browser-storage";
 import { LocalControlClientError } from "@minu/channels-control/client";
 import { WorkspaceAgentSkills } from "./workspace-agent-skills";
 import { AddAccountAgentForm } from "./add-account-agent-form";
@@ -704,7 +705,7 @@ export function AgentCreatePage() {
                 mode="agent"
                 onCreated={(identity, _member, configurationWarning) => {
                   if (configurationWarning) {
-                    localStorage.setItem(`minu-channels:agent-configuration-warning:${identity.id}`, configurationWarning);
+                    rememberConfigurationWarning(optionalLocalStorage, identity.id, configurationWarning);
                     void navigate({
                       to: "/app/workspaces/$workspaceId/agents/$agentId",
                       params: { workspaceId, agentId: identity.id },
@@ -735,8 +736,7 @@ export function AgentCreatePage() {
 
 export function AgentDetailPage() {
   const { workspaceId, agentId } = useParams({ from: "/app/workspaces/$workspaceId/agents/$agentId" });
-  const warningKey = `minu-channels:agent-configuration-warning:${agentId}`;
-  const [configurationWarning, setConfigurationWarning] = useState(() => localStorage.getItem(warningKey));
+  const [configurationWarning, setConfigurationWarning] = useState(() => readConfigurationWarning(optionalLocalStorage, agentId));
   const data = useAgentManagementData(workspaceId);
   if (data.pending || (!data.agents.some(({ identity }) => identity.id === agentId) && data.configuration.isFetching)) {
     return <div className="grid h-full place-items-center text-sm text-[var(--muted)]">Loading agent…</div>;
@@ -777,7 +777,7 @@ export function AgentDetailPage() {
               workspaceId={workspaceId}
               agent={agent.config}
               onConfigurationSaved={() => {
-                localStorage.removeItem(warningKey);
+                clearConfigurationWarning(optionalLocalStorage, agentId);
                 setConfigurationWarning(null);
               }}
             />

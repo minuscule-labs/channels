@@ -398,6 +398,8 @@ export interface LocalControlCapabilities {
     agentStop: boolean;
     agentBulkStart: boolean;
     agentBulkStop: boolean;
+    agentBulkReplace?: boolean;
+    agentBulkFresh?: boolean;
     steer: boolean;
     interrupt: boolean;
     reconnect: boolean;
@@ -471,7 +473,7 @@ export interface LocalConversationAgent {
   diagnostics?: LocalAgentDiagnostics;
 }
 
-export type LocalAgentAction = "start" | "start-fresh" | "reconnect" | "replace" | "replace-fresh" | "stop" | "stop-runtime" | "restart-runtime" | "cancel" | "start-all" | "stop-all";
+export type LocalAgentAction = "start" | "start-fresh" | "reconnect" | "replace" | "replace-fresh" | "stop" | "stop-runtime" | "restart-runtime" | "cancel" | "start-all" | "stop-all" | "replace-all" | "replace-all-fresh";
 
 /** An exact browser intent. Reuse its ID only to inspect it, never to retry an uncertain mutation. */
 export interface LocalAgentActionInput {
@@ -671,6 +673,7 @@ export interface LocalConversationTurnFailuresResponse {
 export type LocalBulkAgentLifecycleReason =
   | "already_running"
   | "already_idle"
+  | "busy"
   | "unconfigured"
   | "offline"
   | "new_session_required"

@@ -68,6 +68,7 @@ test.describe("shared playbook message flow", () => {
     await expect(article.getByLabel("Attached skill")).not.toContainText("r1");
     await page.screenshot({ path: info.outputPath("channel-wide-skill-sent.png") });
 
+    await pick(page, "Workspace");
     await message(page).fill("@owner For your review");
     await expect(sendSkill(page)).toBeEnabled();
     await sendSkill(page).click();
@@ -240,7 +241,7 @@ test("skill mentions use ordinary editing rules, ignore quoted/code context, and
   expect((await metrics(request, data)).calls[0]!.identityId).toBe(data.observerId);
   expect((await metrics(request, data)).sessions).toBe(sessions);
   expect(JSON.stringify(await messages(request, data.parentId))).not.toMatch(/PRIVATE_.*PROCEDURE|private-browser/);
-  await removeSkill(page);
+  await expect(page.getByLabel("Selected skill")).toHaveCount(0);
   await message(page).fill("Sticky ordinary follow-up");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(message(page)).toHaveValue("");
@@ -256,13 +257,14 @@ test("skill mentions use ordinary editing rules, ignore quoted/code context, and
 
 test("multi-recipient skill sends and Channel-wide drafts do not replace the single sticky target", async ({ page, request }) => {
   const data = await setup(page, request);
-  await pick(page, "Channel");
   for (const body of ["@selected Set sticky", "@selected @observer Both agents"]) {
+    await pick(page, "Channel");
     await message(page).fill(body);
     await page.getByRole("button", { name: "Send skill" }).click();
     await published(page);
     await expect(message(page)).toHaveValue("");
   }
+  await pick(page, "Channel");
   await message(page).fill("@channel Channel-wide draft");
   await expect(sendSkill(page)).toBeEnabled();
   await message(page).fill("@missing Unknown recipient");
@@ -283,7 +285,7 @@ test("new active mentions entered with a slash draft replace the prior sticky re
   await message(page).fill("@observer Establish sticky B");
   await page.getByRole("button", { name: "Send skill" }).click();
   await published(page);
-  await removeSkill(page);
+  await expect(page.getByLabel("Selected skill")).toHaveCount(0);
   const context = "@selected New recipient supplied with slash draft";
   await message(page).fill(`/Channel\n${context}`);
   await page.getByRole("listbox", { name: "Skill suggestions" }).getByRole("option").click();
@@ -301,6 +303,7 @@ test("observed empty-argument multi-target receipts do not restore targets into 
   await message(page).fill("@selected Establish sticky A");
   await page.getByRole("button", { name: "Send skill" }).click();
   await published(page);
+  await pick(page, "Channel");
   await message(page).fill("@selected @observer Current recipients");
   await removeSkill(page);
   await pick(page, "Channel"); // Query-only entry must preserve A+B even with empty arguments.
@@ -311,9 +314,10 @@ test("observed empty-argument multi-target receipts do not restore targets into 
   expect(before).toHaveLength(2);
   expect(before.find(row => row.body.startsWith("Use playbook:"))!.to.sort()).toEqual([data.selectedId, data.observerId].sort());
   await page.reload();
+  await expect(page.getByLabel("Selected skill")).toHaveCount(0);
   await message(page).fill("Fresh mention-free follow-up");
-  await page.getByRole("button", { name: "Send skill" }).click();
-  await published(page);
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(message(page)).toHaveValue("");
   const trigger = (await messages(request, data.parentId)).find(row => row.body === "Fresh mention-free follow-up")!;
   expect(trigger.to).toEqual([data.selectedId]);
   await expect.poll(async () => (await metrics(request, data)).calls.filter(call => call.turnId.endsWith(`:${trigger.id}`)).map(call => call.identityId)).toEqual([data.selectedId]);
@@ -382,13 +386,20 @@ test("successful skill sends hide recovery controls in flight, after completion 
     release();
     await published(page);
     await expect(message(page)).toHaveValue("");
+    await expect(page.getByLabel("Selected skill")).toHaveCount(0);
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith(".skill")))).toEqual([]);
+    await expect(page.getByLabel("Attached skill")).toHaveText("Decision");
     await page.reload();
     await published(page);
-    await message(page).fill("Second successful task");
-    await page.getByRole("button", { name: "Send skill" }).click();
-    await published(page);
+    await expect(page.getByLabel("Selected skill")).toHaveCount(0);
+    await expect(page.getByLabel("Attached skill")).toHaveText("Decision");
+    await message(page).fill("Second ordinary task");
+    await page.getByRole("button", { name: "Send message" }).click();
     await expect(message(page)).toHaveValue("");
-    await expect.poll(async () => (await messages(request, data.parentId)).filter(row => row.authoredInvocationId).length).toBe(2);
+    const history = await messages(request, data.parentId);
+    expect(history.filter(row => row.authoredInvocationId)).toHaveLength(1);
+    expect(history.find(row => row.body === "Second ordinary task")?.authoredInvocationId).toBeUndefined();
+    expect(history.some(row => row.body === "Second ordinary task")).toBe(true);
   } finally { release(); }
 });
 
@@ -447,11 +458,20 @@ test("committed lost publication acknowledgment survives reload and inspection n
   await page.getByRole("button", { name: "Send skill" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Submission unconfirmed" })).toBeVisible();
   await expect(page.getByLabel("Skill receipt").getByRole("button", { name: "New request" })).toBeDisabled();
+  await expect(page.getByLabel("Selected skill")).toHaveText("Decision");
+  const savedRequest = await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.endsWith(".skill-request")));
   await page.reload();
   await expect(message(page)).toHaveValue("@selected Uncertain publication");
+  await expect(page.getByLabel("Selected skill")).toHaveText("Decision");
+  expect(await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.endsWith(".skill-request")))).toEqual(savedRequest);
   await page.getByRole("button", { name: "Inspect receipt" }).click();
   await published(page);
   await expect(message(page)).toHaveValue("");
+  await expect(page.getByLabel("Selected skill")).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith(".skill")))).toEqual([]);
+  await page.reload();
+  await expect(page.getByLabel("Selected skill")).toHaveCount(0);
+  await expect(page.getByLabel("Attached skill")).toHaveText("Decision");
   expect(publications).toBe(1);
   await expect.poll(async () => (await metrics(request, data)).calls.length).toBe(1);
 });
@@ -497,6 +517,11 @@ test("inspection preserves a newer draft and never republishes the original", as
     release();
     await published(page);
     await expect(message(page)).toHaveValue("@observer A newer draft");
+    await expect(page.getByLabel("Selected skill")).toHaveText("Decision");
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith(".skill")))).toHaveLength(1);
+    await page.reload();
+    await expect(message(page)).toHaveValue("@observer A newer draft");
+    await expect(page.getByLabel("Selected skill")).toHaveText("Decision");
     expect((await metrics(request, data)).calls).toHaveLength(1);
     await expect(page.getByRole("button", { name: "Send skill" })).toBeEnabled();
   } finally { release(); }

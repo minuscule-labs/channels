@@ -823,15 +823,11 @@ export class ConversationService {
   async listThreads(conversationId: string): Promise<ConversationThread[]> {
     const parent = await this.getConversationMetadata(conversationId);
     if (parent.thread) throw new ConversationValidationError("Nested threads are not supported");
-    const children = (await this.storage.listWorkspaceConversations(parent.workspaceId))
-      .filter((conversation) => conversation.thread?.parentConversationId === conversationId);
-    return Promise.all(children.map(async (child) => ({
+    return (await this.storage.listThreadSummaries(conversationId)).map(child => ({
       ...child,
       participants: parent.participants,
       rosterRevision: parent.rosterRevision,
-      thread: child.thread!,
-      replyCount: (await this.storage.listMessages(child.id))!.length,
-    })));
+    }));
   }
 
   async createThread(conversationId: string, input: CreateThreadInput): Promise<ConversationThread> {

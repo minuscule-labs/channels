@@ -32,7 +32,9 @@ export type LocalControlAuditAction =
   | "agent.session.bulk-started"
   | "agent.session.bulk-stopped"
   | "agents.bulk-started"
-  | "agents.bulk-stopped";
+  | "agents.bulk-stopped"
+  | "agents.bulk-replaced"
+  | "agent.session.bulk-replaced";
 
 export interface LocalControlAuditEvent {
   action: LocalControlAuditAction;
@@ -47,6 +49,7 @@ export interface LocalControlAuditEvent {
     | "unavailable"
     | "already_running"
     | "already_idle"
+    | "busy"
     | "unconfigured"
     | "offline"
     | "new_session_required"

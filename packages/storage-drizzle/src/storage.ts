@@ -19,6 +19,7 @@ import type {
   ConversationLifecycle,
   ConversationMessage,
   ConversationMetadata,
+  ConversationThread,
   ConversationRosterUpdateResult,
   ConversationStorage,
   Identity,
@@ -813,6 +814,32 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     const conversation = await this.getConversation(threadId);
     if (!conversation) throw new ConversationThreadUnavailableError("Committed thread unavailable");
     return { conversation, created };
+  }
+
+  async listThreadSummaries(parentConversationId: string): Promise<ConversationThread[]> {
+    const parent = await this.getConversationMetadata(parentConversationId);
+    if (!parent) return [];
+    // Filter children in storage and count through the existing message
+    // conversation/sequence index. Never project reply bodies/attachments or
+    // use nextSequence as a row count.
+    const children = await this.database.select({
+      conversation: schema.conversations,
+      replyCount: sql<number>`(select count(*) from messages where messages.conversation_id = conversations.id)`.mapWith(Number),
+    }).from(schema.conversations)
+      .where(eq(schema.conversations.parentConversationId, parentConversationId))
+      .orderBy(asc(schema.conversations.createdAt));
+    return children.filter(({ conversation }) => conversation.rootMessageId !== null).map(({ conversation, replyCount }) => ({
+      ...threadMetadata(conversation),
+      id: conversation.id,
+      workspaceId: conversation.workspaceId ?? "legacy-default-workspace",
+      name: conversation.name,
+      folderId: conversation.folderId,
+      createdAt: conversation.createdAt,
+      participants: parent.participants.map(participant => ({ ...participant })),
+      rosterRevision: parent.rosterRevision,
+      thread: threadMetadata(conversation).thread!,
+      replyCount,
+    }));
   }
 
   async listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]> {

@@ -313,6 +313,8 @@ export function ConversationComposer({
     if (currentSkillKey.current !== key) return;
     setSkillError(undefined);
     if (request.publication?.status === "observed" && requestMatchesDraft(request)) {
+      setSkill(undefined);
+      localStorage.removeItem(skillKey);
       setBody(""); setCursor(0);
       setManualTargets(undefined);
       writeRecipientOverride(`${storageKey}.recipients`, "");

@@ -7,13 +7,13 @@ interface ActionEntry {
   completion: Promise<LocalBulkAgentLifecycleResult[] | undefined>;
 }
 
-const actions = new Set(["start", "start-fresh", "reconnect", "replace", "replace-fresh", "stop", "stop-runtime", "restart-runtime", "cancel", "start-all", "stop-all"]);
+const actions = new Set(["start", "start-fresh", "reconnect", "replace", "replace-fresh", "stop", "stop-runtime", "restart-runtime", "cancel", "start-all", "stop-all", "replace-all", "replace-all-fresh"]);
 const validId = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
 export function agentActionInput(input: unknown): LocalAgentActionInput {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new LocalConfigurationRequestError("Invalid participant action", 400, "invalid");
   const value = input as Record<string, unknown>;
-  const bulk = value.action === "start-all" || value.action === "stop-all";
+  const bulk = value.action === "start-all" || value.action === "stop-all" || value.action === "replace-all" || value.action === "replace-all-fresh";
   if (Object.keys(value).some(key => !["requestId", "action", "identityId"].includes(key))
     || !validId(value.requestId) || typeof value.action !== "string" || !actions.has(value.action)
     || (bulk ? value.identityId !== undefined : !validId(value.identityId))) {

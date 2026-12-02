@@ -1,0 +1,355 @@
+{
+  "branch": "codex/ui-backend-polish",
+  "worktree": "/Users/davidkennedy/.codex/worktrees/ui-backend-polish/channels",
+  "base": "bf27f52ec404b6e2b6e42a3a53aa2c444f34e27b",
+  "notes": {
+    "folderId": "folder_01a232146717742ab010d8a23045c906",
+    "boardFolderId": "folder_01a2321559e5739b867000f9085c9608",
+    "planNoteId": "note_01a23217470577dc9f5e304e717a8bca",
+    "parentNoteId": "note_01a23217940e751d89f3a4bdaf03eaab",
+    "indexNoteId": "note_01a23219a5027259a3f23ec5c170088b",
+    "tasks": [
+      {
+        "key": "UP-00",
+        "title": "Review existing unread and failure fixes",
+        "status": "Done — focused acceptance passed; full CI outstanding",
+        "owner": "coworker + verifier",
+        "dependencies": [],
+        "section": 0,
+        "acceptance": "Review the four existing modified files without discarding them. Confirm duplicate/missing-trigger failure handling and visible timeline-end read acknowledgement. Inspect existing 13-unit/2-browser/database-reopen evidence; run only checks justified by new changes. Record gaps; full CI remains outstanding.",
+        "noteId": "note_01a23217f1d675c09e47dc60591d2c05",
+        "url": "https://notes.minusculelabs.com/notes/note_01a23217f1d675c09e47dc60591d2c05",
+        "rootMessageId": "message_01a2321dedaa76ca96c7ea819ea9b986",
+        "rootSequence": 3,
+        "threadId": "conversation_01a2321dedbe744085c4e8bf50271004",
+        "threadUrl": "http://minu-channels.localhost:47412/app/workspaces/workspace_a78250e9f78645228311a09f86974868/conversations/conversation_0f897a570db24c77b1b053c296cce022?threadId=conversation_01a2321dedbe744085c4e8bf50271004#message-3",
+        "initialSummaryMessageId": "message_01a232201baf74eaa5d1db0ba7cfa293"
+      },
+      {
+        "key": "UP-01",
+        "title": "Fix workspace switch ordering and retry feedback",
+        "status": "Done — focused acceptance passed; full CI outstanding",
+        "owner": "sol-med",
+        "dependencies": [],
+        "section": 1,
+        "acceptance": "Ensure the latest workspace selection wins despite out-of-order responses. Show failed loads with Retry and keep the current workspace usable. Cover settings Back/index callers and coherent remembered selection. Use deferred-response browser coverage and web type checks.",
+        "noteId": "note_01a23217fa8772298e46e0851ff93e0f",
+        "url": "https://notes.minusculelabs.com/notes/note_01a23217fa8772298e46e0851ff93e0f",
+        "rootMessageId": "message_01a2321dedcc71b0b05b1564723ceb56",
+        "rootSequence": 4,
+        "threadId": "conversation_01a2321dedd3760da7a73e90dfc82062",
+        "threadUrl": "http://minu-channels.localhost:47412/app/workspaces/workspace_a78250e9f78645228311a09f86974868/conversations/conversation_0f897a570db24c77b1b053c296cce022?threadId=conversation_01a2321dedd3760da7a73e90dfc82062#message-4",
+        "initialSummaryMessageId": "message_01a232201bc176cb9560967fe36fac1f"
+      },
+      {
+        "key": "UP-02",
+        "title": "Explain parent versus thread unread totals",
+        "status": "Done — focused acceptance passed; full CI outstanding",
+        "owner": "sol-med",
+        "dependencies": [
+          "UP-01"
+        ],
+        "section": 2,
+        "acceptance": "Expose parent-message and thread-reply breakdown in badge text/accessibility while preserving server totals and independent read scopes. Correct docs/activity-inbox.md. Add focused projection tests and one wiring case; do not introduce implicit mark-all-read.",
+        "noteId": "note_01a23217ff687074ae0644072415135a",
+        "url": "https://notes.minusculelabs.com/notes/note_01a23217ff687074ae0644072415135a"
+      },
+      {
+        "key": "UP-03",
+        "title": "Show unread synchronization failures and recovery",
+        "status": "Done — focused acceptance passed; full CI outstanding",
+        "owner": "sol-med",
+        "dependencies": [
+          "UP-01"
+        ],
+        "section": 2,
+        "acceptance": "Distinguish unavailable initial counts from confirmed zero and stale cached counts from a successful refresh. Add navigation Retry. Verify initial/refresh failure and recovery without changing read cursors.",
+        "noteId": "note_01a2321806d270bc83fb8118a620a42a",
+        "url": "https://notes.minusculelabs.com/notes/note_01a2321806d270bc83fb8118a620a42a"
+      },
+      {
+        "key": "UP-04",
+        "title": "Implement backend bulk Fresh/context session operations",
+        "status": "Done — focused acceptance passed; full CI outstanding",
+        "owner": "sol-med",
+        "dependencies": [],
+        "section": 3,
+        "acceptance": "Extend authenticated lifecycle action contracts, validation, host bulk execution and receipts for both context modes. Define bound/unbound/paused eligibility, preserve Fresh exclusions and per-target fences/results. Reconcile lost acceptance with the same request identity. Preserve existing bulk Start/Stop behavior.",
+        "noteId": "note_01a232180c6d7098affd56f48cb2b754",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232180c6d7098affd56f48cb2b754"
+      },
+      {
+        "key": "UP-05",
+        "title": "Add bulk session menu, confirmations and exact-mode retry",
+        "status": "In Progress",
+        "owner": "Opus UI",
+        "dependencies": [
+          "UP-04"
+        ],
+        "section": 3,
+        "acceptance": "Expose eligible counts and one group confirmation in Participants actions. Scope to the current conversation/thread. Preserve mode in pending/results and retry only failed targets; Fresh retry must remain Fresh. Reconcile unconfirmed targets before attempting another replacement. Add representative keyboard/browser wiring and focused web state tests.",
+        "noteId": "note_01a23218113371ad8b232f126e6dc0d8",
+        "url": "https://notes.minusculelabs.com/notes/note_01a23218113371ad8b232f126e6dc0d8"
+      },
+      {
+        "key": "UP-06",
+        "title": "Persist safe lifecycle marker facts and restart outcomes",
+        "status": "Backlog",
+        "owner": "sol-med",
+        "dependencies": [],
+        "section": 4,
+        "acceptance": "Define minimal member-safe durable lifecycle marker projection, exact conversation/participant boundaries, stable IDs, confirmed/failed/unknown outcomes, authorization and crash/reconnect reconciliation. Distinguish resume from recovery replacement and actual handoff presence. Select store/publication ownership explicitly; never expose raw diagnostics or private IDs.",
+        "noteId": "note_01a2321816877262803d2e8260f789db",
+        "url": "https://notes.minusculelabs.com/notes/note_01a2321816877262803d2e8260f789db"
+      },
+      {
+        "key": "UP-07",
+        "title": "Render compact lifecycle insights in parent/thread timelines",
+        "status": "Backlog",
+        "owner": "sol-med",
+        "dependencies": [
+          "UP-06"
+        ],
+        "section": 4,
+        "acceptance": "Render quiet anchored markers for confirmed restart, recovery, Fresh/context replacement, handoff and reconnect. Group bulk outcomes, expand details, deduplicate reloads and preserve scope. Exclude routine markers from unread counts, sounds, prompts and wakeups. Preserve visible-end/read guards.",
+        "noteId": "note_01a232181bbd766b9c6e5579956f5f7d",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232181bbd766b9c6e5579956f5f7d"
+      },
+      {
+        "key": "UP-08",
+        "title": "Add capability-backed Runtime compaction observations",
+        "status": "Backlog",
+        "owner": "sol-med + verifier",
+        "dependencies": [],
+        "section": 4,
+        "acceptance": "Audit pinned Runtime and supported harness sources. Normalize verified compaction start/completion/failure with explicit unsupported coverage, not token-drop inference or transcript scraping. Keep private event-ring contract separate. Verify one actual adapter observation flow before promising parity or pinning a new Runtime.",
+        "noteId": "note_01a23218202472d09ea3b884bf22d3c9",
+        "url": "https://notes.minusculelabs.com/notes/note_01a23218202472d09ea3b884bf22d3c9"
+      },
+      {
+        "key": "UP-09",
+        "title": "Define and implement verified session handoff",
+        "status": "Backlog",
+        "owner": "sol-med",
+        "dependencies": [],
+        "section": 4,
+        "acceptance": "Resolve whether New session with context is promoted or replaced by one clear Handoff action. Require a bounded continuity brief and verified successor activation; distinguish public-only summary from outgoing private working state. Keep Fresh/thread/privacy boundaries and one writer. Required-brief failure must not silently become successful handoff.",
+        "noteId": "note_01a2321824a97278a332fee8cc94f4ce",
+        "url": "https://notes.minusculelabs.com/notes/note_01a2321824a97278a332fee8cc94f4ce"
+      },
+      {
+        "key": "UP-10",
+        "title": "Expose context occupancy separately from token spending",
+        "status": "Backlog",
+        "owner": "sol-med + verifier",
+        "dependencies": [],
+        "section": 4,
+        "acceptance": "Inventory the Runtime pin and in-flight token work first. Add current occupancy, effective capacity, model/activation identity, source/time and verified/estimated/unavailable coverage. Consumption/cache/cumulative usage is not occupancy. Verify adapter sources and stale/model-change behavior before enabling automatic decisions.",
+        "noteId": "note_01a232182da174f9a4c217140842ee4e",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232182da174f9a4c217140842ee4e"
+      },
+      {
+        "key": "UP-11",
+        "title": "Implement automatic handoff policy and durable continuation",
+        "status": "Backlog",
+        "owner": "sol-med",
+        "dependencies": [
+          "UP-09",
+          "UP-10"
+        ],
+        "section": 4,
+        "acceptance": "Implement opt-in backend policy at a measured early threshold with context reserve. At a verified safe boundary preserve queued work, avoid tool replay, verify one successor and persist transition intent/outcome across restarts. Add generation checks, hysteresis/cooldown, loop prevention, lineage-wide budget handling and truthful fallback when native compaction cannot be prevented.",
+        "noteId": "note_01a232183408774c97c476782348e8e6",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232183408774c97c476782348e8e6"
+      },
+      {
+        "key": "UP-12",
+        "title": "Expose handoff policy settings and transition status",
+        "status": "Backlog",
+        "owner": "sol-med",
+        "dependencies": [
+          "UP-07",
+          "UP-11"
+        ],
+        "section": 4,
+        "acceptance": "Provide per-agent opt-in with workspace defaults, observed occupancy/coverage and concise pending/completed/failed handoff status. Reuse manual/bulk semantics and show evidence-backed labels. Prove policy runs with no browser connected; use one browser settings/status case.",
+        "noteId": "note_01a23218387c731e84e8da55e29b5788",
+        "url": "https://notes.minusculelabs.com/notes/note_01a23218387c731e84e8da55e29b5788"
+      },
+      {
+        "key": "UP-13",
+        "title": "Collapse simultaneous failure boxes by triggering message",
+        "status": "Done — focused acceptance passed; full CI outstanding",
+        "owner": "Opus UI",
+        "dependencies": [
+          "UP-00"
+        ],
+        "section": 5,
+        "acceptance": "Use one compact expandable summary per trigger while retaining latest notice per agent, different historical triggers and full diagnostics. Do not infer resolution from idle status. Verify keyboard expansion, correct detail target and read acknowledgement when expanded notices fill the viewport.",
+        "noteId": "note_01a232183da5704e8ea9faba258688df",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232183da5704e8ea9faba258688df"
+      },
+      {
+        "key": "UP-14",
+        "title": "Make optional browser persistence safe and bounded",
+        "status": "Done — focused acceptance passed; full CI outstanding",
+        "owner": "Opus UI",
+        "dependencies": [],
+        "section": 6,
+        "acceptance": "Guard optional get/set failures, validate parsed metadata shape and bound/prune remembered cache with a retention rule. Preserve existing key names and authoritative server read marks. Add throwing-storage/malformed-cache/retention unit cases plus one application wiring case. Leave authority/account namespacing to the hosted plan.",
+        "noteId": "note_01a23218431c726687c09dcff19b8631",
+        "url": "https://notes.minusculelabs.com/notes/note_01a23218431c726687c09dcff19b8631"
+      },
+      {
+        "key": "UP-15",
+        "title": "Count thread replies without loading transcripts",
+        "status": "Done — focused acceptance passed; full CI and performance measurements outstanding",
+        "owner": "sol-med",
+        "dependencies": [],
+        "section": 7,
+        "acceptance": "Add parent-scoped storage summaries/counts with memory/SQLite parity instead of loading every child message/attachment. Preserve reply semantics, roster/task metadata and authorization. Verify no full-transcript read using a spy/query assertion. Compile affected contracts and run focused core/storage tests.",
+        "noteId": "note_01a232184821734889cf504e9e2976bd",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232184821734889cf504e9e2976bd"
+      },
+      {
+        "key": "UP-16",
+        "title": "Measure long-history and remembered-chat loading",
+        "status": "Backlog",
+        "owner": "verifier",
+        "dependencies": [],
+        "section": 8,
+        "acceptance": "Measure requests/bytes and responsiveness on representative long chat and remembered-conversation data using disposable fixtures. Identify actual oldest/newest bootstrap behavior and repeat reconciliation costs. Establish an evidence-backed budget before choosing the loading design; do not claim speedups from code shape alone.",
+        "noteId": "note_01a232184d09751f84ae486277b2994e",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232184d09751f84ae486277b2994e"
+      },
+      {
+        "key": "UP-17",
+        "title": "Bound chat windows and reconcile edits safely",
+        "status": "Backlog",
+        "owner": "sol-med",
+        "dependencies": [
+          "UP-16"
+        ],
+        "section": 8,
+        "acceptance": "Implement recent bounded bootstrap, explicit older paging and targeted linked-message load. Incrementally reconcile new content while retaining edits/cancellations below a cursor and reconnect gap recovery. Preserve drafts, search/Activity/thread targets and current-head read acknowledgement. Add API contracts only where existing pagination cannot express the design.",
+        "noteId": "note_01a2321851f57050aa6e3acbd6631b92",
+        "url": "https://notes.minusculelabs.com/notes/note_01a2321851f57050aa6e3acbd6631b92"
+      },
+      {
+        "key": "UP-18",
+        "title": "Replace background transcript hydration with bounded catch-up",
+        "status": "Backlog",
+        "owner": "sol-med",
+        "dependencies": [
+          "UP-16",
+          "UP-17"
+        ],
+        "section": 8,
+        "acceptance": "Use summary-first navigation and a total-work bound for remembered chats, not merely 100-row per-request pages through all history. Preserve loaded history and the distinction between live arrivals and historical catch-up for sound. Measure before/after bytes/query counts and add focused recovery coverage.",
+        "noteId": "note_01a232185c0476da8922482c630fbbd9",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232185c0476da8922482c630fbbd9"
+      },
+      {
+        "key": "UP-19",
+        "title": "Integrate, review and prepare the combined change",
+        "status": "Backlog",
+        "owner": "Foreman + coworker + verifier",
+        "dependencies": [
+          "UP-00",
+          "UP-01",
+          "UP-02",
+          "UP-03",
+          "UP-04",
+          "UP-05",
+          "UP-06",
+          "UP-07",
+          "UP-08",
+          "UP-09",
+          "UP-10",
+          "UP-11",
+          "UP-12",
+          "UP-13",
+          "UP-14",
+          "UP-15",
+          "UP-16",
+          "UP-17",
+          "UP-18",
+          "UP-20",
+          "UP-21"
+        ],
+        "section": 0,
+        "acceptance": "Reconcile task evidence, exact Channels/Runtime targets, migrations and file ownership. Review combined source and run applicable required CI when ready. Preserve focused local checks; no routine release:check/packaging. Produce a reviewable integration/PR result; do not merge, publish, deploy or release without a separate user instruction.",
+        "noteId": "note_01a232186434718d923a5a39451f65ee",
+        "url": "https://notes.minusculelabs.com/notes/note_01a232186434718d923a5a39451f65ee"
+      },
+      {
+        "key": "UP-20",
+        "title": "Diagnose live native focused-task tool availability",
+        "status": "To Do",
+        "owner": "Foreman + coworker",
+        "dependencies": [],
+        "section": 4,
+        "acceptance": "In the newly created engineering conversation the delegation policy is Allowed and all four managed Pi sessions started, but Foreman's channels_delegate_task call returned 'Native host tool unavailable' and GET threads confirmed no child. Identify the exact running Channels/Runtime artifact, tool-registration/turn-scoping/configuration boundary and a minimal fix with focused evidence. Preserve the original request identity after uncertainty. Do not restart/update the shared service, change global models/credentials, inspect raw private transcripts, or interrupt unrelated work. Use ordinary discussion threads for tracking while this is diagnosed. A live passing create/execute/report/parent-continuation case is required before claiming native delegation works.",
+        "noteId": "note_01a2321de40372fba6c48f637c3c3e93",
+        "url": "https://notes.minusculelabs.com/notes/note_01a2321de40372fba6c48f637c3c3e93"
+      },
+      {
+        "key": "UP-21",
+        "title": "Clear the selected skill after a confirmed send",
+        "status": "Done — focused acceptance passed; full CI outstanding",
+        "owner": "sol-med",
+        "dependencies": [],
+        "section": 9,
+        "acceptance": "After a skill message is successfully published/observed, remove the selected skill chip from that matching conversation/author composer and clear its persisted skill selection so the next message is ordinary and reload does not restore the sent attachment. Keep the sent message's skill badge/metadata unchanged. Preserve the draft, selection and original receipt/request identity on failed, accepted-but-unpublished, or unconfirmed sends. Reconciliation through Inspect receipt should perform the same successful cleanup. A delayed completion must not clear a newer draft/selection or another conversation/author. Preserve normal focus and existing duplicate-send safeguards.",
+        "noteId": "note_01a2322eda0b7424b9cda4ca2c839c3f",
+        "url": "https://notes.minusculelabs.com/notes/note_01a2322eda0b7424b9cda4ca2c839c3f"
+      }
+    ]
+  },
+  "nativeBoardStatus": "awaiting_user_enablement",
+  "channels": {
+    "workspaceId": "workspace_a78250e9f78645228311a09f86974868",
+    "folderId": "folder_01a2321a3e17756b870a48dbdf90d8a0",
+    "conversationId": "conversation_0f897a570db24c77b1b053c296cce022",
+    "created": true,
+    "taskPolicy": "allowed",
+    "agents": {
+      "foreman": "identity_c933edcf6aba483b99cec55912bca211",
+      "implementer": "identity_c3c39fe3c60341b0830183ccb9dee5d3",
+      "reviewer": "identity_e425186d3ae5477ab5f2060ca9cfc9ee",
+      "verifier": "identity_e6792a2e9abb44b1937848dbb4b659e1",
+      "ui": "identity_b2d75d3188234651868940c82ae3f91a"
+    },
+    "url": "http://minu-channels.localhost:47412/app/workspaces/workspace_a78250e9f78645228311a09f86974868/conversations/conversation_0f897a570db24c77b1b053c296cce022",
+    "workingFolderMode": "explicit_absolute_paths_and_command_cwd",
+    "startRequestId": "c0d65a7d-e68e-4bbf-a485-d66a9307e1ba",
+    "startOutcome": [
+      {
+        "identityId": "identity_c933edcf6aba483b99cec55912bca211",
+        "outcome": "started"
+      },
+      {
+        "identityId": "identity_c3c39fe3c60341b0830183ccb9dee5d3",
+        "outcome": "started"
+      },
+      {
+        "identityId": "identity_e425186d3ae5477ab5f2060ca9cfc9ee",
+        "outcome": "started"
+      },
+      {
+        "identityId": "identity_e6792a2e9abb44b1937848dbb4b659e1",
+        "outcome": "started"
+      }
+    ],
+    "kickoffIdempotencyKey": "3df9dfa1-0525-4ca1-8b2f-63092da464d4",
+    "kickoffMessageId": "message_01a2321bfb0a7023b8fa64675a6be570",
+    "kickoffSequence": 1,
+    "nativeDelegationStatus": "unavailable: native tool call returned Native host tool unavailable; ordinary discussion threads created as fallback",
+    "foremanAcknowledged": true,
+    "fallbackCoordinationMessageId": "message_01a2321ef97073969c13d3cb4fd06633",
+    "setupVerifiedAt": "2026-12-01T15:01:34.790Z",
+    "uiStartRequestId": "b0dad249-6a44-4a86-a76f-15759a00d88f",
+    "uiAnnouncementMessageId": "message_01a232432c6a74b78e329ef1136f11d5",
+    "uiAnnouncementSequence": 96
+  }
+}
