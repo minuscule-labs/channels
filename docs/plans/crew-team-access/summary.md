@@ -62,3 +62,9 @@ Application implementation revision: `1290af65a191ee256b9f95503ed89999bce911e9`;
 Pre-CI persistence review reproduced two existing historical-fixture failures: both rewound the journal while leaving0032 team authentication tables, causing migration replay to report `team_auth_accounts already exists`. Corrected only the two fixture setup blocks to remove all seven0032 tables in dependency-safe order before the historical rewind. Production migrations and assertions are unchanged.
 
 Writer verification: affected relay-storage TypeScript compilation and all 11 tests across `account-library`, `agent-account-skills`, `account-principals` and `team-auth` passed. Coordinator independently inspected the exact10-line fixture diff and migration table/foreign-key inventory; whitespace check passed. A broader local suite is not warranted for this fixture-only delta; current-target ready-PR CI remains required after dependency refresh.
+
+## Accepted foundation refresh — 2 December 2026
+
+MC-05 merged into `codex/crew-hosted-pilot` at `2920450143201ed2648f99e23a4b0375a5d276d7` after all seven required CI jobs passed in [run46898035853](https://github.com/minuscule-labs/channels/actions/runs/46898035853). Merged that accepted integration head into this task without conflicts/history rewriting. The refresh changed documentation only: the package, lockfile and CI diff from fixture-fix head `0a38fb5` is empty.
+
+Affected Control/dependency compilation and all11 real-session/setup/invitation/HTTP cases passed on the refreshed tree. The separate11-case storage fixture/migration pass and previous unchanged web/browser acceptance remain applicable; broad current-target CI is triggered on the retargeted ready PR. No deployment, release or installed-service change.

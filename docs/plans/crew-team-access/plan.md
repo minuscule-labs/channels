@@ -46,4 +46,5 @@ Owner authorized continuing the approved buildout. A focused pre-CI persistence 
 - [x] Reproduce with affected storage compilation and the two explicit historical fixture files plus account-principals. Two fixture failures, eight passing cases.
 - [x] Correct only `packages/relay-storage-drizzle/test/{account-library,agent-account-skills}.test.ts`, constructing a valid pre-migration schema by removing0032 tables before replay (or an equally narrow historical-schema fixture correction). Preserve realistic authored/configuration state and existing assertions; do not weaken production migrations with IF NOT EXISTS.
 - [x] Rerun failing files and account-principals/team-auth migration checks after affected storage compilation. Independently inspect the fixture-only diff; document evidence in this plan/summary.
-- [ ] Commit/publish this scoped #150 fix; keep existing dependency until #148 lands, then refresh onto accepted integration and run required CI. No third stacked PR, release or installed-service change.
+- [x] Commit/publish the scoped #150 fixture fix (`0a38fb5`); #148 landed after required CI, and this task refreshed cleanly onto integration `2920450`.
+- [ ] Retarget #150 directly to integration, mark ready and require current-target CI before merge. No third stacked PR, release or installed-service change.
