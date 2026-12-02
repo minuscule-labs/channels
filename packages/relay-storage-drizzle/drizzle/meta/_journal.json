@@ -225,6 +225,13 @@
       "when": 1799539200018,
       "tag": "0031_account_principals",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1799539200019,
+      "tag": "0032_team_auth",
+      "breakpoints": true
     }
   ]
 }

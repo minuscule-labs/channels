@@ -1,3 +1,4 @@
+import { TeamAuthStorage } from "./team-auth-storage.ts";
 import { createClient, type Client, type ResultSet } from "@libsql/client";
 import { randomUUID } from "node:crypto";
 import type {
@@ -406,6 +407,7 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     return (await this.getConversationCreationSetup(setup.workspaceId, setup.conversationId))!;
   }
 
+  readonly teamAuth: TeamAuthStorage;
   readonly accountPrincipals: AccountPrincipalStorage;
   readonly agentCredentials: AgentCredentialStorage;
 
@@ -413,6 +415,7 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     private readonly client: Client,
     private readonly database: LibSQLDatabase<typeof schema>,
   ) {
+    this.teamAuth = new TeamAuthStorage(database);
     this.accountPrincipals = new AccountPrincipalStorage(database);
     this.agentCredentials = new AgentCredentialStorage(database);
   }

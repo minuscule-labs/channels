@@ -1,0 +1,36 @@
+/** Browser-safe access-only DTOs. Never expose provider users, internal email, cookies or session IDs. */
+export type TeamRole = "owner" | "admin" | "member";
+export interface TeamAccount { accountName: string; displayName: string }
+export interface TeamPrincipal { kind: "account"; serviceId: string; accountId: string; identityId: string }
+export interface TeamSession { principal: TeamPrincipal; account: TeamAccount; expiresAt: string }
+export interface TeamWorkspace { id: string; name: string; role: TeamRole }
+export interface TeamMember { identityId: string; displayName: string; role: TeamRole; status: "active" | "disabled"; isCurrentAccount: boolean }
+export interface TeamInvitation { id: string; role: "admin" | "member"; expiresAt: string; createdAt: string; status: "available" | "joining" | "accepted" | "revoked" | "expired" }
+export interface TeamInvitationPreview { workspace: { id: string; name: string }; role: "admin" | "member"; expiresAt: string; status: "available" | "joining" | "accepted" }
+export interface TeamStatus { setupRequired: boolean; session: TeamSession | null }
+export interface TeamCredentials { accountName: string; password: string }
+export interface TeamSetupInput extends TeamCredentials { proof: string; displayName: string; workspaceName: string }
+export interface TeamRegisterInput extends TeamCredentials { token: string; displayName: string }
+export interface TeamSignInResult { session: TeamSession }
+export interface TeamSetupResult extends TeamSignInResult { workspace: TeamWorkspace }
+export interface TeamWorkspaceList { workspaces: TeamWorkspace[] }
+export interface TeamMemberList { members: TeamMember[]; role: TeamRole }
+export interface TeamInvitationList { invitations: TeamInvitation[] }
+/** Only link creation returns the new bearer grant, once, inside its fragment URL. */
+export interface TeamInvitationCreateInput { requestId: string; role: "admin" | "member"; expiresInHours?: number }
+export interface TeamInvitationCreated { invitation: TeamInvitation; invitationUrl: string }
+export interface TeamAcceptResult { workspace: TeamWorkspace; alreadyAccepted: boolean }
+export interface TeamAccessErrorBody { error: string; code: "unauthorized" | "forbidden" | "invalid-input" | "conflict" | "invitation-expired" | "invitation-revoked" | "invitation-used" | "unavailable" | "rate-limited" | "not-found" }
+
+/** Paths use encoded opaque IDs. All mutations are bounded JSON POSTs with exact approved Origin. */
+export const TEAM_ACCESS_PATHS = {
+  status: "/team/api/status",
+  setup: "/team/api/setup",
+  register: "/team/api/register",
+  signIn: "/team/api/sign-in",
+  signOut: "/team/api/sign-out",
+  invitationPreview: "/team/api/invitations/preview",
+  invitationAccept: "/team/api/invitations/accept",
+  invitationResumePreview: "/team/api/invitations/resume-preview",
+  workspaces: "/team/api/workspaces",
+} as const;

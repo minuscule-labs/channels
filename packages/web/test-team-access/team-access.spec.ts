@@ -1,0 +1,177 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+import type { TeamSession } from "@minu/channels-control/team-access-contracts";
+
+const fixture = `http://127.0.0.1:${process.env.MINU_TEST_TEAM_FIXTURE_PORT ?? 59433}`;
+const password = "Crew browser password 123!";
+const expectedScope = (session: TeamSession) => ({ "X-Minu-Team-Account": session.principal.accountId, "X-Minu-Team-Service": session.principal.serviceId });
+
+async function credentials(page: Page, accountName: string, creating = false) {
+  if (creating) await page.getByLabel("Display name", { exact: true }).fill(accountName === "owner" ? "Team Owner" : "Teammate");
+  await page.getByLabel("Account name", { exact: true }).fill(accountName);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+}
+async function createLink(page: Page) {
+  await page.getByRole("button", { name: "Create invitation link", exact: true }).click();
+  const field = page.getByLabel("Invitation link", { exact: true });
+  await expect(field).toBeVisible();
+  return field.inputValue();
+}
+async function focus(page: Page) {
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+}
+
+test.beforeEach(async ({ request }) => { expect((await request.post(`${fixture}/reset`)).ok()).toBe(true); });
+
+test("owner setup, no-email invite review, account switch, membership removal and logout use the real access server", async ({ page, browser, request }, info) => {
+  const { setupUrl } = await (await request.get(`${fixture}/setup`)).json() as { setupUrl: string };
+  const setupToken = new URL(setupUrl).hash;
+  await page.goto(setupUrl);
+  await expect(page).toHaveURL(/\/team\/setup$/);
+  await expect(page.getByRole("heading", { name: "Set up MinuCrew", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
+  await credentials(page, "owner", true);
+  await page.getByLabel("Workspace name", { exact: true }).fill("Crew browser team");
+  await page.getByRole("button", { name: "Create team", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Crew browser team", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }))).not.toContain(setupToken.slice(7));
+  const ownerStatus = await (await page.request.get("/team/api/status")).json() as { session: TeamSession };
+  const workspaceId = (await (await page.request.get("/team/api/workspaces", { headers: expectedScope(ownerStatus.session) })).json()).workspaces[0].id as string;
+  const inviteUrl = await createLink(page);
+  expect(new URL(inviteUrl).pathname).toBe("/team/invite");
+  expect(new URL(inviteUrl).search).toBe("");
+
+  const teammateContext = await browser.newContext();
+  const revokedContext = await browser.newContext();
+  try {
+    const teammate = await teammateContext.newPage();
+    await teammate.goto(inviteUrl);
+    await expect(teammate).toHaveURL(/\/team\/invite$/);
+    await expect(teammate.getByRole("heading", { name: "You’re invited", exact: true })).toBeVisible();
+    await teammate.getByRole("button", { name: "New here? Create account", exact: true }).click();
+    await credentials(teammate, "teammate", true);
+    await teammate.getByRole("button", { name: "Create account", exact: true }).click();
+    await expect(teammate.getByRole("button", { name: "Accept invitation", exact: true })).toBeVisible();
+    const teammateStatus = await (await teammate.request.get(`${new URL(inviteUrl).origin}/team/api/status`)).json() as { session: TeamSession };
+    expect((await (await teammate.request.get(`${new URL(inviteUrl).origin}/team/api/workspaces`, { headers: expectedScope(teammateStatus.session) })).json()).workspaces).toEqual([]);
+    expect(teammateStatus.session.principal.identityId).not.toBe(ownerStatus.session.principal.identityId);
+    expect(teammateStatus.session.principal.accountId).not.toBe(ownerStatus.session.principal.accountId);
+    expect(teammateStatus.session.principal.serviceId).toBe(ownerStatus.session.principal.serviceId);
+
+    // Switching accounts preserves the stripped invitation proof in page memory, without a reload.
+    await teammate.getByRole("button", { name: "Use another account", exact: true }).click();
+    await expect(teammate.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+    await credentials(teammate, "teammate");
+    await teammate.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(teammate.getByRole("button", { name: "Accept invitation", exact: true })).toBeVisible();
+    await teammate.getByRole("button", { name: "Accept invitation", exact: true }).click();
+    await expect(teammate.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+    await expect(teammate.getByRole("heading", { name: "Crew browser team", exact: true })).toBeVisible();
+    await expect(teammate.getByRole("button", { name: "Create invitation link", exact: true })).toHaveCount(0);
+    await teammate.screenshot({ path: info.outputPath("crew-team-member.png") });
+    const forbidden = await teammate.request.post(`${new URL(inviteUrl).origin}/team/api/workspaces/${encodeURIComponent(workspaceId)}/invitations`, { headers: { origin: new URL(inviteUrl).origin, ...expectedScope(teammateStatus.session) }, data: { requestId: randomUUID(), role: "admin" } });
+    expect(forbidden.status()).toBe(403);
+    expect(await teammate.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }))).not.toContain(new URL(inviteUrl).hash.slice(8));
+
+    await focus(page);
+    await expect(page.getByRole("button", { name: "Remove Teammate", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Remove Teammate", exact: true }).click();
+    await page.getByRole("button", { name: "Remove member", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Remove Teammate", exact: true })).toHaveCount(0);
+    await focus(teammate);
+    await expect(teammate.getByRole("heading", { name: "No workspace access", exact: true })).toBeVisible();
+    await teammate.goto(inviteUrl);
+    await expect(teammate.getByRole("button", { name: "Open team", exact: true })).toBeVisible();
+    await teammate.getByRole("button", { name: "Open team", exact: true }).click();
+    await expect(teammate.getByRole("alert")).toBeVisible();
+    expect((await (await teammate.request.get(`${new URL(inviteUrl).origin}/team/api/workspaces`, { headers: expectedScope(teammateStatus.session) })).json()).workspaces).toEqual([]);
+
+    // Revoking a freshly created grant leaves no usable copy or account-creation path.
+    const revokedUrl = await createLink(page);
+    await page.getByRole("button", { name: "Revoke link", exact: true }).click();
+    await expect(page.getByLabel("Invitation link", { exact: true })).toHaveCount(0);
+    const revoked = await revokedContext.newPage();
+    await revoked.goto(revokedUrl);
+    await expect(revoked.getByRole("heading", { name: "Invitation unavailable", exact: true })).toBeVisible();
+    await expect(revoked.getByRole("button", { name: "Create account", exact: true })).toHaveCount(0);
+
+    expect((await page.context().cookies()).some(cookie => cookie.httpOnly && cookie.sameSite === "Strict")).toBe(true);
+    expect((await request.post(`${fixture}/restart`)).ok()).toBe(true);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Crew browser team", exact: true })).toBeVisible();
+    const reopenedStatus = await (await page.request.get("/team/api/status")).json();
+    expect(reopenedStatus.session.principal).toEqual(ownerStatus.session.principal);
+    await page.screenshot({ path: info.outputPath("crew-team-access.png") });
+
+    // A late, real admin response cannot restore private controls after another tab signs out.
+    const mirror = await page.context().newPage();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let admitted!: () => void;
+    const intercepted = new Promise<void>(resolve => { admitted = resolve; });
+    await mirror.route(`**/team/api/workspaces/${encodeURIComponent(workspaceId)}/invitations`, async route => {
+      const response = await route.fetch(); admitted(); await held;
+      try { await route.fulfill({ response }); } catch { /* The account switch may abort the obsolete page request. */ }
+    }, { times: 1 });
+    await mirror.goto("/team");
+    await intercepted;
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+    release();
+    await expect(mirror.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+    await expect(mirror.getByRole("heading", { name: "Invitation links", exact: true })).toHaveCount(0);
+    await expect(mirror.getByRole("heading", { name: "Members", exact: true })).toHaveCount(0);
+    await mirror.close();
+  } finally {
+    await teammateContext.close(); await revokedContext.close();
+  }
+});
+
+
+test("reopened near-expiry interrupted join resumes only for the claimed account", async ({ page, browser, request }) => {
+  const { setupUrl } = await (await request.get(`${fixture}/setup`)).json() as { setupUrl: string };
+  const origin = new URL(setupUrl).origin;
+  await page.goto(setupUrl);
+  await credentials(page, "owner", true);
+  await page.getByLabel("Workspace name", { exact: true }).fill("Recovery team");
+  await page.getByRole("button", { name: "Create team", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Recovery team", exact: true })).toBeVisible();
+  const owner = (await (await page.request.get("/team/api/status")).json()).session as TeamSession;
+  const workspaceId = (await (await page.request.get("/team/api/workspaces", { headers: expectedScope(owner) })).json()).workspaces[0].id as string;
+  const createdResponse = await page.request.post(`/team/api/workspaces/${encodeURIComponent(workspaceId)}/invitations`, {
+    headers: { origin, ...expectedScope(owner) }, data: { requestId: randomUUID(), role: "member", expiresInHours: 1 },
+  });
+  expect(createdResponse.ok()).toBe(true);
+  const { invitationUrl } = await createdResponse.json() as { invitationUrl: string };
+  const token = new URL(invitationUrl).hash.slice("#invite=".length);
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await member.goto(invitationUrl);
+    await member.getByRole("button", { name: "New here? Create account", exact: true }).click();
+    await credentials(member, "recoverymember", true);
+    await member.getByRole("button", { name: "Create account", exact: true }).click();
+    await expect(member.getByRole("button", { name: "Accept invitation", exact: true })).toBeVisible();
+    const session = (await (await member.request.get(`${origin}/team/api/status`)).json()).session as TeamSession;
+    expect((await request.post(`${fixture}/advance`, { data: { milliseconds: 3_599_000 } })).ok()).toBe(true);
+    expect((await request.post(`${fixture}/fail-next-invite-join`)).ok()).toBe(true);
+    await member.getByRole("button", { name: "Accept invitation", exact: true }).click();
+    await expect(member.getByRole("alert")).toBeVisible();
+    expect((await (await member.request.get(`${origin}/team/api/workspaces`, { headers: expectedScope(session) })).json()).workspaces).toEqual([]);
+    expect((await request.post(`${fixture}/advance`, { data: { milliseconds: 2_000 } })).ok()).toBe(true);
+    expect((await request.post(`${fixture}/restart`)).ok()).toBe(true);
+    const expiredPublic = await request.post(`${origin}/team/api/invitations/preview`, { headers: { origin }, data: { token } });
+    expect(expiredPublic.status()).toBe(410);
+    await member.goto(invitationUrl);
+    await expect(member).toHaveURL(/\/team\/invite$/);
+    await expect(member.getByRole("heading", { name: "Finish joining", exact: true })).toBeVisible();
+    await member.getByRole("button", { name: "Finish joining", exact: true }).click();
+    await expect(member.getByRole("heading", { name: "Recovery team", exact: true })).toBeVisible();
+    const metrics = await (await request.get(`${fixture}/join-metrics`)).json();
+    expect(metrics).toEqual({ failedInviteJoins: 1, inviteJoinCommits: 1 });
+    const members = await (await page.request.get(`/team/api/workspaces/${encodeURIComponent(workspaceId)}/members`, { headers: expectedScope(owner) })).json();
+    expect(members.members.filter((entry: { identityId: string }) => entry.identityId === session.principal.identityId)).toHaveLength(1);
+  } finally { await context.close(); }
+});

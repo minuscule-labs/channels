@@ -1,3 +1,4 @@
+import { TeamJoinError, teamJoinFingerprint, validateTeamJoin, type TeamJoinRequest, type TeamJoinResult } from "./team-membership.ts";
 import type { SteeringIntent, SteeringStorage, SteeringIntentResult } from "./steering-storage.ts";
 import type { SteeringSubmission } from "./message-delivery.ts";
 import type { MessageAdmissionStorage, MessageRevision, PendingMessageMutation } from "./message-delivery.ts";
@@ -116,6 +117,7 @@ export interface ConversationStorage extends ConversationCursorStore, MessageAdm
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined>;
   getWorkspaceMember(workspaceId: string, identityId: string): Promise<WorkspaceMember | undefined>;
   listWorkspaceMembers(workspaceId: string): Promise<WorkspaceMember[]>;
@@ -457,6 +459,25 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return [...this.workspaces.values()].map((workspace) => ({ ...workspace }));
   }
 
+  private readonly teamJoinReceipts = new Map<string, string>();
+
+  async commitTeamJoin(request: TeamJoinRequest): Promise<TeamJoinResult> {
+    const fingerprint = teamJoinFingerprint(request), key = `${request.member.workspaceId}:${request.member.identityId}`;
+    const previous = this.teamJoinReceipts.get(request.id), existing = this.workspaceMembers.get(key);
+    if (previous !== undefined) {
+      if (previous !== fingerprint) throw new TeamJoinError("conflict");
+      return existing?.status === "active" ? { state: "already-joined", member: { ...existing } } : { state: "removed" };
+    }
+    validateTeamJoin(request, { identity: this.identities.get(request.member.identityId), workspace: this.workspaces.get(request.member.workspaceId),
+      issuer: request.issuerIdentityId ? this.identities.get(request.issuerIdentityId) : undefined,
+      issuerMember: request.issuerIdentityId ? this.workspaceMembers.get(`${request.member.workspaceId}:${request.issuerIdentityId}`) : undefined, member: existing });
+    if (!existing && [...this.workspaceMembers.values()].some(other => other.workspaceId === request.member.workspaceId && other.mentionHandle.toLowerCase() === request.member.mentionHandle.toLowerCase())) throw new TeamJoinError("conflict");
+    if (request.bootstrapWorkspace) this.workspaces.set(request.bootstrapWorkspace.id, { ...request.bootstrapWorkspace });
+    if (!existing) this.workspaceMembers.set(key, { ...request.member });
+    this.teamJoinReceipts.set(request.id, fingerprint);
+    return { state: existing ? "already-joined" : "joined", member: { ...(existing ?? request.member) } };
+  }
+
   async addWorkspaceMember(member: WorkspaceMember): Promise<WorkspaceMember> {
     this.workspaceMembers.set(`${member.workspaceId}:${member.identityId}`, { ...member });
     return { ...member };
@@ -466,9 +487,16 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     const key = `${member.workspaceId}:${member.identityId}`;
     const current = this.workspaceMembers.get(key);
+    if (teamActorIdentityId !== undefined) {
+      const actor = this.workspaceMembers.get(`${member.workspaceId}:${teamActorIdentityId}`), identity = this.identities.get(teamActorIdentityId);
+      if (this.workspaces.get(member.workspaceId)?.status !== "active" || identity?.type !== "human" || identity.status !== "active" || actor?.status !== "active"
+        || !["owner", "admin"].includes(actor.accessRole) || current?.accessRole === "owner" || (actor.accessRole === "admin" && current?.accessRole !== "member")
+        || member.status !== "disabled" || member.accessRole !== current?.accessRole) throw new TeamJoinError("forbidden");
+    }
     if (current?.updatedAt !== expectedUpdatedAt) return undefined;
     if (current.status === "active" && current.accessRole === "owner"
       && (member.status !== "active" || member.accessRole !== "owner")
