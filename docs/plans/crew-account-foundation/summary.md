@@ -40,3 +40,5 @@ These are 10 distinct focused tests overall, with two security cases independent
 ## Current-main merge preparation — 1 December 2026
 
 Integrated main `a91e9b4b237b95b1811596ff7862c8ff15f9c693` in an isolated checkout, preserving the author’s final tracking update and original worktree. The complete foundation delta was inspected; it adds no public route or credential verifier. Locked installation, affected Control/dependency compilation, all nine account/persistence tests and the existing local initialization/reopen case passed on the combined tree. The PR is being marked ready for required full integration CI; these focused checks do not claim a full-suite pass or hosted login acceptance.
+
+Ready-PR CI exposed two older migration fixtures that synthesized a historical schema by deleting migration records and selected tables from a current database. Their setup now also removes the new account/service tables before replaying migrations; production migration behavior is unchanged. Both failing fixture files and the new account-persistence file pass together (10 tests), with affected storage compilation. Fresh required CI verifies the correction.
