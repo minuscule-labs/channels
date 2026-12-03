@@ -31,6 +31,8 @@ import type {
   LocalConversationAgentsResponse,
   LocalConversationWorkingFolders,
   LocalConversationWorkingFolderPreview,
+  LocalTerminalSession,
+  LocalTerminalSessions,
   LocalConversationTurnFailuresResponse,
   LocalControlCapabilities,
   LocalControlHealth,
@@ -281,6 +283,47 @@ export class LocalControlClient {
       `/local/conversations/${encodeURIComponent(conversationId)}/working-folders`,
       { method: "PUT", body: JSON.stringify(input) },
     );
+  }
+
+  async listTerminalSessions(conversationId: string): Promise<LocalTerminalSessions> {
+    return this.get(`/local/conversations/${encodeURIComponent(conversationId)}/terminals`);
+  }
+
+  async createTerminalSession(conversationId: string, dimensions: { cols: number; rows: number; persistent?: boolean }): Promise<LocalTerminalSession> {
+    return (await this.request<{ session: LocalTerminalSession }>(
+      `/local/conversations/${encodeURIComponent(conversationId)}/terminals`,
+      { method: "POST", body: JSON.stringify(dimensions) },
+    )).session;
+  }
+
+  async writeTerminalSession(conversationId: string, sessionId: string, data: string): Promise<void> {
+    await this.request(`/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/input`,
+      { method: "POST", body: JSON.stringify({ data }) });
+  }
+
+  async resizeTerminalSession(conversationId: string, sessionId: string, dimensions: { cols: number; rows: number }): Promise<void> {
+    await this.request(`/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/resize`,
+      { method: "POST", body: JSON.stringify(dimensions) });
+  }
+
+  async stopTerminalSession(conversationId: string, sessionId: string): Promise<LocalTerminalSession> {
+    return (await this.request<{ session: LocalTerminalSession }>(
+      `/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/stop`, { method: "POST" },
+    )).session;
+  }
+
+  async browserRequest<T>(conversationId: string, input: Record<string, unknown>): Promise<T> {
+    return this.request(`/local/conversations/${encodeURIComponent(conversationId)}/browsers`, { method: "POST", body: JSON.stringify(input) }, this.lifecycleTimeoutMs);
+  }
+
+  surfaceSocketUrl(conversationId: string, kind: "terminals" | "browsers", sessionId: string, base: string): string {
+    const url = new URL(`${this.endpoint}/local/conversations/${encodeURIComponent(conversationId)}/${kind}/${encodeURIComponent(sessionId)}/socket`, base);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return url.href;
+  }
+
+  terminalEventsUrl(conversationId: string, sessionId: string, after?: number): string {
+    return `${this.endpoint}/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/events${after === undefined ? "" : `?after=${after}`}`;
   }
 
   async startAllConversationAgents(conversationId: string): Promise<LocalBulkAgentLifecycleResponse> {

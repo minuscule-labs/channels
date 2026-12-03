@@ -1,6 +1,8 @@
+import { BrowserSessions } from "../src/browser-sessions.ts";
+import { TerminalSessions } from "../src/terminal-sessions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -420,4 +422,64 @@ test("settings reads keep fields and revision coherent during the first concurre
   assert.deepEqual([before.guidance, before.revision], [f.input.guidance, 0]);
   const after = (await f.config.getConversationSettings(f.input.id, f.owner.id)).settings;
   assert.deepEqual([after.guidance, after.revision], ["Concurrent guidance", 1]);
+});
+
+
+test("terminal working directory requires an active human owner participant and canonical in-workspace folder", async t => {
+  const f = await fixture(t);
+  const root = await mkdtemp(join(tmpdir(), "terminal-scope-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "project"));
+  const now = new Date().toISOString();
+  await f.store.putWorkspaceConfig({ workspaceId: f.workspace.id, rootUri: pathToFileURL(root).href, createdAt: now, updatedAt: now });
+  await f.config.createConversationWithSetup(f.workspace.id, f.owner.id, { ...f.input, workingFolder: { relativePath: "project" } });
+  const target = await f.config.resolveConversationWorkingDirectory(f.input.id, f.owner.id);
+  assert.equal(target.cwd, await realpath(join(root, "project")));
+  assert.equal(target.workspaceId, f.workspace.id);
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.member.id), { status: 403 });
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.agent.id), { status: 403 });
+  await f.client.updateWorkspaceMember(f.workspace.id, f.member.id, { actorIdentityId: f.owner.id, accessRole: "admin" });
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.member.id), { status: 403 });
+  const removed = await f.client.updateConversationParticipants(f.input.id, { actorIdentityId: f.member.id,
+    participantIds: [f.member.id, f.agent.id], expectedRosterRevision: (await f.client.getConversation(f.input.id)).rosterRevision });
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.owner.id), { status: 403 });
+  await f.client.updateConversationParticipants(f.input.id, { actorIdentityId: f.member.id,
+    participantIds: [f.member.id, f.owner.id, f.agent.id], expectedRosterRevision: removed.rosterRevision });
+  await rm(join(root, "project"), { recursive: true });
+  await symlink(tmpdir(), join(root, "project"));
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.owner.id), { status: 409 });
+});
+
+
+test("work surface authority needs no source folder; new terminals still require canonical directory", async t => {
+  const f = await fixture(t);
+  const conversation = await f.client.createConversation({ workspaceId: f.workspace.id, name: "Browser without source", actorIdentityId: f.owner.id, participantIds: [f.owner.id] });
+  const terminals = new TerminalSessions(), browsers = new BrowserSessions(join(tmpdir(), "unused-scope-browser-root"));
+  const sessions = new LocalControlBrowserSessions({ browserUrl: "http://127.0.0.1:5174", currentHumanIdentityId: f.owner.id });
+  const resolveScope = (id: string, identity: string) => f.config.resolveConversationResourceScope(id, identity);
+  const resolveDirectory = (id: string, identity: string) => f.config.resolveConversationWorkingDirectory(id, identity);
+  const control = await createLocalControlHttpServer({ port: 0, browserSessions: sessions, allowedOrigins: [sessions.browserOrigin], terminalSessions: terminals, resolveTerminalScope: resolveScope, resolveTerminalDirectory: resolveDirectory,
+    workSurfaces: { terminals, browsers, resolveScope, resolveDirectory },
+    service: new LocalControlService({ conversations: f.client, bindings: f.store, runtimes: {}, configuration: f.config }) });
+  t.after(async () => { await terminals.close(); await browsers.close(); await control.close(); });
+  const launch = await fetch(sessions.issueLaunchUrl(control.endpoint), { redirect: "manual" });
+  const headers = { cookie: launch.headers.get("set-cookie")!.split(";")[0]!, "content-type": "application/json" };
+  const base = `${control.endpoint}/local/conversations/${conversation.id}`;
+  const initial = await fetch(base + "/terminals", { method: "POST", headers, body: "{}" }); assert.equal(initial.status, 201);
+  const terminal = (await initial.json() as { session: { id: string } }).session;
+  const now = new Date().toISOString();
+  const readWorkspaceConfig = f.store.getWorkspaceConfig.bind(f.store);
+  f.store.getWorkspaceConfig = async () => undefined;
+  assert.deepEqual(await f.config.resolveConversationResourceScope(conversation.id, f.owner.id), { workspaceId: f.workspace.id, conversationId: conversation.id });
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(conversation.id, f.owner.id), { status: 409 });
+  assert.equal((await fetch(base + "/browsers", { method: "POST", headers, body: JSON.stringify({ operation: "list" }) })).status, 200);
+  assert.equal((await fetch(base + "/terminals", { headers })).status, 200);
+  assert.equal((await fetch(`${base}/terminals/${terminal.id}/stop`, { method: "POST", headers })).status, 200);
+  assert.equal((await fetch(base + "/terminals", { method: "POST", headers, body: "{}" })).status, 409);
+  await assert.rejects(f.config.resolveConversationResourceScope(conversation.id, f.member.id), { status: 403 });
+  const missing = await mkdtemp(join(tmpdir(), "crew-disappearing-source-")); await rm(missing, { recursive: true });
+  f.store.getWorkspaceConfig = readWorkspaceConfig;
+  await f.store.putWorkspaceConfig({ workspaceId: f.workspace.id, rootUri: pathToFileURL(missing).href, createdAt: now, updatedAt: now });
+  assert.equal((await f.config.resolveConversationResourceScope(conversation.id, f.owner.id)).conversationId, conversation.id);
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(conversation.id, f.owner.id), { status: 409 });
 });

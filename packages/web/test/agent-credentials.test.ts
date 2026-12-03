@@ -219,3 +219,17 @@ describe("agent credential outcomes", () => {
     expect(credentialIntents.get("k")).toBeUndefined();
   });
 });
+
+describe("work surface execution grants", () => {
+  it("defaults execution off and preserves explicit edit/rebase semantics", () => {
+    const draft = newDraft();
+    expect(draft.terminalControl).toBe(false); expect(draft.browserControl).toBe(false);
+    const opened = { ...credential, capabilities: ["conversation.inspect", "terminal.control"] as typeof credential.capabilities };
+    const current = { ...opened, capabilities: ["conversation.inspect", "browser.control"] as typeof credential.capabilities, revision: opened.revision + 1 };
+    const unchanged = rebaseDraft(draftFromCredential(opened), opened, current).draft;
+    expect(unchanged.terminalControl).toBe(false); expect(unchanged.browserControl).toBe(true);
+    const edited = { ...draftFromCredential(opened), browserControl: true };
+    const input = buildUpdateInput(edited, opened, opened.revision, now).input;
+    expect(input?.capabilities).toEqual(["conversation.inspect", "terminal.control", "browser.control"]);
+  });
+});

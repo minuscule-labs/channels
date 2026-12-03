@@ -5,6 +5,13 @@ import type { AddressInfo, Socket } from "node:net";
 import { extname, resolve, sep } from "node:path";
 import { DEFAULT_WEB_PORT, isLocalConversationsHostname } from "./local-host.ts";
 
+const CREW_FRAME_POLICY = "frame-ancestors 'none'";
+
+function denyEmbedding(response: ServerResponse): void {
+  response.setHeader("content-security-policy", CREW_FRAME_POLICY);
+  response.setHeader("x-frame-options", "DENY");
+}
+
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -100,6 +107,12 @@ function proxy(
     }
     // Preserve a renewed browser credential instead of letting an upstream response clear it.
     const responseHeaders = { ...incomingResponse.headers };
+    // Multiple CSP policies are enforced together. Keep upstream directives,
+    // while preventing a proxied document from weakening Crew's own boundary.
+    const upstreamCsp = responseHeaders["content-security-policy"];
+    responseHeaders["content-security-policy"] = upstreamCsp
+      ? [...(Array.isArray(upstreamCsp) ? upstreamCsp : [upstreamCsp]), CREW_FRAME_POLICY] : CREW_FRAME_POLICY;
+    responseHeaders["x-frame-options"] = "DENY";
     if (response.hasHeader("set-cookie")) responseHeaders["set-cookie"] = [String(response.getHeader("set-cookie"))];
     response.writeHead(incomingResponse.statusCode ?? 502, responseHeaders);
     incomingResponse.pipe(response);
@@ -196,6 +209,7 @@ export async function createLocalWebServer(
   }
   const sockets = new Set<Socket>();
   const server = createServer((request, response) => {
+    denyEmbedding(response);
     void (async () => {
       if (!loopbackRequestHost(request)) {
         response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
@@ -238,6 +252,34 @@ export async function createLocalWebServer(
         response.end("Local web server error\n");
       }
     });
+  });
+  server.on("upgrade", (request, socket, head) => {
+    const path = new URL(request.url ?? "/", "http://local").pathname;
+    if (!loopbackRequestHost(request) || !sameRequestOrigin(request) || !request.headers.origin
+      || options.isQuiescing?.() || !options.authenticateBrowser(request.headers.cookie)
+      || !/^\/local\/conversations\/[\w-]+\/(terminals|browsers)\/[\w-]+\/socket$/.test(path)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); return;
+    }
+    // Fixed control listener only. Keep Origin for the control listener's own gate.
+    const target = new URL(options.controlEndpoint);
+    const upstream = proxyRequest({ hostname: target.hostname, port: target.port, path: request.url, method: "GET",
+      headers: { ...request.headers, host: target.host } });
+    upstream.on("upgrade", (response, upstreamSocket, upstreamHead) => {
+      socket.write(`HTTP/1.1 ${response.statusCode} Switching Protocols\r\n`);
+      for (const [name, value] of Object.entries(response.headers)) if (value !== undefined) socket.write(`${name}: ${Array.isArray(value) ? value.join(", ") : value}\r\n`);
+      socket.write("\r\n");
+      if (upstreamHead.length) socket.write(upstreamHead);
+      if (head.length) upstreamSocket.write(head);
+      upstreamSocket.pipe(socket); socket.pipe(upstreamSocket);
+      socket.once("close", () => upstreamSocket.destroy()); upstreamSocket.once("close", () => socket.destroy());
+      upstreamSocket.on("error", () => socket.destroy());
+    });
+    upstream.on("response", response => {
+      const status = [401, 403, 409, 503].includes(response.statusCode ?? 0) ? response.statusCode! : 502;
+      response.resume();
+      socket.end(`HTTP/1.1 ${status} Work surface unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\nContent-Security-Policy: frame-ancestors 'none'\r\nX-Frame-Options: DENY\r\n\r\n`);
+    }); upstream.on("error", () => socket.destroy());
+    socket.once("close", () => upstream.destroy()); upstream.end();
   });
   server.on("connection", (socket) => {
     sockets.add(socket);

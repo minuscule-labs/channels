@@ -1,3 +1,5 @@
+import { BrowserSessions } from "../../control/dist/src/browser-sessions.js";
+import { AgentWorkSurfaces } from "../../control/dist/src/agent-work-surfaces.js";
 import { AgentThreadCreates } from "../../control/dist/src/agent-threads.js";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -22,6 +24,7 @@ import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "../../relay-stor
 import { AgentCredentialService } from "../../control/dist/src/agent-credentials.js";
 import { AgentInspectionAuthorization } from "../../control/dist/src/agent-inspection-authorization.js";
 import { AgentStatusInspection } from "../../control/dist/src/agent-inspection-status.js";
+import { TerminalSessions } from "../../control/dist/src/terminal-sessions.js";
 
 const conversationsPort = Number(process.env.MINU_TEST_CHANNELS_PORT ?? 58410);
 const controlPort = Number(process.env.MINU_TEST_CONTROL_PORT ?? 58411);
@@ -302,11 +305,28 @@ const controlService = new LocalControlService({
   }),
 });
 const agentCredentials = new AgentCredentialService({ client: conversationClient, store: credentialStore.agentCredentials });
+const surfaceDirectory = await mkdtemp(join(tmpdir(), "crew-managed-"));
+const terminalSessions = new TerminalSessions({ persistenceRoot: join(surfaceDirectory, "tmux") });
+const managedBrowsers = new BrowserSessions(join(surfaceDirectory, "profiles"));
+async function resolveSurfaceScope(conversationId, identityId) {
+  const metadata = await service.getConversationMetadata(conversationId);
+  await agentCredentials.authorizeAdministrator(metadata.workspaceId, identityId);
+  if (identityId !== human.id || !metadata.participants.some(p => p.id === identityId && p.status === "active")) throw new Error("Forbidden");
+  return { workspaceId: metadata.workspaceId, conversationId, cwd: process.cwd() };
+}
 const localControl = await createLocalControlHttpServer({
   port: controlPort,
   selectLocalFolder: async () => "/tmp",
   allowedOrigins: [browserSessions.browserOrigin],
   browserSessions,
+  terminalSessions,
+  workSurfaces: { terminals: terminalSessions, browsers: managedBrowsers, resolveScope: resolveSurfaceScope,
+    agents: new AgentWorkSurfaces({ credentials: agentCredentials, conversations: conversationClient, resolveScope: resolveSurfaceScope }) },
+  async resolveTerminalScope(conversationId, identityId) {
+    const metadata = await service.getConversationMetadata(conversationId);
+    if (identityId !== human.id || !metadata.participants.some(participant => participant.id === human.id && participant.status === "active")) throw new Error("Forbidden");
+    return { workspaceId: metadata.workspaceId, conversationId, cwd: process.cwd() };
+  },
   agentCredentials,
   agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: conversationClient,
     async canCreateTarget(principalIdentityId, target) {
@@ -501,6 +521,10 @@ console.log(JSON.stringify({ workspaceId: workspace.id, conversationId: conversa
 const close = async () => {
   await gateway.close();
   await conversationServer.close().catch(() => undefined);
+  for (const session of terminalSessions.list({ identityId: human.id, workspaceId: workspace.id, conversationId: conversation.id })) terminalSessions.stop({ identityId: human.id, workspaceId: workspace.id, conversationId: conversation.id }, session.id);
+  await terminalSessions.close();
+  await managedBrowsers.close();
+  await rm(surfaceDirectory, { recursive: true, force: true });
   await localControl.close().catch(() => undefined);
   await privateStore.close().catch(() => undefined);
   await credentialStore.close().catch(() => undefined);

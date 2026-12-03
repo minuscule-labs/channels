@@ -19,6 +19,8 @@
     "@tanstack/highlight": "^0.0.10",
     "@tanstack/react-query": "^5.87.1",
     "@tanstack/react-router": "^1.131.35",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
     "dompurify": "^3",
     "lucide-react": "^0.542.0",
     "mermaid": "^11",

@@ -170,3 +170,21 @@ test("browser image matches locked Playwright and avoids OS/browser installation
   const config = readFileSync(new URL("../packages/web/playwright.config.ts", import.meta.url), "utf8");
   assert.match(config, /workers: 1/);
 });
+
+
+test("managed adapters have an explicit required sandboxed integration path outside root shards", () => {
+  const verify = ciJob("verify");
+  assert.match(verify, /name: Provision sandboxed managed adapters\n        if: \$\{\{ matrix.os == 'macos-latest' \}\}/);
+  assert.match(verify, /command -v tmux/);
+  assert.match(verify, /pnpm --filter @minu\/channels-control exec playwright-core install chromium/);
+  assert.match(verify, /name: Verify shared managed work surfaces\n        if: \$\{\{ matrix.os == 'macos-latest' \}\}/);
+  assert.match(verify, /MINU_TEST_MANAGED_SURFACES: "1"/);
+  assert.match(verify, /test "\$\(id -u\)" != 0/);
+  assert.match(verify, /node --test packages\/control\/dist\/test\/terminal-persistence.integration.js packages\/control\/dist\/test\/browser-sessions.integration.js/);
+  assert.match(verify, /test:browser managed-work-surfaces.spec.ts --workers=1 --retries=0/);
+  assert.doesNotMatch(verify, /continue-on-error|no-sandbox|disable-web-security/);
+  assert.doesNotMatch(ciJob("browser-shards"), /MINU_TEST_MANAGED_SURFACES/);
+  const config = readFileSync(new URL("../packages/web/playwright.config.ts", import.meta.url), "utf8");
+  assert.match(config, /managedFixture = process.env.MINU_TEST_MANAGED_SURFACES === "1"/);
+  assert.match(config, /managedFixture \? \[\] : \["\*\*\/managed-work-surfaces.spec.ts"\]/);
+});
