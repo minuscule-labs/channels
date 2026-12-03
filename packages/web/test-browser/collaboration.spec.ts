@@ -216,7 +216,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   await expect(page.getByText("Verify the browser collaboration flow.", { exact: false })).toBeVisible();
   await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
   const composer = page.getByRole("combobox", { name: "Conversation message" });
-  await expect(composer).toHaveAttribute("rows", "2");
+  await expect(composer).toHaveAttribute("rows", "1");
   await expect(composer).toHaveAttribute("placeholder", "Message #Conversation");
   const sendButton = page.getByRole("button", { name: "Send message", exact: true });
   await expect(sendButton).toHaveText("");
@@ -234,7 +234,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   const compactHeight = await composer.evaluate((element) => element.clientHeight);
   const expectedCompactHeight = await composer.evaluate((element) => {
     const style = getComputedStyle(element);
-    return 2 * Number.parseFloat(style.lineHeight) + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+    return Number.parseFloat(style.lineHeight) + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
   });
   expect(Math.abs(compactHeight - expectedCompactHeight)).toBeLessThanOrEqual(1);
   const sendBounds = await sendButton.boundingBox();
@@ -1269,7 +1269,7 @@ test("creates and renames a Workspace with a private source path", async ({ page
   await createDialog.getByRole("button", { name: "Create Workspace" }).click();
 
   await expect(page.getByRole("heading", { name: "#General", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Browser Workspace", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Selected Workspace").locator("option:checked")).toContainText("Browser Workspace");
   const createdWorkspaceId = decodeBrowserId(new URL(page.url()).pathname.match(/\/workspaces\/([^/]+)/)?.[1] ?? "", "workspace");
   expect(createdWorkspaceId).toBeTruthy();
   await expect.poll(() => page.evaluate(async (workspaceId) => {

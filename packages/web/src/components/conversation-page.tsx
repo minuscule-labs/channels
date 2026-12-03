@@ -5,7 +5,7 @@ import type { ConversationMessage, ConversationMetadata, ConversationThread, Par
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, PanelRightOpen, RefreshCw, Search, Users, X } from "lucide-react";
+import { AlertCircle, PanelRightOpen, RefreshCw, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent, type ReactNode } from "react";
 import { conversations, localControl } from "../lib/api";
 import { useLiveConversation } from "../lib/live-conversation";
@@ -715,9 +715,6 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             onOpenThreadTab={openThreadTab}
             onViewMessage={message => { focusMessage(message.sequence); highlightMessage(message.sequence); }} /> : null}
           {(searchHere || onOpenAsTab || (!onCloseThread && metadata.data.thread) || !onCloseThread || threadTabActions) ? <CompactHeaderActions label={activeThread ? "Thread actions" : "Conversation actions"}>
-          {searchHere ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            aria-label="Search this Conversation" aria-keyshortcuts={isMacPlatform() ? "Meta+F" : "Control+F"} title={`Search this Conversation (${isMacPlatform() ? "⌘F" : "Ctrl+F"})`}
-            onClick={event => searchHere(event.currentTarget)}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
           {(onOpenAsTab || (!onCloseThread && metadata.data.thread)) ? <button data-thread-navigation type="button" className="button-secondary" onClick={() => {
             if (onOpenAsTab) onOpenAsTab();
             else if (metadata.data.thread) void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId: metadata.data.thread.parentConversationId }, search: { threadId: null, threadTabId: conversationId } });

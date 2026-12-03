@@ -37,10 +37,13 @@ export function SearchFilterRow({ state, workspaceName, scopes, participants, on
   const [editingRange, setEditingRange] = useState(false);
   const [draft, setDraft] = useState({ start: state.start ?? "", end: state.end ?? "" });
   // Applied range changes (Back/refresh/remove) replace any pending edit.
-  useEffect(() => { setDraft({ start: state.start ?? "", end: state.end ?? "" }); setEditingRange(false); }, [state.start, state.end, state.when]);
+  useEffect(() => { setDraft({ start: state.start ?? "", end: state.end ?? "" }); setEditingRange(false); }, [state.start, state.end, state.when, state.type]);
   const rangeId = useId();
   const apply = (patch: Partial<MessageSearchFilterState>) => {
     const next = { ...state, ...patch };
+    if (patch.group === "conversation") next.sort = "conversation";
+    if (Object.hasOwn(patch, "sort") && !patch.sort) next.group = undefined;
+    if (next.type === "titles") { next.from = next.when = next.start = next.end = next.group = undefined; }
     onApply(Object.fromEntries(Object.entries(next).filter(([, value]) => value)) as MessageSearchFilterState);
   };
   const humans = participants.filter(option => option.kind === "human"), agents = participants.filter(option => option.kind === "agent");
@@ -53,6 +56,11 @@ export function SearchFilterRow({ state, workspaceName, scopes, participants, on
 
   return <div role="group" aria-label="Search filters" className="flex flex-col gap-2">
     <div className="flex flex-wrap items-center gap-2">
+      <FilterPill name="Match" applied={Boolean(state.type)} onRemove={() => apply({ type: undefined })}>
+        <select aria-label="Search content" className={selectClass} value={state.type ?? "all"} onChange={event => apply({ type: event.target.value === "all" ? undefined : event.target.value as "messages" | "titles" })}>
+          <option value="all">Everything</option><option value="messages">Messages</option><option value="titles">Conversation titles</option>
+        </select>
+      </FilterPill>
       <FilterPill name="In" applied={Boolean(state.in)} onRemove={() => apply({ in: undefined })}>
         <select aria-label="In" className={selectClass} value={state.in ?? ""} onChange={event => apply({ in: event.target.value || undefined })}>
           <option value="">All of {workspaceName}</option>
@@ -60,7 +68,7 @@ export function SearchFilterRow({ state, workspaceName, scopes, participants, on
         </select>
       </FilterPill>
       <FilterPill name="From" applied={Boolean(state.from)} onRemove={() => apply({ from: undefined })}>
-        <select aria-label="From" className={selectClass} value={state.from ?? ""} onChange={event => apply({ from: event.target.value || undefined })}>
+        <select aria-label="From" disabled={state.type === "titles"} className={selectClass} value={state.from ?? ""} onChange={event => apply({ from: event.target.value || undefined })}>
           <option value="">All participants</option>
           {unknown.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
           {humans.length ? <optgroup label="People">{humans.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</optgroup> : null}
@@ -68,7 +76,7 @@ export function SearchFilterRow({ state, workspaceName, scopes, participants, on
         </select>
       </FilterPill>
       <FilterPill name="When" applied={Boolean(state.when || custom)} onRemove={() => apply({ when: undefined, start: undefined, end: undefined })}>
-        <select aria-label="When" className={selectClass} value={editingRange && !custom ? "custom" : whenValue}
+        <select aria-label="When" disabled={state.type === "titles"} className={selectClass} value={editingRange && !custom ? "custom" : whenValue}
           onChange={event => {
             const value = event.target.value;
             if (value === "custom" || value === "edit") { setEditingRange(true); return; }
@@ -80,6 +88,16 @@ export function SearchFilterRow({ state, workspaceName, scopes, participants, on
           <option value="month">Past month</option>
           {custom ? <><option value="custom">{searchWhenLabel(state)}</option><option value="edit">Edit date range…</option></>
             : <option value="custom">Custom range…</option>}
+        </select>
+      </FilterPill>
+      <FilterPill name="Sort" applied={Boolean(state.sort)} onRemove={() => apply({ sort: undefined })}>
+        <select aria-label="Sort results" className={selectClass} value={state.sort ?? "newest"} onChange={event => apply({ sort: event.target.value === "conversation" ? "conversation" : undefined })}>
+          <option value="newest">Newest</option><option value="conversation">Conversation A–Z</option>
+        </select>
+      </FilterPill>
+      <FilterPill name="Group" applied={Boolean(state.group)} onRemove={() => apply({ group: undefined })}>
+        <select aria-label="Group results" disabled={state.type === "titles"} className={selectClass} value={state.group ?? "none"} onChange={event => apply({ group: event.target.value === "conversation" ? "conversation" : undefined })}>
+          <option value="none">None</option><option value="conversation">Conversation</option>
         </select>
       </FilterPill>
       {hasSearchFilters(state) ? <button type="button" className="h-8 rounded-md px-2 text-xs font-medium text-[var(--accent)] hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"

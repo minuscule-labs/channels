@@ -84,7 +84,7 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   await expect(pane.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
   await expect(primary.getByRole("heading", { name: "#Tabs parent A", exact: true })).toBeInViewport();
   await expect(primary.getByRole("button", { name: "Conversation actions", exact: true })).toBeInViewport();
-  await headerAction(page, primary, "Search this Conversation", "Conversation actions");
+  await page.keyboard.press("ControlOrMeta+f");
   const search = page.getByRole("dialog", { name: "Search Thread tabs", exact: true });
   await expect(search.getByRole("textbox", { name: "Search in #Tabs parent A", exact: true })).toBeFocused();
   await search.getByRole("textbox").press("Escape");

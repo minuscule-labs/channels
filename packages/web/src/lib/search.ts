@@ -1,4 +1,4 @@
-import { foldSearchText, MESSAGE_SEARCH_LIMITS } from "@minu/channels-core/search";
+import { foldSearchText, messageMatchesTerms, normalizeSearchTerms, MESSAGE_SEARCH_LIMITS } from "@minu/channels-core/search";
 import type { ConversationLifecycleState, ConversationMetadata } from "@minu/channels-core/types";
 import type { HistoryState } from "@tanstack/react-router";
 import { createContext, useContext } from "react";
@@ -9,6 +9,9 @@ export type SearchWhen = "week" | "month";
 /** URL-backed results state: Back and refresh restore the same submitted query and filters. */
 export interface MessageSearchRouteState {
   q?: string;
+  type?: "messages" | "titles";
+  sort?: "conversation";
+  group?: "conversation";
   /** In: a top-level Conversation; absent means the whole Workspace. */
   in?: string;
   /** From: an author identity ID (human or agent). */
@@ -19,7 +22,7 @@ export interface MessageSearchRouteState {
   start?: string;
   end?: string;
 }
-export const SEARCH_FILTER_PARAMS = ["in", "from", "when", "start", "end"] as const;
+export const SEARCH_FILTER_PARAMS = ["in", "from", "when", "start", "end", "type", "sort", "group"] as const;
 export type MessageSearchFilterState = Pick<MessageSearchRouteState, (typeof SEARCH_FILTER_PARAMS)[number]>;
 
 /** A real YYYY-MM-DD calendar date (rejects 2026-02-30). */
@@ -41,8 +44,11 @@ export function messageSearchRoute(search: Record<string, unknown>): MessageSear
   let start = !when && isCalendarDate(search.start) ? search.start : undefined;
   let end = !when && isCalendarDate(search.end) ? search.end : undefined;
   if (start && end && start > end) start = end = undefined;
-  return { ...(q ? { q } : {}), ...(scope ? { in: scope } : {}), ...(from ? { from } : {}), ...(when ? { when } : {}),
-    ...(start ? { start } : {}), ...(end ? { end } : {}) };
+  const type = search.type === "messages" || search.type === "titles" ? search.type : undefined;
+  const group = type !== "titles" && search.group === "conversation" ? "conversation" : undefined;
+  const sort = group || search.sort === "conversation" ? "conversation" : undefined;
+  return { ...(q ? { q } : {}), ...(scope ? { in: scope } : {}), ...(type ? { type } : {}), ...(sort ? { sort } : {}), ...(group ? { group } : {}),
+    ...(type === "titles" ? {} : { ...(from ? { from } : {}), ...(when ? { when } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}) }) };
 }
 
 export const searchFilterState = (state: MessageSearchRouteState): MessageSearchFilterState =>
@@ -72,9 +78,9 @@ export function searchDateBounds(state: MessageSearchFilterState, now = new Date
 }
 
 /** Submitted server filters: every value here is part of the cache key and the server's cursor binding. */
-export interface MessageSearchServerFilters { conversationId?: string; participantId?: string; since?: string; until?: string; }
+export interface MessageSearchServerFilters { conversationId?: string; participantId?: string; since?: string; until?: string; sort?: "conversation"; }
 export function messageSearchServerFilters(state: MessageSearchFilterState, now = new Date()): MessageSearchServerFilters {
-  return { ...(state.in ? { conversationId: state.in } : {}), ...(state.from ? { participantId: state.from } : {}), ...searchDateBounds(state, now) };
+  return { ...(state.in ? { conversationId: state.in } : {}), ...(state.from ? { participantId: state.from } : {}), ...searchDateBounds(state, now), ...(state.sort === "conversation" ? { sort: "conversation" as const } : {}) };
 }
 
 /**
@@ -89,7 +95,7 @@ export function searchRunOf(state: unknown): string | null {
 }
 
 export const messageSearchKey = (workspaceId: string, filters: MessageSearchServerFilters, query: string, run: string | null) =>
-  ["message-search", workspaceId, filters.conversationId ?? null, filters.participantId ?? null, filters.since ?? null, filters.until ?? null, query.trim(), run] as const;
+  ["message-search", workspaceId, filters.conversationId ?? null, filters.participantId ?? null, filters.since ?? null, filters.until ?? null, query.trim(), run, ...(filters.sort ? [filters.sort] : [])] as const;
 
 const dateLabel = (date: string, withYear: boolean) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined,
   { month: "short", day: "numeric", ...(withYear ? { year: "numeric" } : {}) });
@@ -103,7 +109,6 @@ export function searchWhenLabel(state: MessageSearchFilterState): string | undef
   return undefined;
 }
 
-/** Splits plain text into matched/unmatched runs using the server's ASCII case folding. Rendered as text nodes only. */
 /** Grapheme cluster starts plus the end, for non-ASCII text; undefined when every UTF-16 unit is its own cluster. */
 function graphemeBoundaries(text: string): number[] | undefined {
   if (!/[^\x00-\x7f]/.test(text) || typeof Intl.Segmenter !== "function") return undefined;
@@ -151,14 +156,16 @@ export interface ConversationNameMatch {
   lifecycle: ConversationLifecycleState;
 }
 
-/** Name lookup over already-authorized navigation rows; prefix matches first, then by name. Not message search. */
+/** Title matching over already-authorized navigation rows, shared by quick and advanced search. */
 export function findConversations(conversations: readonly ConversationMetadata[], query: string,
   lifecycle?: ReadonlyMap<string, ConversationLifecycleState>, limit = 8): ConversationNameMatch[] {
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   if (!needle) return [];
+  let terms: string[];
+  try { terms = normalizeSearchTerms(query); } catch { return []; }
   return conversations
-    .filter(conversation => !conversation.thread && conversation.name.toLowerCase().includes(needle))
-    .map(conversation => ({ conversation, lifecycle: lifecycle?.get(conversation.id) ?? "active", prefix: conversation.name.toLowerCase().startsWith(needle) }))
+    .filter(conversation => !conversation.thread && messageMatchesTerms(conversation.name, terms))
+    .map(conversation => ({ conversation, lifecycle: lifecycle?.get(conversation.id) ?? "active", prefix: foldSearchText(conversation.name).startsWith(needle) }))
     .sort((a, b) => Number(b.prefix) - Number(a.prefix) || a.conversation.name.localeCompare(b.conversation.name) || a.conversation.id.localeCompare(b.conversation.id))
     .slice(0, limit)
     .map(({ conversation, lifecycle: state }) => ({ conversation, lifecycle: state }));
@@ -176,3 +183,12 @@ export const isMacPlatform = () => typeof navigator !== "undefined" && /Mac|iPho
 export interface SearchLauncher { open(options?: { conversationId?: string; returnFocus?: HTMLElement | null }): void; }
 export const SearchLauncherContext = createContext<SearchLauncher | null>(null);
 export const useSearchLauncher = () => useContext(SearchLauncherContext);
+/** Reuse the shell's live lifecycle metadata; title results must update after reload or lifecycle changes. */
+export const SearchLifecycleContext = createContext<ReadonlyMap<string, ConversationLifecycleState>>(new Map());
+
+export function searchTitleMatches(conversations: readonly ConversationMetadata[], query: string, state: MessageSearchFilterState,
+  lifecycle?: ReadonlyMap<string, ConversationLifecycleState>, limit = conversations.length): ConversationNameMatch[] {
+  if (state.type === "messages" || state.from || state.when || state.start || state.end) return [];
+  const scoped = state.in ? conversations.filter(item => item.id === state.in) : conversations;
+  return findConversations(scoped, query, lifecycle, limit);
+}

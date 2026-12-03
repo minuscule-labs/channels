@@ -73,7 +73,7 @@ async function openWorkspaceSearch(page: Page, name: string) {
 
 async function submitAdvanced(page: Page) {
   if (await page.getByRole("dialog", { name: /^Search / }).isVisible()) await page.getByRole("button", { name: "Advanced search", exact: true }).click();
-  else await page.getByRole("search", { name: "Message search" }).getByRole("textbox").press("Enter");
+  else await page.getByRole("search", { name: "Workspace search" }).getByRole("textbox").press("Enter");
 }
 
 test("Search: contextual and Workspace search open exact historical messages and replies with Back", async ({ page, request }) => {
@@ -86,17 +86,18 @@ test("Search: contextual and Workspace search open exact historical messages and
   try {
     await launch(page, request, `/app/workspaces/${s.main.id}/conversations/${s.planning.id}`);
     await expect(page.getByRole("heading", { name: `#${s.planning.name}`, exact: true })).toBeVisible();
-    const field = page.getByRole("search", { name: "Message search" }).getByRole("textbox");
+    const field = page.getByRole("search", { name: "Workspace search" }).getByRole("textbox");
 
     // Contextual entry opens a scoped modal without navigating.
-    const magnifier = page.getByRole("button", { name: "Search this Conversation", exact: true });
-    await magnifier.click();
+    const entry = page.getByRole("log").first();
+    await entry.click();
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(field).toBeFocused();
     await expect(field).toHaveAccessibleName(`Search in #${s.planning.name}`);
     await field.fill("needle REPLY");
     await capture(page, "a3-contextual-search");
     await field.press("Escape");
-    await expect(magnifier).toBeFocused();
+    await expect(entry).toBeVisible();
     await expect(page.getByRole("dialog", { name: `Search ${s.main.name}`, exact: true })).toHaveCount(0);
 
     // Cmd/Ctrl+F opens the same contextual modal; Advanced search carries its scope.
@@ -144,7 +145,8 @@ test("Search: contextual and Workspace search open exact historical messages and
 
     // Back restores the same results; then open an old main-timeline message.
     await page.goBack();
-    await expect(page).toHaveURL(/\/search\?q=needle$/);
+    expect(new URL(page.url()).searchParams.get("q")).toBe("needle");
+    expect(new URL(page.url()).searchParams.has("in")).toBe(false);
     await expect(results.locator("[data-search-result]")).toHaveCount(4);
     // Later unseen messages must stay unread when an old result is opened.
     for (let index = 0; index < 3; index++) await s.post(s.planning.id, `Unseen after search ${index}`);
@@ -165,16 +167,17 @@ test("Search: contextual and Workspace search open exact historical messages and
     expect((await (await request.get(`${api}/conversations/${s.planning.id}/threads`)).json()).threads).toHaveLength(1);
     expect(lifecycleWrites).toEqual([]);
 
-    // Find a conversation: name lookup and navigation, including Archived Conversations.
-    const finder = page.getByRole("combobox", { name: "Find a conversation" });
-    await finder.fill("ARCHIVE-desk");
-    const options = page.getByRole("listbox", { name: "Matching conversations" }).getByRole("option");
+    // The same search modal handles conversation-title lookup, including Archived.
+    await openWorkspaceSearch(page, s.main.name);
+    await page.getByRole("dialog", { name: `Search ${s.main.name}`, exact: true }).getByRole("combobox", { name: "Search content", exact: true }).selectOption("titles");
+    await field.fill("ARCHIVE-desk");
+    const options = page.getByRole("list", { name: "Conversation results", exact: true }).getByRole("link");
     await expect(options).toHaveCount(1);
     await expect(options.first()).toContainText("Archived");
     await capture(page, "a2-find-conversation");
-    await finder.press("Enter");
+    await field.press("ArrowDown");
+    await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: `#${s.archived.name}`, exact: true })).toBeVisible();
-    await expect(finder).toHaveValue("");
 
     // Failure keeps the query and scope and retries explicitly.
     let fail = true;
@@ -197,7 +200,7 @@ test("Search: contextual and Workspace search open exact historical messages and
     await expect(page.getByRole("heading", { name: `#${s.archived.name}`, exact: true })).toBeVisible();
 
     // Switching Workspaces clears the draft and scope; the old query never carries over.
-    await page.getByRole("button", { name: "Search this Conversation", exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+f");
     await field.fill("stale draft");
     await page.getByRole("button", { name: "Close search", exact: true }).click();
     await page.locator("#workspace-switcher").selectOption(s.foreign.id);
@@ -218,7 +221,7 @@ test("Search filters: In/From/When chips, Clear filters, Back/refresh, exact rep
     await launch(page, request, `/app/workspaces/${s.main.id}/conversations/${s.planning.id}`);
     await openWorkspaceSearch(page, s.main.name);
     await page.getByRole("button", { name: "Advanced search", exact: true }).click();
-    const field = page.getByRole("search", { name: "Message search" }).getByRole("textbox");
+    const field = page.getByRole("search", { name: "Workspace search" }).getByRole("textbox");
     const results = page.getByRole("list", { name: "Search results" }).locator("[data-search-result]");
     const from = page.getByRole("combobox", { name: "From", exact: true });
     const when = page.getByRole("combobox", { name: "When", exact: true });
@@ -323,7 +326,7 @@ test("Search: narrow screens use the search modal and shared advanced results", 
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: `Search ${s.main.name}`, exact: true })).toBeFocused();
     await openWorkspaceSearch(page, s.main.name);
-    const field = page.getByRole("search", { name: "Message search" }).getByRole("textbox");
+    const field = page.getByRole("search", { name: "Workspace search" }).getByRole("textbox");
     await field.fill("needle");
     await submitAdvanced(page);
     await expect(page.getByRole("list", { name: "Search results" }).locator("[data-search-result]")).toHaveCount(4);
@@ -354,7 +357,7 @@ test("Search freshness: an explicit identical submission fetches new arrivals; B
     await launch(page, request, `/app/workspaces/${s.main.id}/conversations/${s.planning.id}`);
     await openWorkspaceSearch(page, s.main.name);
     await page.getByRole("button", { name: "Advanced search", exact: true }).click();
-    const field = page.getByRole("search", { name: "Message search" }).getByRole("textbox");
+    const field = page.getByRole("search", { name: "Workspace search" }).getByRole("textbox");
     const results = page.getByRole("list", { name: "Search results" });
     const hit = (id: string) => results.locator(`[data-search-result="${id}"]`);
     await field.fill("needle");
@@ -441,15 +444,15 @@ test("Workspace search icon opens quick results without leaving context and prom
     await page.keyboard.press("ControlOrMeta+k");
     await expect(field).toBeFocused();
     await modal.getByRole("button", { name: "Close search", exact: true }).click();
-    await page.getByRole("button", { name: "Search this Conversation", exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+f");
     await field.fill("needle REPLY");
     await expect(results.locator("[data-search-result]")).toHaveCount(1);
     await modal.getByRole("button", { name: "Advanced search", exact: true }).click();
     await expect(modal).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "In", exact: true })).toHaveValue(s.planning.id);
-    await expect(page.getByRole("search", { name: "Message search" }).locator("..").locator("..")).toHaveCSS("height", "48px");
+    await expect(page.getByRole("search", { name: "Workspace search" }).locator("..").locator("..")).toHaveCSS("height", "48px");
     expect(new URL(page.url()).searchParams.get("q")).toBe("needle REPLY");
-    await page.getByRole("search", { name: "Message search" }).getByRole("textbox").press("Escape");
+    await page.getByRole("search", { name: "Workspace search" }).getByRole("textbox").press("Escape");
     await expect(heading).toBeVisible();
     await trigger.click();
     await field.fill("needle REPLY");
@@ -464,5 +467,69 @@ test("Workspace search icon opens quick results without leaving context and prom
     await expect(field).toBeFocused();
     await field.press("Escape");
     await expect(settingsSearch).toBeFocused();
+  } finally { await s.markRead(); }
+});
+
+test("Unified search matches titles and messages, supports title-only lookup, and groups by conversation", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const s = await seed(request, "unified");
+  try {
+    await s.post(s.notes.id, "planning-unified mentioned in a different conversation");
+    await launch(page, request, `/app/workspaces/${s.main.id}/conversations/${s.planning.id}`);
+    await expect(page.getByRole("textbox", { name: "Find a conversation", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Conversations", exact: true })).toBeVisible();
+    await openWorkspaceSearch(page, s.main.name);
+    const modal = page.getByRole("dialog", { name: `Search ${s.main.name}`, exact: true });
+    const field = page.getByRole("search", { name: "Workspace search" }).getByRole("textbox");
+    await field.fill(s.planning.name);
+    await expect(modal.locator(`[data-search-conversation="${s.planning.id}"]`)).toBeVisible();
+    await expect(modal.getByRole("list", { name: "Quick search results" }).locator("[data-search-result]")).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath("unified-search-modal.png") });
+
+    // Titles use the authorized navigation metadata; message search is never called in title-only mode.
+    await modal.getByRole("combobox", { name: "Search content", exact: true }).selectOption("titles");
+    const titleOnlyRequests: string[] = [];
+    const record = (outgoing: import("@playwright/test").Request) => {
+      if (new URL(outgoing.url()).pathname.endsWith("/messages/search")) titleOnlyRequests.push(outgoing.url());
+    };
+    page.on("request", record);
+    await field.fill("archive-unified");
+    await expect(modal.locator(`[data-search-conversation="${s.archived.id}"]`)).toContainText("Archived");
+    await modal.getByRole("button", { name: "Advanced search", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: "Search content", exact: true })).toHaveValue("titles");
+    await expect(page.getByRole("combobox", { name: "From", exact: true })).toBeDisabled();
+    await expect(page.locator(`[data-search-conversation="${s.archived.id}"]`)).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("combobox", { name: "Search content", exact: true })).toHaveValue("titles");
+    await expect(page.locator(`[data-search-conversation="${s.archived.id}"]`)).toContainText("Archived");
+    expect(titleOnlyRequests).toEqual([]);
+    page.off("request", record);
+
+    // Grouping submits the server ordering, includes thread replies under their parent, and survives history.
+    await page.getByRole("combobox", { name: "Search content", exact: true }).selectOption("messages");
+    await field.fill("needle");
+    await field.press("Enter");
+    await page.getByRole("combobox", { name: "Group results", exact: true }).selectOption("conversation");
+    const results = page.getByRole("list", { name: "Search results", exact: true });
+    await expect(results.locator("[data-search-result]")).toHaveCount(4);
+    await expect(results.locator("[data-search-group] > h2")).toHaveText([`#${s.archived.name}`, `#${s.notes.name}`, `#${s.planning.name}`]);
+    await expect(results.locator(`[data-search-group="${s.planning.id}"] [data-search-result="${s.reply.id}"]`)).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("sort")).toBe("conversation");
+    await page.screenshot({ path: info.outputPath("unified-search-grouped.png") });
+    // Focusing search on the results page preserves the submitted type and scope.
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(field).toBeFocused();
+    await field.press("Enter");
+    expect(new URL(page.url()).searchParams.get("type")).toBe("messages");
+    await page.getByRole("combobox", { name: "Sort results", exact: true }).selectOption("newest");
+    await expect(results.locator("[data-search-group]")).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.has("group")).toBe(false);
+    await page.goBack();
+    await expect(page.getByRole("combobox", { name: "Group results", exact: true })).toHaveValue("conversation");
+    await expect(results.locator("[data-search-group]")).toHaveCount(3);
+    await page.reload();
+    await expect(results.locator("[data-search-group]")).toHaveCount(3);
+    await expect(results.locator("[data-search-result]")).toHaveCount(4);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally { await s.markRead(); }
 });

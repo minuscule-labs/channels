@@ -160,7 +160,7 @@ for (const mobile of [false, true]) {
       const box = (await action.boundingBox())!;
       expect(box.x + box.width).toBeCloseTo(workspaceBox.x + workspaceBox.width, 0);
     }
-    const headingBox = (await page.getByRole("heading", { name: workspace.name, exact: true }).boundingBox())!;
+    const headingBox = (await page.getByRole("heading", { name: "Conversations", exact: true }).boundingBox())!;
     expect(headingBox.y + headingBox.height / 2).toBeCloseTo(workspaceBox.y + workspaceBox.height / 2, 0);
     const quickBox = (await quickCreate.boundingBox())!;
     expect(workspaceBox.x - quickBox.x - quickBox.width).toBeCloseTo(4, 0);

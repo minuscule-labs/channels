@@ -9,7 +9,6 @@ import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conver
 import type { NotificationSound } from "../lib/conversation-notifications";
 import { CreateConversationDialog, EditConversationParticipantsDialog } from "./conversation-administration-dialog";
 import { WorkspaceSettingsDialog } from "./workspace-settings-dialog";
-import { FindConversation } from "./find-conversation";
 import { navigationUnreadLabel, type NavigationUnread } from "../lib/conversation-discovery";
 import { useSearchLauncher } from "../lib/search";
 import { optionalLocalStorage } from "../lib/browser-storage";
@@ -429,9 +428,6 @@ export function NavigationSidebar({
           <span>{unreadStatus === "loading" ? "Loading unread counts…" : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable."}</span>
           {unreadStatus !== "loading" && onRetryUnread ? <button type="button" className="ml-2 underline underline-offset-2 disabled:opacity-50" disabled={unreadRefreshing} onClick={onRetryUnread}>Retry unread counts</button> : null}
         </div> : null}
-        {selectedWorkspaceId ? <FindConversation workspaceId={selectedWorkspaceId}
-          conversations={items.find(item => item.workspace.id === selectedWorkspaceId)?.conversations ?? []}
-          lifecycle={items.find(item => item.workspace.id === selectedWorkspaceId)?.lifecycle} onNavigate={onNavigate} /> : null}
         {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} className="mb-3 flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-[var(--hover)]" activeProps={{ className: "bg-[var(--hover)] font-semibold" }}>
           <Bell className="h-4 w-4" aria-hidden="true" />Activity
           {activityUnread > 0 ? <span
@@ -450,8 +446,8 @@ export function NavigationSidebar({
                 <section key={workspace.id}>
                   <div className="mb-1 flex items-center justify-between gap-2 px-2">
                     <div className="min-w-0">
-                      <h2 className="truncate text-sm font-semibold text-[var(--text)]" title={workspace.name}>
-                        {workspace.name}
+                      <h2 className="truncate text-sm font-semibold text-[var(--text)]" title="Conversations">
+                        Conversations
                       </h2>
                     </div>
                     <div className="-mr-1 flex items-center gap-1">

@@ -115,10 +115,13 @@ function MessageRow({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          {!continuation ? (
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          {!continuation || status ? (
+            <div data-message-metadata className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              {!continuation ? <>
               <strong className="text-sm">{participantLabel(author, message.participantId)}</strong>
               <time className="text-[11px] text-[var(--muted)]" dateTime={message.createdAt}>{timestamp}</time>
+              </> : null}
+              {status ? <span className="inline-flex items-center text-[11px]">{status}</span> : null}
             </div>
           ) : null}
           {targets.length ? <p className={`${continuation ? "" : "mt-1"} text-[11px] text-[var(--muted)]`}>to {targets.join(", ")}</p> : null}
@@ -135,8 +138,7 @@ function MessageRow({
               unread={threadUnread?.get(child.id)?.count} onOpen={onOpenThread} />)}
           </div> : null}
         </div>
-        {status || onOpenThread || onCopy || menuItems ? <div data-message-controls className="flex shrink-0 items-start gap-1 self-start">
-          {status ? <div className="flex h-9 items-center whitespace-nowrap text-[11px]">{status}</div> : null}
+        {onOpenThread || onCopy || menuItems ? <div data-message-controls className="flex shrink-0 items-start gap-1 self-start">
           {onOpenThread || onCopy || menuItems ? <DropdownMenu onOpenChange={(open) => { if (open) openingThread.current = false; }}>
             <DropdownMenuTrigger asChild>
               <button

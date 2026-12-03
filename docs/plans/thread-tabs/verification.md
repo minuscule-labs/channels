@@ -1,6 +1,6 @@
 # Thread tabs and responsive conversation layout
 
-Parent: ready PR155, `codex/crew-browser-terminal` at `20d25b0`. Follow-up source is limited to web UI/model/preferences, focused tests and these documents. No backend schema, Runtime, installed-service, workspace or agent changes.
+Parent: ready PR155, `codex/crew-browser-terminal` at `20d25b0`. Follow-up source covers web UI/model/preferences and, in the unified-search refinement below, optional message-search ordering in the API and both storage adapters. No backend schema, Runtime, installed-service, product workspace or agent changes.
 
 Threads share the existing work pane with terminals, managed browsers and previews. Open in tab is available from thread navigation and the thread view; opening an ordinary thread while tools are visible also uses that pane. Closing a thread tab removes its pin, without deleting, archiving or stopping anything. Open in main view preserves the existing thread route.
 
@@ -73,3 +73,26 @@ Account settings exposes Add Workspace as a labelled text action in its page hea
 Focused checks passed: seven selected single-worker/no-retry UI cases in 24.5s, covering the settings entry point and actual fixture creation/rename, mobile access before the first workspace, search color/position, desktop/mobile navigation, cancel/reopen and partial-creation recovery. Web typecheck and production build passed (11.60s Vite build, existing chunk-size warning). Controlled screenshots are under `/tmp/crew-account-workspace-entry-ui/`.
 
 The preceding CI revision `4bf526e` reported an unread Retry timing failure. The test could observe the old enabled state before a deliberately failing retry began. A controlled failed-response barrier now verifies the disabled busy phase and completion before the succeeding keyboard retry. Its focused check passed (one test, 4.4s), retaining both unread-count assertions and the no-read-request assertion. Production inbox behavior is unchanged. Updated required CI remains pending.
+
+## Unified search and lighter message chrome
+
+The preceding target `cb53f56` passed all seven required CI jobs (run `47108097962`), including both platform verification jobs, browser shards and packaging. The following refinement requires fresh same-target CI.
+
+One modal now finds authorized conversation titles and message text. Everything, Messages and Conversation titles replace the separate sidebar finder; title results include non-active lifecycle labels, safe highlighting and keyboard navigation. Advanced handoff and the URL retain the selected match type and scope. Title-only mode disables/clears message-only filters and sends no message-search requests. The results-page launcher focuses the query without silently changing its type or scope. A pending custom range closes when the match type changes. Title-loading errors remain visible and retryable. The advanced view subscribes to the shell's existing lifecycle map so labels also update after reload without extra lifecycle requests.
+
+Conversation grouping uses server ordering across all message pages: ASCII-folded parent name, binary parent ID, then newest time/ID. Replies stay with their parent. The optional sort participates in query keys and cursor fingerprints; default newest-first cursors retain their previous version and fingerprint. Both memory and SQLite adapters are covered with interleaved results spanning three pages, duplicate folded names, Unicode ordering, replies, workspace isolation and mismatched cursors. No schema migration or authority change.
+
+The sidebar heading is Conversations. The empty composer starts at one line, grows with its draft and retains the existing height cap. Delivery status sits in message metadata rather than reserving a body-side column. Delivery popups, steering, drafts, keyboard actions and read ownership retain focused coverage.
+
+Focused local verification:
+
+- `pnpm exec tsc -b packages/storage-drizzle packages/control`: passed.
+- `node --test packages/storage-drizzle/dist/test/message-search.test.js`: 13 passed, including default pagination/filter/authority contracts, new global conversation ordering in both adapters, HTTP/client wiring and migration/reopen coverage.
+- `pnpm web:test search conversation-timeline`: 35 passed.
+- `pnpm web:check` and `pnpm web:build`: passed (8.89s Vite build; existing chunk-size warning).
+- All six search browser cases passed in 17.2s, including the new unified/title-only/group/history flow and existing exact destinations, scoped shortcuts, freshness, stale responses and mobile wrapping.
+- Seven selected composer, creation, sidebar, delivery/steering and thread-tab cases passed in 27.8s. Empty composer height and growth, mobile draft restoration, metadata/status geometry, thread draft/read ownership and fixture workspace creation were verified.
+- After refining title-error presentation and pending-range cleanup, the two affected filter/unified-search cases passed in 7.8s. No broad passing suite was repeated.
+- After sharing live lifecycle metadata, the unified-search flow (including Archived after reload and zero title-only message requests) passed alone in 5.7s. Final web typecheck and production build passed (5.97s Vite build, same chunk-size warning).
+
+All browser runs used one worker and no retries against isolated fixture data. Controlled screenshots were inspected under `/tmp/crew-unified-search-ui/`, `/tmp/crew-unified-search-final-ui/` and `/tmp/crew-unified-compact-ui/`. No user attachment or private credentials were copied into repository evidence. Updated PR CI remains required; these focused results are not a full integration/release pass. No installed service or Runtime was changed.
