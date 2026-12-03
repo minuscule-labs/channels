@@ -737,7 +737,7 @@ for (const state of ["starting", "running"] as const) {
       const child = await f.client.createFocusedTask(f.conversation.id, {
         actorIdentityId: f.owner.id, agentIdentityId: f.agent.id, rootMessageId: root.id,
         requestId: `focused-stop-${state}-0001`,
-        brief: { title: "Verify", objective: "Check selected behavior", constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] },
+        title: "Verify",
       });
       await f.client.transitionFocusedTask(child.id, { actorIdentityId: f.owner.id, expectedStates: ["pending"], state });
       const session = await f.runtime.startManaged({ cwd: f.directory }, original.runtimeOwnerId!);

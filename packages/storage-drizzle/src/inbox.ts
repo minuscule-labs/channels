@@ -50,6 +50,7 @@ export async function listActivity(client: Client, identityId: string, before?: 
   const args = { identity: identityId, ...(workspaceId === undefined ? {} : { workspaceId }),
     ...(cursor ? { beforeId: cursor.id, beforeTime: cursor.createdAt } : {}) };
   const viewFilter = view === "mentions" ? `AND ${notificationMention}` : view === "threads" ? "AND c.parent_conversation_id IS NOT NULL" : "";
+  const eligibleMessages = view === "unread" ? "m.participant_id != :identity AND m.sequence > coalesce(r.sequence, 0)" : relevant;
   const eligible = `SELECT m.id, m.conversation_id, m.sequence, m.created_at,
     m.participant_id AS author_id, CASE WHEN c.parent_conversation_id IS NULL THEN m.id ELSE c.id END AS group_key,
     substr(m.body, 1, 256) AS preview, c.workspace_id, c.name, coalesce(parent.name, c.name) AS channel_name,
@@ -58,7 +59,7 @@ export async function listActivity(client: Client, identityId: string, before?: 
     ${notificationMention} AS is_mention, m.sequence > coalesce(r.sequence, 0) AS unread,
     (SELECT min(unseen.sequence) FROM messages unseen WHERE unseen.conversation_id = c.id
       AND unseen.sequence > coalesce(r.sequence, 0) AND unseen.participant_id != :identity) AS first_unread
-    ${activityFrom} WHERE ${relevant} ${workspaceFilter} ${viewFilter}`;
+    ${activityFrom} WHERE ${eligibleMessages} ${workspaceFilter} ${viewFilter}`;
   // Aggregate complete matching threads before applying keyset pagination. Omitted view retains the flat API.
   const sql = view === undefined ? `${eligible} ${boundary} ORDER BY m.created_at DESC, m.id DESC LIMIT 51` : `
     WITH eligible AS (${eligible}),
@@ -73,7 +74,7 @@ export async function listActivity(client: Client, identityId: string, before?: 
     rootSequence: row.root_sequence == null ? undefined : Number(row.root_sequence), conversationName: String(row.name), channelName: String(row.channel_name),
     threadPreview: row.thread_preview == null ? undefined : String(row.thread_preview), authorName: String(row.author_name),
     preview: String(row.preview), sequence: Number(row.sequence), createdAt: String(row.created_at),
-    kind: Number(row.is_mention) ? "mention" : "thread-reply",
+    kind: Number(row.is_mention) ? "mention" : row.parent_conversation_id == null ? "message" : "thread-reply",
     unread: view === undefined ? Boolean(row.unread) : Number(row.unread_count) > 0,
     ...(view === undefined ? {} : { unreadCount: Number(row.unread_count), authorCount: Number(row.author_count) }),
     firstUnreadSequence: row.first_unread == null ? undefined : Number(row.first_unread) }));

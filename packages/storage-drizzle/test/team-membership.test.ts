@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@libsql/client";
 import { InMemoryConversationStorage, TeamJoinError, type ConversationStorage, type TeamJoinStorage, type TeamJoinRequest, type WorkspaceMember } from "@minu/channels-core";
-import { DrizzleLibSqlConversationStorage } from "../src/storage.ts";
+import { defaultConversationMigrationsFolder, DrizzleLibSqlConversationStorage } from "../src/storage.ts";
 const timestamp = "2026-12-01T00:00:00.000Z";
 const member = (identityId: string, accessRole: WorkspaceMember["accessRole"] = "member"): WorkspaceMember => ({ workspaceId: "workspace", identityId, mentionHandle: `u_${identityId}`, accessRole, status: "active", joinedAt: timestamp, updatedAt: timestamp });
 async function seed(store: ConversationStorage) {
@@ -50,4 +50,26 @@ test("SQL receipt failure rolls membership back; retry commits one grant and rec
   assert.equal((await store.commitTeamJoin(first)).state, "joined");
   assert.equal((await store.commitTeamJoin(first)).state, "already-joined");
   assert.equal((await client.execute("SELECT count(*) AS n FROM team_join_receipts")).rows[0]!.n, 1);
+});
+
+
+test("0023 upgrades released 0022 state, preserves members and reopens durable join receipts", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "crew-team-join-upgrade-")), migrations = defaultConversationMigrationsFolder(), oldMigrations = join(directory, "released");
+  await mkdir(join(oldMigrations, "meta"), { recursive: true });
+  const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ idx: number; tag: string }>; [key: string]: unknown };
+  const entries = journal.entries.filter(entry => entry.idx <= 22);
+  for (const entry of entries) await copyFile(join(migrations, `${entry.tag}.sql`), join(oldMigrations, `${entry.tag}.sql`));
+  await writeFile(join(oldMigrations, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
+  const url = `file:${join(directory, "public.db")}`;
+  let store = await DrizzleLibSqlConversationStorage.open({ url, migrationsFolder: oldMigrations });
+  t.after(async () => { await store.close(); await rm(directory, { recursive: true, force: true }); });
+  await seed(store);
+  const before = await store.listWorkspaceMembers("workspace");
+  await store.close(); store = await DrizzleLibSqlConversationStorage.open({ url });
+  assert.deepEqual(await store.listWorkspaceMembers("workspace"), before);
+  const grant = request();
+  assert.equal((await store.commitTeamJoin(grant)).state, "joined");
+  await store.close(); store = await DrizzleLibSqlConversationStorage.open({ url });
+  assert.equal((await store.commitTeamJoin(grant)).state, "already-joined");
+  assert.equal((await store.getWorkspaceMember("workspace", "human"))?.accessRole, "member");
 });

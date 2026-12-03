@@ -111,7 +111,7 @@ test("navigation unread badge explains independent parent and thread counts", as
   await parentLink.click();
   // Reading the parent must not implicitly mark either thread reply read.
   await expect(parentLink.getByLabel("2 unread messages; 0 parent messages, 2 thread replies", { exact: true })).toHaveText("2");
-  await page.getByRole("button", { name: "Open thread for message 1: 2 replies", exact: true }).click();
+  await page.getByRole("button", { name: "Open thread for message 1", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Thread", exact: true });
   await expect(panel).toBeVisible();
   await expect(parentLink.getByLabel(/unread message/)).toHaveCount(0);
@@ -145,23 +145,23 @@ test("thread unread counts and parent recency update from inbox without reading 
     const projects = page.getByRole("region", { name: "Folder Projects", exact: true });
     const names = () => projects.getByRole("link").allTextContents();
     await expect.poll(names).toEqual(["Newer conversation", "Older conversation102"]);
-    const button = page.getByRole("button", { name: "Open thread for message 1: 102 replies", exact: true });
+    const button = page.getByRole("button", { name: "Open thread for message 1", exact: true });
     await expect(button.getByLabel("102 unread replies", { exact: true })).toBeVisible();
     expect(childReads).toEqual([]);
     await f.post(thread.id, "Latest child activity", f.human.id);
     await expect.poll(names).toEqual(["Older conversation102", "Newer conversation"]);
     await expect(page.getByRole("region", { name: "Unfiled Conversations", exact: true }).getByRole("link")).toContainText("Unfiled conversation");
     // Viewing a child consumes only its read cursor; own latest messages do not add unread.
-    await page.getByRole("button", { name: "Open thread for message 1: 103 replies", exact: true }).click();
+    await page.getByRole("button", { name: "Open thread for message 1", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "Thread", exact: true });
     await expect(panel).toBeVisible();
-    await expect(page.getByRole("button", { name: "Open thread for message 1: 103 replies", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
     await panel.getByRole("button", { name: "Close thread", exact: true }).click();
     await page.reload();
-    await expect(page.getByRole("button", { name: "Open thread for message 1: 103 replies", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
     await expect.poll(names).toEqual(["Older conversation", "Newer conversation"]);
     await f.post(thread.id, "Unread after reload");
-    const fresh = page.getByRole("button", { name: "Open thread for message 1: 104 replies", exact: true });
+    const fresh = page.getByRole("button", { name: "Open thread for message 1", exact: true });
     await expect(fresh.getByLabel("1 unread reply", { exact: true })).toBeVisible();
     await page.route("**/identities/me/inbox", route => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"Unavailable"}' }));
     await page.reload();

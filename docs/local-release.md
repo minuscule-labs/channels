@@ -110,6 +110,10 @@ Emergency recovery builds such as `0.0.27-recovery.0` may reject their own prere
 
 Database migrations run during startup. Before applying any pending local database migration, MinuCrew stops writers under its data-directory lock and creates owner-private, SQLite-consistent snapshots of every existing product database in `backups/before-migration-*/`. Migration backups also copy local image files from `attachments/` with owner-private permissions. These automatic snapshots supplement—not replace—the recommended complete stopped data-directory backup, which preserves the local profile, `attachments/`, and other product state. Restore that complete directory together so attachment metadata and bytes stay aligned. Downgrading an already-migrated data directory is unsupported; restore the pre-upgrade backup instead.
 
+### Message-based delegation update
+
+For the message-based delegation update, finish legacy delegated tasks before installing. Startup refuses conversion of unfinished tasks or broken message references; it does not replay them. Existing parent Runtime sessions retain their native tool declarations and need an explicit **New session with context** before using the simplified delegation tool. See [delegation upgrade behavior](native-thread-workflow.md#upgrade-existing-installations).
+
 ### Channel-to-Conversation update
 
 The Conversation update renames the public and private SQLite schema in place while retaining the established `~/.minu/channels` directory and the `channels.db` filename. It preserves all existing opaque `channel_` IDs as Conversation IDs, so saved browser links redirect from `/channels/...` to `/conversations/...`; newly created records use `conversation_` IDs. The update also moves public collaboration and local-control endpoint paths to `/conversations/...` and `/local/conversations/...`. Stop any older foreground process before updating, keep the automatic backup until you have verified conversations, messages, agent bindings, and working folders, and restore the complete pre-update data directory rather than attempting a downgrade.

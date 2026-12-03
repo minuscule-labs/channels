@@ -83,13 +83,14 @@ test("account library migrates an existing relay database without changing autho
     await store.close();
     // Simulate the exact pre-M1 schema/migration marker before reopening through the migrator.
     const client = createClient({ url });
-    // Remove 0032's current tables before rewinding the journal; drop user dependents first.
+    // Remove 0033's current tables before rewinding the journal; drop user dependents first.
     for (const table of ["team_auth_accounts", "team_auth_bootstrap", "team_auth_invitations",
       "team_auth_provisioning", "team_auth_sessions", "team_auth_users", "team_auth_verifications"]) {
       await client.execute(`DROP TABLE ${table}`);
     }
     await client.execute("DROP TABLE account_principals");
     await client.execute("DROP TABLE service_identity");
+    await client.execute("ALTER TABLE conversation_agent_session_history DROP COLUMN native_task_tool_version");
     await client.execute("DROP TABLE pending_message_batches");
     await client.execute("DROP TABLE agent_credentials");
     await client.execute("DROP TABLE workspace_compositions");

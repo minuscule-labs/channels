@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { DrizzleLibSqlRelayStorage, defaultRelayMigrationsFolder, localRelayLibSqlUrl } from "../src/storage.ts";
 import * as schema from "../src/schema.ts";
 
-test("0032 upgrades private account state without changing authority/bindings or Runtime ownership", async t => {
+test("0033 upgrades private account state without changing authority/bindings or Runtime ownership", async t => {
   const directory = await mkdtemp(join(tmpdir(), "crew-team-auth-upgrade-")), migrations = defaultRelayMigrationsFolder(), oldMigrations = join(directory, "old");
   await mkdir(join(oldMigrations, "meta"), { recursive: true });
   const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ idx: number; tag: string }>; [key: string]: unknown };
-  const entries = journal.entries.filter(entry => entry.idx <= 31);
+  const entries = journal.entries.filter(entry => entry.idx <= 32);
   for (const entry of entries) await copyFile(join(migrations, `${entry.tag}.sql`), join(oldMigrations, `${entry.tag}.sql`));
   await writeFile(join(oldMigrations, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
   const url = localRelayLibSqlUrl(join(directory, "private.db")); let store = await DrizzleLibSqlRelayStorage.open({ url, migrationsFolder: oldMigrations });

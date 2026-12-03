@@ -19,7 +19,7 @@ async function fixture(t: TestContext) {
 
 const alice = { providerId: "verified-email", subject: "opaque-alice", identityId: "human-alice" };
 
-test("0031 upgrades existing private state and persists account/service identity across restart", async t => {
+test("0032 upgrades released 0031 private state and persists account/service identity across restart", async t => {
   const { directory, open } = await fixture(t);
   const oldMigrations = join(directory, "old-migrations");
   await mkdir(join(oldMigrations, "meta"), { recursive: true });
@@ -27,7 +27,7 @@ test("0031 upgrades existing private state and persists account/service identity
   const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8")) as {
     entries: Array<{ idx: number; tag: string }>; [key: string]: unknown;
   };
-  const oldEntries = journal.entries.filter(entry => entry.idx <= 30);
+  const oldEntries = journal.entries.filter(entry => entry.idx <= 31);
   for (const entry of oldEntries) await copyFile(join(migrations, `${entry.tag}.sql`), join(oldMigrations, `${entry.tag}.sql`));
   await writeFile(join(oldMigrations, "meta/_journal.json"), JSON.stringify({ ...journal, entries: oldEntries }));
   let store = await open("upgrade.db", oldMigrations);

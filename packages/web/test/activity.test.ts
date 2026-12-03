@@ -13,6 +13,7 @@ describe("Activity views", () => {
     expect(activitySearch({ view: ["threads"] })).toEqual({});
     expect(activitySearch({ view: "threads" })).toEqual({ view: "threads" });
     expect(activitySearch({ view: "mentions" })).toEqual({ view: "mentions" });
+    expect(activitySearch({ view: "unread" })).toEqual({ view: "unread" });
   });
   it("keeps the newest copy when a refreshed group moves between pages", () => {
     const newest = item("new", "thread", "2026-02-01");

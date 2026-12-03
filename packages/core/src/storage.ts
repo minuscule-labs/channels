@@ -346,12 +346,14 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
       const floor = this.humanReadCursors.get(`${conversation.id}:${identityId}`) ?? 0;
       const root = conversation.thread?.context.find(message => message.id === conversation.thread!.rootMessageId);
       if (view === "threads" && !conversation.thread) continue;
-      const matching = conversation.messages.filter(message => activityKind(conversation, message, identityId)
+      const matching = conversation.messages.filter(message => (view === "unread"
+        ? message.participantId !== identityId && message.sequence > floor : activityKind(conversation, message, identityId))
         && (view !== "mentions" || message.to.includes(identityId) || message.to.includes("@conversation")));
       const grouped = view !== undefined && Boolean(conversation.thread);
       const representatives = grouped ? [...matching].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(0, 1) : matching;
       for (const message of representatives) {
-        const kind = activityKind(conversation, message, identityId);
+        const kind = activityKind(conversation, message, identityId)
+          ?? (view === "unread" ? conversation.thread ? "thread-reply" : "message" : undefined);
         if (!kind) continue;
         items.push({ id: message.id, conversationId: conversation.id, workspaceId: conversation.workspaceId,
           parentConversationId: conversation.thread?.parentConversationId, rootSequence: root?.sequence,
@@ -701,49 +703,56 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     parent.agentTaskPolicy = policy;
   }
 
-  async commitFocusedThread({ candidate, seed, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
+  async commitFocusedThread({ candidate, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
     const task = candidate.thread?.task;
     if (!task || !candidate.thread || candidate.messages.length || candidate.folderId != null
-      || seed.conversationId !== candidate.id || seed.id !== task.seedMessageId || seed.participantId !== task.creatorIdentityId || seed.to.length) throw new ThreadTaskUnavailableError();
+      || task.inputMessageId !== candidate.thread.rootMessageId) throw new ThreadTaskUnavailableError();
     const parent = this.assertTaskAuthority(candidate.thread.parentConversationId, task.creatorIdentityId, task.agentIdentityId);
     const actor = this.identities.get(task.creatorIdentityId)!;
-    if ((actor.type === "human" ? "human" : "agent") !== task.initiator || !parent.messages.some(m => m.id === candidate.thread!.rootMessageId)) throw new ThreadTaskUnavailableError();
+    if ((actor.type === "human" ? "human" : "agent") !== task.initiator || !parent.messages.some(m => m.id === task.inputMessageId)) throw new ThreadTaskUnavailableError();
     const prior = this.taskRequests.get(requestKey);
     if (prior) {
       if (prior.fingerprint !== fingerprint) throw new ThreadTaskConflictError("Task retry content changed");
-      const existing = this.conversations.get(prior.threadId)!;
-      return { conversation: copyConversation(existing), seed: copyMessage(existing.messages[0]), created: false };
+      return { conversation: copyConversation(this.conversations.get(prior.threadId)!), created: false };
     }
     if (task.initiator === "agent" && [...this.conversations.values()].filter(c => c.thread?.parentConversationId === parent.id
       && c.thread.task?.initiator === "agent" && !c.thread.task.closedAt).length >= 5) throw new ThreadTaskUnavailableError("Five agent-created tasks remain open");
     if (this.conversations.has(candidate.id)) throw new ThreadTaskConflictError();
-    const stored = copyConversation({ ...candidate, participants: parent.participants, rosterRevision: parent.rosterRevision,
-      messages: [{ ...seed, sequence: 1 }] });
+    const stored = copyConversation({ ...candidate, participants: parent.participants, rosterRevision: parent.rosterRevision });
     this.sealThreadContext(candidate.thread.parentConversationId, candidate.thread.context);
     this.conversations.set(stored.id, stored); this.taskRequests.set(requestKey, { threadId: stored.id, fingerprint });
-    return { conversation: copyConversation(stored), seed: copyMessage(stored.messages[0]), created: true };
+    return { conversation: copyConversation(stored), created: true };
   }
 
   async transitionFocusedThread(threadId: string, input: FocusedTaskTransition): Promise<{ task: FocusedThreadTask; report?: ConversationMessage; changed: boolean }> {
     const child = this.conversations.get(threadId), task = child?.thread?.task;
     if (!child?.thread || !task) throw new ThreadTaskUnavailableError();
-    const retaining = input.retainResultOnly === true && input.result && !input.report && !input.closeAdmission && input.actorIdentityId === task.creatorIdentityId;
+    const completing = Boolean(input.resultMessage || input.resultMessageId);
+    const retaining = input.retainResultOnly === true && completing && !input.report && !input.closeAdmission && input.actorIdentityId === task.creatorIdentityId;
     const parent = retaining ? this.conversations.get(child.thread.parentConversationId)! : this.assertTaskAuthority(child.thread.parentConversationId, input.actorIdentityId, task.agentIdentityId, task);
     const existingReport = task.reportMessageId ? parent.messages.find(m => m.id === task.reportMessageId) : undefined;
-    if (input.result && task.result) {
-      if (JSON.stringify(task.result) !== JSON.stringify(input.result)) throw new ThreadTaskConflictError();
+    const saved = task.resultMessageId ? child.messages.find(m => m.id === task.resultMessageId) : undefined;
+    if (input.resultMessage && (input.resultMessage.conversationId !== threadId || input.resultMessage.participantId !== task.agentIdentityId || input.resultMessage.to.length)) throw new ThreadTaskUnavailableError();
+    if (completing && saved) {
+      if ((input.resultMessage && input.resultMessage.body !== saved.body) || (input.resultMessageId && !input.resultMessage && input.resultMessageId !== saved.id)
+        || input.state !== task.state) throw new ThreadTaskConflictError("Result message changed");
       if (existingReport || !input.report) return { task: structuredClone(task), report: existingReport && copyMessage(existingReport), changed: false };
     }
+    if (input.resultMessageId && !saved && !input.resultMessage) throw new ThreadTaskUnavailableError();
+    if (task.resultMessageId && (!saved || (!completing && !input.closeAdmission))) throw new ThreadTaskUnavailableError();
     if (task.closedAt) { if (input.closeAdmission) return { task: structuredClone(task), changed: false }; throw new ThreadTaskUnavailableError(); }
     if (!input.expectedStates.includes(task.state)) throw new ThreadTaskConflictError("Task state changed");
     if (input.closeAdmission && (this.identities.get(input.actorIdentityId)?.type !== "human" || !taskTerminal(task)
       || !Number.isFinite(Date.parse(input.closeAdmission.expiresAt)) || Date.parse(input.closeAdmission.expiresAt) <= Date.now())) throw new ThreadTaskUnavailableError();
-    if (input.sourceMessageId && !child.messages.some(m => m.id === input.sourceMessageId && m.participantId === task.agentIdentityId)) throw new ThreadTaskUnavailableError();
-    const next = { ...task, ...(input.state ? { state: input.state } : {}), ...(input.result ? { result: structuredClone(input.result) } : {}),
-      ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}), ...(input.closeAdmission ? { closedAt: new Date().toISOString() } : {}) };
+    if (input.report && (!completing || input.report.conversationId !== parent.id || input.report.participantId !== task.agentIdentityId || input.report.to.length)) throw new ThreadTaskUnavailableError();
+    const next = { ...task, ...(input.state ? { state: input.state } : {}), ...(input.closeAdmission ? { closedAt: new Date().toISOString() } : {}) };
+    if (input.resultMessage && !saved) {
+      if (child.messages.some(message => message.id === input.resultMessage!.id)) throw new ThreadTaskConflictError();
+      const result = { ...input.resultMessage, sequence: (child.messages.at(-1)?.sequence ?? 0) + 1 };
+      child.messages.push(copyMessage(result)); next.resultMessageId = result.id;
+    }
     let report: ConversationMessage | undefined;
     if (input.report) {
-      if (!input.result || input.report.conversationId !== parent.id || input.report.participantId !== task.agentIdentityId || input.report.to.length) throw new ThreadTaskUnavailableError();
       report = { ...input.report, sequence: (parent.messages.at(-1)?.sequence ?? 0) + 1 }; parent.messages.push(copyMessage(report)); next.reportMessageId = report.id;
     }
     child.thread.task = next;

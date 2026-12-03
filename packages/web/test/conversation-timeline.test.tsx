@@ -32,6 +32,14 @@ function render(participants: Participant[]) {
 }
 
 describe("Conversation broadcast labels", () => {
+  it.each([human, builder])("omits visible sequence labels for $type messages while retaining navigation anchors", participant => {
+    const message = { ...messages[1]!, sequence: 71, participantId: participant.id };
+    const html = renderToStaticMarkup(<ConversationTimeline messages={[message]} participants={[human, builder]} />);
+    expect(html).not.toContain('>#71<');
+    expect(html).toContain('data-message-sequence="71"');
+    expect(html).toContain(`aria-label="Message 71 from ${participant.displayName}"`);
+    expect(html).toContain(message.createdAt);
+  });
   it("renders a name-only sent Skill badge while retaining revision metadata on the message", () => {
     const message: ConversationMessage = { ...messages[1]!, authoredInvocationId: "invocation",
       authoredSkill: { name: "Development Playbook", documentId: "skill-doc", source: "workspace", revision: 7 } };
@@ -175,7 +183,7 @@ describe("Conversation broadcast labels", () => {
     const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
       threads={[thread]} onOpenThread={() => undefined} onCopy={() => undefined} canStartThread={false} />);
     expect(html).toContain("2 replies");
-    expect(html).toContain('aria-label="Open thread for message 1: 2 replies"');
+    expect(html).toContain('aria-label="Open thread for message 1"');
     expect(html.match(/aria-label="Open actions for message \d+"/g)).toHaveLength(messages.length);
     expect(html.match(/aria-haspopup="menu"/g)).toHaveLength(messages.length);
     expect(html).not.toContain("Start thread on message");
@@ -187,6 +195,24 @@ describe("Conversation broadcast labels", () => {
 });
 
 describe("Thread unread discovery", () => {
+  it("keeps discussion and multiple delegated threads on their shared starting message", () => {
+    const base = { workspaceId: "workspace", participants: [human, builder], rosterRevision: 1,
+      createdAt: messages[0]!.createdAt, replyCount: 2,
+      thread: { parentConversationId: "conversation-id", rootMessageId: messages[0]!.id, context: [] } };
+    const task = { creatorIdentityId: builder.id, initiator: "agent" as const, agentIdentityId: builder.id,
+      inputMessageId: messages[0]!.id, state: "completed" as const };
+    const threads = [{ ...base, id: "discussion", name: "Thread #1" },
+      { ...base, id: "review", name: "Review", thread: { ...base.thread, task } },
+      { ...base, id: "verify", name: "Verify", thread: { ...base.thread, task } }];
+    const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
+      threads={threads} threadUnread={new Map([["review", { count: 2 }], ["verify", { count: 1 }]])} onOpenThread={() => undefined} />);
+    expect(html).toContain('aria-label="Open thread for message 1"');
+    expect(html).toContain('aria-label="Open thread Review for message 1"');
+    expect(html).toContain('aria-label="Open thread Verify for message 1"');
+    expect(html).toContain('aria-label="2 unread replies"');
+    expect(html).toContain('aria-label="1 unread reply"');
+    expect(html.indexOf("Open thread Verify")).toBeLessThan(html.indexOf('aria-label="Message 2'));
+  });
   it("renders server counts beside links without showing zero or loading badges", () => {
     const thread = { id: "child", workspaceId: "workspace", name: "Thread", participants: [human, builder], rosterRevision: 1,
       createdAt: messages[0]!.createdAt, replyCount: 2,
@@ -196,9 +222,9 @@ describe("Thread unread discovery", () => {
     expect(show(2)).toContain('aria-label="2 unread replies"');
     expect(show(2)).toContain('aria-describedby=');
     expect(show(0)).not.toContain('unread replies');
-    expect(show(0)).not.toContain('aria-describedby=');
+    expect(show(0)).toContain('>2 replies</span>');
     expect(show()).not.toContain('unread replies');
-    expect(show()).not.toContain('aria-describedby=');
+    expect(show()).toContain('>2 replies</span>');
   });
 });
 
