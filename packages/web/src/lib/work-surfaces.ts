@@ -1,5 +1,9 @@
 import type { LocalTerminalSession } from "@minu/channels-control/contracts";
 
+export function attachedTerminalCursor(previous: { epoch: string; after: number }, epoch: string) {
+  return { epoch, after: previous.epoch === epoch ? previous.after : 0 };
+}
+
 export function validatePreviewUrl(value: string, crewHostname?: string): { url?: string; error?: string } {
   let parsed: URL;
   try { parsed = new URL(value.trim()); } catch { return { error: "Enter a valid preview URL." }; }
@@ -35,11 +39,12 @@ export function preferredTerminalSession(sessions: readonly LocalTerminalSession
 export const MAX_WORK_TABS = 12;
 export interface TerminalWorkTab { kind: "terminal"; id: string; sessionId: string; title: string }
 export interface PreviewWorkTab { kind: "preview"; id: string; title: string; input: string; url?: string; reload: number }
-export type WorkTab = TerminalWorkTab | PreviewWorkTab;
+export interface BrowserWorkTab { kind: "browser"; id: string; sessionId: string; title: string }
+export type WorkTab = TerminalWorkTab | PreviewWorkTab | BrowserWorkTab;
 export interface WorkTabsState { tabs: WorkTab[]; activeId?: string }
 
 export function openWorkTab(state: WorkTabsState, tab: WorkTab): WorkTabsState {
-  const existing = state.tabs.find(item => item.id === tab.id || (item.kind === "terminal" && tab.kind === "terminal" && item.sessionId === tab.sessionId));
+  const existing = state.tabs.find(item => item.id === tab.id || (item.kind !== "preview" && tab.kind === item.kind && item.sessionId === tab.sessionId));
   if (existing) return { ...state, activeId: existing.id };
   if (state.tabs.length >= MAX_WORK_TABS) return state;
   return { tabs: [...state.tabs, tab], activeId: tab.id };
@@ -96,8 +101,8 @@ export function restoreWorkTabs(raw: string | null, crewHostname: string): WorkT
       const tab = value as Record<string, unknown>;
       if (typeof tab.id !== "string" || !/^[\w:-]{1,160}$/.test(tab.id) || typeof tab.title !== "string") continue;
       const common = { id: tab.id, title: tab.title.slice(0, 80) };
-      if (tab.kind === "terminal" && typeof tab.sessionId === "string" && /^[\w-]{1,160}$/.test(tab.sessionId)) {
-        state = openWorkTab(state, { ...common, kind: "terminal", sessionId: tab.sessionId });
+      if ((tab.kind === "terminal" || tab.kind === "browser") && typeof tab.sessionId === "string" && /^[\w-]{1,160}$/.test(tab.sessionId)) {
+        state = openWorkTab(state, { ...common, kind: tab.kind, sessionId: tab.sessionId });
       } else if (tab.kind === "preview" && typeof tab.input === "string") {
         const url = typeof tab.url === "string" ? validatePreviewUrl(tab.url, crewHostname).url : undefined;
         state = openWorkTab(state, { ...common, kind: "preview", input: tab.input.slice(0, 4_096), url, reload: 0 });

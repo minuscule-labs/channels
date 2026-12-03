@@ -89,7 +89,7 @@ export interface UpdateLocalRuntimeModelPolicyInput {
 }
 
 /** Browser-facing agent API credential administration contract; summaries never include secrets or digests. */
-export type AgentCredentialCapability = "conversation.inspect" | "conversation.read" | "conversation.thread.create";
+export type AgentCredentialCapability = "conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control";
 export interface AgentCredentialGrant { conversationId: string; includeThreads: boolean }
 export type AgentCredentialScopeInput =
   | { mode: "generic"; grants: AgentCredentialGrant[] }
@@ -361,6 +361,9 @@ export interface UpdateLocalConversationWorkingFoldersInput {
 
 /** Presentation-safe view of a private local PTY. Output and absolute paths are never Conversation events. */
 export interface LocalTerminalSession {
+  epoch?: string;
+  persistent?: boolean;
+  attachmentState?: "unavailable";
   id: string;
   workspaceId: string;
   conversationId: string;
@@ -375,7 +378,7 @@ export interface LocalTerminalSession {
 }
 
 /** Native module availability only; successful shell creation is separate. */
-export interface LocalTerminalSupport { state: "available" | "unavailable"; message?: string }
+export interface LocalTerminalSupport { state: "available" | "unavailable"; message?: string; persistence?: boolean }
 export interface LocalTerminalSessions { sessions: LocalTerminalSession[]; support: LocalTerminalSupport }
 
 export interface UpdateLocalWorkspaceAgentConfigurationInput {
@@ -424,7 +427,7 @@ export interface LocalControlCapabilities {
     reconnect: boolean;
   };
   /** Present only when this control listener serves the agent API; derived from its bound loopback address. */
-  agentApi?: { inspectionUrl: string };
+  agentApi?: { inspectionUrl?: string; terminalControlUrl?: string; browserControlUrl?: string };
 }
 
 export type LocalConversationAgentState =
@@ -711,3 +714,7 @@ export interface LocalBulkAgentLifecycleResponse {
   conversationId: string;
   results: LocalBulkAgentLifecycleResult[];
 }
+
+/** Private execution-host resource metadata; never public Conversation content. */
+export interface LocalSurfaceLease { epoch: number; token: string; actor: { kind: "human" | "agent"; id: string; generation?: number }; expiresAt: number }
+export interface LocalManagedBrowser { id: string; workspaceId: string; conversationId: string; host: "local"; state: "running" | "closed"; url: string; title: string; width: number; height: number; canGoBack: boolean; canGoForward: boolean; inputEpoch: number }

@@ -11,7 +11,7 @@ const runtimeRoot = resolve(process.env.MINU_RUNTIME_ROOT ?? resolve(root, "../r
 const output = resolve(root, "release/package");
 const binDirectory = join(output, "dist/bin");
 const assetsDirectory = join(output, "dist/assets");
-const external = ["@libsql/client", "@libsql/client/*", "drizzle-orm", "drizzle-orm/*", "@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/*", "node-pty", "node-pty/*", "zod", "zod/*"];
+const external = ["@libsql/client", "@libsql/client/*", "drizzle-orm", "drizzle-orm/*", "@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/*", "node-pty", "node-pty/*", "playwright-core", "playwright-core/*", "ws", "zod", "zod/*"];
 const execFile = promisify(execFileCallback);
 const runtimeSource = JSON.parse(await readFile(join(root, "runtime-source.json"), "utf8"));
 if (!/^[a-f0-9]{40}$/.test(runtimeSource.commit)) throw new Error("runtime-source.json has an invalid Runtime commit");
@@ -124,6 +124,8 @@ const manifest = {
     "@modelcontextprotocol/sdk": controlPackage.dependencies["@modelcontextprotocol/sdk"],
     // Updates preserve --ignore-scripts. Missing native binaries disable terminals, never CLI startup.
     "node-pty": controlPackage.dependencies["node-pty"],
+    "playwright-core": controlPackage.dependencies["playwright-core"],
+    "ws": controlPackage.dependencies.ws,
     "zod": controlPackage.dependencies.zod,
   },
   minuRelease: {

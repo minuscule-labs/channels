@@ -1,3 +1,5 @@
+import { BrowserSessions } from "../src/browser-sessions.ts";
+import { TerminalSessions } from "../src/terminal-sessions.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
@@ -446,4 +448,38 @@ test("terminal working directory requires an active human owner participant and 
   await rm(join(root, "project"), { recursive: true });
   await symlink(tmpdir(), join(root, "project"));
   await assert.rejects(f.config.resolveConversationWorkingDirectory(f.input.id, f.owner.id), { status: 409 });
+});
+
+
+test("work surface authority needs no source folder; new terminals still require canonical directory", async t => {
+  const f = await fixture(t);
+  const conversation = await f.client.createConversation({ workspaceId: f.workspace.id, name: "Browser without source", actorIdentityId: f.owner.id, participantIds: [f.owner.id] });
+  const terminals = new TerminalSessions(), browsers = new BrowserSessions(join(tmpdir(), "unused-scope-browser-root"));
+  const sessions = new LocalControlBrowserSessions({ browserUrl: "http://127.0.0.1:5174", currentHumanIdentityId: f.owner.id });
+  const resolveScope = (id: string, identity: string) => f.config.resolveConversationResourceScope(id, identity);
+  const resolveDirectory = (id: string, identity: string) => f.config.resolveConversationWorkingDirectory(id, identity);
+  const control = await createLocalControlHttpServer({ port: 0, browserSessions: sessions, allowedOrigins: [sessions.browserOrigin], terminalSessions: terminals, resolveTerminalScope: resolveScope, resolveTerminalDirectory: resolveDirectory,
+    workSurfaces: { terminals, browsers, resolveScope, resolveDirectory },
+    service: new LocalControlService({ conversations: f.client, bindings: f.store, runtimes: {}, configuration: f.config }) });
+  t.after(async () => { await terminals.close(); await browsers.close(); await control.close(); });
+  const launch = await fetch(sessions.issueLaunchUrl(control.endpoint), { redirect: "manual" });
+  const headers = { cookie: launch.headers.get("set-cookie")!.split(";")[0]!, "content-type": "application/json" };
+  const base = `${control.endpoint}/local/conversations/${conversation.id}`;
+  const initial = await fetch(base + "/terminals", { method: "POST", headers, body: "{}" }); assert.equal(initial.status, 201);
+  const terminal = (await initial.json() as { session: { id: string } }).session;
+  const now = new Date().toISOString();
+  const readWorkspaceConfig = f.store.getWorkspaceConfig.bind(f.store);
+  f.store.getWorkspaceConfig = async () => undefined;
+  assert.deepEqual(await f.config.resolveConversationResourceScope(conversation.id, f.owner.id), { workspaceId: f.workspace.id, conversationId: conversation.id, executionAllowed: true });
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(conversation.id, f.owner.id), { status: 409 });
+  assert.equal((await fetch(base + "/browsers", { method: "POST", headers, body: JSON.stringify({ operation: "list" }) })).status, 200);
+  assert.equal((await fetch(base + "/terminals", { headers })).status, 200);
+  assert.equal((await fetch(`${base}/terminals/${terminal.id}/stop`, { method: "POST", headers })).status, 200);
+  assert.equal((await fetch(base + "/terminals", { method: "POST", headers, body: "{}" })).status, 409);
+  await assert.rejects(f.config.resolveConversationResourceScope(conversation.id, f.member.id), { status: 403 });
+  const missing = await mkdtemp(join(tmpdir(), "crew-disappearing-source-")); await rm(missing, { recursive: true });
+  f.store.getWorkspaceConfig = readWorkspaceConfig;
+  await f.store.putWorkspaceConfig({ workspaceId: f.workspace.id, rootUri: pathToFileURL(missing).href, createdAt: now, updatedAt: now });
+  assert.equal((await f.config.resolveConversationResourceScope(conversation.id, f.owner.id)).conversationId, conversation.id);
+  await assert.rejects(f.config.resolveConversationWorkingDirectory(conversation.id, f.owner.id), { status: 409 });
 });

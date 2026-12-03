@@ -12,6 +12,7 @@ export function terminalAdapter(): { support: LocalTerminalSupport; adapter?: ty
   if (process.platform === "win32") return { support: { state: "unavailable", message: "Local terminals currently require a POSIX execution host." } };
   try {
     const adapter = require("node-pty") as typeof Pty;
+    if (typeof adapter?.spawn !== "function") throw new Error("Invalid native adapter");
     return { support: { state: "available" }, adapter };
   } catch {
     return { support: { state: "unavailable", message: UNAVAILABLE } };

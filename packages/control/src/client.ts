@@ -295,7 +295,7 @@ export class LocalControlClient {
     return this.get(`/local/conversations/${encodeURIComponent(conversationId)}/terminals`);
   }
 
-  async createTerminalSession(conversationId: string, dimensions: { cols: number; rows: number }): Promise<LocalTerminalSession> {
+  async createTerminalSession(conversationId: string, dimensions: { cols: number; rows: number; persistent?: boolean }): Promise<LocalTerminalSession> {
     return (await this.request<{ session: LocalTerminalSession }>(
       `/local/conversations/${encodeURIComponent(conversationId)}/terminals`,
       { method: "POST", body: JSON.stringify(dimensions) },
@@ -316,6 +316,16 @@ export class LocalControlClient {
     return (await this.request<{ session: LocalTerminalSession }>(
       `/local/conversations/${encodeURIComponent(conversationId)}/terminals/${encodeURIComponent(sessionId)}/stop`, { method: "POST" },
     )).session;
+  }
+
+  async browserRequest<T>(conversationId: string, input: Record<string, unknown>): Promise<T> {
+    return this.request(`/local/conversations/${encodeURIComponent(conversationId)}/browsers`, { method: "POST", body: JSON.stringify(input) }, this.lifecycleTimeoutMs);
+  }
+
+  surfaceSocketUrl(conversationId: string, kind: "terminals" | "browsers", sessionId: string, base: string): string {
+    const url = new URL(`${this.endpoint}/local/conversations/${encodeURIComponent(conversationId)}/${kind}/${encodeURIComponent(sessionId)}/socket`, base);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return url.href;
   }
 
   terminalEventsUrl(conversationId: string, sessionId: string, after?: number): string {

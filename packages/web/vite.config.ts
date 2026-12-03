@@ -51,7 +51,7 @@ export default defineConfig(({ mode }) => {
     "/conversations": conversationProxy,
     "/workspaces": conversationProxy,
     "/identities": conversationProxy,
-    "/local": { target: controlTarget, changeOrigin: true, configure: guardProxy },
+    "/local": { target: controlTarget, changeOrigin: true, ws: true, configure: guardProxy },
   };
   return {
     plugins: [preventEmbedding, react(), tailwindcss()],

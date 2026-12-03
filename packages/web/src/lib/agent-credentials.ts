@@ -65,7 +65,9 @@ export function scopeGrants(scope: AgentCredentialScopeInput): AgentCredentialGr
 export function capabilityLabel(credential: Pick<LocalAgentCredentialSummary, "capabilities">): string {
   return [credential.capabilities.includes("conversation.inspect") ? "Inspect status" : undefined,
     credential.capabilities.includes("conversation.read") ? "Read messages" : undefined,
-    credential.capabilities.includes("conversation.thread.create") ? "Create threads" : undefined].filter(Boolean).join(" + ") || "Access off";
+    credential.capabilities.includes("conversation.thread.create") ? "Create threads" : undefined,
+    credential.capabilities.includes("terminal.control") ? "Control terminals" : undefined,
+    credential.capabilities.includes("browser.control") ? "Control browser" : undefined].filter(Boolean).join(" + ") || "Access off";
 }
 
 export function grantSummary(credential: Pick<LocalAgentCredentialSummary, "scope" | "capabilities">, catalog: ReadonlyMap<string, CredentialTarget>): string {
@@ -90,11 +92,13 @@ export interface AccessDraft {
   inspect: boolean;
   read: boolean;
   createThreads: boolean;
+  terminalControl?: boolean;
+  browserControl?: boolean;
   expiry: ExpiryChoice;
 }
 
 export function newDraft(): AccessDraft {
-  return { name: "", externalAgentName: "", mode: "generic", grants: [], inspect: true, read: false, createThreads: false, expiry: { kind: "days", days: DEFAULT_EXPIRY_DAYS } };
+  return { name: "", externalAgentName: "", mode: "generic", grants: [], inspect: true, read: false, createThreads: false, terminalControl: false, browserControl: false, expiry: { kind: "days", days: DEFAULT_EXPIRY_DAYS } };
 }
 
 export function draftFromCredential(credential: LocalAgentCredentialSummary): AccessDraft {
@@ -106,6 +110,8 @@ export function draftFromCredential(credential: LocalAgentCredentialSummary): Ac
     inspect: credential.capabilities.includes("conversation.inspect"),
     read: credential.capabilities.includes("conversation.read"),
     createThreads: credential.capabilities.includes("conversation.thread.create"),
+    terminalControl: credential.capabilities.includes("terminal.control"),
+    browserControl: credential.capabilities.includes("browser.control"),
     expiry: { kind: "keep" },
   };
 }
@@ -188,7 +194,7 @@ export function buildCreateInput(draft: AccessDraft, requestId: string, now: num
 }
 
 function draftCapabilities(draft: AccessDraft): CreateLocalAgentCredentialInput["capabilities"] {
-  return [...(draft.inspect ? ["conversation.inspect" as const] : []), ...(draft.read ? ["conversation.read" as const] : []), ...(draft.createThreads ? ["conversation.thread.create" as const] : [])];
+  return [...(draft.inspect ? ["conversation.inspect" as const] : []), ...(draft.read ? ["conversation.read" as const] : []), ...(draft.createThreads ? ["conversation.thread.create" as const] : []), ...(draft.terminalControl ? ["terminal.control" as const] : []), ...(draft.browserControl ? ["browser.control" as const] : [])];
 }
 
 function sameGrants(a: AgentCredentialGrant[], b: AgentCredentialGrant[]): boolean {
@@ -221,6 +227,8 @@ export function rebaseDraft(draft: AccessDraft, opened: LocalAgentCredentialSumm
     inspect: draft.inspect !== base.inspect ? draft.inspect : latest.inspect,
     read: draft.read !== base.read ? draft.read : latest.read,
     createThreads: draft.createThreads !== base.createThreads ? draft.createThreads : latest.createThreads,
+    terminalControl: !!draft.terminalControl !== !!base.terminalControl ? draft.terminalControl : latest.terminalControl,
+    browserControl: !!draft.browserControl !== !!base.browserControl ? draft.browserControl : latest.browserControl,
     // "Keep" now refers to the current expiry; an explicit choice is the human's edit.
     expiry: draft.expiry,
     mode: latest.mode,
@@ -261,7 +269,8 @@ export function buildUpdateInput(draft: AccessDraft, credential: LocalAgentCrede
   if (externalName !== undefined && externalName !== (credential.externalAgent?.displayName ?? "External agent")) input.externalAgentName = externalName;
   const inspect = credential.capabilities.includes("conversation.inspect");
   if (draft.inspect !== inspect || draft.read !== credential.capabilities.includes("conversation.read")
-    || draft.createThreads !== credential.capabilities.includes("conversation.thread.create")) input.capabilities = draftCapabilities(draft);
+    || draft.createThreads !== credential.capabilities.includes("conversation.thread.create")
+    || !!draft.terminalControl !== credential.capabilities.includes("terminal.control") || !!draft.browserControl !== credential.capabilities.includes("browser.control")) input.capabilities = draftCapabilities(draft);
   if (!sameScope(scope.scope!, credential.scope)) input.scope = scope.scope;
   if (expiry.expiresAt) input.expiresAt = expiry.expiresAt;
   if (Object.keys(input).length === 1) return { error: "No changes to save." };

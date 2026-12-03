@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { SurfaceControl } from "./work-surface-control.ts";
+import { TerminalPersistence } from "./terminal-persistence.ts";
 import process from "node:process";
 import { execFileSync } from "node:child_process";
 import type * as pty from "node-pty";
@@ -30,6 +32,9 @@ export interface TerminalSessionView {
   host: "local";
   state: "running" | "exited" | "stopped";
   createdAt: string;
+  epoch: string;
+  persistent: boolean;
+  attachmentState?: "unavailable";
   endedAt?: string;
   exitCode?: number;
   signal?: number;
@@ -40,13 +45,17 @@ export interface TerminalSessionView {
 interface ReplayChunk extends TerminalOutputEvent { bytes: number }
 interface ManagedSession extends TerminalSessionView {
   identityId: string;
-  process: pty.IPty;
+  cwd: string;
+  process?: pty.IPty;
   replay: ReplayChunk[];
   replayBytes: number;
   inputBytes: number;
   listeners: Set<(event: TerminalOutputEvent | { ended: TerminalSessionView }) => void>;
+  control: SurfaceControl;
   cleanup?: Promise<void>;
   owned: Map<number, OwnedProcess>;
+  rootProcess?: OwnedProcess;
+  persistentStopConfirmed?: boolean;
 }
 
 export class TerminalSessionError extends Error {
@@ -57,9 +66,9 @@ export class TerminalSessionError extends Error {
 }
 
 function view(session: ManagedSession): TerminalSessionView {
-  const { id, workspaceId, conversationId, host, state, createdAt, endedAt, exitCode, signal, firstSequence, nextSequence } = session;
+  const { id, workspaceId, conversationId, host, state, createdAt, endedAt, exitCode, signal, firstSequence, nextSequence, epoch, persistent, attachmentState } = session;
   return { id, workspaceId, conversationId, host, state, createdAt, ...(endedAt ? { endedAt } : {}),
-    ...(exitCode !== undefined ? { exitCode } : {}), ...(signal !== undefined ? { signal } : {}), firstSequence, nextSequence };
+    ...(exitCode !== undefined ? { exitCode } : {}), ...(signal !== undefined ? { signal } : {}), firstSequence, nextSequence, epoch, persistent, ...(attachmentState ? { attachmentState } : {}) };
 }
 
 function shell(): { file: string; args: string[] } {
@@ -74,7 +83,30 @@ export class TerminalSessions {
   private creationGeneration = 0;
   private ownershipTimer?: NodeJS.Timeout;
 
-  support(): LocalTerminalSupport { return terminalAdapter().support; }
+  private readonly persistence?: TerminalPersistence;
+  constructor(options: { persistenceRoot?: string; tmuxPath?: string } = {}) {
+    if (options.persistenceRoot) {
+      try { this.persistence = new TerminalPersistence(options.persistenceRoot, options.tmuxPath); } catch {}
+      if (this.persistence?.available()) for (const saved of this.persistence.restore()) {
+        try { this.start(saved.scope, saved.cwd, { cols: 80, rows: 24 }, saved); } catch { this.restoreDetached(saved); }
+      }
+    }
+  }
+
+  private restoreDetached(saved: import("./terminal-persistence.ts").PersistentTerminal): void {
+    try {
+      const processes = processTable(), root = processes?.get(this.persistence!.pid(saved.id));
+      this.sessions.set(saved.id, { id: saved.id, ...saved.scope, cwd: this.persistence!.root, host: "local", state: "running", persistent: true, attachmentState: "unavailable", epoch: randomUUID(), createdAt: saved.createdAt,
+        control: new SurfaceControl(), replay: [], replayBytes: 0, inputBytes: 0, firstSequence: 1, nextSequence: 1, listeners: new Set(), rootProcess: root, owned: new Map(root ? [[root.pid, root]] : []) });
+      if (!this.ownershipTimer) { this.ownershipTimer = setInterval(() => this.refreshOwnership(), 250); this.ownershipTimer.unref(); }
+    } catch { /* A stale descriptor is not a live terminal. */ }
+  }
+
+  support(): LocalTerminalSupport { return { ...terminalAdapter().support, persistence: this.persistence?.available() ?? false }; }
+  control(scope: TerminalSessionScope, id: string): SurfaceControl { return this.require(scope, id).control; }
+  snapshot(scope: TerminalSessionScope, id: string) { const session = this.require(scope, id); return { session: view(session), output: session.replay.map(e => e.data).join(""), control: session.control.state() }; }
+  pause(scope: TerminalSessionScope, id: string, paused: boolean): void { const session = this.require(scope, id); if (session.state === "running") paused ? session.process?.pause() : session.process?.resume(); }
+
 
   list(scope: TerminalSessionScope): TerminalSessionView[] {
     return [...this.sessions.values()].filter(session => this.matches(session, scope)).map(view);
@@ -82,10 +114,14 @@ export class TerminalSessions {
 
   creationVersion(): number { return this.creationGeneration; }
 
-  create(scope: TerminalSessionScope, cwd: string, dimensions: { cols: number; rows: number }, admissionVersion = this.creationGeneration): TerminalSessionView {
-    if (this.closed) throw new TerminalSessionError("Terminal host is shutting down", 409);
+  create(scope: TerminalSessionScope, cwd: string, dimensions: { cols: number; rows: number; persistent?: boolean }, admissionVersion = this.creationGeneration): TerminalSessionView {
     if (admissionVersion !== this.creationGeneration) throw new TerminalSessionError("Terminal scope changed; retry", 409);
     if (this.deletionFences.has(scope.conversationId)) throw new TerminalSessionError("Conversation deletion is in progress", 409);
+    return this.start(scope, cwd, dimensions);
+  }
+
+  private start(scope: TerminalSessionScope, cwd: string, dimensions: { cols: number; rows: number; persistent?: boolean }, saved?: import("./terminal-persistence.ts").PersistentTerminal): TerminalSessionView {
+    if (this.closed) throw new TerminalSessionError("Terminal host is shutting down", 409);
     validateDimensions(dimensions.cols, dimensions.rows);
     if (this.sessions.size >= TERMINAL_MAX_SESSIONS) {
       const oldestEnded = [...this.sessions.values()].find(session => session.state !== "running" && !session.cleanup && !session.owned.size);
@@ -98,24 +134,33 @@ export class TerminalSessions {
     if (active.length >= TERMINAL_MAX_SESSIONS_PER_CONVERSATION) {
       throw new TerminalSessionError("Too many running terminals for this Conversation", 409);
     }
-    const selected = shell();
+    const id = saved?.id ?? `terminal_${randomUUID().replaceAll("-", "")}`;
+    const persistent = !!(saved || dimensions.persistent);
+    if (persistent && !this.persistence?.available()) throw new TerminalSessionError("Dedicated tmux persistence is unavailable on this host", 409);
+    let rootPid: number | undefined;
+    if (persistent) {
+      try { rootPid = saved ? this.persistence!.pid(id) : this.persistence!.create({ id, scope, cwd, createdAt: new Date().toISOString() }); }
+      catch { throw new TerminalSessionError("Persistent terminal could not start", 409); }
+    }
+    const selected = persistent ? this.persistence!.attach(id) : shell();
     let child: pty.IPty;
     try {
       prepareTerminalHelper();
       child = native.adapter.spawn(selected.file, selected.args, {
-      name: "xterm-256color", cols: dimensions.cols, rows: dimensions.rows, cwd,
+      name: "xterm-256color", cols: dimensions.cols, rows: dimensions.rows, cwd: persistent ? this.persistence!.root : cwd,
       env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor" } as Record<string, string>,
-    }); } catch { throw new TerminalSessionError("Native terminal could not start. Check the local shell and compatible native adapter installation.", 409); }
+    }); } catch { if (persistent && !saved) this.persistence?.stop(id); throw new TerminalSessionError("Native terminal could not start. Check the local shell and compatible native adapter installation.", 409); }
     const processes = processTable();
-    const root = processes?.get(child.pid);
+    const root = processes?.get(rootPid ?? child.pid);
     if (!root) {
       child.kill("SIGKILL");
+      if (persistent && !saved) this.persistence?.stop(id);
       throw new TerminalSessionError("Terminal process ownership could not be established", 409);
     }
     const session: ManagedSession = {
-      id: `terminal_${randomUUID().replaceAll("-", "")}`, ...scope, host: "local", state: "running",
-      createdAt: new Date().toISOString(), process: child, replay: [], replayBytes: 0, inputBytes: 0, listeners: new Set(),
-      firstSequence: 1, nextSequence: 1, owned: new Map([[root.pid, root]]),
+      id, epoch: randomUUID(), persistent, control: new SurfaceControl(), ...scope, host: "local", state: "running",
+      cwd: persistent ? this.persistence!.root : cwd, createdAt: saved?.createdAt ?? new Date().toISOString(), process: child, replay: [], replayBytes: 0, inputBytes: 0, listeners: new Set(),
+      firstSequence: 1, nextSequence: 1, rootProcess: root, owned: new Map([[root.pid, root]]),
     };
     this.sessions.set(session.id, session);
     this.refreshOwnership(processes);
@@ -123,19 +168,43 @@ export class TerminalSessions {
       this.ownershipTimer = setInterval(() => this.refreshOwnership(), 250);
       this.ownershipTimer.unref();
     }
-    child.onData(data => this.record(session, data));
-    child.onExit(({ exitCode, signal }) => {
-      if (session.state === "running") session.state = "exited";
-      session.endedAt = new Date().toISOString();
-      session.exitCode = exitCode;
-      session.signal = signal;
-      // Cleanup ownership survives the shell UI state and any reparenting on exit.
-      this.beginCleanup(session);
-      const ended = view(session);
-      for (const listener of session.listeners) listener({ ended });
-      session.listeners.clear();
-    });
+    this.bindProcess(session, child);
     return view(session);
+  }
+
+
+  private bindProcess(session: ManagedSession, child: pty.IPty): void {
+    child.onData(data => { if (session.process === child) this.record(session, data); });
+    child.onExit(({ exitCode, signal }) => {
+      if (session.persistent && this.closed) return;
+      if (session.persistent && session.state === "running") {
+        try {
+          this.persistence!.pid(session.id); // A client detach is not a shell exit.
+          const selected = this.persistence!.attach(session.id), native = terminalAdapter().adapter;
+          if (!native) throw new Error();
+          const attached = native.spawn(selected.file, selected.args, { name: "xterm-256color", cols: child.cols || 80, rows: child.rows || 24, cwd: session.cwd, env: { ...process.env, TERM: "xterm-256color" } as Record<string, string> });
+          session.process = attached; session.attachmentState = undefined; session.epoch = randomUUID(); session.replay = []; session.replayBytes = 0; session.firstSequence = 1; session.nextSequence = 1;
+          this.bindProcess(session, attached);
+          // Existing attachments must reconnect and render a new screen epoch.
+          for (const listener of session.listeners) listener({ ended: view(session) });
+          session.listeners.clear(); return;
+        } catch {
+          // A failed attachment does not transfer pane ownership to an unrelated process.
+          const current = processTable(), root = session.rootProcess;
+          const live = root ? current?.get(root.pid) : undefined;
+          if (!current || !root || (live?.birth === root.birth && live.group === root.group)) {
+            // Unknown/unresponsive tmux client state is not proof the pane died.
+            session.process = undefined; session.attachmentState = "unavailable"; session.epoch = randomUUID();
+            for (const listener of session.listeners) listener({ ended: view(session) }); session.listeners.clear(); return;
+          }
+        }
+      }
+      if (session.state === "running") session.state = "exited";
+      session.endedAt = new Date().toISOString(); session.exitCode = exitCode; session.signal = signal;
+      this.beginCleanup(session);
+      if (session.persistent) this.persistence?.stop(session.id);
+      for (const listener of session.listeners) listener({ ended: view(session) }); session.listeners.clear();
+    });
   }
 
   attach(scope: TerminalSessionScope, sessionId: string, after: number,
@@ -161,19 +230,24 @@ export class TerminalSessions {
     session.inputBytes += bytes;
     // Capture ordinary jobs before a submitted exit/EOF can remove their parent.
     if (/[\r\n\u0004]/.test(data)) this.refreshOwnership();
-    session.process.write(data);
+    session.process!.write(data);
   }
 
   resize(scope: TerminalSessionScope, sessionId: string, cols: number, rows: number): void {
     const session = this.requireRunning(scope, sessionId);
     validateDimensions(cols, rows);
-    session.process.resize(cols, rows);
+    session.process!.resize(cols, rows);
   }
 
-  stop(scope: TerminalSessionScope, sessionId: string): TerminalSessionView {
+  stop(scope: TerminalSessionScope, sessionId: string, requireConfirmation = true): TerminalSessionView {
     const session = this.require(scope, sessionId);
-    if (session.state === "running") session.state = "stopped";
+    if (session.state === "running" || session.persistent) session.state = "stopped";
     this.beginCleanup(session);
+    if (session.persistent) {
+      const confirmed = session.persistentStopConfirmed || this.persistence?.stop(session.id);
+      session.persistentStopConfirmed = Boolean(confirmed); try { session.process?.kill(); } catch {}
+      if (!confirmed && requireConfirmation) throw new TerminalSessionError("Persistent terminal Stop could not be confirmed; recovery data retained", 409);
+    }
     return view(session);
   }
 
@@ -189,6 +263,7 @@ export class TerminalSessions {
     // including a newly claimed child absent from an earlier scope listing.
     this.creationGeneration++;
     this.assertConversationsIdle(conversationIds);
+    this.persistence?.forgetConversations(conversationIds);
     for (const [id, session] of this.sessions) {
       if (!conversationIds.includes(session.conversationId)) continue;
       session.listeners.clear();
@@ -198,6 +273,11 @@ export class TerminalSessions {
   }
 
   private assertConversationsIdle(conversationIds: string[]): void {
+    try { this.persistence?.assertConversationsStopped(conversationIds); }
+    catch (error) {
+      if (error instanceof Error && error.message === "Persistent terminal catalog exceeds safe scan limit") throw new TerminalSessionError("Persistent terminal recovery catalog exceeds the deletion scan limit; cleanup is required", 409);
+      throw new TerminalSessionError("Saved persistent terminal state cannot be verified; restore tmux and Stop before deleting this Conversation", 409);
+    }
     this.refreshOwnership();
     if ([...this.sessions.values()].some(session => conversationIds.includes(session.conversationId)
       && (session.state === "running" || session.cleanup || session.owned.size))) {
@@ -210,15 +290,22 @@ export class TerminalSessions {
     if (this.ownershipTimer) clearInterval(this.ownershipTimer);
     this.ownershipTimer = undefined;
     this.refreshOwnership();
-    for (const session of this.sessions.values()) this.stop(session, session.id);
+    for (const session of this.sessions.values()) {
+      if (session.persistent && session.state === "running") {
+        // Kill only this manager's PTY attachment; dedicated tmux owns the jobs.
+        for (const listener of session.listeners) listener({ ended: view(session) });
+        session.listeners.clear(); try { session.process?.kill(); } catch {}
+      } else this.stop(session, session.id, false);
+    }
     await Promise.all([...this.sessions.values()].map(session => session.cleanup));
+    this.persistence?.removeEmptySocketDirectory();
   }
 
   private refreshOwnership(processes = processTable()): void {
     if (!processes) return; // Never signal stale/reused PIDs if enumeration fails.
     for (const session of this.sessions.values()) {
       refreshOwned(session.owned, processes);
-      if (session.state !== "running" && session.owned.size && !session.cleanup) this.beginCleanup(session, processes);
+      if (session.state !== "running" && (!session.persistent || session.state === "stopped") && session.owned.size && !session.cleanup) this.beginCleanup(session, processes);
     }
     if ([...this.sessions.values()].every(session => session.state !== "running" && !session.cleanup && !session.owned.size)) {
       if (this.ownershipTimer) clearInterval(this.ownershipTimer);
@@ -246,7 +333,7 @@ export class TerminalSessions {
         session.cleanup = undefined;
         resolve();
       }, 2_000);
-      timer.unref();
+      // Shutdown awaits this cleanup; keep the process alive until escalation completes.
     });
   }
 
@@ -261,7 +348,7 @@ export class TerminalSessions {
       const event = { sequence: session.nextSequence++, data: chunk, bytes };
       session.replay.push(event);
       session.replayBytes += bytes;
-      while (session.replayBytes > TERMINAL_REPLAY_BYTES) {
+      while (session.replayBytes > TERMINAL_REPLAY_BYTES || session.replay.length > 4096) {
         const removed = session.replay.shift()!;
         session.replayBytes -= removed.bytes;
         session.firstSequence = removed.sequence + 1;
@@ -283,7 +370,8 @@ export class TerminalSessions {
 
   private requireRunning(scope: TerminalSessionScope, sessionId: string): ManagedSession {
     const session = this.require(scope, sessionId);
-    if (session.state !== "running") throw new TerminalSessionError("Terminal session has ended", 409);
+    if (this.closed || session.state !== "running") throw new TerminalSessionError("Terminal session has ended", 409);
+    if (!session.process) throw new TerminalSessionError("Persistent terminal attachment unavailable; restore native support or Stop", 409);
     return session;
   }
 }

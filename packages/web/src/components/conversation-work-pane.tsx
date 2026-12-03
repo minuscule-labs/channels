@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { LocalTerminalSession, LocalTerminalSupport } from "@minu/channels-control/contracts";
+import type { LocalTerminalSession, LocalTerminalSupport, LocalManagedBrowser } from "@minu/channels-control/contracts";
 import { ArrowRight, ExternalLink, Globe, Monitor, Plus, RefreshCw, Square, Terminal as TerminalIcon, X } from "lucide-react";
 import { localControl } from "../lib/api";
 import { adjacentWorkTab, closeWorkTab, MAX_WORK_TABS, openWorkTab, previewSandbox, reconcileWorkTabs, restoreWorkTabs, selectWorkTab, SessionListRequests, validatePreviewUrl, workTabTitle,
@@ -7,6 +7,7 @@ import { adjacentWorkTab, closeWorkTab, MAX_WORK_TABS, openWorkTab, previewSandb
 import { ErrorNotice } from "./ui/error-notice";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
+const ConversationBrowser = lazy(() => import("./conversation-browser").then(module => ({ default: module.ConversationBrowser })));
 const ConversationTerminal = lazy(() => import("./conversation-terminal").then(module => ({ default: module.ConversationTerminal })));
 
 export function ConversationWorkPane({ conversationId, onClose }: { conversationId: string; onClose(): void }) {
@@ -17,6 +18,8 @@ export function ConversationWorkPane({ conversationId, onClose }: { conversation
   });
   const [support, setSupport] = useState<LocalTerminalSupport>();
   const [sessions, setSessions] = useState<LocalTerminalSession[]>([]);
+  const [browsers, setBrowsers] = useState<LocalManagedBrowser[]>([]);
+  const [browserSupport, setBrowserSupport] = useState<LocalTerminalSupport>();
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -32,7 +35,7 @@ export function ConversationWorkPane({ conversationId, onClose }: { conversation
     return () => { alive.current = false; sessionLists.current.setActive(false); };
   }, []);
   const full = work.tabs.length >= MAX_WORK_TABS;
-  const reopenable = sessions.filter(session => session.state === "running" && !work.tabs.some(tab => tab.kind === "terminal" && tab.sessionId === session.id));
+  const reopenable = sessions.filter(session => (session.state === "running" || (session.persistent && session.state !== "stopped")) && !work.tabs.some(tab => tab.kind === "terminal" && tab.sessionId === session.id));
 
   useEffect(() => {
     try { sessionStorage.setItem(storageKey, JSON.stringify(work)); } catch { /* Storage-disabled sessions still work in memory. */ }
@@ -59,7 +62,13 @@ export function ConversationWorkPane({ conversationId, onClose }: { conversation
     },
     cause => setError(cause instanceof Error ? cause.message : "Terminals unavailable"),
   ), [conversationId]);
-  const refresh = useCallback(() => { void refreshSessions(); }, [refreshSessions]);
+  const browserLists = useRef(new SessionListRequests());
+  useEffect(() => { browserLists.current.setActive(true); return () => browserLists.current.setActive(false); }, []);
+  const refresh = useCallback(() => {
+    void refreshSessions();
+    void browserLists.current.load(() => localControl.browserRequest<{ sessions: LocalManagedBrowser[]; support: LocalTerminalSupport }>(conversationId, { operation: "list" }),
+      result => { setBrowsers(result.sessions); setBrowserSupport(result.support); }, () => undefined);
+  }, [refreshSessions, conversationId]);
   useEffect(refresh, [refresh]);
   const updateSession = useCallback((next: LocalTerminalSession) => {
     sessionLists.current.invalidate();
@@ -87,14 +96,31 @@ export function ConversationWorkPane({ conversationId, onClose }: { conversation
   function openTerminal(session: LocalTerminalSession) {
     open({ kind: "terminal", id: `terminal:${session.id}`, sessionId: session.id, title: terminalTitle(session) });
   }
-  async function createTerminal() {
+  async function createTerminal(persistent = false) {
     if (pending || full || !loaded || support?.state === "unavailable") return;
     setPending(true); setError(undefined);
     sessionLists.current.invalidate();
     try {
-      const session = await localControl.createTerminalSession(conversationId, { cols: 80, rows: 24 });
+      const session = await localControl.createTerminalSession(conversationId, { cols: 80, rows: 24, persistent });
       if (alive.current) { updateSession(session); openTerminal(session); }
     } catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : "Terminal could not be created"); }
+    finally { if (alive.current) setPending(false); }
+  }
+  const updateBrowser = useCallback((next: LocalManagedBrowser) => {
+    browserLists.current.invalidate();
+    const title = next.url.startsWith("http") ? `Browser · ${new URL(next.url).host}` : "Browser";
+    setWork(current => current.tabs.some(tab => tab.kind === "browser" && tab.sessionId === next.id && tab.title !== title)
+      ? { ...current, tabs: current.tabs.map(tab => tab.kind === "browser" && tab.sessionId === next.id ? { ...tab, title } : tab) } : current);
+    setBrowsers(current => current.some(session => session.id === next.id && session.state === next.state) ? current : [...current.filter(session => session.id !== next.id), next]);
+  }, []);
+  function openBrowser(session: LocalManagedBrowser) { open({ kind: "browser", id: `browser:${session.id}`, sessionId: session.id, title: "Browser" }); }
+  async function createBrowser() {
+    if (pending || full) return;
+    setPending(true); setError(undefined); browserLists.current.invalidate();
+    try {
+      const result = await localControl.browserRequest<{ session: LocalManagedBrowser }>(conversationId, { operation: "create" });
+      if (alive.current) { setBrowsers(current => [...current, result.session]); openBrowser(result.session); }
+    } catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : "Managed browser unavailable"); }
     finally { if (alive.current) setPending(false); }
   }
   function createPreview() {
@@ -133,7 +159,11 @@ export function ConversationWorkPane({ conversationId, onClose }: { conversation
         <DropdownMenuTrigger asChild><button ref={addButton} type="button" className="work-chrome-button" aria-label="Add work tab" title="Add work tab"><Plus aria-hidden="true" /></button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" aria-label="Add work tab">
           <DropdownMenuItem disabled={pending || full || !loaded || support?.state === "unavailable"} onSelect={() => void createTerminal()}><TerminalIcon className="h-4 w-4" />New terminal</DropdownMenuItem>
+          <DropdownMenuItem disabled={pending || full || !support?.persistence || support.state === "unavailable"} onSelect={() => void createTerminal(true)}><TerminalIcon className="h-4 w-4" />New persistent terminal</DropdownMenuItem>
+          <DropdownMenuItem disabled={pending || full || browserSupport?.state === "unavailable"} onSelect={() => void createBrowser()}><Globe className="h-4 w-4" />New browser</DropdownMenuItem>
           <DropdownMenuItem disabled={full || pending} onSelect={createPreview}><Globe className="h-4 w-4" />New preview</DropdownMenuItem>
+          {browsers.filter(session => session.state === "running" && !work.tabs.some(tab => tab.kind === "browser" && tab.sessionId === session.id)).map(session => <DropdownMenuItem key={session.id} disabled={pending || full} onSelect={() => openBrowser(session)}>Reopen browser {session.id.slice(-4)}</DropdownMenuItem>)}
+          {browserSupport?.state === "unavailable" ? <p className="px-3 py-2 text-xs text-[var(--muted)]">{browserSupport.message}</p> : null}
           {full ? <p className="px-3 py-2 text-xs text-[var(--muted)]">Up to {MAX_WORK_TABS} open tabs.</p> : null}
           {reopenable.length ? <>
             <DropdownMenuSeparator />
@@ -151,12 +181,13 @@ export function ConversationWorkPane({ conversationId, onClose }: { conversation
     {support?.state === "unavailable" ? <p role="status" className="px-3 py-2 text-xs text-[var(--muted)]">{support.message}</p> : null}
     {!work.tabs.length ? <div className="work-empty">
       <Monitor aria-hidden="true" className="h-7 w-7" /><p>Work beside this Conversation</p>
-      <span>Use + to open a terminal or a page preview.</span>
+      <span>Use + to open a shared browser, terminal or embedded app preview.</span>
       <span>Closing a terminal tab leaves it running. Reopen it from +.</span>
     </div> : null}
     {work.tabs.map(tab => <section key={tab.id} role="tabpanel" id={`${prefix}-panel-${tab.id}`} aria-labelledby={`${prefix}-tab-${tab.id}`}
       hidden={work.activeId !== tab.id} className="work-tab-panel">
-      {tab.kind === "preview" ? <PreviewTab tab={tab} onChange={updatePreview} />
+      {tab.kind === "browser" ? <Suspense fallback={<p>Loading managed browser…</p>}><ConversationBrowser conversationId={conversationId} sessionId={tab.sessionId} active={tab.id === work.activeId} onSession={updateBrowser} /></Suspense>
+        : tab.kind === "preview" ? <PreviewTab tab={tab} onChange={updatePreview} />
         : <TerminalTab conversationId={conversationId} session={sessions.find(session => session.id === tab.sessionId)}
           active={tab.id === work.activeId} loaded={loaded} onSession={updateSession} />}
     </section>)}
@@ -182,7 +213,7 @@ function TerminalTab({ conversationId, session, active, loaded, onSession }: {
     <div className="work-toolbar">
       <span className="work-host"><Monitor aria-hidden="true" />Local host</span>
       <span className="work-session-state" role="status" data-state={session?.state}>{session?.state ?? (loaded ? "Unavailable" : "Connecting…")}</span>
-      <button type="button" className="work-stop" disabled={pending || session?.state !== "running"} onClick={() => void stop()}><Square aria-hidden="true" />Stop</button>
+      <button type="button" className="work-stop" disabled={pending || !session || (session.state !== "running" && !(session.persistent && session.state !== "stopped"))} onClick={() => void stop()}><Square aria-hidden="true" />Stop</button>
     </div>
     {error ? <ErrorNotice className="px-3 py-2" dismissLabel="Dismiss terminal error" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
     {gap ? <p role="status" className="px-3 py-2 text-xs text-[var(--warning)]">Earlier terminal output is no longer available.</p> : null}

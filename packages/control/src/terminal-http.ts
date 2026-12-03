@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { TerminalSessionError, TerminalSessions, type TerminalSessionScope } from "./terminal-sessions.ts";
 
-export interface TerminalConversationScope { workspaceId: string; conversationId: string; cwd: string; executionAllowed?: boolean }
+export interface TerminalConversationScope { workspaceId: string; conversationId: string; cwd?: string; executionAllowed?: boolean }
 export interface TerminalHttpOptions {
   sessions: TerminalSessions;
   resolveScope(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
+  resolveDirectory?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
   origin?: string;
   authenticated(): boolean;
 }
@@ -68,8 +69,8 @@ export async function handleTerminalHttp(request: IncomingMessage, response: Ser
     sendJson(response, 409, { error: "Terminal host is busy; retry shortly" }, options.origin);
     return true;
   }
-  pendingRequests++;
   const creationVersion = options.sessions.creationVersion();
+  pendingRequests++;
   try {
     const conversationId = decodeURIComponent(match[1]!);
     const sessionId = match[2] ? decodeURIComponent(match[2]) : undefined;
@@ -94,9 +95,11 @@ export async function handleTerminalHttp(request: IncomingMessage, response: Ser
     }
     if (!sessionId && request.method === "POST") {
       const input = await body(request);
-      const current = await recheck();
-      if (current.executionAllowed === false) throw new TerminalSessionError("Conversation deletion is in progress", 409);
-      const session = options.sessions.create(scope, current.cwd, { cols: integer(input.cols, 80), rows: integer(input.rows, 24) }, creationVersion);
+      const current = options.resolveDirectory ? await options.resolveDirectory(conversationId, identityId) : await recheck();
+      const admitted = await recheck();
+      if (current.executionAllowed === false || admitted.executionAllowed === false) throw new TerminalSessionError("Conversation deletion is in progress", 409);
+      if (!current.cwd || current.workspaceId !== scope.workspaceId || current.conversationId !== conversationId) throw new TerminalSessionError("Terminal working directory unavailable", 409);
+      const session = options.sessions.create(scope, current.cwd, { cols: integer(input.cols, 80), rows: integer(input.rows, 24), persistent: input.persistent === true }, creationVersion);
       sendJson(response, 201, { session }, options.origin);
       return true;
     }
@@ -144,8 +147,12 @@ export async function handleTerminalHttp(request: IncomingMessage, response: Ser
     }
     if (sessionId && request.method === "POST" && action) {
       const input = action === "stop" ? {} : await body(request);
-      const current = await recheck();
-      if (action !== "stop" && current.executionAllowed === false) throw new TerminalSessionError("Conversation deletion is in progress", 409);
+      const control = options.sessions.control(scope, sessionId);
+      const actor = { kind: "human" as const, id: identityId };
+      await recheck();
+      // Compatibility input/Stop are explicit human operations. Passive resize cannot steal control.
+      const lease = control.claim(actor, action !== "resize");
+      await control.run(actor, lease.token, lease.epoch, async () => { if ((await recheck()).executionAllowed === false && action !== "stop") throw new TerminalSessionError("Conversation deletion is in progress", 409); }, () => {
       if (action === "input") {
         if (typeof input.data !== "string") throw new TerminalSessionError("Terminal input is invalid", 400);
         options.sessions.input(scope, sessionId, input.data);
@@ -156,6 +163,7 @@ export async function handleTerminalHttp(request: IncomingMessage, response: Ser
       } else if (action === "stop") {
         sendJson(response, 200, { session: options.sessions.stop(scope, sessionId) }, options.origin);
       }
+      });
       return true;
     }
     response.setHeader("allow", sessionId && action === "events" ? "GET" : sessionId ? "POST" : "GET, POST");
