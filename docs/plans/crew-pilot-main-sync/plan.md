@@ -1,0 +1,15 @@
+# Crew pilot: reconcile released v0.0.52 before MC-08
+
+The owner authorized continuing MC-08 after MC-07 acceptance and previously authorized reconciling/rebasing as needed. Main advanced to `40bc47216715e90208d4fa65c3d1c0adc541c63a` (Threads/native task contract, v0.0.52). This preparation preserves published main migrations, current task contract and unshipped Crew features before execution-policy changes.
+
+- [x] Inspect accepted pilot `5a09f80`, current main and exact deltas; create isolated `codex/crew-pilot-main-sync` at `/private/tmp/channels-crew-pilot-main-sync`.
+- [x] Merge `origin/main` without rewriting shared history; resolve only demonstrated conflicts, retaining both released task behavior and Crew account/team/hosted boundaries. Keep original checkouts/uncommitted material and installed service untouched.
+- [x] Preserve released private `0031_native_task_tool_version.sql` and public `0022_message_task_contract.sql` byte-for-byte. Renumber only unshipped Crew private account/team migrations to0032/0033 and public join receipt to0023; update journals consistently after released entries. No schema drop/rewrite or data migration of a shipped Crew installation (none shipped/installed by this work).
+- [x] Update affected migration fixture cutoffs/cleanup and core storage interface/implementations so released native-task adoption and durable team receipts coexist. Prefer existing released implementation with additive Crew logic; no unrelated refactoring. Confirm private account authority/session and public join persistence survive released-baseline upgrades/reopen.
+- [x] Affected Control/dependency compile; explicit account-principals/team-auth private upgrade tests, both historical private migration fixtures, public message-task migration and team-join receipt tests; narrow current native-task contract case and actual-session hosted API case. This broadened focused set is justified by shared persistence/native-task integration; no full local suite/browser/release routine.
+- [x] Coordinator independently inspected resolutions, immutable released migrations and journals; five selected upgrade/local-init and two native-task compatibility cases passed. Recorded evidence in `summary.md`.
+- [ ] Open scoped PR to pilot integration and require current-target CI before merge. Main milestone #152 remains draft.
+
+## File inventory
+
+Integration may bring all already-reviewed main changes through the merge. Direct resolutions/renames are limited to demonstrated overlaps: `packages/{core,storage-drizzle}/src/{storage,conversation-service}.ts` as applicable, Relay storage schema/storage, private/public migration journals and pending Crew SQL filenames, and directly affected migration/core/Control fixture files. `packages/control/src/agent-host.ts` must retain released task changes. Planning/summary docs record actual paths after conflict inspection. Do not alter released migration SQL contents, Runtime source/pin, dependency versions outside main's existing release metadata, installed launchers or task application semantics. No MC-08 source until this base is coherent.

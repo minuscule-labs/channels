@@ -5,14 +5,13 @@ import test from "node:test";
 import { createNativeThreadTools, nativeTaskToolOptions } from "../src/native-thread-tools.ts";
 
 const input = { toolName: "channels_delegate_task", toolCallId: "native-call", operationId: "actual-turn",
-  arguments: { requestId: "native-request-0001", title: "Check", objective: "Run a focused check",
-    constraints: [], decisions: [], acceptanceCriteria: [], artifacts: [] } };
+  arguments: { requestId: "native-request-0001", title: "Check" } };
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
-function invoke(target: { origin: string; token: string }, complete = true) {
+function invoke(target: { origin: string; token: string }, complete = true, value: unknown = input) {
   const result = deferred<{ status: number; body: unknown }>();
   const req = request(target.origin + "/invoke", { method: "POST", agent: false,
     headers: { authorization: `Bearer ${target.token}`, "content-type": "application/json" } }, res => {
@@ -23,7 +22,7 @@ function invoke(target: { origin: string; token: string }, complete = true) {
   const promise = new Promise<{ status: number; body: unknown }>((resolve, reject) => {
     void result.promise.then(resolve); req.once("error", reject);
   });
-  if (complete) req.end(JSON.stringify(input));
+  if (complete) req.end(JSON.stringify(value));
   else { req.write("{"); req.flushHeaders(); }
   return { req, promise };
 }
@@ -39,6 +38,18 @@ test("admitted native task outlives the parsing deadline; the host owns executio
   assert.equal(signal.aborted, false);
   finish.resolve({ outcome: "passed" });
   assert.deepEqual(await pending.promise, { status: 200, body: { outcome: "passed" } });
+});
+
+test("an older session gets replacement guidance without creating work or accepting its old arguments", async t => {
+  const bridge = await createNativeThreadTools(); t.after(() => bridge.close());
+  let calls = 0;
+  const target = bridge.register("old-session", async () => { calls++; return {}; }, true);
+  const response = await invoke(target, true, { ...input, arguments: { requestId:"native-request-0001", brief:{ objective:"Legacy assignment" } } }).promise;
+  assert.equal(response.status, 200);
+  assert.equal((response.body as { error: string }).error, "native_task_session_refresh_required");
+  assert.match((response.body as { message: string }).message, /New session with context/);
+  assert.equal(calls, 0);
+  assert.equal((await invoke({ ...target, token: "unauthorized" }).promise).status, 401);
 });
 
 test("an incomplete native request still has a bounded parsing deadline", async t => {

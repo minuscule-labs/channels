@@ -128,6 +128,8 @@ export type RuntimeSessionCleanupErrorCategory =
   | "operation_failed";
 
 export interface RuntimeSessionActivation {
+  /** Native delegation declarations are fixed at Runtime session creation. */
+  nativeTaskToolVersion?: number;
   origin?: RuntimeSessionHistoryOrigin;
   conversationSequence?: number;
   contextMode?: RuntimeSessionContextMode;
@@ -136,6 +138,7 @@ export interface RuntimeSessionActivation {
 
 /** Private activation metadata. Legacy native ids are intentionally not copied into this history. */
 export interface RuntimeSessionHistoryRecord {
+  nativeTaskToolVersion?: number;
   id: string;
   workspaceId: string;
   conversationId: string;
@@ -765,6 +768,7 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
       state: "active",
       origin: activation?.origin ?? (managed ? "started" : "migrated"),
       contextMode: activation?.contextMode ?? "with_context",
+      nativeTaskToolVersion: activation?.nativeTaskToolVersion,
       ...(activation?.authoredContext !== undefined ? { authoredContext: structuredClone(activation.authoredContext) } : {}),
       conversationSequenceAtActivation: activation?.conversationSequence,
       activatedAt: binding.updatedAt,
@@ -1364,6 +1368,7 @@ export class LocalRelayDirectory {
   }
 
   async bindAgent(input: {
+    nativeTaskToolVersion?: number;
     conversationId: string;
     agentIdentityId: string;
     runtimeAdapter: string;
@@ -1415,10 +1420,12 @@ export class LocalRelayDirectory {
       conversationSequence: input.conversationSequenceAtActivation,
       contextMode: input.contextMode,
       authoredContext: input.authoredContext,
+      nativeTaskToolVersion: input.nativeTaskToolVersion,
     });
   }
 
   async replaceSession(input: {
+    nativeTaskToolVersion?: number;
     bindingId: string;
     expectedGeneration: number;
     runtimeAdapter: string;
@@ -1442,6 +1449,7 @@ export class LocalRelayDirectory {
         conversationSequence: input.conversationSequenceAtActivation,
         contextMode: input.contextMode,
         authoredContext: input.authoredContext,
+        nativeTaskToolVersion: input.nativeTaskToolVersion,
       },
       input.recoveryLeaseOwner,
     );

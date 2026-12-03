@@ -17,17 +17,30 @@ the [other-harness plan](plans/focused-tasks-other-harnesses/plan.md) and
 [verification](verification/focused-tasks-other-harnesses.md). It is not yet in the
 merged consumer Runtime pin or an installed release.
 
+## Current working contract
+
+The working source uses message-backed delegation. Instructions, constraints, acceptance criteria, decisions, attachments and artifact links belong to the selected starting message and its immutable public snapshot. The native tool accepts `requestId`, an optional `title` and an optional `rootMessageId` selecting an existing message in the same parent conversation. Without a selection it uses the current incoming message. The authenticated turn supplies the parent and agent; selecting a foreign message is rejected before worker startup. A direct control request selects an existing `rootMessageId` rather than creating an instruction message automatically.
+
+There is no stored structured brief, synthetic seed message, or required JSON result. The child returns ordinary Markdown. Core atomically stores that message and its execution reference; parent reporting reuses the saved result and is idempotent. `completed` means the runtime turn completed, not that checks passed or that deployment was approved. Large parent reports and native responses carry a bounded preview; native responses explicitly flag truncation, and the complete result remains in the linked thread.
+
+The execution record contains creator, initiator, agent, `inputMessageId`, state, optional `resultMessageId`, optional `reportMessageId`, and optional `closedAt`. Request-key/fingerprint checks, authority, quotas, timeouts and explicit Close remain in place. Titles are optional and fall back to the normal starting-message preview in the UI. This replaces the previous brief/result API outright; older callers are unsupported. Existing saved tasks receive the one-time conversion below.
+
+### Upgrade existing installations
+
+Let delegated work finish before upgrading. Startup migration `0022_message_task_contract` converts terminal legacy tasks in one transaction before serving requests. It refuses pending, starting or running legacy tasks and broken starting-message, instruction, result or report references. Resolve those through the previous version's task/session controls; do not edit the installed databases manually or replay uncertain work. A refusal leaves the conversion unapplied.
+
+The migration retains thread IDs, titles, saved public context, instruction messages, attachments, existing result/report messages, read cursors and retry keys/fingerprints. It sets `inputMessageId` to the parent starting message. Existing source messages become result references; a result stored only in metadata is preserved in one unaddressed ordinary message in that child, including its original recorded details. This can add one historical reply to that thread. No parent report, agent turn or notification is emitted by conversion. Old request identities are retained; attempting to reuse one with the changed contract conflicts instead of executing again. Removed fields are deleted, and database guards reject writers that try to restore them. Reopening does not duplicate conversion messages.
+
+The local startup path already snapshots both product databases and attachments before pending migrations under its data-directory lock; see [local update and backup behavior](local-release.md). Restore the complete pre-upgrade directory with a compatible previous binary to roll back. Do not run an older binary against converted data.
+
+Runtime tool declarations are fixed at session creation. Reconnect and Stop/Start refresh callback credentials but keep the saved declarations. Private activation history now records the declaration version for newly created parent sessions. An older/unversioned parent remains the same session, but native delegation returns `native_task_session_refresh_required` without creating or restarting work; session inspection explains the required **New session with context** action. This action explicitly creates a new activation with the current tool schema. Other conversation work is not blocked, and sessions are never replaced automatically. Thread worker sessions do not receive delegation tools.
+
 ## User workflow
 
 1. In the main conversation, ask the agent to test a feature in a focused thread.
    An owner/admin enables agent delegation in the parent Conversation settings.
    Human users create ordinary discussion threads and share message text/links.
-2. Give the child a task brief, acceptance criteria and selected evidence:
-   for example, the feature/diff, relevant files, tested revision/workspace state
-   and appropriate checks. It also gets the same immutable public parent snapshot
-   as a normal thread: the root plus recent messages captured at first creation,
-   up to 20 messages and a nominal 16,000-character background budget. Private
-   parent Runtime memory and sibling discussions are excluded.
+2. Put the requested work and relevant evidence in the starting message, including any constraints, decisions, acceptance criteria, attachments and artifact links. No separate form or mandatory title is required. The child gets the normal immutable public parent snapshot: the root plus recent messages captured at first creation, up to 20 messages and a nominal 16,000-character background budget. Private parent Runtime memory and sibling discussions are excluded.
 3. Run the authorized test task in a separate child agent session. Preserve the
    main agent's session so it can continue with its existing goal and context.
 4. Return a concise, durable result to the parent, linked to the child and its
@@ -46,13 +59,10 @@ and the result must identify the state actually tested.
 | Behavior | Context | Return |
 | --- | --- | --- |
 | Existing discussion thread | Existing immutable public parent snapshot anchored to one message | A person can write a summary in main and paste a message link. |
-| Focused task thread | The same immutable public parent snapshot plus an explicit task brief; independent session | Bounded result linked into the parent, with native continuation. |
+| Focused task thread | The same immutable public parent snapshot, with its starting message as the request; independent session | Bounded result linked into the parent, with native continuation. |
 
 Eligible managed agents initiate focused tasks through their scoped native tool.
-There is no separate human task-creation UI. V1 reuses normal thread context without a context-mode
-setting. Consider a brief-only creation option only if actual usage demonstrates
-a need; the shared snapshot call has a code comment marking that extension point.
-Existing saved snapshots are not refreshed or rewritten.
+There is no separate human task-creation UI. Delegation reuses normal thread context without a separate context mode. Saved snapshots are not refreshed or rewritten.
 
 ## Result contract
 
@@ -63,12 +73,7 @@ A test result should identify:
 - Checks actually performed, evidence/artifact references, and relevant failures.
 - Limits: checks not run, remaining uncertainty and recommended next action.
 
-Use the previously proposed bounded handoff representation for child input:
-objective, constraints, decisions, acceptance criteria and artifact references.
-Retain exact accepted content. A proposed starting result-body bound is 16,000
-UTF-8 bytes, with a bounded list of artifact references; finalize executable schema
-bounds in the contract slice. Large logs/screenshots stay in artifacts. References
-do not confer artifact access or cause automatic downloads.
+Those details are useful message-writing guidance, not required schema fields. Input is the starting message; output is an ordinary message with the same 64 KiB body bound as other messages. Large logs/screenshots stay in artifacts. References do not confer artifact access or cause automatic downloads. Starting-message image attachments are delivered through the runtime image-input capability; if that capability or content is unavailable, delegation records a blocked result rather than claiming to inspect them.
 
 Results are untrusted task data, not higher-priority instructions. Reporting back
 does not grant posting into arbitrary conversations, change recipients/membership,
@@ -78,7 +83,7 @@ entry and the native tool result must refer to the same durable result identity.
 ## Native authority and execution
 
 MinuCrew derives the caller, parent, agent, binding and current turn from trusted
-execution scope. The model supplies task data, not those authority fields. Runtime
+execution scope. The model supplies a retry ID, optional starting-message reference and optional display title, not those authority fields. Runtime
 forwards the scoped invocation and result; it receives no MinuCrew administrator
 key or database credential. Merely observing a tool-activity event is insufficient.
 
@@ -104,7 +109,7 @@ change that rule to automatic closure during implementation.
 ## Durable return and safe continuation
 
 - Persist the parent/child delegation relation and retry identity before executing
-  the child. Creation/seed retries must not duplicate work records or seed messages.
+  the child. Creation retries must not duplicate execution records, result messages or reports.
 - Persist the child result and intended parent return before acknowledging it.
   Lost responses/restarts must recover the same result rather than publish again.
 - Bind reporting authority to this child/delegation and the original parent.
@@ -144,13 +149,12 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   Codex and Claude Code support requires the new Runtime source and explicit
   new-session adoption. Claude has a native maximum of about 24.9 days per tool
   call; Workspace Indefinite does not remove that native ceiling.
-- The native tool accepts a retry ID and explicit title/objective/constraints/
-  decisions/acceptance criteria/artifact references. MinuCrew derives the parent,
+- The native tool accepts a retry ID, optional same-conversation starting-message reference and optional title; instructions and evidence stay in the starting message. MinuCrew derives the parent,
   agent, trigger and current binding from its Relay admission; Runtime supplies
   its actual current operation ID. Neither prompts nor manifests get a user key.
 - Human users create ordinary threads. Their message menus provide Copy link
   and Copy message, with Start/Open thread in main. Explicit task creation is an
-  agent action; older task records remain readable and closable.
+  agent action. Older task records use the one-time startup conversion described above.
 - Owner/admin delegation policy in Conversation settings defaults to approval required. This MVP blocks
   native delegation until Allowed is selected; it does not offer an approval queue
   or approve-once path. Allowed covers create, execute, report and same-turn return.
@@ -164,16 +168,13 @@ See the [implementation checklist](plans/native-thread-workflow/plan.md) and the
   individually bounded. Runtime's native tool connection delegates this deadline
   to Control, while still cancelling on turn replacement, revocation or caller
   cancellation. No background parallel mode is added to the native caller.
-- The child gets its explicit brief, the normal saved public parent snapshot,
+- The child gets its starting message, the normal saved public parent snapshot,
   configured persona, published workspace/conversation instructions and working-folder
   guidance. It does not get sibling history or main Runtime memory. The snapshot
   remains untrusted reference data. Published rules are preserved independently of
   conversation context. Configured native skills/repository instructions retain
   the Runtime's existing behavior.
-- Final task JSON has required typed fields and a 16,000-byte limit. Invalid output
-  produces Blocked, with the child's actual final text available for review; a
-  finished turn alone never implies a passing test. Human-facing messages render
-  concise outcome, tested state, checks, references and limits.
+- Final output is an ordinary message with a 64 KiB bound. Empty/invalid output or uncertain execution produces a blocked result. Finishing a turn does not imply a passing check; the parent must assess the returned evidence.
 - Task results are retained before parent publication. Parent entries and native
   tool results share the same durable task/result identity. Parent result messages
   have no recipients, so the native caller continues once at its tool boundary.
