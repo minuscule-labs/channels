@@ -233,10 +233,18 @@ test("policy revocation while child runs retains an unreported result and does n
     await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Run task",to:[f.agent.id]});
     await until(()=>[...f.turns.keys()].some(id=>id.startsWith("focused-task:")));
     await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"approval_required");
+    const childTurn=[...f.turns.values()].find(turn=>turn.id.startsWith("focused-task:"))!,observations=f.childReads();
+    await until(()=>f.childReads()>observations);
+    assert.equal(childTurn.status,"running","revocation does not cancel already admitted work during observation");
+    assert.equal((await f.client.listThreads(f.parent.id))[0].thread.task?.resultMessageId,undefined);
+    // Complete the admitted worker explicitly; full policy checks still fence reporting/continuation.
+    childTurn.status="completed";childTurn.response={role:"assistant",content:resultBody};f.sessions.get("session-2")!.status="idle";
     await until(async()=>Boolean((await f.client.listThreads(f.parent.id))[0]?.thread.task?.resultMessageId));
-    const task=(await f.client.listThreads(f.parent.id))[0].thread.task!;
-    assert.equal(task.state,"blocked");assert.equal(task.reportMessageId,undefined);
-    assert.equal(f.starts.length,2);assert.equal(f.sessions.get("session-2")?.status,"offline");
+    const child=(await f.client.listThreads(f.parent.id))[0],task=child.thread.task!;
+    assert.equal(task.state,"completed");assert.equal(task.reportMessageId,undefined);
+    assert.equal((await f.client.listMessages(child.id))[0]?.body,resultBody);
+    assert.equal(f.starts.length,2);assert.equal(f.sessions.get("session-2")?.status,"idle");
+    await until(()=>f.parentResults.length===1);
     assert.equal((await f.client.listMessages(f.parent.id)).some(m=>m.body.includes("View thread")||m.body==="Main continued after child result"),false);
   } finally {await f.close();}
 });
