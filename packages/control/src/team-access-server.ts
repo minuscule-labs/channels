@@ -9,7 +9,7 @@ import { TeamAuth, TeamAccessError, type TeamAuthResponse } from "./team-auth.ts
 import { TeamMembership } from "./team-membership.ts";
 import type { TeamCredentials, TeamRegisterInput, TeamSetupInput, TeamInvitationCreateInput } from "./team-access-contracts.ts";
 
-export interface TeamAccessServerOptions { auth: TeamAuth; membership: TeamMembership; origin: string; webDirectory: string; host?: "127.0.0.1" | "::1"; port?: number }
+export interface TeamAccessServerOptions { auth: TeamAuth; membership: TeamMembership; origin: string; webDirectory: string; host?: "127.0.0.1" | "::1"; port?: number; afterSetup?(): Promise<void> }
 export interface TeamAccessServer { endpoint: string; close(): Promise<void> }
 const types: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2" };
 function send(response: ServerResponse, value: unknown, status = 200, cookies: string[] = []) {
@@ -82,7 +82,7 @@ export function createTeamAccessHandler(options: TeamAccessServerOptions): (requ
         }
         const body = await jsonBody(request);
         await pinned?.check();
-        if (path === "/team/api/setup") { fields(body, ["proof", "accountName", "password", "displayName", "workspaceName"]); wrapped(await options.auth.setup(body as unknown as TeamSetupInput)); return; }
+        if (path === "/team/api/setup") { fields(body, ["proof", "accountName", "password", "displayName", "workspaceName"]); const result = await options.auth.setup(body as unknown as TeamSetupInput); await options.afterSetup?.(); wrapped(result); return; }
         if (path === "/team/api/register") { fields(body, ["token", "accountName", "password", "displayName"]); wrapped(await options.auth.register(body as unknown as TeamRegisterInput)); return; }
         if (path === "/team/api/sign-in") { fields(body, ["accountName", "password"]); wrapped(await options.auth.signIn(body as unknown as TeamCredentials)); return; }
         if (path === "/team/api/sign-out") { fields(body, []); wrapped(await options.auth.signOut(headers)); return; }

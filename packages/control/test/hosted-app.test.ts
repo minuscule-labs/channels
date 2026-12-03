@@ -1,0 +1,131 @@
+import {HostedAgentActions} from "../src/hosted-agent-actions.ts";
+import assert from "node:assert/strict";
+import test,{type TestContext} from "node:test";
+import {createServer} from "node:net";
+import type {AddressInfo} from "node:net";
+import {mkdir,mkdtemp,readFile,rm,stat,writeFile} from "node:fs/promises";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {randomUUID} from "node:crypto";
+import {createRequire,syncBuiltinESMExports} from "node:module";
+import {createResourceId,ConversationService} from "@minu/channels-core";
+import {DrizzleLibSqlRelayStorage,localRelayLibSqlUrl} from "@minu/channels-relay-storage-drizzle";
+import {DrizzleLibSqlConversationStorage,localLibSqlUrl} from "@minu/channels-storage-drizzle";
+import {createHostedProductApp,hostedStartupFailure,type HostedProductOptions} from "../src/hosted.ts";
+import type {LocalManagedRuntimePort} from "../src/agent-host.ts";
+import type {TeamSession} from "../src/team-access-contracts.ts";
+import type {LocalAgentActionReceipt} from "../src/contracts.ts";
+
+async function until(check:()=>boolean|Promise<boolean>){const deadline=Date.now()+6000;while(!await check()){assert.ok(Date.now()<deadline,"hosted condition timed out");await new Promise(resolve=>setTimeout(resolve,10));}}
+async function fixture(t:TestContext){
+  const directory=await mkdtemp(join(tmpdir(),"crew-hosted-app-")),data=join(directory,"state"),root=join(directory,"source"),web=join(directory,"web");
+  await mkdir(root);await mkdir(web);await writeFile(join(web,"team.html"),"<!doctype html><title>Team fixture</title>");
+  const listener=createServer();await new Promise<void>(resolve=>listener.listen(0,"127.0.0.1",resolve));const port=(listener.address()as AddressInfo).port;await new Promise<void>(resolve=>listener.close(()=>resolve()));
+  const origin=`http://127.0.0.1:${port}`,sessions=new Map<string,{ownerId:string;state:"active"|"suspended"}>();
+  let starts=0,dispatches=0;const events:unknown[]=[];
+  const runtime:LocalManagedRuntimePort={async start(config){return this.startManaged!(config,"legacy");},async startManaged(_config,ownerId){const id=`native-${++starts}`;sessions.set(id,{ownerId,state:"active"});return{id,ownerId};},
+    async status(id){return sessions.get(id)?.state==="active"?"idle":"offline";},async messages(){return[];},async send(){throw new Error("No legacy send expected");},
+    async getManagedSession(id,ownerId){const value=sessions.get(id);return value?.ownerId===ownerId?{id,ownerId,state:value.state}:undefined;},
+    async connectManaged(id,ownerId){assert.equal(sessions.get(id)?.ownerId,ownerId);return{id,ownerId};},async resume(id,ownerId){sessions.get(id)!.state="active";return{id,ownerId};},
+    async suspend(id){sessions.get(id)!.state="suspended";},async forceStopManaged(id){sessions.get(id)!.state="suspended";},async interrupt(){},
+    async turn(){return undefined;},async startTurn(_session,id,input){dispatches++;const now=new Date().toISOString();return{id,input,status:"completed",response:{role:"assistant",content:"Hosted configured result"},createdAt:now,updatedAt:now};}};
+  const options:HostedProductOptions={dataDirectory:data,origin,workspaceRoot:root,webDirectory:web,port,agents:[{key:"builder",label:"Builder",adapter:"fake"}],runtimes:{fake:runtime},onDiagnostic:event=>events.push(event)};
+  const apps=new Set<Awaited<ReturnType<typeof createHostedProductApp>>>();
+  const open=async()=>{const app=await createHostedProductApp(options);apps.add(app);return app;};
+  t.after(async()=>{for(const app of apps)await app.close();await rm(directory,{recursive:true,force:true});});
+  const call=(path:string,body?:unknown,headers:Record<string,string>={})=>fetch(origin+path,{method:body===undefined?"GET":"POST",headers:{origin,"content-type":"application/json",...headers},body:body===undefined?undefined:JSON.stringify(body)});
+  const cookie=(response:Response)=>response.headers.getSetCookie().map(value=>value.split(";",1)[0]).join("; ");
+  const scope=(session:TeamSession,cookieValue:string)=>({cookie:cookieValue,"x-minu-team-account":session.principal.accountId,"x-minu-team-service":session.principal.serviceId});
+  const bootstrap=async(app:Awaited<ReturnType<typeof open>>)=>{assert.ok(app.setupUrl);const proof=new URLSearchParams(new URL(app.setupUrl).hash.slice(1)).get("setup");
+    const response=await call("/team/api/setup",{proof,accountName:"owner",password:"hosted owner password 123",displayName:"Owner",workspaceName:"Hosted team"});assert.equal(response.status,200);
+    const value=await response.json()as{session:TeamSession;workspace:{id:string}};return{...value,headers:scope(value.session,cookie(response))};};
+  const action=async(conversationId:string,identityId:string,actor:Record<string,string>,kind:"start"|"stop",requestId=randomUUID())=>{
+    const accepted=await call(`/api/crew/conversations/${conversationId}/agent-actions`,{requestId,identityId,action:kind},actor);assert.equal(accepted.status,202);
+    let receipt:LocalAgentActionReceipt;await until(async()=>{const response=await call(`/api/crew/conversations/${conversationId}/agent-actions/${requestId}`,undefined,actor);assert.equal(response.status,200);receipt=(await response.json()).receipt;return receipt.state!=="pending";});return receipt!;
+  };
+  return{directory,data,root,web,origin,options,open,call,bootstrap,cookie,scope,action,sessions,events,counts:()=>({starts,dispatches})};
+}
+
+test("persistent hosted app bootstraps once, gives members configured start/stop and reuses account/native ownership after restart",async t=>{
+  const f=await fixture(t),app=await f.open();const owner=await f.bootstrap(app);
+  assert.equal((await f.call("/team")).status,200);assert.equal((await f.call("/")).status,404,"rich UI adapter is the next slice, not a parallel chat app");
+  const profile=JSON.parse(await readFile(join(f.data,"hosted-profile.json"),"utf8")),agentId=profile.slots[0].identityId,workspaceId=owner.workspace.id;
+  const invite=await f.call(`/team/api/workspaces/${workspaceId}/invitations`,{requestId:randomUUID(),role:"member"},owner.headers);assert.equal(invite.status,200);
+  const token=new URLSearchParams(new URL((await invite.json()).invitationUrl).hash.slice(1)).get("invite");
+  const registration=await f.call("/team/api/register",{token,accountName:"member",password:"hosted member password 123",displayName:"Member"});assert.equal(registration.status,200);
+  const member=(await registration.json()).session as TeamSession,memberHeaders=f.scope(member,f.cookie(registration));assert.equal((await f.call("/team/api/invitations/accept",{token},memberHeaders)).status,200);
+  const conversationId=createResourceId("conversation");assert.equal((await f.call(`/api/crew/workspaces/${workspaceId}/conversations`,{id:conversationId,name:"Work",participantIds:[owner.session.principal.identityId,member.principal.identityId,agentId]},owner.headers)).status,201);
+  const start=await f.action(conversationId,agentId,memberHeaders,"start");assert.equal(start.state,"succeeded");assert.equal(f.counts().starts,1);
+  assert.equal((await f.call(`/api/crew/conversations/${conversationId}/agent-actions/${start.requestId}`,undefined,owner.headers)).status,404,"another actor cannot read the request receipt");
+  assert.equal((await f.call(`/api/crew/conversations/${conversationId}/agent-actions`,{requestId:start.requestId,identityId:agentId,action:"stop"},memberHeaders)).status,409);
+  assert.equal((await f.call(`/api/crew/conversations/${conversationId}/agent-actions`,{requestId:randomUUID(),identityId:agentId,action:"replace"},memberHeaders)).status,400);
+  const send=async()=>f.call(`/api/crew/conversations/${conversationId}/messages`,{body:"Do configured work",to:[agentId]},{...memberHeaders,"idempotency-key":randomUUID()});
+  assert.equal((await send()).status,201);await until(()=>f.counts().dispatches===1);
+  await until(async()=>{const response=await f.call(`/api/crew/conversations/${conversationId}/messages`,undefined,memberHeaders);return(await response.json()).messages.some((item:{body:string})=>item.body==="Hosted configured result");});
+  const catalogPath=`/api/crew/workspaces/${workspaceId}/workspace-agents`,entry=(await(await f.call(catalogPath,undefined,owner.headers)).json()).agents[0];
+  assert.equal((await f.call(`${catalogPath}/${entry.configId}/availability`,{expectedRevision:0,enabled:false},owner.headers)).status,200);
+  const retry=await f.call(`/api/crew/conversations/${conversationId}/agent-actions`,{requestId:start.requestId,identityId:agentId,action:"start"},memberHeaders);
+  assert.equal(retry.status,202);assert.equal((await retry.json()).receipt.state,"succeeded");assert.equal(f.counts().starts,1,"retry of accepted intent does not reexecute after availability changes");
+  assert.equal((await f.action(conversationId,agentId,memberHeaders,"stop")).state,"succeeded","Stop remains allowed after Disable");
+  assert.equal((await f.call(`${catalogPath}/${entry.configId}/availability`,{expectedRevision:1,enabled:true},owner.headers)).status,200);
+  assert.equal((await f.action(conversationId,agentId,memberHeaders,"start")).state,"succeeded");assert.equal(f.counts().starts,1,"Start resumes the owned paused worker");
+  const key=await readFile(join(f.data,"hosted-auth.key"));for(const name of["hosted-auth.key","hosted-profile.json","channels.db","relay.db"])assert.equal((await stat(join(f.data,name))).mode&0o777,0o600);
+  await assert.rejects(f.open(),/already using data directory/);await app.close();const reopened=await f.open();assert.equal(reopened.setupUrl,undefined);
+  assert.deepEqual(await readFile(join(f.data,"hosted-auth.key")),key);
+  const status=(await(await f.call("/team/api/status",undefined,memberHeaders)).json()).session;assert.deepEqual(status.principal,member.principal);
+  assert.equal((await f.call(`/api/crew/conversations/${conversationId}/agent-actions/${start.requestId}`,undefined,memberHeaders)).status,404,"restart means unknown receipt, never automatic replay");
+  assert.equal(f.counts().starts,1);assert.equal((await f.call(`/api/crew/conversations/${conversationId}/messages`,undefined,memberHeaders)).status,200);
+  assert.ok(f.events.some(event=>(event as{outcome:string}).outcome==="ready"));assert.ok(!JSON.stringify(f.events).includes(key.toString("base64url")));
+});
+
+test("hosted provisioning preserves disabled records and registers additional trusted slots without restart",async t=>{
+  const f=await fixture(t),app=await f.open(),owner=await f.bootstrap(app),workspaceId=owner.workspace.id;
+  await app.registerAgent({key:"helper",label:"Helper",adapter:"fake"});
+  assert.equal((await(await f.call(`/api/crew/workspaces/${workspaceId}/workspace-agents`,undefined,owner.headers)).json()).agents.length,2);
+  const profile=JSON.parse(await readFile(join(f.data,"hosted-profile.json"),"utf8")),slot=profile.slots[0];await app.close();
+  const privateStore=await DrizzleLibSqlRelayStorage.open({url:localRelayLibSqlUrl(join(f.data,"relay.db"))}),publicStore=await DrizzleLibSqlConversationStorage.open({url:localLibSqlUrl(join(f.data,"channels.db"))});
+  try{
+    const original=(await privateStore.getAgentConfig(slot.configId))!;await privateStore.putAgentConfig({...original,status:"disabled"});
+    await new ConversationService(publicStore).updateWorkspaceMember(workspaceId,slot.identityId,{actorIdentityId:owner.session.principal.identityId,status:"disabled"});
+    await privateStore.sharedExecution.putGrant({workspaceId,configId:slot.configId,revision:1,fingerprint:"a".repeat(64),state:"revoked",actorIdentityId:owner.session.principal.identityId,nativeAccess:"full-os-user",updatedAt:new Date().toISOString()},0);
+  }finally{await privateStore.close();await publicStore.close();}
+  await f.open();const catalog=(await(await f.call(`/api/crew/workspaces/${workspaceId}/workspace-agents`,undefined,owner.headers)).json()).agents;
+  assert.equal(catalog.find((item:{configId:string})=>item.configId===slot.configId)?.state,"disabled");
+  const checkPrivate=await DrizzleLibSqlRelayStorage.open({url:localRelayLibSqlUrl(join(f.data,"relay.db"))}),checkPublic=await DrizzleLibSqlConversationStorage.open({url:localLibSqlUrl(join(f.data,"channels.db"))});
+  try{assert.equal((await checkPrivate.getAgentConfig(slot.configId))?.status,"disabled");assert.equal((await checkPublic.getWorkspaceMember(workspaceId,slot.identityId))?.status,"disabled");assert.equal((await checkPrivate.sharedExecution.getGrant(workspaceId,slot.configId))?.state,"revoked");}finally{await checkPrivate.close();await checkPublic.close();}
+});
+
+test("hosted app rejects local/unmarked state and missing stable keys without adopting or rewriting databases",async t=>{
+  const f=await fixture(t);await mkdir(f.data);await writeFile(join(f.data,"local-profile.json"),'{}');await assert.rejects(f.open(),/dedicated directory/);
+  await rm(join(f.data,"local-profile.json"));await writeFile(join(f.data,"channels.db"),"unmarked");await assert.rejects(f.open(),/without a hosted profile/);assert.equal(await readFile(join(f.data,"channels.db"),"utf8"),"unmarked");
+  await rm(join(f.data,"channels.db"));const app=await f.open();await f.bootstrap(app);await app.close();await rm(join(f.data,"hosted-auth.key"));await assert.rejects(f.open(),/key is missing/);
+  assert.equal(hostedStartupFailure(Object.assign(new Error("secret-provider-payload"),{code:"EADDRINUSE"})).code,"port-in-use");
+  assert.ok(!JSON.stringify(hostedStartupFailure(new Error("secret-provider-payload"))).includes("secret-provider-payload"));
+});
+
+test("disconnect before fixed-action admission creates no receipt or native work",async t=>{
+  const http=createRequire(import.meta.url)("node:http")as typeof import("node:http"),originalCreateServer=http.createServer;
+  let actionPath="",closed!:()=>void;const serverClosed=new Promise<void>(resolve=>{closed=resolve;});
+  t.mock.method(http,"createServer",(...args:Parameters<typeof originalCreateServer>)=>{
+    const server=originalCreateServer(...args);
+    server.on("request",(request,response)=>{if(request.method==="POST"&&request.url===actionPath)response.once("close",closed);});
+    return server;
+  });
+  syncBuiltinESMExports();t.after(()=>{t.mock.restoreAll();syncBuiltinESMExports();});
+  const f=await fixture(t),app=await f.open(),owner=await f.bootstrap(app),profile=JSON.parse(await readFile(join(f.data,"hosted-profile.json"),"utf8"));
+  const agentId=profile.slots[0].identityId,conversationId=createResourceId("conversation"),requestId=randomUUID();
+  actionPath=`/api/crew/conversations/${conversationId}/agent-actions`;
+  assert.equal((await f.call(`/api/crew/workspaces/${owner.workspace.id}/conversations`,{id:conversationId,participantIds:[owner.session.principal.identityId,agentId]},owner.headers)).status,201);
+  let enter!:()=>void,release!:()=>void,settled=false;const entered=new Promise<void>(resolve=>{enter=resolve;}),resume=new Promise<void>(resolve=>{release=resolve;});t.after(release);
+  const original=HostedAgentActions.prototype.submit;
+  t.mock.method(HostedAgentActions.prototype,"submit",async function(this:HostedAgentActions,...args:Parameters<typeof original>){
+    await args[0].conversation(args[1],"participate");enter();await resume;
+    try{return await original.apply(this,args);}finally{settled=true;}
+  });
+  const controller=new AbortController();
+  const pending=fetch(f.origin+`/api/crew/conversations/${conversationId}/agent-actions`,{method:"POST",headers:{origin:f.origin,"content-type":"application/json",...owner.headers},body:JSON.stringify({requestId,action:"start",identityId:agentId}),signal:controller.signal});
+  const rejected=pending.catch(error=>error);await entered;controller.abort();await rejected;
+  // Cancellation is authoritative only once the server observes closure, before admission resumes.
+  await serverClosed;release();await until(()=>settled);
+  assert.equal(f.counts().starts,0);assert.equal((await f.call(`/api/crew/conversations/${conversationId}/agent-actions/${requestId}`,undefined,owner.headers)).status,404);
+});

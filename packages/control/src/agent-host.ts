@@ -829,7 +829,8 @@ export class LocalAgentHost {
         ]);
         const actorMembership = members.find(({ identityId }) => identityId === actorIdentityId);
         if (actor.type !== "human" || actor.status !== "active" || actorMembership?.status !== "active"
-          || (actorMembership.accessRole !== "owner" && actorMembership.accessRole !== "admin")) {
+          || (!this.options.executionPolicy && actorMembership.accessRole !== "owner" && actorMembership.accessRole !== "admin")
+          || (this.options.executionPolicy && !conversation.participants.some(item=>item.id===actorIdentityId && item.status!=="disabled"))) {
           throw new LocalConfigurationRequestError("Workspace owner or admin required", 403, "forbidden");
         }
         const agentMembership = members.find(({ identityId }) => identityId === agentIdentityId);
@@ -1821,7 +1822,7 @@ export class LocalAgentHost {
       let observation: RecordedOperation | undefined;
       try {
         if (this.closed || this.quiescing) throw new LocalConfigurationRequestError("Agent host is unavailable", 409, "unavailable");
-        const context = await this.baseContext(conversationId, agentIdentityId, actorIdentityId);
+        const context = await this.baseContext(conversationId, agentIdentityId, actorIdentityId, true);
         workspaceId = context.conversation.workspaceId;
         const matches = context.bindings.filter((binding) => binding.agentIdentityId === agentIdentityId);
         if (matches.length !== 1) {
@@ -2535,6 +2536,7 @@ export class LocalAgentHost {
     conversationId: string,
     agentIdentityId: string,
     actorIdentityId: string,
+    participantUse = false,
   ) {
     const conversation = await this.options.client.getConversation(conversationId).catch(() => {
       throw new LocalConfigurationRequestError("Conversation is unavailable", 404, "unavailable");
@@ -2548,7 +2550,8 @@ export class LocalAgentHost {
     ]);
     const actorMembership = members.find(({ identityId }) => identityId === actorIdentityId);
     if (actor.type !== "human" || actor.status !== "active" || actorMembership?.status !== "active"
-      || (actorMembership.accessRole !== "owner" && actorMembership.accessRole !== "admin")) {
+      || (!(participantUse && this.options.executionPolicy) && actorMembership.accessRole !== "owner" && actorMembership.accessRole !== "admin")
+      || (participantUse && this.options.executionPolicy && !conversation.participants.some(item=>item.id===actorIdentityId && item.status!=="disabled"))) {
       throw new LocalConfigurationRequestError("Workspace owner or admin required", 403, "forbidden");
     }
     const agentMembership = members.find(({ identityId }) => identityId === agentIdentityId);
@@ -2656,6 +2659,11 @@ export class LocalAgentHost {
         : undefined,
       guidance,
     ].filter((value): value is string => Boolean(value)).join("\n\n") || undefined;
+  }
+
+  /** Exact in-process composition check for the closed hosted lifecycle adapter. */
+  assertExecutionComposition(policy: SharedExecutionPolicy): void {
+    if(this.options.executionPolicy!==policy || this.options.client!==policy.client || this.options.store!==policy.bindingStore)throw new Error("Hosted Host composition mismatch");
   }
 
   private async authorizeSharedBinding(binding: ConversationAgentBindingRecord | undefined, actorIdentityId?: string): Promise<void> {

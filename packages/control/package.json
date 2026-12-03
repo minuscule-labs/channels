@@ -24,6 +24,10 @@
       "types": "./dist/src/review.d.ts",
       "default": "./dist/src/review.js"
     },
+    "./hosted": {
+      "types": "./dist/src/hosted.d.ts",
+      "default": "./dist/src/hosted.js"
+    },
     "./local": {
       "types": "./dist/src/local.d.ts",
       "default": "./dist/src/local.js"
@@ -38,6 +42,7 @@
     }
   },
   "bin": {
+    "minu-crew-hosted": "./dist/src/hosted-cli.js",
     "minu-channels": "./dist/src/local-cli.js",
     "minu-channels-control": "./dist/src/cli.js",
     "minu-channels-review": "./dist/src/review-cli.js"
