@@ -1,3 +1,4 @@
+import type { SharedAgentGrantInput } from "./shared-execution-contracts.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_IMAGE_BYTES, type CreateConversationInput, type CreateMessageInput } from "@minu/channels-core";
 import { AccountAccessError } from "./account-principal.ts";
@@ -27,6 +28,33 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable", 503, "Request closed.");
         admitted = true;
       };
+      const sharing = /^\/workspaces\/([^/]+)\/shared-agents(?:\/([^/]+)\/grant)?$/.exec(path);
+      if (sharing) {
+        if (!options.sharedExecution) throw new TeamAccessError("not-found",404,"Shared execution is unavailable.");
+        queryFields(url,[]);
+        const workspaceId = decodeURIComponent(sharing[1]!), configId = sharing[2] ? decodeURIComponent(sharing[2]) : undefined;
+        const guard = await scope.workspace(workspaceId,"read");
+        if (request.method === "GET" && !configId) {
+          const agents = await options.sharedExecution.policy.catalog(workspaceId,actor);
+          const access = await guard.check();
+          sendJson(response,{agents:access.role === "member" ? agents.filter(agent=>agent.state === "approved") : agents,role:access.role}); return;
+        }
+        if (request.method === "POST" && configId) {
+          const body = await readObject(request); onlyFields(body,["expectedRevision","fingerprint","state","acknowledgeNativeFullAccess"]);
+          if (!/^[A-Za-z0-9_-]{1,512}$/.test(configId) || !Number.isSafeInteger(body.expectedRevision) || (body.expectedRevision as number) < 0
+            || typeof body.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(body.fingerprint) || !["approved","revoked"].includes(body.state as string)
+            || (body.acknowledgeNativeFullAccess !== undefined && typeof body.acknowledgeNativeFullAccess !== "boolean")
+            || (body.state === "approved" && body.acknowledgeNativeFullAccess !== true)) throw new TeamAccessError("invalid-input",400,"Review the profile and acknowledge native access before sharing.");
+          await options.sharedExecution.change(requestHeaders(request),scope.principal,scope.sessionId,workspaceId,configId,body as unknown as SharedAgentGrantInput,()=>{
+            if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable",503,"Request closed.");
+            admitted = true;
+          });
+          const access = await guard.check();
+          if (access.role !== "owner" && access.role !== "admin") throw new AccountAccessError("forbidden");
+          sendJson(response,{changed:true}); return;
+        }
+        throw new TeamAccessError("not-found",404,"Unknown sharing route.");
+      }
       if (path === "/workspaces" && request.method === "GET") {
         queryFields(url, []);
         const result = await options.membership.workspaces(options.auth.headers(request.headers.cookie)), workspaces = [];

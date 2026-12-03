@@ -28,6 +28,10 @@
       "types": "./dist/src/local.d.ts",
       "default": "./dist/src/local.js"
     },
+    "./shared-execution-contracts": {
+      "types": "./dist/src/shared-execution-contracts.d.ts",
+      "default": "./dist/src/shared-execution-contracts.js"
+    },
     "./team-access-contracts": {
       "types": "./dist/src/team-access-contracts.d.ts",
       "default": "./dist/src/team-access-contracts.js"

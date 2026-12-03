@@ -1,3 +1,4 @@
+import { workspaceConfig, agentConfig } from "./configuration-records.ts";
 import { SharedExecutionStorage } from "./shared-execution.ts";
 import { TeamAuthStorage } from "./team-auth-storage.ts";
 import { createClient, type Client, type ResultSet } from "@libsql/client";
@@ -64,46 +65,6 @@ export function localRelayLibSqlUrl(path: string): string {
   return path.startsWith("file:") ? path : `file:${resolve(path)}`;
 }
 
-function workspaceConfig(row: typeof schema.localWorkspaceConfigs.$inferSelect): LocalWorkspaceConfig {
-  let runtimeModelPolicies: Record<string, RuntimeModelRef[]> | undefined;
-  if (row.runtimeModelPolicies) {
-    const parsed: unknown = JSON.parse(row.runtimeModelPolicies);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("Stored Runtime model policies are invalid");
-    }
-    runtimeModelPolicies = parsed as Record<string, RuntimeModelRef[]>;
-  }
-  return {
-    ...row,
-    notesFolderId: row.notesFolderId ?? undefined,
-    idleSleepTimeoutMs: row.idleSleepTimeoutMs ?? undefined,
-    turnTimeoutMs: row.turnTimeoutMs ?? undefined,
-    runtimeModelPolicies,
-  };
-}
-
-function agentConfig(row: typeof schema.workspaceAgentConfigs.$inferSelect): WorkspaceAgentConfig {
-  const parsedSkillIds: unknown = row.skillIds ? JSON.parse(row.skillIds) : undefined;
-  if (parsedSkillIds !== undefined && (!Array.isArray(parsedSkillIds)
-    || parsedSkillIds.some((id) => typeof id !== "string"))) {
-    throw new Error("Stored agent skill ids are invalid");
-  }
-  return {
-    ...row,
-    personaRef: row.personaRef ?? undefined,
-    personaPrompt: row.personaPrompt ?? undefined,
-    runtimeAdapter: row.runtimeAdapter ?? undefined,
-    modelProvider: row.modelProvider ?? undefined,
-    modelId: row.modelId ?? undefined,
-    reasoningLevel: row.reasoningLevel ?? undefined,
-    skillIds: parsedSkillIds as string[] | undefined,
-    accountSkills: row.accountSkills ?? undefined,
-    workspaceSkillIds: row.workspaceSkillIds ?? undefined,
-    handoffSummaryTokens: row.handoffSummaryTokens ?? undefined,
-    recentContextTokens: row.recentContextTokens ?? undefined,
-    recentContextMessages: row.recentContextMessages ?? undefined,
-  };
-}
 
 function binding(row: typeof schema.conversationAgentBindings.$inferSelect): ConversationAgentBindingRecord {
   const { conversationId, ...binding } = row;

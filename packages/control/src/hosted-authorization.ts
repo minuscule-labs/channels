@@ -19,6 +19,8 @@ export interface HostedConversationGuard extends HostedWorkspaceGuard {
   readonly conversationId: string;
 }
 export interface HostedRequestAuthorization {
+  /** Server-only request pin; never serialize to browser resource DTOs. */
+  readonly sessionId: string;
   readonly principal: Readonly<AccountPrincipal>;
   /** Revalidate the pinned account/session after non-resource I/O. */
   check(): Promise<Readonly<AccountPrincipal>>;
@@ -95,6 +97,7 @@ export class HostedAuthorization {
         return { workspaceId: value.workspaceId, fingerprint: JSON.stringify([value.id, value.workspaceId, value.deletionPending, roster]) };
       };
       const request: HostedRequestAuthorization = {
+        sessionId,
         principal,
         check: () => safe(async () => { requireSameSession(await this.options.resolver.authenticate(credentials())); return principal; }),
         workspace: async (workspaceId, action) => safe(async () => {
