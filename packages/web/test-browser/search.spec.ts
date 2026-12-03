@@ -410,7 +410,19 @@ test("Workspace search icon opens quick results without leaving context and prom
     const trigger = page.getByRole("button", { name: `Search ${s.main.name}`, exact: true });
     const parentUrl = page.url();
     await expect(trigger).toHaveCSS("border-top-width", "0px");
-    expect((await trigger.boundingBox())!.width).toBe((await page.getByRole("button", { name: "Add Workspace", exact: true }).boundingBox())!.width);
+    const adjacent = page.getByRole("button", { name: `Workspace actions for ${s.main.name}`, exact: true });
+    expect((await trigger.boundingBox())!.width).toBe((await adjacent.boundingBox())!.width);
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(trigger).toHaveCSS("color", await adjacent.evaluate(element => getComputedStyle(element).color));
+    }
+    const slot = await trigger.evaluate(element => {
+      const header = element.closest(".pane-header")!;
+      return header.getBoundingClientRect().right - parseFloat(getComputedStyle(header).paddingRight);
+    });
+    const searchBox = (await trigger.boundingBox())!;
+    expect(Math.abs(searchBox.x + searchBox.width - slot)).toBeLessThan(1);
+    await expect(page.getByRole("button", { name: "Add Workspace", exact: true })).toHaveCount(0);
     await trigger.click();
     const modal = page.getByRole("dialog", { name: `Search ${s.main.name}`, exact: true });
     await expect(modal.locator(".pane-header")).toHaveCSS("height", "48px");

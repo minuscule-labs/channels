@@ -8,7 +8,6 @@ import { folderCollapseKey, folderUnread, groupConversationFolders, readFolderCo
 import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conversation-folder-dialog";
 import type { NotificationSound } from "../lib/conversation-notifications";
 import { CreateConversationDialog, EditConversationParticipantsDialog } from "./conversation-administration-dialog";
-import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsDialog } from "./workspace-settings-dialog";
 import { FindConversation } from "./find-conversation";
 import { navigationUnreadLabel, type NavigationUnread } from "../lib/conversation-discovery";
@@ -394,14 +393,14 @@ export function NavigationSidebar({
   const [movingConversation, setMovingConversation] = useState<ConversationMetadata>();
   return (
     <aside className="flex h-full min-h-0 w-full flex-col border-r border-[var(--border)] bg-[var(--panel-muted)] md:w-72">
-      <div className="pane-header flex items-center justify-between border-b border-[var(--border)] px-4">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="pane-header flex items-center justify-between gap-2 border-b border-[var(--border)] px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <label className="sr-only" htmlFor="workspace-switcher">Selected Workspace</label>
           <select
             id="workspace-switcher"
             value={selectedWorkspaceId ?? ""}
             onChange={(event) => onSelectWorkspace(event.target.value)}
-            className="min-w-0 max-w-40 bg-transparent text-sm font-semibold outline-none"
+            className="min-w-0 w-full bg-transparent text-sm font-semibold outline-none"
           >
             {workspaces.map((workspace) => (
               <option key={workspace.id} value={workspace.id}>
@@ -418,7 +417,6 @@ export function NavigationSidebar({
               onClose?.();
               requestAnimationFrame(() => search.open({ returnFocus }));
             }}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
-          <WorkspaceCreateDialog onNavigate={onNavigate} />
           {onClose ? (
             <button className="icon-button inline-flex md:hidden" type="button" onClick={onClose} aria-label="Close navigation">
               <X className="h-4 w-4" />

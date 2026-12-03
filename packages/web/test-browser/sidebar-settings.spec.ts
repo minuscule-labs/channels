@@ -149,7 +149,7 @@ for (const mobile of [false, true]) {
     const folderActions = page.getByRole("button", { name: "Folder actions for Unfiled", exact: true });
     const conversationActions = page.getByRole("button", { name: `Conversation actions for ${primary.name}`, exact: true });
     await page.mouse.move(0, 0);
-    for (const action of [actions, quickCreate, folderActions, conversationActions, page.getByRole("button", { name: "Add Workspace", exact: true })]) {
+    for (const action of [actions, quickCreate, folderActions, conversationActions, page.getByRole("button", { name: `Search ${workspace.name}`, exact: true })]) {
       await expect(action).toHaveCSS("width", "36px");
       await expect(action).toHaveCSS("height", "36px");
       await expect(action).toHaveCSS("border-top-width", "0px");

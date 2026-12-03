@@ -1259,7 +1259,9 @@ test("names a saved skill that is gone and removes it from the selection", async
 
 test("creates and renames a Workspace with a private source path", async ({ page, request }) => {
   await launchAuthenticated(page, request, "/");
-  await page.getByRole("button", { name: "Add Workspace" }).click();
+  await expect(page.getByRole("button", { name: "Add Workspace" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Account settings", exact: true }).click();
+  await page.getByRole("main", { name: "Account settings", exact: true }).getByRole("button", { name: "Add Workspace", exact: true }).click();
   const createDialog = page.getByRole("dialog", { name: "Add Workspace" });
   await createDialog.getByLabel("Name", { exact: true }).fill("Browser Workspace");
   await createDialog.getByRole("button", { name: "Browse" }).click();

@@ -386,6 +386,7 @@ pre.th-code { margin: 0; color: var(--th-token); }
 .header-icon-button { display: inline-flex; flex-shrink: 0; width: 2.25rem; height: 2.25rem; align-items: center; justify-content: center; border: 0; border-radius: 0.375rem; background: transparent; color: var(--muted); cursor: pointer; }
 .header-icon-button > svg { width: 1rem; height: 1rem; }
 .header-icon-button:hover { background: var(--hover); color: var(--text); }
+.header-icon-button[data-workspace-search] { color: var(--text); }
 .header-icon-button:focus-visible { outline: 2px solid var(--accent); }
 .compact-header-popup button { display: flex; width: 100%; min-height: 2.25rem; height: auto; justify-content: flex-start; gap: 0.625rem; margin: 0; padding: 0.5rem 0.625rem; border: 0; border-radius: 0.25rem; background: transparent; text-align: left; font-size: 0.75rem; }
 .compact-header-popup button[aria-label]::after { content: attr(aria-label); }

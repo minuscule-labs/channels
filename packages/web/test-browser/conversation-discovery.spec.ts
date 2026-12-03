@@ -30,15 +30,18 @@ async function setup(request: APIRequestContext, name: string) {
 
 test("navigation unread synchronization reports initial failure, stale refresh and Retry without reading messages", async ({ page, request }) => {
   const f = await setup(request, "Unread recovery");
+  let releaseFailedRetry: (() => void) | undefined;
   try {
     const background = await f.makeConversation("Unread recovery background");
     await f.post(background.id, "First unread message");
     const empty = await f.makeConversation("Empty active conversation");
     let failInbox = true;
     let failedInboxRequests = 0;
-    await page.route("**/identities/me/inbox", route => {
+    let heldFailure: Promise<void> | undefined;
+    await page.route("**/identities/me/inbox", async route => {
       if (!failInbox) return route.continue();
       failedInboxRequests++;
+      if (heldFailure) await heldFailure;
       return route.fulfill({ status: 503, json: { error: "Inbox unavailable" } });
     });
     const readRequests: string[] = [];
@@ -65,7 +68,16 @@ test("navigation unread synchronization reports initial failure, stale refresh a
     await f.post(background.id, "Second unread message");
     await expect(status).toContainText("Unread counts may be outdated.");
     await expect(backgroundLink.getByLabel(/1 unread message/)).toBeVisible();
+    await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
+    // Hold the failed retry long enough to observe its busy state. Otherwise
+    // the next enabled assertion can pass before this request even starts,
+    // and a second Enter can land on a newly disabled button in CI.
+    heldFailure = new Promise<void>(resolve => { releaseFailedRetry = resolve; });
+    const failedRetry = page.waitForResponse(response => new URL(response.url()).pathname === "/identities/me/inbox" && response.status() === 503);
     await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeDisabled();
+    releaseFailedRetry!(); heldFailure = undefined;
+    await failedRetry;
     await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
     await expect(status).toContainText("Unread counts may be outdated.");
     failInbox = false;
@@ -78,6 +90,7 @@ test("navigation unread synchronization reports initial failure, stale refresh a
     const { summaries } = await response.json();
     expect(summaries.find((summary: { conversationId: string }) => summary.conversationId === background.id).count).toBe(2);
   } finally {
+    releaseFailedRetry?.();
     // Fixture identities are shared across files; do not leak actor-wide unread totals.
     for (const person of [f.human, f.other]) {
       const response = await request.get(`${api}/identities/me/inbox`, { headers: { "x-minu-actor-id": person.id } });

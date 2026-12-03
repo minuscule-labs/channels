@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { FolderOpen, FolderPlus, LoaderCircle, X } from "lucide-react";
+import { FolderOpen, LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { WorkspaceCompositionPlan, WorkspaceCompositionRequest } from "@minu/channels-control/contracts";
 import { LocalControlClientError } from "@minu/channels-control/client";
@@ -167,7 +167,7 @@ export function WorkspaceCreateDialog({
     }}>
       {!onboarding ? (
         <Dialog.Trigger asChild>
-          <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Add Workspace" title="Add Workspace"><FolderPlus className="h-4 w-4" /></button>
+          <button type="button" className="button-secondary">Add Workspace</button>
         </Dialog.Trigger>
       ) : null}
       <Dialog.Portal>
