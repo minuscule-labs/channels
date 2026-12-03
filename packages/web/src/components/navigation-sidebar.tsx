@@ -3,15 +3,14 @@ import type { ConversationFolder, ConversationLifecycleState, ConversationMetada
 import { Link } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, MessageSquare, Pencil, Settings, SquarePen, X } from "lucide-react";
+import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, MessageSquare, Pencil, Settings, Search, SquarePen, X } from "lucide-react";
 import { folderCollapseKey, folderUnread, groupConversationFolders, readFolderCollapsed, type ConversationFolderGroup } from "../lib/conversation-folders";
 import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conversation-folder-dialog";
 import type { NotificationSound } from "../lib/conversation-notifications";
 import { CreateConversationDialog, EditConversationParticipantsDialog } from "./conversation-administration-dialog";
-import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsDialog } from "./workspace-settings-dialog";
-import { FindConversation } from "./find-conversation";
 import { navigationUnreadLabel, type NavigationUnread } from "../lib/conversation-discovery";
+import { useSearchLauncher } from "../lib/search";
 import { optionalLocalStorage } from "../lib/browser-storage";
 
 function snoozeAt(minutes: number): string {
@@ -387,19 +386,20 @@ export function NavigationSidebar({
   ): void;
   pendingLifecycleConversationId?: string;
 }) {
+  const search = useSearchLauncher();
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [movingConversation, setMovingConversation] = useState<ConversationMetadata>();
   return (
     <aside className="flex h-full min-h-0 w-full flex-col border-r border-[var(--border)] bg-[var(--panel-muted)] md:w-72">
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border)] px-4">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="pane-header flex items-center justify-between gap-2 border-b border-[var(--border)] px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <label className="sr-only" htmlFor="workspace-switcher">Selected Workspace</label>
           <select
             id="workspace-switcher"
             value={selectedWorkspaceId ?? ""}
             onChange={(event) => onSelectWorkspace(event.target.value)}
-            className="min-w-0 max-w-40 bg-transparent text-sm font-semibold outline-none"
+            className="min-w-0 w-full bg-transparent text-sm font-semibold outline-none"
           >
             {workspaces.map((workspace) => (
               <option key={workspace.id} value={workspace.id}>
@@ -409,7 +409,13 @@ export function NavigationSidebar({
           </select>
         </div>
         <div className="flex items-center gap-1">
-          <WorkspaceCreateDialog onNavigate={onNavigate} />
+          {search ? <button type="button" className="header-icon-button" data-workspace-search={onClose ? "mobile" : "desktop"}
+            aria-label={`Search ${workspaces.find(workspace => workspace.id === selectedWorkspaceId)?.name ?? "Workspace"}`} title="Search messages (⌘K / Ctrl+K)"
+            onClick={event => {
+              const returnFocus = event.currentTarget;
+              onClose?.();
+              requestAnimationFrame(() => search.open({ returnFocus }));
+            }}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
           {onClose ? (
             <button className="icon-button inline-flex md:hidden" type="button" onClick={onClose} aria-label="Close navigation">
               <X className="h-4 w-4" />
@@ -422,9 +428,6 @@ export function NavigationSidebar({
           <span>{unreadStatus === "loading" ? "Loading unread counts…" : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable."}</span>
           {unreadStatus !== "loading" && onRetryUnread ? <button type="button" className="ml-2 underline underline-offset-2 disabled:opacity-50" disabled={unreadRefreshing} onClick={onRetryUnread}>Retry unread counts</button> : null}
         </div> : null}
-        {selectedWorkspaceId ? <FindConversation workspaceId={selectedWorkspaceId}
-          conversations={items.find(item => item.workspace.id === selectedWorkspaceId)?.conversations ?? []}
-          lifecycle={items.find(item => item.workspace.id === selectedWorkspaceId)?.lifecycle} onNavigate={onNavigate} /> : null}
         {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} className="mb-3 flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-[var(--hover)]" activeProps={{ className: "bg-[var(--hover)] font-semibold" }}>
           <Bell className="h-4 w-4" aria-hidden="true" />Activity
           {activityUnread > 0 ? <span
@@ -443,8 +446,8 @@ export function NavigationSidebar({
                 <section key={workspace.id}>
                   <div className="mb-1 flex items-center justify-between gap-2 px-2">
                     <div className="min-w-0">
-                      <h2 className="truncate text-sm font-semibold text-[var(--text)]" title={workspace.name}>
-                        {workspace.name}
+                      <h2 className="truncate text-sm font-semibold text-[var(--text)]" title="Conversations">
+                        Conversations
                       </h2>
                     </div>
                     <div className="-mr-1 flex items-center gap-1">

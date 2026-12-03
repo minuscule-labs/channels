@@ -34,7 +34,7 @@ async function launch(page: Page, request: APIRequestContext, data: Fixture, act
   const destination = canonicalBrowserPath(`/app/workspaces/${data.workspaceId}/conversations/${data.primary.id}`);
   const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}&actor=${actor}`)).json() as { launchUrl: string };
   await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: `#${data.primary.name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${data.primary.name}`, exact: true })).toBeVisible();
 }
 async function mockAgent(page: Page, data: Fixture, view: () => LocalConversationAgent) {
   await page.route(`**/local/conversations/${data.primary.id}/agents`, (route) => route.fulfill({
@@ -648,7 +648,7 @@ test("a late failure cannot contaminate controls in the next Conversation", asyn
   await confirmation.getByRole("button", { name: "Pause agent", exact: true }).click();
   await expect(confirmation).toHaveCount(0);
   await page.getByRole("link", { name: new RegExp(`^${data.alternate.name}`) }).first().click();
-  await expect(page.getByRole("heading", { name: `#${data.alternate.name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${data.alternate.name}`, exact: true })).toBeVisible();
   const modal = await details(page, data.agent.displayName!);
   actions.complete({ state: "failed", error: "Previous Conversation Stop failed" });
   await expect(modal).not.toContainText("Previous Conversation Stop failed");

@@ -20,7 +20,7 @@ import { NotificationPreferencesContext } from "./notification-preferences";
 import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsSidebar } from "./workspace-settings-sidebar";
 import { SearchTopBar } from "./search-top-bar";
-import { SearchLauncherContext, type SearchLauncher } from "../lib/search";
+import { SearchLauncherContext, SearchLifecycleContext, type SearchLauncher } from "../lib/search";
 import { optionalLocalStorage, readKnownConversations, rememberWorkspaceConversations, writeKnownConversations } from "../lib/browser-storage";
 
 export function AppShell() {
@@ -537,9 +537,9 @@ export function AppShell() {
           <button className="ml-2 underline" type="button" onClick={() => void workspaceFolders.refetch()}>Retry folders</button>
         </div>
       ) : null}
-      {selectedWorkspace ? <SearchTopBar ref={searchBar} workspace={selectedWorkspace} navigation={navigationDrawer}
+      {selectedWorkspace ? <SearchTopBar ref={searchBar} workspace={selectedWorkspace} navigation={navigationDrawer} lifecycle={conversationLifecycles}
         conversations={selectedConversations.data ?? []} returnHref={onSearchResults ? returnHref.current : undefined} />
-        : <header className="flex h-12 shrink-0 items-center border-b border-[var(--border)] px-3 md:hidden">{navigationDrawer}</header>}
+        : <header className="pane-header flex items-center border-b border-[var(--border)] px-3 md:hidden">{navigationDrawer}</header>}
       <div className="flex min-h-0 flex-1">
       <div className="hidden md:block">
         {settingsWorkspaceId ? <WorkspaceSettingsSidebar
@@ -571,7 +571,9 @@ export function AppShell() {
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
-        <NotificationPreferencesContext.Provider value={currentSession.data ? { sound, onSoundChange: changeSound } : null}><Outlet /></NotificationPreferencesContext.Provider>
+        <NotificationPreferencesContext.Provider value={currentSession.data ? { sound, onSoundChange: changeSound } : null}>
+          <SearchLifecycleContext.Provider value={conversationLifecycles}><Outlet /></SearchLifecycleContext.Provider>
+        </NotificationPreferencesContext.Provider>
       </div>
       </div>
     </div>

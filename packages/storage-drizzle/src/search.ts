@@ -21,7 +21,7 @@ export async function backfillMessageSearchText(client: Client, batchSize = 500)
 }
 
 /** Persisted message rows only; thread context snapshots are JSON on conversations and never searched. */
-export async function searchMessages(client: Client, { workspaceId, conversationId, participantId, since, until, terms, before, limit }: MessageSearchQuery): Promise<MessageSearchHit[]> {
+export async function searchMessages(client: Client, { workspaceId, conversationId, participantId, since, until, terms, before, limit, sort }: MessageSearchQuery): Promise<MessageSearchHit[]> {
   const args: Record<string, string | number> = { workspaceId, limit };
   // search_text and terms share foldSearchText. instr() is literal (no LIKE wildcards). lower(body) is an explicit,
   // ASCII-only fallback for a row that is still NULL: one written by an older binary after open's backfill, until the next open.
@@ -32,6 +32,11 @@ export async function searchMessages(client: Client, { workspaceId, conversation
   if (since !== undefined) args.since = since;
   if (until !== undefined) args.until = until;
   if (before) { args.beforeTime = before.createdAt; args.beforeId = before.id; }
+  const name = "lower(coalesce(parent.name, c.name))", parentId = "coalesce(c.parent_conversation_id, c.id)";
+  if (before && sort === "conversation") { args.beforeName = before.conversationName!; args.beforeParent = before.parentId!; }
+  const boundary = !before ? "" : sort === "conversation"
+    ? `AND (${name} > :beforeName OR (${name} = :beforeName AND ${parentId} > :beforeParent) OR (${name} = :beforeName AND ${parentId} = :beforeParent AND (m.created_at, m.id) < (:beforeTime, :beforeId)))`
+    : "AND (m.created_at, m.id) < (:beforeTime, :beforeId)";
   const { rows } = await client.execute({ sql: `SELECT m.id, m.conversation_id, m.sequence, m.participant_id, m.body, m.created_at,
     c.workspace_id, c.parent_conversation_id, coalesce(parent.name, c.name) AS conversation_name,
     root.sequence AS root_sequence, substr(root.body, 1, 256) AS thread_preview,
@@ -47,8 +52,8 @@ export async function searchMessages(client: Client, { workspaceId, conversation
     ${since === undefined ? "" : "AND m.created_at >= :since"}
     ${until === undefined ? "" : "AND m.created_at < :until"}
     ${matches}
-    ${before ? "AND (m.created_at, m.id) < (:beforeTime, :beforeId)" : ""}
-    ORDER BY m.created_at DESC, m.id DESC LIMIT :limit`, args });
+    ${boundary}
+    ORDER BY ${sort === "conversation" ? `${name} ASC, ${parentId} ASC,` : ""} m.created_at DESC, m.id DESC LIMIT :limit`, args });
   return rows.map(row => ({ id: String(row.id), conversationId: String(row.conversation_id), workspaceId: String(row.workspace_id),
     ...(row.parent_conversation_id == null ? {} : { parentConversationId: String(row.parent_conversation_id) }),
     ...(row.root_sequence == null ? {} : { rootSequence: Number(row.root_sequence), threadPreview: String(row.thread_preview) }),

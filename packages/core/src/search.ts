@@ -1,7 +1,7 @@
 import type { ConversationLifecycleState } from "./types.ts";
 
 /** Product message search. Independent of the agent API's per-stream search, whose semantics are unchanged. */
-export const MESSAGE_SEARCH_LIMITS = Object.freeze({ queryChars: 256, terms: 16, pageSize: 50, excerptChars: 240, cursorChars: 512 });
+export const MESSAGE_SEARCH_LIMITS = Object.freeze({ queryChars: 256, terms: 16, pageSize: 50, excerptChars: 240, cursorChars: 2048 });
 
 export interface MessageSearchResult {
   id: string;
@@ -42,8 +42,12 @@ export interface MessageSearchHit {
   lifecycleState?: ConversationLifecycleState;
   snoozedUntil?: string;
 }
+export type MessageSearchSort = "newest" | "conversation";
+export interface MessageSearchBoundary { createdAt: string; id: string; conversationName?: string; parentId?: string; }
+
 /** Applied filters. Every value is part of the cursor binding. */
 export interface MessageSearchFilters {
+  sort?: MessageSearchSort;
   /** Top-level Conversation; includes all of its thread replies. */
   conversationId?: string;
   /** Author identity ID (human or agent). Not required to be a current member, so historical authors stay findable. */
@@ -57,7 +61,7 @@ export interface MessageSearchQuery extends MessageSearchFilters {
   workspaceId: string;
   /** Normalized with normalizeSearchTerms. */
   terms: string[];
-  before?: { createdAt: string; id: string };
+  before?: MessageSearchBoundary;
   limit: number;
 }
 
@@ -153,41 +157,70 @@ export function normalizeSearchInstant(value: unknown, name: string): string | u
 }
 
 /** Validates optional From/When filter inputs. `since` is inclusive and `until` exclusive. */
-export function normalizeSearchFilters(input: { participantId?: unknown; since?: unknown; until?: unknown }): Omit<MessageSearchFilters, "conversationId"> {
+export function normalizeSearchFilters(input: { participantId?: unknown; since?: unknown; until?: unknown; sort?: unknown }): Omit<MessageSearchFilters, "conversationId"> {
   const { participantId } = input;
+  if (input.sort !== undefined && input.sort !== "newest" && input.sort !== "conversation") throw new Error("Invalid search sort");
   if (participantId !== undefined && (typeof participantId !== "string" || !participantId || participantId.length > 256)) {
     throw new Error("Search author must be an identity ID");
   }
   const since = normalizeSearchInstant(input.since, "start");
   const until = normalizeSearchInstant(input.until, "end");
   if (since !== undefined && until !== undefined && since >= until) throw new Error("Search date range is empty");
-  return { ...(participantId === undefined ? {} : { participantId }), ...(since ? { since } : {}), ...(until ? { until } : {}) };
+  return { ...(participantId === undefined ? {} : { participantId }), ...(since ? { since } : {}), ...(until ? { until } : {}), ...(input.sort === "conversation" ? { sort: "conversation" as const } : {}) };
 }
 
 /** Binds a cursor to its Workspace, terms and every applied filter. Mismatch detection only; not a secret. */
 export function searchFingerprint(workspaceId: string, filters: MessageSearchFilters, terms: readonly string[]): string {
   let hash = 0x811c9dc5;
-  const { conversationId, participantId, since, until } = filters;
-  for (const char of JSON.stringify([workspaceId, conversationId ?? null, participantId ?? null, since ?? null, until ?? null, terms])) {
+  const { conversationId, participantId, since, until, sort } = filters;
+  for (const char of JSON.stringify([workspaceId, conversationId ?? null, participantId ?? null, since ?? null, until ?? null, terms, ...(sort === "conversation" ? [sort] : [])])) {
     hash ^= char.codePointAt(0)!;
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
   return hash.toString(16).padStart(8, "0");
 }
 
-export function searchCursor(fingerprint: string, item: { createdAt: string; id: string }): string {
-  return JSON.stringify([1, fingerprint, item.createdAt, item.id]);
+/** SQLite lower() folds ASCII only; keep the memory ordering identical. */
+export const conversationSearchOrderName = (name: string): string => name.replace(/[A-Z]/g, char => char.toLowerCase());
+function binaryCompare(a: string, b: string): number {
+  const left = [...a], right = [...b];
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const difference = left[i]!.codePointAt(0)! - right[i]!.codePointAt(0)!;
+    if (difference) return difference;
+  }
+  return left.length - right.length;
 }
-
-export function searchCursorBoundary(cursor: string | undefined, fingerprint: string): { createdAt: string; id: string } | undefined {
+export const compareConversationSearchNames = (a: string, b: string): number => binaryCompare(conversationSearchOrderName(a), conversationSearchOrderName(b));
+export function compareSearchHits(a: MessageSearchHit, b: MessageSearchHit, sort?: MessageSearchSort): number {
+  const group = sort === "conversation" ? compareConversationSearchNames(a.conversationName, b.conversationName)
+    || binaryCompare(a.parentConversationId ?? a.conversationId, b.parentConversationId ?? b.conversationId) : 0;
+  return group || binaryCompare(b.createdAt, a.createdAt) || binaryCompare(b.id, a.id);
+}
+export function afterSearchBoundary(hit: MessageSearchHit, before: MessageSearchBoundary, sort?: MessageSearchSort): boolean {
+  if (sort === "conversation") {
+    const group = binaryCompare(conversationSearchOrderName(hit.conversationName), before.conversationName!)
+      || binaryCompare(hit.parentConversationId ?? hit.conversationId, before.parentId!);
+    if (group) return group > 0;
+  }
+  return hit.createdAt < before.createdAt || (hit.createdAt === before.createdAt && hit.id < before.id);
+}
+export function searchCursor(fingerprint: string, item: Pick<MessageSearchResult, "createdAt" | "id"> & Partial<Pick<MessageSearchResult, "conversationName" | "conversationId" | "parentConversationId">>, sort?: MessageSearchSort): string {
+  if (sort === "conversation" && (item.conversationName === undefined || !item.conversationId)) throw new Error("Conversation search position is required");
+  return JSON.stringify(sort === "conversation"
+    ? [2, fingerprint, item.createdAt, item.id, conversationSearchOrderName(item.conversationName!), item.parentConversationId ?? item.conversationId]
+    : [1, fingerprint, item.createdAt, item.id]);
+}
+export function searchCursorBoundary(cursor: string | undefined, fingerprint: string, sort?: MessageSearchSort): MessageSearchBoundary | undefined {
   if (cursor === undefined) return;
   if (cursor.length > MESSAGE_SEARCH_LIMITS.cursorChars) throw new Error("Invalid search cursor");
   let value: unknown;
   try { value = JSON.parse(cursor); } catch { throw new Error("Invalid search cursor"); }
-  if (!Array.isArray(value) || value.length !== 4 || value[0] !== 1 || value[1] !== fingerprint
+  const grouped = sort === "conversation";
+  if (!Array.isArray(value) || value.length !== (grouped ? 6 : 4) || value[0] !== (grouped ? 2 : 1) || value[1] !== fingerprint
     || typeof value[2] !== "string" || !Number.isFinite(Date.parse(value[2]))
-    || typeof value[3] !== "string" || !value[3] || value[3].length > 256) throw new Error("Invalid search cursor");
-  return { createdAt: value[2], id: value[3] };
+    || typeof value[3] !== "string" || !value[3] || value[3].length > 256
+    || (grouped && (typeof value[4] !== "string" || value[4].length > 200 || typeof value[5] !== "string" || !value[5] || value[5].length > 256))) throw new Error("Invalid search cursor");
+  return { createdAt: value[2], id: value[3], ...(grouped ? { conversationName: value[4] as string, parentId: value[5] as string } : {}) };
 }
 
 export function effectiveSearchLifecycle(state: ConversationLifecycleState | undefined, snoozedUntil: string | undefined, now = Date.now()): ConversationLifecycleState {

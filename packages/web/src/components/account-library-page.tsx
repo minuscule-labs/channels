@@ -8,6 +8,7 @@ import { queryKeys } from "../lib/query-keys";
 import { WorkspacePresetEditor } from "./workspace-preset-editor";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { ErrorNotice } from "./ui/error-notice";
+import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 
 type Kind = LocalAccountLibraryItem["kind"];
 type PlainItem = Exclude<LocalAccountLibraryItem, { kind: "workspace-preset" }>;
@@ -19,7 +20,8 @@ const denied = (error: unknown) => error instanceof LocalControlClientError && [
 export function AccountLibraryPage({ kind = "skill" }: { kind?: Kind }) {
   const { itemId } = useParams({ strict: false });
   const session = useQuery({ queryKey: queryKeys.localCurrentSession(), queryFn: () => localControl.currentSession(), retry: false });
-  return <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-9 md:pt-0"><SettingsPageLayout title="Account settings" containerWidth="max-w-4xl">
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-9 md:pt-0"><SettingsPageLayout title="Account settings" containerWidth="max-w-4xl"
+    actions={session.data ? <WorkspaceCreateDialog /> : undefined}>
     <nav aria-label="Account settings" className="mb-6 flex gap-3 border-b border-[var(--border)] pb-3">
       <Link to={paths["agent-template"]} aria-current={kind === "agent-template" ? "page" : undefined} className={kind === "agent-template" ? "font-semibold" : "text-[var(--muted)]"}>Agent templates</Link>
       <Link to={paths["workspace-preset"]} aria-current={kind === "workspace-preset" ? "page" : undefined} className={kind === "workspace-preset" ? "font-semibold" : "text-[var(--muted)]"}>Workspace presets</Link>

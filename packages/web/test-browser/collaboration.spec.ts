@@ -94,7 +94,7 @@ test("hides sidebar lifecycle controls from an active Workspace member", async (
   };
   const conversation = conversations[0]!;
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversation.id}`, "member");
-  await expect(page.getByRole("heading", { name: `#${conversation.name}` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${conversation.name}` })).toBeVisible();
   await expect(page.getByLabel(`Conversation actions for ${conversation.name}`)).toHaveCount(0);
 });
 
@@ -209,14 +209,14 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
     `/app/workspaces/${workspaceId}/conversations/${conversationId}`,
   );
   await expect(page.getByLabel("Live updates live")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "#browser-collaboration" })).toBeVisible();
-  await expect(page.getByText("Workspace: Browser Test", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "browser-collaboration" })).toBeVisible();
+  await expect(page.locator("#workspace-switcher")).toHaveValue(workspaceId);
   await expect(page.locator(".connection-pill")).toHaveCount(0);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
   await expect(page.getByText("Verify the browser collaboration flow.", { exact: false })).toBeVisible();
   await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
   const composer = page.getByRole("combobox", { name: "Conversation message" });
-  await expect(composer).toHaveAttribute("rows", "2");
+  await expect(composer).toHaveAttribute("rows", "1");
   await expect(composer).toHaveAttribute("placeholder", "Message #Conversation");
   const sendButton = page.getByRole("button", { name: "Send message", exact: true });
   await expect(sendButton).toHaveText("");
@@ -234,7 +234,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   const compactHeight = await composer.evaluate((element) => element.clientHeight);
   const expectedCompactHeight = await composer.evaluate((element) => {
     const style = getComputedStyle(element);
-    return 2 * Number.parseFloat(style.lineHeight) + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+    return Number.parseFloat(style.lineHeight) + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
   });
   expect(Math.abs(compactHeight - expectedCompactHeight)).toBeLessThanOrEqual(1);
   const sendBounds = await sendButton.boundingBox();
@@ -276,7 +276,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   await expect(participantDetails.getByText("principal builder", { exact: true })).toBeVisible();
   await expect(participantDetails.getByText("Implements features and verifies changes.", { exact: true })).toBeVisible();
   await participantDetails.getByRole("button", { name: "Close participant details" }).click();
-  await expect(page.getByText("Workspace: Browser Test", { exact: true })).toBeVisible();
+  await expect(page.locator("#workspace-switcher")).toHaveValue(workspaceId);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
 
   const disconnect = await request.post(`${fixtureBase}/disconnect`);
@@ -324,9 +324,9 @@ test("keeps Workspace navigation responsive with more Conversations than the bro
   expect(fetchDuration).toBeLessThan(1_000);
 
   await page.getByLabel("Selected Workspace").first().selectOption(secondary.id);
-  await expect(page.getByRole("heading", { name: "#secondary-collaboration" })).toBeVisible({ timeout: 2_000 });
+  await expect(page.getByRole("heading", { name: "secondary-collaboration" })).toBeVisible({ timeout: 2_000 });
   await page.getByLabel("Selected Workspace").first().selectOption(primary.id);
-  await expect(page.getByRole("heading", { name: "#browser-collaboration" })).toBeVisible({ timeout: 2_000 });
+  await expect(page.getByRole("heading", { name: "browser-collaboration" })).toBeVisible({ timeout: 2_000 });
 });
 
 test("tracks durable unread mentions and plays only opt-in contextual sound", async ({ page, request }) => {
@@ -439,7 +439,7 @@ test("tracks an inactive visited Workspace incrementally with cursor-bounded req
   await expect(page.getByLabel("Live updates live")).toBeVisible();
   messageRequests.length = 0;
   await page.getByLabel("Selected Workspace").first().selectOption(primary.id);
-  await expect(page.getByRole("heading", { name: "#browser-collaboration" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "browser-collaboration" })).toBeVisible();
   await changeNotificationSound(page, primary.name, "all");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __soundCount: number }).__soundCount)).toBe(0);
 
@@ -473,7 +473,7 @@ test("resets near-end and unseen state across parameter-only Conversation naviga
   const timeline = page.locator(".minu-scroll.absolute");
   await timeline.evaluate((element) => { element.scrollTop = 0; element.dispatchEvent(new Event("scroll")); });
   await page.getByRole("link", { name: "alternate-collaboration" }).first().click();
-  await expect(page.getByRole("heading", { name: "#alternate-collaboration" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "alternate-collaboration" })).toBeVisible();
   await request.post(`${fixtureBase}/peer-message?conversation=alternate&body=Alternate%20fresh`);
   await expect(page.getByText("Alternate fresh", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /new message/ })).toHaveCount(0);
@@ -1259,15 +1259,17 @@ test("names a saved skill that is gone and removes it from the selection", async
 
 test("creates and renames a Workspace with a private source path", async ({ page, request }) => {
   await launchAuthenticated(page, request, "/");
-  await page.getByRole("button", { name: "Add Workspace" }).click();
+  await expect(page.getByRole("button", { name: "Add Workspace" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Account settings", exact: true }).click();
+  await page.getByRole("main", { name: "Account settings", exact: true }).getByRole("button", { name: "Add Workspace", exact: true }).click();
   const createDialog = page.getByRole("dialog", { name: "Add Workspace" });
   await createDialog.getByLabel("Name", { exact: true }).fill("Browser Workspace");
   await createDialog.getByRole("button", { name: "Browse" }).click();
   await expect(createDialog.getByLabel("Source folder", { exact: true })).toHaveValue("/tmp");
   await createDialog.getByRole("button", { name: "Create Workspace" }).click();
 
-  await expect(page.getByRole("heading", { name: "#General", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Browser Workspace", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Selected Workspace").locator("option:checked")).toContainText("Browser Workspace");
   const createdWorkspaceId = decodeBrowserId(new URL(page.url()).pathname.match(/\/workspaces\/([^/]+)/)?.[1] ?? "", "workspace");
   expect(createdWorkspaceId).toBeTruthy();
   await expect.poll(() => page.evaluate(async (workspaceId) => {
@@ -1320,7 +1322,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   expect(createResponse.ok()).toBe(true);
   const { conversation } = await createResponse.json() as { conversation: { id: string } };
   await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}$`));
-  await expect(page.getByRole("heading", { name: "#roster-administration" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "roster-administration" })).toBeVisible();
   const startResponsePromise = page.waitForResponse((response) =>
     response.request().method() === "POST"
     && response.url().endsWith(`/local/conversations/${conversation.id}/agent-actions`)
@@ -1465,7 +1467,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   await rosterDialog.getByRole("button", { name: "Save participants" }).click();
   await rosterDialog.getByRole("link", { name: "Back to Conversation", exact: true }).click();
   await expect(rosterDialog).toBeHidden();
-  await expect(page.getByText("Workspace: Browser Test", { exact: true })).toBeVisible();
+  await expect(page.locator("#workspace-switcher")).toHaveValue(workspace.id);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
   await expect(page.getByRole("log").getByText("Builder Agent", { exact: true })).toBeVisible();
 
@@ -1476,7 +1478,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   await rosterDialog.getByRole("button", { name: "Save participants" }).click();
   await rosterDialog.getByRole("link", { name: "Back to Conversation", exact: true }).click();
   await expect(rosterDialog).toBeHidden();
-  await expect(page.getByText("Workspace: Browser Test", { exact: true })).toBeVisible();
+  await expect(page.locator("#workspace-switcher")).toHaveValue(workspace.id);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
 });
 
@@ -1505,7 +1507,7 @@ test("caps wrapped drafts on mobile and restores them after Conversation navigat
   expect((await page.getByRole("button", { name: "Send message", exact: true }).boundingBox())!.y).toBeLessThan(480);
 
   await page.goto(`/app/workspaces/${workspace.id}/conversations/${alternate.id}`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: "#alternate-collaboration" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "alternate-collaboration" })).toBeVisible();
   await page.goto(`/app/workspaces/${workspace.id}/conversations/${primary.id}`, { waitUntil: "domcontentloaded" });
   await expect(composer).toHaveValue(draft);
   await expect.poll(() => composer.evaluate((element) => getComputedStyle(element).overflowY)).toBe("auto");
@@ -1549,7 +1551,7 @@ test("moves a Conversation through Snoozed, Archive, and Reopen navigation", asy
   const dialog = page.getByRole("main", { name: "Create a Conversation" });
   await dialog.getByLabel("Conversation name").fill(name);
   await dialog.getByRole("button", { name: "Create Conversation" }).click();
-  await expect(page.getByRole("heading", { name: `#${name}` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${name}` })).toBeVisible();
   const conversationId = decodeBrowserId(new URL(page.url()).pathname.match(/\/conversations\/([^/]+)$/)?.[1] ?? "", "conversation");
   expect(conversationId).toBeTruthy();
 
@@ -1566,20 +1568,24 @@ test("moves a Conversation through Snoozed, Archive, and Reopen navigation", asy
   const snoozed = page.getByRole("button", { name: "Snoozed", exact: true });
   await expect(snoozed).toBeVisible();
   await snoozed.click();
+  await expect(page.locator(".conversation-header").getByText("Snoozed", { exact: true })).toBeVisible();
   await row.getByLabel(`Conversation actions for ${name}`).click();
   await page.getByRole("button", { name: "Reopen Conversation", exact: true }).click();
-  await expect(page.getByText("Active", { exact: true })).toBeVisible();
+  await expect(page.locator(".conversation-header").getByText("Snoozed", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
 
   await row.getByLabel(`Conversation actions for ${name}`).click();
   await page.getByRole("button", { name: "Settled", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "archived and read-only" })).toBeVisible();
   await expect(page.getByLabel("Conversation message")).toBeDisabled();
+  await expect(page.locator(".conversation-header").getByText("Archived", { exact: true })).toBeVisible();
   const settled = page.getByRole("button", { name: "Settled", exact: true });
   await expect(settled).toBeVisible();
   await settled.click();
   await expect(row.getByRole("link", { name, exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reopen", exact: true }).click();
-  await expect(page.getByText("Active", { exact: true })).toBeVisible();
+  await expect(page.locator(".conversation-header").getByText("Archived", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Conversation message")).toBeEnabled();
 });
 

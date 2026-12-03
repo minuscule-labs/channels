@@ -71,7 +71,7 @@ test("folder create/rename/create-in-folder/move/unfile persist, retain failures
   await conversation.getByLabel("Conversation name").fill("folder-flow-created");
   await conversation.getByRole("combobox", { name: "Folder", exact: true }).selectOption({ label: "Folder delivery" });
   await conversation.getByRole("button", { name: "Create Conversation", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "#folder-flow-created", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "folder-flow-created", exact: true })).toBeVisible();
   await expect(group(page, "Folder delivery").getByRole("link", { name: "folder-flow-created", exact: true })).toBeVisible();
   const url = page.url();
   const id = decodeBrowserId(new URL(url).pathname.split("/").at(-1)!, "conversation");
@@ -284,13 +284,13 @@ test("compact folder row menus preselect filing and focus Workspace rename on mo
   const create = page.getByRole("main", { name: "Create a Conversation", exact: true });
   await expect(create.getByRole("combobox", { name: "Folder", exact: true })).toHaveValue(folder.id);
   await create.getByRole("link", { name: "Cancel", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "#folder-menu-home", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "folder-menu-home", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   await actions.click();
   await page.getByRole("button", { name: "Create Conversation", exact: true }).click();
   await create.getByLabel("Conversation name").fill("folder-menu-created");
   await create.getByRole("button", { name: "Create Conversation", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "#folder-menu-created", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "folder-menu-created", exact: true })).toBeVisible();
   const id = decodeBrowserId(new URL(page.url()).pathname.split("/").at(-1)!, "conversation");
   expect((await (await request.get(`${api}/conversations/${id}`)).json()).conversation.folderId).toBe(folder.id);
   await page.getByRole("button", { name: "Open navigation", exact: true }).click();
@@ -304,7 +304,7 @@ test("compact folder row menus preselect filing and focus Workspace rename on mo
   await page.getByRole("button", { name: "Create Conversation", exact: true }).click();
   await expect(create.getByRole("combobox", { name: "Folder", exact: true })).toHaveValue("");
   await create.getByRole("link", { name: "Cancel", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "#folder-menu-created", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "folder-menu-created", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open navigation", exact: true }).click();
   const workspaceActions = page.getByRole("button", { name: `Workspace actions for ${f.workspace.name}`, exact: true });
   await workspaceActions.click();
@@ -413,10 +413,11 @@ test("representative related work remains findable after leaving and returning t
   await expect(group(page, reference.name).getByRole("link")).toHaveCount(0);
 
   await page.getByLabel("Selected Workspace", { exact: true }).selectOption(f.workspace.id);
-  await expect(page.getByRole("heading", { name: f.workspace.name, exact: true })).toBeVisible();
+  await expect(page.getByLabel("Selected Workspace", { exact: true })).toHaveValue(f.workspace.id);
+  await expect(page.getByRole("link", { name: f.conversation.name, exact: true })).toBeVisible();
   await page.getByLabel("Selected Workspace", { exact: true }).selectOption(workspace.id);
   await related.getByRole("link", { name: "release-api", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "#release-api", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "release-api", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open thread for message 1", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Thread", exact: true });
   await expect(panel.getByText("API follow-up stays with this work", { exact: true })).toBeVisible();

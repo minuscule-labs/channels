@@ -6,8 +6,8 @@ export {
   type PostMessageOptions,
 } from "./client.ts";
 export { activityCursor, activityBoundary } from "./inbox.ts";
-export { MESSAGE_SEARCH_LIMITS, foldSearchText, normalizeSearchTerms, messageMatchesTerms, messageMatchesFilters, normalizeSearchFilters, normalizeSearchInstant, searchExcerpt, searchFingerprint, searchCursor, searchCursorBoundary, effectiveSearchLifecycle, projectSearchHit } from "./search.ts";
-export type { MessageSearchResult, MessageSearchPage, MessageSearchHit, MessageSearchQuery, MessageSearchFilters } from "./search.ts";
+export { MESSAGE_SEARCH_LIMITS, conversationSearchOrderName, compareConversationSearchNames, compareSearchHits, afterSearchBoundary, foldSearchText, normalizeSearchTerms, messageMatchesTerms, messageMatchesFilters, normalizeSearchFilters, normalizeSearchInstant, searchExcerpt, searchFingerprint, searchCursor, searchCursorBoundary, effectiveSearchLifecycle, projectSearchHit } from "./search.ts";
+export type { MessageSearchResult, MessageSearchPage, MessageSearchHit, MessageSearchQuery, MessageSearchFilters, MessageSearchSort, MessageSearchBoundary } from "./search.ts";
 export { taskTitle, threadResultBody, threadResultPreview, taskSeed, taskTerminal, assertTaskActor, ThreadTaskUnavailableError, ThreadTaskConflictError } from "./thread-tasks.ts";
 export type { ThreadExecutionReceipt, TaskState, FocusedThreadTask, CreateFocusedTaskInput, FocusedTaskCommit, FocusedTaskTransition, FocusedTaskReceipt } from "./thread-tasks.ts";
 export type { ActivityItem, ActivityPage, ActivityView, ConversationUnreadSummary } from "./inbox.ts";

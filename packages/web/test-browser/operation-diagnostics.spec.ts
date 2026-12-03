@@ -21,7 +21,7 @@ async function launch(page: Page, request: APIRequestContext, data: Fixture, act
   const destination = `/app/workspaces/${data.workspaceId}/conversations/${data.primary.id}`;
   const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}&actor=${actor}`)).json();
   await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: `#${data.primary.name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${data.primary.name}`, exact: true })).toBeVisible();
 }
 async function open(page: Page, data: Fixture) {
   await page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true }).click();
@@ -147,7 +147,7 @@ test("message trail close/navigation fences a delayed response without shared st
     await launch(page, request, data); const modal = await open(page, data);
     await modal.getByRole("button", { name: "Show message trails" }).click(); await expect.poll(() => entered).toBe(true);
     await modal.getByRole("link", { name: "Back to conversation", exact: true }).click();
-    await page.getByRole("link", { name: new RegExp(`^${data.alternate.name}`) }).first().click(); await expect(page.getByRole("heading", { name: `#${data.alternate.name}`, exact: true })).toBeVisible();
+    await page.getByRole("link", { name: new RegExp(`^${data.alternate.name}`) }).first().click(); await expect(page.getByRole("heading", { name: `${data.alternate.name}`, exact: true })).toBeVisible();
     pending.release(); await expect(page.getByRole("list", { name: "Message delivery observations" })).toHaveCount(0);
     expect(await page.evaluate(() => Object.keys(localStorage).some(key => /delivery.?trails/i.test(key)))).toBe(false);
   } finally { pending.release(); }
@@ -204,7 +204,7 @@ test("closing and navigating fences delayed event reads without retaining a priv
     await expect(modal.getByRole("list", { name: "Runtime observations" })).toHaveCount(0);
     await modal.getByRole("link", { name: "Back to conversation", exact: true }).click();
     await page.getByRole("link", { name: new RegExp(`^${data.alternate.name}`) }).first().click();
-    await expect(page.getByRole("heading", { name: `#${data.alternate.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${data.alternate.name}`, exact: true })).toBeVisible();
     pending.release();
     await expect(page.getByRole("list", { name: "Runtime observations" })).toHaveCount(0);
     expect(await page.evaluate(() => Object.keys(localStorage).some(key => /runtime.?events/i.test(key)))).toBe(false);
@@ -511,7 +511,7 @@ test("navigation fences a pending report; next Conversation never receives its p
     await expect.poll(() => entered).toBe(true);
     await modal.getByRole("link", { name: "Back to conversation", exact: true }).click();
     await page.getByRole("link", { name: new RegExp(`^${data.alternate.name}`) }).first().click();
-    await expect(page.getByRole("heading", { name: `#${data.alternate.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${data.alternate.name}`, exact: true })).toBeVisible();
     pending.release();
     const next = await open(page, data);
     await expect(next).not.toContainText("selected-stop");

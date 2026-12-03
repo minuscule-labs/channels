@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import { findConversations, highlightSegments, isCalendarDate, isFindShortcut, messageSearchKey, messageSearchRoute, messageSearchServerFilters, newSearchRun, searchRunOf,
-  searchDateBounds, searchFilterState, searchWhenLabel } from "../src/lib/search";
+  searchDateBounds, searchFilterState, searchWhenLabel, searchTitleMatches } from "../src/lib/search";
 
 const conversation = (id: string, name: string, thread = false) => ({ id, name, workspaceId: "w", participants: [], rosterRevision: 1, createdAt: "2026-11-01T00:00:00.000Z",
   ...(thread ? { thread: { parentConversationId: "p", rootMessageId: "m", context: [] } } : {}) }) as ConversationMetadata;
@@ -46,6 +46,19 @@ describe("message search route state", () => {
     expect(searchRunOf({ __TSR_key: "entry" })).toBe("entry");
     expect(searchRunOf({ searchRun: 3 })).toBeNull();
     expect(searchRunOf(undefined)).toBeNull();
+  });
+
+  it("normalizes title, grouping and ordering filters without changing legacy URLs", () => {
+    expect(messageSearchRoute({ q: "release", type: "all", sort: "newest", group: "none" })).toEqual({ q: "release" });
+    expect(messageSearchRoute({ q: "release", group: "conversation" })).toEqual({ q: "release", sort: "conversation", group: "conversation" });
+    expect(messageSearchRoute({ q: "release", type: "titles", in: "c", from: "p", when: "week", group: "conversation", sort: "conversation" }))
+      .toEqual({ q: "release", in: "c", type: "titles", sort: "conversation" });
+    const state = messageSearchRoute({ q: "release", type: "messages", group: "conversation", in: "c" });
+    expect(searchFilterState(state)).toEqual({ type: "messages", in: "c", group: "conversation", sort: "conversation" });
+    const filters = messageSearchServerFilters(state);
+    expect(filters).toEqual({ conversationId: "c", sort: "conversation" });
+    expect(messageSearchKey("w", filters, "release", "run")).not.toEqual(messageSearchKey("w", { conversationId: "c" }, "release", "run"));
+    expect(messageSearchRoute({ type: "bad", group: "bad", sort: "bad" })).toEqual({});
   });
 });
 
@@ -114,7 +127,7 @@ describe("safe snippet highlighting", () => {
   });
 });
 
-describe("find a conversation", () => {
+describe("conversation-title search", () => {
   const list = [conversation("1", "release-notes"), conversation("2", "Pre-release"), conversation("3", "general"), conversation("4", "release thread", true)];
   it("matches names case-insensitively, prefix first, excluding threads", () => {
     expect(findConversations(list, "RELEASE").map(match => match.conversation.id)).toEqual(["1", "2"]);
@@ -124,6 +137,20 @@ describe("find a conversation", () => {
   it("reports Snoozed/Archived lifecycle and bounds the list", () => {
     expect(findConversations(list, "release", new Map([["2", "settled"]]))[1]).toMatchObject({ lifecycle: "settled" });
     expect(findConversations(Array.from({ length: 20 }, (_, i) => conversation(String(i), `c${i}`)), "c")).toHaveLength(8);
+  });
+  it("shares literal multi-term and Unicode matching with messages", () => {
+    const titles = [conversation("a", "ÉCOLE release 100%_done"), conversation("b", "release école thread", true), conversation("c", "other release")];
+    expect(findConversations(titles, "release école").map(match => match.conversation.id)).toEqual(["a"]);
+    expect(findConversations(titles, "%_").map(match => match.conversation.id)).toEqual(["a"]);
+    expect(findConversations(titles, "release missing")).toEqual([]);
+  });
+  it("respects title/message scope and omits titles for message-only filters", () => {
+    expect(searchTitleMatches(list, "release", {}).map(match => match.conversation.id)).toEqual(["1", "2"]);
+    expect(searchTitleMatches(list, "release", { type: "titles", in: "2" }).map(match => match.conversation.id)).toEqual(["2"]);
+    for (const state of [{ type: "messages" as const }, { from: "p" }, { when: "week" as const }, { start: "2026-11-01" }, { end: "2026-11-30" }, { in: "unavailable" }]) {
+      expect(searchTitleMatches(list, "release", state)).toEqual([]);
+    }
+    expect(searchTitleMatches(Array.from({ length: 20 }, (_, i) => conversation(String(i), `c${i}`)), "c", {})).toHaveLength(20);
   });
 });
 

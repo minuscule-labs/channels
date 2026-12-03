@@ -1,3 +1,4 @@
+import { compareSearchHits, afterSearchBoundary } from "./search.ts";
 import type { SteeringIntent, SteeringStorage, SteeringIntentResult } from "./steering-storage.ts";
 import type { SteeringSubmission } from "./message-delivery.ts";
 import type { MessageAdmissionStorage, MessageRevision, PendingMessageMutation } from "./message-delivery.ts";
@@ -375,7 +376,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return { items: page, ...(remaining.length > 50 ? { nextCursor: activityCursor(page.at(-1)!) } : {}) };
   }
 
-  async searchMessages({ workspaceId, conversationId, terms, before, limit, ...filters }: MessageSearchQuery): Promise<MessageSearchHit[]> {
+  async searchMessages({ workspaceId, conversationId, terms, before, limit, sort, ...filters }: MessageSearchQuery): Promise<MessageSearchHit[]> {
     const hits: MessageSearchHit[] = [];
     for (const conversation of this.conversations.values()) {
       const parentId = conversation.thread?.parentConversationId ?? conversation.id;
@@ -385,7 +386,6 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
         ?? conversation.thread.context.find(message => message.id === conversation.thread!.rootMessageId) : undefined;
       const lifecycle = this.lifecycles.get(parentId);
       for (const message of conversation.messages) {
-        if (before && !(message.createdAt < before.createdAt || (message.createdAt === before.createdAt && message.id < before.id))) continue;
         if (!messageMatchesFilters(message, filters) || !messageMatchesTerms(message.body, terms)) continue;
         hits.push({ id: message.id, conversationId: conversation.id, workspaceId,
           ...(conversation.thread ? { parentConversationId: parentId } : {}),
@@ -397,8 +397,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
       }
     }
     // Binary string order, matching SQLite and the cursor boundary.
-    const order = (a: string, b: string) => a < b ? 1 : a > b ? -1 : 0;
-    return hits.sort((a, b) => order(a.createdAt, b.createdAt) || order(a.id, b.id)).slice(0, limit);
+    return hits.filter(hit => !before || afterSearchBoundary(hit, before, sort)).sort((a, b) => compareSearchHits(a, b, sort)).slice(0, limit);
   }
 
   async acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number> {

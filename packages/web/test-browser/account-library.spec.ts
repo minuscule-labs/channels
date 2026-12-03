@@ -239,6 +239,12 @@ test("account libraries remain available before the first workspace on mobile", 
     await page.goto("/");
     await expect(page.getByRole("dialog", { name: "Create your first Workspace", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Account settings", exact: true }).click();
+    const addWorkspace = page.getByRole("main", { name: "Account settings", exact: true }).getByRole("button", { name: "Add Workspace", exact: true });
+    await expect(addWorkspace).toBeInViewport();
+    await addWorkspace.click();
+    const workspaceDialog = page.getByRole("dialog", { name: "Add Workspace", exact: true });
+    await expect(workspaceDialog).toBeVisible();
+    await workspaceDialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("link", { name: "New skill", exact: true }).click();
     const editor = page.getByRole("form", { name: "Account skill editor", exact: true });
     await editor.getByLabel("Name", { exact: true }).fill("Before first workspace");

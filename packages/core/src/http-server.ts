@@ -258,7 +258,7 @@ export async function createConversationHttpServer(
         json(response, 200, await service.searchMessages(actor, searchMatch[1]!, {
           query: url.searchParams.get("q") ?? undefined,
           ...(conversationId ? { conversationId } : {}), ...(cursor ? { cursor } : {}),
-          ...optional("participantId"), ...optional("since"), ...optional("until"),
+          ...optional("participantId"), ...optional("since"), ...optional("until"), ...optional("sort"),
         }));
         return;
       }
