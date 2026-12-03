@@ -55,6 +55,7 @@ interface ManagedSession extends TerminalSessionView {
   cleanup?: Promise<void>;
   owned: Map<number, OwnedProcess>;
   rootProcess?: OwnedProcess;
+  persistentStopConfirmed?: boolean;
 }
 
 export class TerminalSessionError extends Error {
@@ -238,11 +239,15 @@ export class TerminalSessions {
     session.process!.resize(cols, rows);
   }
 
-  stop(scope: TerminalSessionScope, sessionId: string): TerminalSessionView {
+  stop(scope: TerminalSessionScope, sessionId: string, requireConfirmation = true): TerminalSessionView {
     const session = this.require(scope, sessionId);
     if (session.state === "running" || session.persistent) session.state = "stopped";
     this.beginCleanup(session);
-    if (session.persistent) { this.persistence?.stop(session.id); try { session.process?.kill(); } catch {} }
+    if (session.persistent) {
+      const confirmed = session.persistentStopConfirmed || this.persistence?.stop(session.id);
+      session.persistentStopConfirmed = Boolean(confirmed); try { session.process?.kill(); } catch {}
+      if (!confirmed && requireConfirmation) throw new TerminalSessionError("Persistent terminal Stop could not be confirmed; recovery data retained", 409);
+    }
     return view(session);
   }
 
@@ -268,8 +273,10 @@ export class TerminalSessions {
   }
 
   private assertConversationsIdle(conversationIds: string[]): void {
-    if (this.persistence?.descriptors().some(saved => conversationIds.includes(saved.scope.conversationId)) && !this.persistence.available()) {
-      throw new TerminalSessionError("Restore tmux and Stop persistent terminals before deleting this Conversation", 409);
+    try { this.persistence?.assertConversationsStopped(conversationIds); }
+    catch (error) {
+      if (error instanceof Error && error.message === "Persistent terminal catalog exceeds safe scan limit") throw new TerminalSessionError("Persistent terminal recovery catalog exceeds the deletion scan limit; cleanup is required", 409);
+      throw new TerminalSessionError("Saved persistent terminal state cannot be verified; restore tmux and Stop before deleting this Conversation", 409);
     }
     this.refreshOwnership();
     if ([...this.sessions.values()].some(session => conversationIds.includes(session.conversationId)
@@ -288,7 +295,7 @@ export class TerminalSessions {
         // Kill only this manager's PTY attachment; dedicated tmux owns the jobs.
         for (const listener of session.listeners) listener({ ended: view(session) });
         session.listeners.clear(); try { session.process?.kill(); } catch {}
-      } else this.stop(session, session.id);
+      } else this.stop(session, session.id, false);
     }
     await Promise.all([...this.sessions.values()].map(session => session.cleanup));
     this.persistence?.removeEmptySocketDirectory();

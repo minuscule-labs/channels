@@ -36,10 +36,19 @@ export class TerminalPersistence {
   }
   pid(id: string): number { const n = Number(this.command(["display-message", "-p", "-t", `${this.target(id)}:`, "#{pane_pid}"])); if (!Number.isSafeInteger(n) || n < 2) throw new Error("Persistent terminal unavailable"); return n; }
   attach(id: string): { file: string; args: string[] } { return { file: this.binary, args: ["-f", "/dev/null", "-S", this.socket, "attach-session", "-t", this.target(id)] }; }
-  stop(id: string): void { try { this.command(["kill-session", "-t", this.target(id)]); } catch {} try { unlinkSync(this.path(id)); } catch {} }
-  descriptors(): PersistentTerminal[] {
+  private liveSessionIds(): Set<string> { return new Set(this.command(["list-sessions", "-F", "#{session_name}"]).split("\n")); }
+  private forget(id: string): boolean { try { unlinkSync(this.path(id)); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; } }
+  stop(id: string): boolean {
+    // A failed connection/timeout is unknown, never evidence that the pane died.
+    try { this.command(["kill-session", "-t", this.target(id)]); }
+    catch { try { if (this.liveSessionIds().has(id)) return false; } catch { return false; } }
+    return this.forget(id);
+  }
+  descriptors(complete = true): PersistentTerminal[] {
     const results: PersistentTerminal[] = [];
-    for (const name of readdirSync(this.root).filter(n => /^terminal_[a-f0-9]{32}\.json$/.test(n)).slice(0, 32)) {
+    const names = readdirSync(this.root).filter(n => /^terminal_[a-f0-9]{32}\.json$/.test(n));
+    if (complete && names.length > 32) throw new Error("Persistent terminal catalog exceeds safe scan limit");
+    for (const name of names.slice(0, 32)) {
       try {
         const path = join(this.root, name), stat = lstatSync(path);
         if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.size > 8192 || (stat.mode & 0o077)) continue;
@@ -50,6 +59,16 @@ export class TerminalPersistence {
     }
     return results;
   }
-  restore(): PersistentTerminal[] { return this.descriptors().filter(value => { try { this.pid(value.id); return true; } catch { return false; } }); }
-  forgetConversations(ids: string[]): void { for (const saved of this.descriptors()) if (ids.includes(saved.scope.conversationId)) this.stop(saved.id); }
+  restore(): PersistentTerminal[] { return this.descriptors(false).filter(value => { try { this.pid(value.id); return true; } catch { return false; } }); }
+  assertConversationsStopped(ids: string[]): void {
+    const saved = this.descriptors().filter(saved => ids.includes(saved.scope.conversationId));
+    if (!saved.length) return;
+    if (!this.available()) throw new Error("Persistent terminal adapter unavailable");
+    const live = this.liveSessionIds();
+    if (saved.some(saved => live.has(saved.id))) throw new Error("Persistent terminal still running");
+  }
+  forgetConversations(ids: string[]): void {
+    this.assertConversationsStopped(ids);
+    for (const saved of this.descriptors()) if (ids.includes(saved.scope.conversationId) && !this.forget(saved.id)) throw new Error("Persistent terminal recovery record could not be removed");
+  }
 }
