@@ -76,6 +76,8 @@ export class BrowserSessions {
         await authorize();
         const context = await adapter.chromium!.launchPersistentContext(directory, {
           headless: true, chromiumSandbox: true, viewport: { width: 1024, height: 720 },
+          // Crew owns these signals and must finish app cleanup before exiting.
+          handleSIGINT: false, handleSIGTERM: false,
           acceptDownloads: false, serviceWorkers: "block", timeout: 15000,
         });
         context.setDefaultTimeout(3000); context.setDefaultNavigationTimeout(8000);
