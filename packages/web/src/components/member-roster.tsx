@@ -1,3 +1,5 @@
+import {hostedPage} from "../lib/hosted-scope";
+import {optionalLocalStorage as localStorage} from "../lib/browser-storage";
 import { ThreadCreationDetails } from "./thread-creation-info";
 import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
 import { agentProfileLabel } from "../lib/agent-profile";
@@ -315,7 +317,7 @@ export function MemberRoster({
               actionsDisabled={Boolean(pendingActions.bulk || pendingActions.individuals?.has(participant.id))}
               onRefresh={participant.type === "agent" && onRefreshParticipant ? () => onRefreshParticipant(participant.id) : undefined}
               refreshing={refreshingParticipants?.has(participant.id)}
-              diagnosticsHref={diagnosticScope && participant.type === "agent" ? participantDiagnosticsHref(diagnosticScope.workspaceId, diagnosticScope.conversationId, participant.id) : undefined}
+              diagnosticsHref={!hostedPage() && diagnosticScope && participant.type === "agent" ? participantDiagnosticsHref(diagnosticScope.workspaceId, diagnosticScope.conversationId, participant.id) : undefined}
               onStart={onStartAgent ? (contextMode) => onStartAgent(participant.id, contextMode) : undefined}
               onReconnect={onReconnectAgent ? () => onReconnectAgent(participant.id) : undefined}
               onReplace={onReplaceAgent ? (contextMode) => onReplaceAgent(participant.id, contextMode) : undefined}

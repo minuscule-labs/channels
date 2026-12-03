@@ -5,13 +5,18 @@ import { LocalAgentHost } from "./agent-host.ts";
 import { HostedSharedExecution } from "./hosted-shared-execution.ts";
 import { TeamAccessError, type TeamAuth } from "./team-auth.ts";
 import type { HostedRequestAuthorization } from "./hosted-authorization.ts";
+import {LocalControlService} from "./server.ts";
+import type {LocalManagedRuntimePort} from "./agent-host.ts";
+import {LOCAL_CONTROL_PROTOCOL_VERSION} from "./contracts.ts";
 import type { LocalAgentActionReceipt } from "./contracts.ts";
 
 /** Process-local, actor-owned receipts. Missing after restart means unknown, never safe replay. */
 export class HostedAgentActions {
   private readonly actions=new LocalAgentActions();
   readonly auth:TeamAuth;
-  constructor(readonly service:ConversationService,private readonly sharing:HostedSharedExecution,private readonly host:LocalAgentHost){
+  private readonly status:LocalControlService;
+  constructor(readonly service:ConversationService,private readonly sharing:HostedSharedExecution,private readonly host:LocalAgentHost,runtimes:Readonly<Record<string,LocalManagedRuntimePort>>){
+    this.status=new LocalControlService({conversations:sharing.policy.client,bindings:sharing.policy.bindingStore,runtimes,lifecycle:host});
     this.auth=sharing.auth;this.assertComposition(this.auth,service);Object.freeze(this);
   }
   assertComposition(auth:TeamAuth,service:ConversationService):void {
@@ -20,6 +25,20 @@ export class HostedAgentActions {
   }
   private view(receipt:LocalAgentActionReceipt):LocalAgentActionReceipt {
     return {...receipt,...(receipt.error?{error:receipt.state==="unconfirmed"?"Participant action outcome is unconfirmed":"Participant action was not completed"}:{})};
+  }
+  async agents(scope:HostedRequestAuthorization,conversationId:string){
+    const guard=await scope.conversation(conversationId,"read"),actor=scope.principal.identityId;
+    const [snapshot,catalog,conversation]=await Promise.all([this.status.listConversationAgents(conversationId),this.sharing.policy.catalog(guard.workspaceId,actor),this.service.getConversationMetadata(conversationId)]);
+    const participant=conversation.participants.some(item=>item.id===actor && item.type==="human" && item.status!=="disabled");
+    const configs=await this.sharing.policy.bindingStore.listWorkspaceAgentConfigs(guard.workspaceId);
+    const agents=snapshot.agents.map(item=>{
+      const config=configs.find(config=>config.agentIdentityId===item.identityId),entry=catalog.find(entry=>entry.configId===config?.id);
+      return {workspaceId:guard.workspaceId,conversationId,identityId:item.identityId,state:item.state,
+        ...(item.activity?{activity:item.activity}:{}),...(item.lastVerifiedAt?{lastVerifiedAt:item.lastVerifiedAt}:{}),
+        capabilities:{start:participant && Boolean(entry?.enabled && entry.available) && item.capabilities.start,
+          stop:participant && Boolean(entry) && item.capabilities.stop,replace:false,reconnect:false,steer:false,interrupt:false}};
+    });
+    await guard.check();return {protocolVersion:LOCAL_CONTROL_PROTOCOL_VERSION,conversationId,agents};
   }
   async submit(scope:HostedRequestAuthorization,conversationId:string,value:unknown,admit:()=>void){
     let input;try{input=Object.freeze(agentActionInput(value));}catch{throw new TeamAccessError("invalid-input",400,"Invalid configured agent action.");}

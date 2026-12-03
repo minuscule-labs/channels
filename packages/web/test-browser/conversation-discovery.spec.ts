@@ -51,12 +51,13 @@ test("navigation unread synchronization reports initial failure, stale refresh a
     const backgroundLink = navigation.getByRole("link").filter({ hasText: background.name });
     await expect(status).toContainText("Unread counts unavailable.");
     await expect(backgroundLink.getByLabel(/unread message/)).toHaveCount(0);
-    // Let the observer's initial ready refresh fail too, so it cannot recover
-    // automatically between enabling success and activating Retry.
+    // Observe the initial ready refresh failing before testing explicit Retry.
+    // Later inbox hints can disable Retry between assertions and activation;
+    // click waits for actionability instead of dropping Enter on a disabled button.
     await expect.poll(() => failedInboxRequests).toBeGreaterThanOrEqual(2);
     await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
     failInbox = false;
-    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).click();
     await expect(status).toHaveCount(0);
     await expect(backgroundLink.getByLabel(/1 unread message/)).toBeVisible();
     failInbox = true;
@@ -65,11 +66,11 @@ test("navigation unread synchronization reports initial failure, stale refresh a
     await f.post(background.id, "Second unread message");
     await expect(status).toContainText("Unread counts may be outdated.");
     await expect(backgroundLink.getByLabel(/1 unread message/)).toBeVisible();
-    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).click();
     await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
     await expect(status).toContainText("Unread counts may be outdated.");
     failInbox = false;
-    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).click();
     await expect(status).toHaveCount(0);
     await expect(backgroundLink.getByLabel(/2 unread messages/)).toBeVisible();
     expect(readRequests).toEqual([]);

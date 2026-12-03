@@ -1,6 +1,6 @@
 # Single-server foreground preview
 
-This guide covers the MC-09 server-composition slice. Until the existing main Conversation UI adapter and genuine harness acceptance are recorded, this entrypoint serves Team setup/login plus the closed API; it is not yet the complete hosted product. No installed local service needs to be stopped or migrated.
+This guide covers the foreground MC-09 preview. The reviewed UI slice serves the existing Conversation app after Team login, with shared history, search, images, live selected conversations and configured-agent Start/Stop. Its required integration CI remains separate from the accepted backend and genuine native proofs. No installed local service needs to be stopped or migrated.
 
 ## State and execution
 
@@ -41,3 +41,10 @@ Browser closure does not own the foreground service process. Keep the process ru
 Start and Stop use existing process-local request-ID receipts. Retries within the same process reconcile the original action. After service restart a missing receipt means unknown, not permission to blindly repeat a launch. Refresh actual agent state and decide explicitly. Disabled availability blocks new use; Stop remains available for an existing agent. Normal idle session ownership is preserved and revalidated when restored.
 
 Routine restart is not a consistent backup/restore proof. MC-10 must establish backup, restore and uncertain native-execution recovery before go-live, using the owner's additional requirements. Keep this preview on disposable state until those gates and genuine target acceptance pass.
+
+
+## Browser operation
+
+After signing in through Team, choose **Open Conversations**. Owners/admins create Conversations and choose workspace teammates/configured agents; active participants can send messages and use Start/Stop. Workspace agents default enabled; admins manage Enable/Disable in Team. Native source folders, provider configuration, terminals, account libraries, new workspace creation and destructive deletion remain operator/deferred functions in this V1.
+
+Open Conversations stream updates immediately; inbox and background navigation refresh every30seconds and on focus. Browser caches/drafts are isolated by service/account, and switching/signing out clears the active page. For an uncertain action, inspect the existing receipt/current state instead of issuing an automatic replacement. The service process owns accepted work independently of the browser.
