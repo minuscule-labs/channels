@@ -1,6 +1,6 @@
 # MC-09 first slice: persistent hosted composition
 
-Independent review completed on 3 December 2026 against accepted integration `d7973b5` (application merge `e5c43ee`). Required scoped CI and integration acceptance remain pending. MC-09 remains In Progress.
+Independent review completed on 3 December 2026 against accepted integration `d7973b5` (application merge `e5c43ee`). Backend scoped CI and integration acceptance are complete. MC-09 remains In Progress.
 
 This slice supplies `createHostedProductApp` and foreground `minu-crew-hosted`, a dedicated profile, stable private auth key, public/private SQLite, filesystem attachments and the existing data-directory lock. Team owner setup provisions stable configured agents; restart preserves disabled identity/member/config/availability and native session ownership. Trusted operator registration refreshes the policy without restarting or relabeling original session assignments. The same exact public/private authorities serve account authorization, guarded Host, collaboration and explicit actor-owned Start/Stop receipts.
 
@@ -19,3 +19,12 @@ Application/packaging snapshot: `f47af4bec43557b6e88d8a4b6787741231ae3b0d0c3e498
 This first slice serves **Team + closed API**. It does not yet serve a functional rich Conversation app. The following UI slice reuses existing navigation/Conversation/Composer/search/images and wires scoped bootstrap, transport, storage and bounded live events, with honest capability gates. See `ui-contract-review.md`.
 
 No browser, genuine harness, Linux/target host, TLS/proxy, installed hosted-service execution or deployment is claimed by the focused fake-Runtime tests. Genuine isolated harness and target/platform acceptance remain explicit MC-09 work. MC-10 consistent backup/restore/recovery precedes go-live, incorporating the owner's later notes. The installed local product, existing native sessions and original Runtime checkout remain untouched.
+
+
+## Backend integration acceptance
+
+PR #161, source `ef349ea273c0ad061a144933f5f740ffe53276fc`, merged into hosted integration as `42ba36cca4de2515925683b08bbc966ed5740f17`. All seven required jobs passed in [CI47148131975](https://github.com/minuscule-labs/channels/actions/runs/47148131975), attempt2, on base `d7973b5abafd27cc1672165cb21fd3aee2b7d819`. Linux/package/shards2/3 passing evidence was retained; macOS had no executed steps and shard1 stalled in system-prerequisite installation for over15min. The stalled run was cancelled and only uncompleted gates retried. No source assertion was waived.
+
+Separate real Codex source/macOS and installed-package/Linux proofs passed, including two actual accounts, native reply, whole process restart and explicit Stop. See `native-proof.md` for exact versions/artifact/evidence and limits. These do not claim the following rich UI source or external-host TLS acceptance.
+
+The existing rich UI slice remains In Progress in `codex/crew-hosted-ui`. This acceptance-tracking update changes documentation only, with content/link/command review; app evidence belongs to the exact accepted source. MC-09 is not marked Done and milestone #152 remains draft.

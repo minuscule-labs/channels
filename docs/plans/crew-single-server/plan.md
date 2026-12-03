@@ -40,7 +40,7 @@ Reuse the current owner-private stable key loader and data-directory lock. A hos
 - [x] Persistent factory/CLI, same-authority Host/account/storage composition and disabled-state-safe provisioning implemented.
 - [x] Trusted profile registration and participant Start/Stop with owned process-only receipts implemented.
 - [x] Focused writer12/coordinator7 checks, source/package review and operator documentation complete.
-- [ ] Required current-target CI and scoped integration acceptance.
+- [x] Required current-target backend CI and scoped integration acceptance (#161).
 - [ ] Existing rich UI/bootstrap/scoped transport/storage/live-event slice.
 - [ ] Genuine harness, Linux/pilot platform, browser/restart and proxy/TLS acceptance as applicable; no fake-only Done.
 
