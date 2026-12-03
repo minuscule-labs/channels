@@ -22,9 +22,9 @@ test("confirm or cancel permanent deletion, then remove the conversation and its
   const destination = conversationBrowserPath(workspace.id, conversation.id);
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.goto(launchUrl);
-  // Wait for the identically titled thread link too, so this assertion exercises
+  // Wait for the compact reply link too, so this assertion exercises
   // the fully loaded timeline rather than passing before the thread list arrives.
-  await expect(page.getByRole("button", { name: `Open thread for message ${message.sequence}`, exact: true })).toContainText("Delete this scratchpad");
+  await expect(page.getByRole("button", { name: `Open thread for message ${message.sequence}`, exact: true })).toHaveText("0 replies");
   await expect(page.getByRole("log", { name: "Conversation messages" }).locator(".message-markdown").getByText("Delete this scratchpad", { exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(destination);
   const openDelete = async () => {

@@ -4,11 +4,13 @@
 
 ## 0.0.54
 
-Release overview: [Claude follow-up turns after directory changes](docs/releases/v0.0.54.md).
+Release overview: [Shared work tabs, compact replies and Claude follow-up turns](docs/releases/v0.0.54.md).
 
 - Fix Claude Code agents failing on the next turn after changing their working directory, such as entering `notes/` during a UI task. Retain the original session/workspace binding while accepting native directory changes.
 - Accept those directory changes in native transcripts so clean stop/resume can reopen the same session. Preserve session identity, permission, engine, model, transcript-chain and completion checks.
 - Pin Runtime `25bfec20eec1a27b512925b2ace5de674936a4a5` with the fix. Database schemas are unchanged from 0.0.53. Already-failed uncertain sessions still require explicit New session with context; the update does not replay failed work.
+- Restore message-level thread links to an icon and reply count (`1 reply`, `2 replies`), retaining unread badges, accessible thread names and a title tooltip. Thread titles remain available in the Threads menu and header.
+- Include the browser/terminal/thread-tab, pane-layout and unified-search improvements prepared in 0.0.53. That tagged draft was superseded before public release to include this reply-link refinement.
 
 ## 0.0.53
 
