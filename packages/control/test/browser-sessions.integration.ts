@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm, stat, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, mkdir, readFile, rm, stat, readdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
 import { ConversationClient } from "@minu/channels-core";
 import { createLocalProductApp } from "../src/local.ts";
 import { chromium, type Browser } from "playwright-core";
@@ -10,6 +13,69 @@ import { BrowserSessions } from "../src/browser-sessions.ts";
 import { browserAdapter } from "../src/browser-native.ts";
 const scope = { identityId: "owner", workspaceId: "workspace", conversationId: "conversation" };
 const auth = `Basic ${Buffer.from('fixture:password').toString('base64')}`;
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  test(`managed browser leaves ${signal} to the host and awaits complete app shutdown after page Close`, { timeout: 40_000 }, async t => {
+    const root = await mkdtemp("/tmp/crew-browser-signal-");
+    await mkdir(join(root, "home"));
+    // Keep HOME isolated while using the explicitly provisioned browser binary.
+    let browserDirectory = dirname(chromium.executablePath());
+    while (!/^chromium(?:_headless_shell)?-\d+$/.test(basename(browserDirectory)) && dirname(browserDirectory) !== browserDirectory) {
+      browserDirectory = dirname(browserDirectory);
+    }
+    assert.match(basename(browserDirectory), /^chromium(?:_headless_shell)?-\d+$/, "Expected the pinned Playwright browser cache");
+    const child = fork(new URL("./fixtures/browser-signal-host.js", import.meta.url), [root], {
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      env: { PATH: process.env.PATH ?? "", HOME: join(root, "home"), SHELL: "/bin/bash", TMPDIR: tmpdir(), LANG: "C.UTF-8",
+        PLAYWRIGHT_BROWSERS_PATH: dirname(browserDirectory) },
+    });
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) stream!.on("data", chunk => { output = (output + chunk).slice(-8192); });
+    const exited = once(child, "exit");
+    void exited.catch(() => {});
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM");
+        const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+        try { await exited; } finally { clearTimeout(timer); }
+      }
+      await rm(root, { recursive: true, force: true });
+    });
+    const ready = once(child, "message");
+    const startup = await Promise.race([
+      ready.then(([message]) => message as { endpoint: string; launchUrl: string; conversationId: string }),
+      exited.then(([code]) => { throw new Error(`Signal fixture exited during startup (${code}): ${output}`); }),
+    ]);
+    assert.ok(startup.conversationId);
+    const launch = new URL(startup.launchUrl); launch.host = new URL(startup.endpoint).host;
+    const boot = await fetch(launch, { redirect: "manual" });
+    assert.equal(boot.status, 303);
+    const cookie = boot.headers.get("set-cookie")!.split(";", 1)[0]!;
+    const headers = { cookie, origin: "http://127.0.0.1:5199", "content-type": "application/json" };
+    const base = `${startup.endpoint}/local/conversations/${startup.conversationId}`;
+    const terminal = await fetch(`${base}/terminals`, { method: "POST", headers, body: JSON.stringify({ cols: 80, rows: 24 }) });
+    assert.equal(terminal.status, 201, "The real ordinary PTY must be available for shutdown");
+    const browser = (input: unknown) => fetch(`${base}/browsers`, { method: "POST", headers, body: JSON.stringify(input) });
+    const created = await browser({ operation: "create" }); assert.equal(created.status, 200);
+    const { session } = await created.json() as { session: { id: string } };
+    const claimed = await browser({ operation: "claim", sessionId: session.id, takeover: true }); assert.equal(claimed.status, 200);
+    const { lease } = await claimed.json() as { lease: unknown };
+    assert.equal((await browser({ operation: "action", sessionId: session.id, lease, input: { action: "close" } })).status, 200);
+    // Page Close retains its persistent BrowserContext and its process until
+    // app.close(). This was the exact artifact failure, even with no open page.
+    const listed = await browser({ operation: "list" });
+    const { sessions } = await listed.json() as { sessions: Array<{ state: string }> };
+    assert.deepEqual(sessions.map(item => item.state), ["closed"]);
+    const lock = join(root, "data", "run", "instance.lock");
+    assert.ok((await stat(lock)).isDirectory());
+    child.kill(signal);
+    const [code, exitSignal] = await exited;
+    assert.equal(exitSignal, null, output);
+    assert.equal(code, 0, `The host must finish shutdown instead of a browser launcher exiting it: ${output}`);
+    assert.equal(await readFile(join(root, "app-closed"), "utf8"), signal, "app.close() must complete before process exit");
+    await assert.rejects(stat(lock), { code: "ENOENT" }, "The product data-directory lock must be released");
+  });
+}
 
 test("product deletion requires browser Close and purges its private profile through the daemon", async t => {
   const root = await mkdtemp('/tmp/crew-browser-product-deletion-');

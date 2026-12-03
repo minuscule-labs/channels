@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.55
+
+Release overview: [Claude follow-ups, compact replies and orderly browser shutdown](docs/releases/v0.0.55.md).
+
+- Include the Claude working-directory follow-up/resume fix and compact reply links from the unpublished 0.0.54 candidate, plus the shared work-tab, layout and search changes prepared for 0.0.53.
+- Keep Crew in control of SIGINT/SIGTERM shutdown after managed Chromium is launched, so browser cleanup cannot exit the host before its terminal, database and installation cleanup completes.
+- Preserve Runtime pin `25bfec20eec1a27b512925b2ace5de674936a4a5` and unchanged database schemas from 0.0.52. The 0.0.53 and 0.0.54 tags/assets remain unchanged as unpublished, superseded candidates.
+
 ## 0.0.54
 
 Release overview: [Shared work tabs, compact replies and Claude follow-up turns](docs/releases/v0.0.54.md).
