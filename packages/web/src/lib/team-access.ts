@@ -1,3 +1,4 @@
+import type { SharedAgentAvailability, SharedAgentCatalog, SharedAgentGrantInput } from "@minu/channels-control/shared-execution-contracts";
 import type { TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamCredentials, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
 
 /** Proofs stay in this page's memory, never query parameters or persistent browser storage. */
@@ -34,8 +35,8 @@ export class TeamAccessError extends Error {
 }
 
 /** No redirects or request URL/body reflection: credentials and invitation grants belong only in bounded JSON. */
-export async function teamAccessRequest<T>(path: string, options: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal; headers?: Record<string, string> } = {}): Promise<T> {
-  const response = await fetch(`/team/api/${path}`, {
+export async function teamAccessRequest<T>(path: string, options: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal; headers?: Record<string, string> } = {}, root = "/team/api"): Promise<T> {
+  const response = await fetch(`${root}/${path}`, {
     method: options.method ?? "GET", credentials: "same-origin", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
     signal: options.signal,
     headers: { ...options.headers, ...(options.body === undefined ? {} : { "content-type": "application/json" }) },
@@ -73,6 +74,8 @@ export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "a
   const headers = { "X-Minu-Team-Account": principal.accountId, "X-Minu-Team-Service": principal.serviceId };
   const id = encodeURIComponent;
   return {
+    sharedAgents: (workspaceId: string, signal?: AbortSignal) => teamAccessRequest<SharedAgentCatalog>(`workspaces/${id(workspaceId)}/shared-agents`, { signal, headers }, "/api/crew"),
+    changeSharedAgent: (workspaceId: string, configId: string, body: SharedAgentGrantInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/shared-agents/${id(configId)}/grant`, { method:"POST", body, headers }, "/api/crew"),
     signOut: () => teamAccessRequest<{ signedOut: true }>("sign-out", { method: "POST", body: {}, headers }),
     resumePreview: (token: string, signal?: AbortSignal) => teamAccessRequest<{ invitation: TeamInvitationPreview }>("invitations/resume-preview", { method: "POST", body: { token }, signal, headers }),
     accept: (token: string) => teamAccessRequest<TeamAcceptResult>("invitations/accept", { method: "POST", body: { token }, headers }),
@@ -115,5 +118,32 @@ export async function loadTeamInvitation(token: string, session: TeamSession | n
   catch (error) {
     if (error instanceof TeamAccessError && error.status === 410 && session) return scopedTeamAccess(session.principal).resumePreview(token, signal);
     throw error;
+  }
+}
+
+/** A lost acknowledgement retains one frozen revision/intent until authoritative read. */
+export class SharedAgentGrantChange {
+  private intent?: Readonly<{ configId: string; input: Readonly<SharedAgentGrantInput> }>;
+  constructor(private readonly workspaceId: string, private readonly client: Pick<ScopedTeamAccess,"changeSharedAgent">) {}
+  get pending() { return this.intent; }
+  async change(agent: SharedAgentAvailability, state: "approved" | "revoked", acknowledged: boolean) {
+    if (this.intent) throw new TeamAccessError(409,"Check the pending sharing change first.");
+    if (state === "approved" && !acknowledged) throw new TeamAccessError(400,"Acknowledge native access before sharing.");
+    this.intent = Object.freeze({ configId:agent.configId,input:Object.freeze({fingerprint:agent.fingerprint,expectedRevision:agent.revision,state,
+      ...(state === "approved" ? {acknowledgeNativeFullAccess:true} : {})}) });
+    return this.retry();
+  }
+  async retry() {
+    if (!this.intent) throw new TeamAccessError(409,"No pending sharing change.");
+    await this.client.changeSharedAgent(this.workspaceId,this.intent.configId,this.intent.input);
+  }
+  reconcile(catalog: SharedAgentCatalog): "confirmed" | "unchanged" | "changed" | undefined {
+    if (!this.intent) return undefined;
+    const {configId,input} = this.intent, current = catalog.agents.find(agent=>agent.configId===configId);
+    if (current && (input.state!=="approved" || current.canApprove) && current.fingerprint===input.fingerprint && current.revision===input.expectedRevision) return "unchanged";
+    const confirmed = current && current.fingerprint===input.fingerprint && current.revision===input.expectedRevision+1
+      && (input.state==="revoked" ? !current.canRevoke : current.state==="approved");
+    this.intent = undefined;
+    return confirmed ? "confirmed" : "changed";
   }
 }

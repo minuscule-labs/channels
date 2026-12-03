@@ -28,3 +28,5 @@ The native effect inventory demonstrates a security-critical core across launch,
 - [ ] Coordinator independently review final effect gates, absence/default behavior and immutable migrations; rerun only necessary selected negatives/positive flow. Fix findings with writer before commit. Scoped task PR → accepted integration after prerequisite and required exact-target CI. Update MC-08 Notes with precise evidence/remaining limits; keep milestone #152 draft.
 
 The inventory permits closely related existing exports, fixtures and CSS discovered during implementation; record actual additions before review. Do not edit Runtime or unrelated product behavior. If a path cannot be safely gated in this slice, keep that hosted capability explicitly closed and report the limit; never claim MC-08 complete while message-triggered execution can bypass the policy.
+
+Core accepted through #157 at `7af4198`, all required CI passed. Followup implementation checklist: `docs/plans/crew-execution-controls/plan.md`; the HTTP/UI items above remain pending until that slice is accepted.

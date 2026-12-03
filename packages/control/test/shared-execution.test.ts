@@ -122,6 +122,8 @@ test("shared execution rejects cross-workspace and changed resolved launch input
   const changed = await createSharedExecutionPolicy({ client: f.client, bindingStore: f.store, store: f.privateStore.sharedExecution, profiles: [{ ...f.profile, agent: { ...f.agentConfig, modelProvider: "p", modelId: "new" } }] });
   const entry = (await changed.catalog(f.workspace.id, f.owner.id))[0]!;
   assert.equal(entry.state, "stale");
+  assert.equal(entry.canApprove,true,"current newly designated profile may receive fresh consent");
+  assert.equal((await f.policy.catalog(f.workspace.id,f.owner.id))[0]?.canApprove,false,"drift from existing operator snapshot requires operator review");
   await changed.changeGrant({ workspaceId: f.workspace.id, configId: f.agentConfig.id, actorIdentityId: f.owner.id, expectedRevision: entry.revision, fingerprint: entry.fingerprint, state: "approved", acknowledgeNativeFullAccess: true });
   await assert.rejects(changed.authorizeBinding(binding), SharedExecutionDeniedError);
   assert.ok(await f.store.disableBinding(binding.id,binding.generation,new Date().toISOString()));

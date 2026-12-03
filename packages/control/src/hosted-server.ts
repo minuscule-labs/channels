@@ -1,3 +1,4 @@
+import { HostedSharedExecution } from "./hosted-shared-execution.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { ConversationService } from "@minu/channels-core";
@@ -9,6 +10,7 @@ import { createTeamAccessHandler, type TeamAccessServerOptions } from "./team-ac
 
 export interface HostedServerOptions extends TeamAccessServerOptions {
   service: ConversationService;
+  sharedExecution?: HostedSharedExecution;
   heartbeatIntervalMs?: number;
   maxQueuedEvents?: number;
   maxQueuedBytes?: number;
@@ -17,6 +19,10 @@ export interface HostedServerOptions extends TeamAccessServerOptions {
 export async function createHostedServer(options: HostedServerOptions) {
   if (options.auth.options.publicStorage !== options.service.storage || options.membership.auth !== options.auth
     || options.auth.origin !== options.origin || !["127.0.0.1", "::1"].includes(options.host ?? "127.0.0.1")) throw new Error("Hosted composition mismatch");
+  if (options.sharedExecution) {
+    if (!(options.sharedExecution instanceof HostedSharedExecution)) throw new Error("Hosted execution composition mismatch");
+    options.sharedExecution.assertComposition(options.auth,options.service.storage);
+  }
   for (const value of [options.heartbeatIntervalMs, options.maxQueuedEvents, options.maxQueuedBytes]) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new RangeError("Invalid stream bounds");
   }
