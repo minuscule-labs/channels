@@ -159,3 +159,9 @@ test("workspace discovery checks the pinned session after metadata I/O even when
   await f.auth.signOut(new Headers(f.ownerHeaders)); resume.release();
   assert.equal((await pending).status, 401);
 });
+
+test("hosted lifecycle composition rejects a lookalike action adapter before mounting",async t=>{
+  const f=await hostedFixture(t);
+  await assert.rejects(createHostedServer({...f,service:f.service,origin:f.origin,webDirectory:f.webDirectory,
+    agentActions:{auth:f.auth,service:f.service} as never}),/lifecycle composition mismatch/);
+});

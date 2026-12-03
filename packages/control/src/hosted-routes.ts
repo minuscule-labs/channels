@@ -28,6 +28,22 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable", 503, "Request closed.");
         admitted = true;
       };
+      const actions=/^\/conversations\/([^/]+)\/agent-actions(?:\/([^/]+))?$/.exec(path);
+      if(actions){
+        if(!options.agentActions)throw new TeamAccessError("not-found",404,"Hosted participant actions unavailable.");
+        queryFields(url,[]);const conversationId=decodeURIComponent(actions[1]!),requestId=actions[2]?decodeURIComponent(actions[2]):undefined;
+        if(request.method==="GET"){
+          const value=requestId?{receipt:await options.agentActions.read(scope,conversationId,requestId)}:{receipts:await options.agentActions.pending(scope,conversationId)};
+          await scope.check();sendJson(response,value);return;
+        }
+        if(requestId)throw new TeamAccessError("not-found",404,"Unknown action route.");
+        const body=await readObject(request);onlyFields(body,["requestId","action","identityId"]);
+        const receipt=await options.agentActions.submit(scope,conversationId,body,()=>{
+          if(request.aborted || response.destroyed)throw new TeamAccessError("unavailable",503,"Request closed before action acceptance.");
+          admitted=true;
+        });
+        await scope.check();sendJson(response,{receipt},202);return;
+      }
       const sharing = /^\/workspaces\/([^/]+)\/workspace-agents(?:\/([^/]+)\/availability)?$/.exec(path);
       if (sharing) {
         if (!options.sharedExecution) throw new TeamAccessError("not-found",404,"Workspace agents are unavailable.");

@@ -176,3 +176,14 @@ test("disabling prevents future work without discarding an already admitted resu
   await until(async()=>await f.store.getCursor(f.conversation.id,f.agent.id)===trigger.sequence);
   assert.equal(f.counts().dispatches,1);assert.equal((await f.client.listMessages(f.conversation.id)).some(message=>message.body.includes("ACCEPTED_RESULT_AFTER_DISABLE")),true);
 });
+
+test("trusted profile registration validates atomically and fences an admission awaiting replacement",async t=>{
+  const f=await fixture(t),blocked=gate();t.after(blocked.release);let waiting=false,entered=false;
+  const base=f.privateStore.sharedExecution;
+  const delayed:SharedExecutionStore={putGrant:(...args)=>base.putGrant(...args),putSession:value=>base.putSession(value),getSession:(...args)=>base.getSession(...args),
+    getGrant:async(...args)=>{const record=await base.getGrant(...args);if(waiting){entered=true;await blocked.promise;}return record;}};
+  const policy=await f.createPolicy(delayed);
+  await assert.rejects(policy.replaceProfiles([f.profile,f.profile]));assert.equal((await policy.catalog(f.workspace.id,f.owner.id)).length,1,"failed replacement preserves registry");
+  waiting=true;const launch=policy.authorizeLaunch({conversationId:f.conversation.id,actorIdentityId:f.owner.id,workspace:f.workspaceConfig,agent:f.agentConfig,cwd:f.profile.cwd});
+  await until(()=>entered);await policy.replaceProfiles([{...f.profile,label:"Updated trusted slot"}]);blocked.release();await assert.rejects(launch,SharedExecutionDeniedError);
+});

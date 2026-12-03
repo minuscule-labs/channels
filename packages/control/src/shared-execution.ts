@@ -43,7 +43,7 @@ export async function createSharedExecutionPolicy(options: {
   profiles: readonly SharedExecutionProfile[]; resources?: PublicExecutionResources;
 }) {
   const { client, bindingStore, store, resources } = options;
-  const profiles = await Promise.all(options.profiles.map(async value => {
+  const prepare = async (value: SharedExecutionProfile) => {
     const profile = structuredClone(value);
     if (!profile.label.trim() || profile.label.length > 80 || /[\u0000-\u001f\u007f]/.test(profile.label)
       || profile.agent.workspaceId !== profile.workspace.workspaceId || !profile.agent.runtimeAdapter
@@ -53,9 +53,10 @@ export async function createSharedExecutionPolicy(options: {
       runtimeAdapter:profile.agent.runtimeAdapter,cwd,root,contract:2});
     const legacyFingerprint = hash({workspace:profile.workspace,agent:profile.agent,cwd,resolvedRoot:root,nativeAccess:"full-os-user",contract:1});
     return {...profile,resolvedCwd:cwd,resolvedRoot:root,assignmentFingerprint,legacyFingerprint};
-  }));
+  };
+  let profiles = await Promise.all(options.profiles.map(prepare));
   const key = (workspaceId: string, configId: string) => JSON.stringify([workspaceId,configId]);
-  const designated = new Map(profiles.map(profile=>[key(profile.workspace.workspaceId,profile.agent.id),profile]));
+  let designated = new Map(profiles.map(profile=>[key(profile.workspace.workspaceId,profile.agent.id),profile]));
   if (designated.size !== profiles.length || new Set(profiles.map(profile=>key(profile.workspace.workspaceId,profile.agent.agentIdentityId))).size !== profiles.length) deny();
   const current = async (workspaceId: string, configId: string, source: Pick<RelayBindingStore,"getWorkspaceConfig"|"getAgentConfig"> = bindingStore) => {
     const profile = designated.get(key(workspaceId,configId)); if (!profile) deny();
@@ -64,7 +65,7 @@ export async function createSharedExecutionPolicy(options: {
       || agent.agentIdentityId !== profile.agent.agentIdentityId || agent.runtimeAdapter !== profile.agent.runtimeAdapter || agent.status !== "active"
       || cwd !== profile.resolvedCwd) deny();
     const root = await realpath(workspace.rootUri.startsWith("file:") ? new URL(workspace.rootUri) : workspace.rootUri);
-    if (root !== profile.resolvedRoot) deny();
+    if (root !== profile.resolvedRoot || designated.get(key(workspaceId,configId))!==profile) deny();
     return {profile,workspace,agent};
   };
   const override = async (workspaceId:string,configId:string) => {
@@ -108,10 +109,18 @@ export async function createSharedExecutionPolicy(options: {
   const safe = async <T>(operation:()=>Promise<T>):Promise<T> => {try{return await operation();}catch{return deny();}};
   const policy = {
     client,bindingStore,
+    /** Trusted in-process operator configuration only; no browser can supply a root or adapter. */
+    async replaceProfiles(values: readonly SharedExecutionProfile[]) {
+      const next=await Promise.all(values.map(prepare));
+      const map=new Map(next.map(profile=>[key(profile.workspace.workspaceId,profile.agent.id),profile]));
+      if(map.size!==next.length || new Set(next.map(profile=>key(profile.workspace.workspaceId,profile.agent.agentIdentityId))).size!==next.length)deny();
+      profiles=next;designated=map; // Publish only after the complete replacement validates.
+    },
     authorizeLaunch:(input:{conversationId:string;actorIdentityId:string;workspace:LocalWorkspaceConfig;agent:WorkspaceAgentConfig;cwd:string})=>safe(async()=>{
       const {profile,workspace,agent}=await enabled(input.workspace.workspaceId,input.agent.id);
       if (canonical(input.workspace)!==canonical(workspace) || canonical(input.agent)!==canonical(agent) || input.cwd!==profile.resolvedCwd) deny();
       await participants(workspace.workspaceId,input.actorIdentityId,agent.agentIdentityId,input.conversationId);
+      if(designated.get(key(workspace.workspaceId,agent.id))!==profile)deny();
       return {fingerprint:hash({workspace,agent,cwd:input.cwd,resolvedRoot:profile.resolvedRoot,nativeAccess:"full-os-user",contract:1}),assignmentFingerprint:profile.assignmentFingerprint};
     }),
     rememberSession:(session:SharedExecutionSession)=>safe(()=>store.putSession(session)),
@@ -126,27 +135,31 @@ export async function createSharedExecutionPolicy(options: {
       if (profile.agent.agentIdentityId!==binding.agentIdentityId || profile.agent.runtimeAdapter!==binding.runtimeAdapter
         || (session.assignmentFingerprint ? session.assignmentFingerprint!==profile.assignmentFingerprint : session.fingerprint!==profile.legacyFingerprint)) deny();
       await participants(binding.workspaceId,actorId,binding.agentIdentityId,binding.conversationId);
+      if(designated.get(key(binding.workspaceId,binding.workspaceAgentConfigId))!==profile)deny();
     }),
     catalog:(workspaceId:string,actorId:string):Promise<WorkspaceAgentAvailability[]>=>safe(async()=>{
       await publicAdmission(workspaceId,actorId);
-      const result=await Promise.all(profiles.filter(profile=>profile.workspace.workspaceId===workspaceId).map(async profile=>{
+      const snapshot=profiles;
+      const result=await Promise.all(snapshot.filter(profile=>profile.workspace.workspaceId===workspaceId).map(async profile=>{
         const record=await override(workspaceId,profile.agent.id);let available=true;
-        try{await current(workspaceId,profile.agent.id);}catch{available=false;}
+        try{await current(workspaceId,profile.agent.id);await publicAdmission(workspaceId,actorId,profile.agent.agentIdentityId);}catch{available=false;}
         const isEnabled=record?.state!=="revoked";
         return {configId:profile.agent.id,workspaceId,label:profile.label,adapter:profile.agent.runtimeAdapter!,revision:record?.revision??0,
           enabled:isEnabled,available,state:!isEnabled?"disabled":available?"enabled":"unavailable"} satisfies WorkspaceAgentAvailability;
       }));
-      await publicAdmission(workspaceId,actorId);return result;
+      await publicAdmission(workspaceId,actorId);if(snapshot!==profiles)deny();return result;
     }),
     changeAvailability:(input:{workspaceId:string;configId:string;actorIdentityId:string;expectedRevision:number;enabled:boolean},admit?:(context:SharedExecutionGrantContext)=>Promise<void>)=>safe(async()=>{
       const profile=designated.get(key(input.workspaceId,input.configId));
       if (!profile || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision<0 || typeof input.enabled!=="boolean") deny();
       if(input.enabled)await current(input.workspaceId,input.configId);
       await publicAdmission(input.workspaceId,input.actorIdentityId,undefined,undefined,true);
+      if(designated.get(key(input.workspaceId,input.configId))!==profile)deny();
       if (!await store.putGrant({workspaceId:input.workspaceId,configId:input.configId,fingerprint:profile.assignmentFingerprint,revision:input.expectedRevision+1,
         state:input.enabled?"approved":"revoked",actorIdentityId:input.actorIdentityId,nativeAccess:"full-os-user",updatedAt:new Date().toISOString()},input.expectedRevision,admit?async context=>{
           if(input.enabled)await current(input.workspaceId,input.configId,context.profiles);
           await publicAdmission(input.workspaceId,input.actorIdentityId,undefined,undefined,true);await admit(context);
+          if(designated.get(key(input.workspaceId,input.configId))!==profile)deny();
         }:undefined))deny();
     }),
   };
