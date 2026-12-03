@@ -165,15 +165,9 @@ export function MemberRoster({
   }, [hasActivity, hasPendingAction]);
   return (
     <aside aria-label="Participants sidebar" data-minimized={minimized} className={`flex h-full min-h-0 shrink-0 flex-col border-l border-[var(--border)] bg-[var(--panel)] ${drawer ? "w-full" : minimized ? "w-16" : "w-72"}`}>
-      <div className={`flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] py-2 ${minimized ? "justify-center px-2" : "px-4"}`}>
+      <div className={`pane-header flex items-center justify-between gap-2 border-b border-[var(--border)] ${minimized ? "justify-center px-2" : "px-4"}`}>
         <div className={minimized ? "sr-only" : "min-w-0"}>
           <h2 className="text-sm font-semibold">Participants</h2>
-          {localStatus === "unavailable" ? (
-            <div className="text-[10px] text-[var(--warning)]" role="status">
-              <p>{diagnosticsSnapshot?.receivedAt ? "Runtime status refresh failed" : "Runtime status unavailable"}</p>
-              {diagnosticsSnapshot?.refreshError ? <p className="mt-1">{diagnosticsSnapshot.refreshError}</p> : null}
-            </div>
-          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {!minimized ? participantActionsMenu : null}
@@ -184,6 +178,12 @@ export function MemberRoster({
           )}
         </div>
       </div>
+      {localStatus === "unavailable" ? (
+        <div className={minimized ? "sr-only" : "shrink-0 border-b border-[var(--border)] px-4 py-2 text-[10px] text-[var(--warning)]"} role="status">
+          <p>{diagnosticsSnapshot?.receivedAt ? "Runtime status refresh failed" : "Runtime status unavailable"}</p>
+          {diagnosticsSnapshot?.refreshError ? <p className="mt-1">{diagnosticsSnapshot.refreshError}</p> : null}
+        </div>
+      ) : null}
       {minimized && participantActionsMenu ? (
         <div className="flex shrink-0 justify-center border-b border-[var(--border)] p-1">
           {participantActionsMenu}

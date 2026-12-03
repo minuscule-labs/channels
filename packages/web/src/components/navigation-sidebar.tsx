@@ -394,7 +394,7 @@ export function NavigationSidebar({
   const [movingConversation, setMovingConversation] = useState<ConversationMetadata>();
   return (
     <aside className="flex h-full min-h-0 w-full flex-col border-r border-[var(--border)] bg-[var(--panel-muted)] md:w-72">
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border)] px-4">
+      <div className="pane-header flex items-center justify-between border-b border-[var(--border)] px-4">
         <div className="flex min-w-0 items-center gap-2">
           <label className="sr-only" htmlFor="workspace-switcher">Selected Workspace</label>
           <select

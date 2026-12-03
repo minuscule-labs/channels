@@ -34,6 +34,13 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   const { launchUrl } = await json(request.get(`${fixture}/control-launch?destination=${encodeURIComponent(conversationBrowserPath(workspace.id, a.id))}`));
   await page.goto(launchUrl);
   const pane = page.getByLabel("Conversation work pane");
+  const expectAlignedHeaders = async () => {
+    const heights = await page.locator(".pane-header:visible").evaluateAll(elements => elements.map(element => element.getBoundingClientRect().height));
+    expect(heights.length).toBeGreaterThanOrEqual(3);
+    expect([...new Set(heights)]).toEqual([48]);
+  };
+  await expect(page.getByRole("heading", { name: "#Tabs parent A", exact: true })).toBeVisible();
+  await expectAlignedHeaders();
   // Reproduce the cramped layout: opening an ordinary thread while a terminal
   // is present must reuse the work pane instead of creating a third column.
   await page.getByRole("button", { name: "Show work pane" }).click();
@@ -73,7 +80,8 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   await expect(pane.locator(".conversation-header")).not.toContainText("Workspace:");
   await expect(pane.locator(".conversation-header h1")).toHaveCSS("font-size", "13px");
   await expect(pane.locator(".work-toolbar:visible")).toHaveCount(0);
-  expect((await pane.locator(".conversation-header").boundingBox())!.height).toBeLessThanOrEqual(64);
+  await expectAlignedHeaders();
+  await expect(pane.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
   await expect(primary.getByRole("heading", { name: "#Tabs parent A", exact: true })).toBeInViewport();
   await expect(primary.getByRole("button", { name: "Conversation actions", exact: true })).toBeInViewport();
   await headerAction(page, primary, "Search this Conversation", "Conversation actions");
@@ -82,6 +90,7 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   await search.getByRole("textbox").press("Escape");
   await expect(search).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await primary.getByRole("heading", { name: "#Tabs parent A", exact: true }).click();
   await page.screenshot({ path: info.outputPath("thread-tabs-responsive.png") });
   await splitter.press("End");
   await expect.poll(paneWidth).toBe(360);

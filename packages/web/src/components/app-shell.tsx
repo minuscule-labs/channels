@@ -539,7 +539,7 @@ export function AppShell() {
       ) : null}
       {selectedWorkspace ? <SearchTopBar ref={searchBar} workspace={selectedWorkspace} navigation={navigationDrawer}
         conversations={selectedConversations.data ?? []} returnHref={onSearchResults ? returnHref.current : undefined} />
-        : <header className="flex h-12 shrink-0 items-center border-b border-[var(--border)] px-3 md:hidden">{navigationDrawer}</header>}
+        : <header className="pane-header flex items-center border-b border-[var(--border)] px-3 md:hidden">{navigationDrawer}</header>}
       <div className="flex min-h-0 flex-1">
       <div className="hidden md:block">
         {settingsWorkspaceId ? <WorkspaceSettingsSidebar

@@ -1566,20 +1566,24 @@ test("moves a Conversation through Snoozed, Archive, and Reopen navigation", asy
   const snoozed = page.getByRole("button", { name: "Snoozed", exact: true });
   await expect(snoozed).toBeVisible();
   await snoozed.click();
+  await expect(page.locator(".conversation-header").getByText("Snoozed", { exact: true })).toBeVisible();
   await row.getByLabel(`Conversation actions for ${name}`).click();
   await page.getByRole("button", { name: "Reopen Conversation", exact: true }).click();
-  await expect(page.getByText("Active", { exact: true })).toBeVisible();
+  await expect(page.locator(".conversation-header").getByText("Snoozed", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
 
   await row.getByLabel(`Conversation actions for ${name}`).click();
   await page.getByRole("button", { name: "Settled", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "archived and read-only" })).toBeVisible();
   await expect(page.getByLabel("Conversation message")).toBeDisabled();
+  await expect(page.locator(".conversation-header").getByText("Archived", { exact: true })).toBeVisible();
   const settled = page.getByRole("button", { name: "Settled", exact: true });
   await expect(settled).toBeVisible();
   await settled.click();
   await expect(row.getByRole("link", { name, exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reopen", exact: true }).click();
-  await expect(page.getByText("Active", { exact: true })).toBeVisible();
+  await expect(page.locator(".conversation-header").getByText("Archived", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Conversation message")).toBeEnabled();
 });
 

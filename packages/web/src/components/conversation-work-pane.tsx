@@ -172,7 +172,7 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
   }
 
   return <aside className="work-pane" aria-label="Conversation work pane">
-    <header className="work-tabs-header">
+    <header className="work-tabs-header pane-header">
       <div className="work-tab-strip" role="tablist" aria-label="Work tabs" aria-orientation="horizontal">
         {work.tabs.map(tab => {
           const selected = tab.id === work.activeId;

@@ -413,6 +413,7 @@ test("Workspace search icon opens quick results without leaving context and prom
     expect((await trigger.boundingBox())!.width).toBe((await page.getByRole("button", { name: "Add Workspace", exact: true }).boundingBox())!.width);
     await trigger.click();
     const modal = page.getByRole("dialog", { name: `Search ${s.main.name}`, exact: true });
+    await expect(modal.locator(".pane-header")).toHaveCSS("height", "48px");
     const field = modal.getByRole("textbox");
     await expect(field).toBeFocused();
     await field.fill("needle");
@@ -434,6 +435,7 @@ test("Workspace search icon opens quick results without leaving context and prom
     await modal.getByRole("button", { name: "Advanced search", exact: true }).click();
     await expect(modal).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "In", exact: true })).toHaveValue(s.planning.id);
+    await expect(page.getByRole("search", { name: "Message search" }).locator("..").locator("..")).toHaveCSS("height", "48px");
     expect(new URL(page.url()).searchParams.get("q")).toBe("needle REPLY");
     await page.getByRole("search", { name: "Message search" }).getByRole("textbox").press("Escape");
     await expect(heading).toBeVisible();

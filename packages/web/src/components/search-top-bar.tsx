@@ -104,9 +104,9 @@ export const SearchTopBar = forwardRef<SearchLauncher, {
       }} />
   </form>;
   return <>
-    {onResults ? <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-muted)] px-3 py-2">
+    {onResults ? <header className="pane-header flex items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-muted)] px-3">
       {navigation}<div className="mx-auto w-full min-w-0 max-w-2xl">{editor}</div>
-    </header> : <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border)] px-3 md:hidden">
+    </header> : <header className="pane-header flex items-center justify-between border-b border-[var(--border)] px-3 md:hidden">
       {navigation}<button type="button" className="header-icon-button" data-workspace-search="launcher" aria-label={`Search ${workspace.name}`} onClick={event => launch({ returnFocus: event.currentTarget })}><Search aria-hidden="true" className="h-4 w-4" /></button>
     </header>}
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -121,7 +121,7 @@ export const SearchTopBar = forwardRef<SearchLauncher, {
             if (target?.isConnected && target.getClientRects().length) target.focus();
             else [...document.querySelectorAll<HTMLElement>('[data-workspace-search]')].find(element => element.getClientRects().length)?.focus();
           }}>
-          <div className="flex items-center justify-between px-4 pt-3 pb-2">
+          <div className="pane-header flex items-center justify-between px-4">
             <Dialog.Title className="text-sm font-semibold">Search {workspace.name}</Dialog.Title>
             <Dialog.Close className="icon-button inline-flex" aria-label="Close search"><X className="h-4 w-4" /></Dialog.Close>
           </div>

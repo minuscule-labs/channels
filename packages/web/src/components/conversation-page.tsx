@@ -550,7 +550,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const taskBusy = Boolean(focusedTask && ["pending","starting","running"].includes(focusedTask.state));
   const lifecycleLabel = lifecycle.data?.state === "snoozed" ? "Snoozed"
     : lifecycle.data?.state === "settled" ? "Archived"
-      : "Active";
+      : undefined;
 
   const timelineReady = !metadata.isLoading && !messages.isLoading && !metadata.error && !messages.error && Boolean(metadata.data);
   const searchLauncher = useSearchLauncher();
@@ -695,7 +695,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       <section className="conversation-primary flex min-h-0 min-w-0 flex-1 flex-col"
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
-        <header className="conversation-header flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] bg-[var(--panel)] px-4 py-1.5 md:px-5">
+        <header className="conversation-header pane-header flex shrink-0 items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
           <div className="conversation-heading min-w-0 flex-1">
             <h1 className="truncate text-[13px] font-semibold" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : `#${metadata.data.name}`}</h1>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
@@ -706,7 +706,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               <RefreshCw className="h-3.5 w-3.5" /> Retry
             </button>
           ) : null}
-          {lifecycle.data ? <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${settled ? "border-[var(--border)] text-[var(--muted)]" : lifecycle.data.state === "snoozed" ? "border-[var(--accent)]/40 text-[var(--accent)]" : "border-[var(--border)] text-[var(--muted)]"}`}>{lifecycleLabel}</span> : null}
+          {lifecycleLabel ? <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${settled ? "border-[var(--border)] text-[var(--muted)]" : "border-[var(--accent)]/40 text-[var(--accent)]"}`}>{lifecycleLabel}</span> : null}
           {!metadata.data.deletionPending && !activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
             <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
           ) : null}
