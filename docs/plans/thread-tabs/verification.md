@@ -96,3 +96,9 @@ Focused local verification:
 - After sharing live lifecycle metadata, the unified-search flow (including Archived after reload and zero title-only message requests) passed alone in 5.7s. Final web typecheck and production build passed (5.97s Vite build, same chunk-size warning).
 
 All browser runs used one worker and no retries against isolated fixture data. Controlled screenshots were inspected under `/tmp/crew-unified-search-ui/`, `/tmp/crew-unified-search-final-ui/` and `/tmp/crew-unified-compact-ui/`. No user attachment or private credentials were copied into repository evidence. Updated PR CI remains required; these focused results are not a full integration/release pass. No installed service or Runtime was changed.
+
+### CI layout-fixture corrections
+
+CI on `8e22605` passed both platform verification jobs, packaging and browser shards 1/3 and 3/3. Shard 2/3 passed 105 cases and failed two assertions tied to the old layout. Folder navigation still expected the removed repeated workspace heading; it now checks the selected workspace ID and a conversation link from that workspace before returning. The read-state fixture assumed six expanded notices would hide the message at 500px height; the shorter composer now leaves it visible. Its viewport is 460px so the same explicit collapsed-visible/expanded-hidden assertions exercise the original scenario, with durable unread/read-sequence and reload persistence assertions retained. No production behavior changed.
+
+Only those two browser cases were rerun: both passed in 7.1s with one worker/no retries (`conversation-folders.spec.ts` and `pane-read-state.spec.ts`, title filter `representative related work|reading the timeline end`). Updated same-target CI remains required. No application build, broad local suite or packaging run was repeated for these test-only corrections.

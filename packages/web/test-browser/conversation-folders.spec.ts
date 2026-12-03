@@ -413,7 +413,8 @@ test("representative related work remains findable after leaving and returning t
   await expect(group(page, reference.name).getByRole("link")).toHaveCount(0);
 
   await page.getByLabel("Selected Workspace", { exact: true }).selectOption(f.workspace.id);
-  await expect(page.getByRole("heading", { name: f.workspace.name, exact: true })).toBeVisible();
+  await expect(page.getByLabel("Selected Workspace", { exact: true })).toHaveValue(f.workspace.id);
+  await expect(page.getByRole("link", { name: f.conversation.name, exact: true })).toBeVisible();
   await page.getByLabel("Selected Workspace", { exact: true }).selectOption(workspace.id);
   await related.getByRole("link", { name: "release-api", exact: true }).click();
   await expect(page.getByRole("heading", { name: "#release-api", exact: true })).toBeVisible();
