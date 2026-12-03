@@ -20,11 +20,12 @@ The integration branch collects slices only after their required review/CI gates
 
 | Item | Current branch / merge target | State |
 | --- | --- | --- |
-| Integration | `codex/crew-hosted-pilot` -> `main` via [draft PR #152](https://github.com/minuscule-labs/channels/pull/152) | Draft milestone; starts from v0.0.51 main plus workflow documentation |
+| Integration | `codex/crew-hosted-pilot` -> `main` via [draft PR #152](https://github.com/minuscule-labs/channels/pull/152) | Draft milestone; reconciled with released v0.0.52 and accepted MC-05 through MC-08 |
 | MC-05 | [PR #148](https://github.com/minuscule-labs/channels/pull/148) -> integration | Accepted at `2920450`; all required CI passed |
 | MC-06 | [PR #150](https://github.com/minuscule-labs/channels/pull/150) -> integration | Accepted at `78d2e3f`; all required CI passed |
 | MC-07 | `codex/crew-hosted-ingress` from accepted integration | [PR #153](https://github.com/minuscule-labs/channels/pull/153) accepted policy at `aa110ff` and HTTP/SSE [#154](https://github.com/minuscule-labs/channels/pull/154) at `9fdffd3`; all required CI passed |
-| MC-08 onward | Fresh scoped task branches from the accepted integration head | Backlog until individually activated |
+| MC-08 | [PR #157](https://github.com/minuscule-labs/channels/pull/157) / [#159](https://github.com/minuscule-labs/channels/pull/159) -> integration | Done: execution policy and consent controls accepted at `96cbefa`, required CI passed |
+| MC-09 onward | Fresh scoped task branches from accepted integration | MC-09 dependency-ready, Backlog until activated; MC-10 recovery remains open |
 
 Keep at most two dependent open PRs; do not add another stacked layer before draining the current chain. Preserve #148 and #150 rather than replacing or duplicating their review history. Merging/squashing a parent requires refreshing the child and verifying affected contracts before retargeting it.
 
@@ -71,3 +72,9 @@ MC-07 starts with provider-neutral request/resource guards, focused unit checks 
 The first MC-07 policy slice is accepted via [PR #153](https://github.com/minuscule-labs/channels/pull/153) at `aa110ff` after all seven [required CI jobs](https://github.com/minuscule-labs/channels/actions/runs/46904286322) passed. Next implementation checklist: [closed HTTP/SSE ingress](../crew-hosted-ingress/http-plan.md). MC-07 remains In Progress; MC-08 through MC-10 pilot gates remain open.
 
 MC-07 is now Done on integration via #153/#154. Closed account-authorized collaboration HTTP/SSE, actual mutation/output guards and protected team-operation freshness passed focused, browser and required CI acceptance. MC-08 trusted shared execution policy is next, followed by MC-09 hosted/operator composition and MC-10 recovery. The main milestone #152 stays draft until those remaining pilot gates pass.
+
+## MC-08 acceptance — 2 December 2026
+
+MC-08 is Done on Crew integration via #157/#159. Controls source `c063440e8b18044f6686fcba0c6edf57f58d5dbe` against `7af4198f3d5b192469440745d642ebc1547f0418` passed all seven required checks in CI47029945376 attempt1 and merged as `96cbefad3724c56242a8252d22a06dffaa76b275`. Core #157 had all seven required checks pass in CI47024976940 attempt2. Notes task/board status was read back Done. Earlier superseded runs and the proved public search fixture correction remain recorded.
+
+Canonical checkout fast-forwarded cleanly. Next is MC-09 service/Conversation UI/genuine installed-harness acceptance, still Backlog and dependency-ready. MC-10 recovery and full pilot/main gates remain open; milestone #152 stays draft. No installed service, existing native session, release or deployment was changed. This acceptance entry is documentation only; application/schema/test snapshot remains `2902f5d8c0cbf54bc63a004be9ab4b6805c9619d788ea4224ed2198a7c16f9e5`.

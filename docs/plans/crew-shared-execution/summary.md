@@ -46,3 +46,9 @@ Current native harnesses retain broad OS-user permissions. Cwd is not a sandbox;
 ## Core acceptance
 
 PR #157 source `cb522eda5f53d031fc2411318c0c5bf0907c1835` against `436cc80b92f6aa01068d75ebd877d0ee993c29d6` passed all seven required CI jobs in run47024976940 attempt2 and merged as `7af4198f3d5b192469440745d642ebc1547f0418`. Attempt1's unchanged preview test process died with SIGBUS; two isolated local preview cases passed, then the selective macOS retry passed while retaining Linux/package/browser successes. Native crash cause remains unestablished; no assertion failure was waived or unrelated source patched. Canonical pilot checkout fast-forwarded cleanly. Closed API/consent controls continue separately; MC-08 remains In Progress.
+
+## MC-08 acceptance — 2 December 2026
+
+MC-08 is Done on Crew integration via #157/#159. Controls source `c063440e8b18044f6686fcba0c6edf57f58d5dbe` against `7af4198f3d5b192469440745d642ebc1547f0418` passed all seven required checks in CI47029945376 attempt1 and merged as `96cbefad3724c56242a8252d22a06dffaa76b275`. Core #157 had all seven required checks pass in CI47024976940 attempt2. Notes task/board status was read back Done. Earlier superseded runs and the proved public search fixture correction remain recorded.
+
+Canonical checkout fast-forwarded cleanly. Next is MC-09 service/Conversation UI/genuine installed-harness acceptance, still Backlog and dependency-ready. MC-10 recovery and full pilot/main gates remain open; milestone #152 stays draft. No installed service, existing native session, release or deployment was changed. This acceptance entry is documentation only; application/schema/test snapshot remains `2902f5d8c0cbf54bc63a004be9ab4b6805c9619d788ea4224ed2198a7c16f9e5`.
