@@ -97,20 +97,20 @@ function MessageRow({
       data-message-sequence={message.sequence}
       data-delivery-state={(message as DeliveredMessage).delivery?.state}
       tabIndex={-1}
-      className={`group px-4 sm:px-6 ${continuation ? "py-2" : "border-t border-[var(--border-subtle)] py-4 first:border-t-0"}`}
+      className={`conversation-message group px-4 sm:px-6 ${continuation ? "py-2" : "border-t border-[var(--border-subtle)] py-4 first:border-t-0"}`}
       aria-label={`Message ${message.sequence} from ${participantLabel(author, message.participantId)}`}
     >
-      <div className="mx-auto flex max-w-3xl gap-3">
+      <div className="conversation-message-row mx-auto flex max-w-3xl gap-3">
         {continuation ? (
           <time
-            className="w-8 shrink-0 pt-1 text-center font-mono text-[9px] text-transparent group-hover:text-[var(--muted)] group-focus-within:text-[var(--muted)]"
+            className="conversation-message-time w-8 shrink-0 pt-1 text-center font-mono text-[9px] text-transparent group-hover:text-[var(--muted)] group-focus-within:text-[var(--muted)]"
             dateTime={message.createdAt}
             title={timestamp}
           >
             {shortTime}
           </time>
         ) : (
-          <span className="avatar mt-0.5 shrink-0" aria-hidden="true">
+          <span className="conversation-message-avatar avatar mt-0.5 shrink-0" aria-hidden="true">
             {(author?.displayName ?? author?.handle ?? "?").slice(0, 1).toUpperCase()}
           </span>
         )}

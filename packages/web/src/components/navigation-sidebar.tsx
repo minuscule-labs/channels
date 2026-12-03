@@ -3,7 +3,7 @@ import type { ConversationFolder, ConversationLifecycleState, ConversationMetada
 import { Link } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, MessageSquare, Pencil, Settings, SquarePen, X } from "lucide-react";
+import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, MessageSquare, Pencil, Settings, Search, SquarePen, X } from "lucide-react";
 import { folderCollapseKey, folderUnread, groupConversationFolders, readFolderCollapsed, type ConversationFolderGroup } from "../lib/conversation-folders";
 import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conversation-folder-dialog";
 import type { NotificationSound } from "../lib/conversation-notifications";
@@ -12,6 +12,7 @@ import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsDialog } from "./workspace-settings-dialog";
 import { FindConversation } from "./find-conversation";
 import { navigationUnreadLabel, type NavigationUnread } from "../lib/conversation-discovery";
+import { useSearchLauncher } from "../lib/search";
 import { optionalLocalStorage } from "../lib/browser-storage";
 
 function snoozeAt(minutes: number): string {
@@ -387,6 +388,7 @@ export function NavigationSidebar({
   ): void;
   pendingLifecycleConversationId?: string;
 }) {
+  const search = useSearchLauncher();
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [movingConversation, setMovingConversation] = useState<ConversationMetadata>();
@@ -409,6 +411,13 @@ export function NavigationSidebar({
           </select>
         </div>
         <div className="flex items-center gap-1">
+          {search ? <button type="button" className="icon-button inline-flex" data-workspace-search={onClose ? "mobile" : "desktop"}
+            aria-label={`Search ${workspaces.find(workspace => workspace.id === selectedWorkspaceId)?.name ?? "Workspace"}`} title="Search messages (⌘K / Ctrl+K)"
+            onClick={event => {
+              const returnFocus = event.currentTarget;
+              onClose?.();
+              requestAnimationFrame(() => search.open({ returnFocus }));
+            }}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
           <WorkspaceCreateDialog onNavigate={onNavigate} />
           {onClose ? (
             <button className="icon-button inline-flex md:hidden" type="button" onClick={onClose} aria-label="Close navigation">

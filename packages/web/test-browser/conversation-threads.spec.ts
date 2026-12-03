@@ -12,11 +12,14 @@ async function expectCloseLayout(panel: Locator) {
   const header = await close.evaluate((element) => {
     const header = element.closest("header")!;
     const box = header.getBoundingClientRect();
-    return { right: box.right - parseFloat(getComputedStyle(header).paddingRight), centerY: box.y + box.height / 2 };
+    return { right: box.right - parseFloat(getComputedStyle(header).paddingRight), top: box.top, bottom: box.bottom };
   });
   expect(closeBox.x).toBeGreaterThanOrEqual(participantsBox.x + participantsBox.width);
   expect(Math.abs(closeBox.x + closeBox.width - header.right)).toBeLessThan(1);
-  expect(Math.abs(closeBox.y + closeBox.height / 2 - header.centerY)).toBeLessThan(1);
+  // Crowded headers can wrap onto a second row; actions remain aligned together.
+  expect(Math.abs(closeBox.y + closeBox.height / 2 - (participantsBox.y + participantsBox.height / 2))).toBeLessThan(1);
+  expect(closeBox.y).toBeGreaterThanOrEqual(header.top);
+  expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(header.bottom);
   expect(Math.abs(icon.x + icon.width / 2 - (closeBox.x + closeBox.width / 2))).toBeLessThan(1);
   expect(Math.abs(icon.y + icon.height / 2 - (closeBox.y + closeBox.height / 2))).toBeLessThan(1);
 }

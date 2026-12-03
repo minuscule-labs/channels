@@ -42,6 +42,9 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   await page.setViewportSize({ width: 1280, height: 900 });
   const primary = page.locator(".conversation-primary").first();
   expect((await primary.boundingBox())!.width).toBeGreaterThanOrEqual(400);
+  expect((await pane.boundingBox())!.width).toBeGreaterThan(580);
+  await expect(pane.locator(".message-markdown").first()).toHaveCSS("font-size", "14px");
+  await expect(pane.locator(".conversation-message-avatar").first()).toHaveCSS("width", "24px");
   await expect(primary.getByRole("heading", { name: "#Tabs parent A", exact: true })).toBeInViewport();
   await expect(primary.getByRole("button", { name: "Hide work pane", exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

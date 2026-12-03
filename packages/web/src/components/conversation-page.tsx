@@ -697,6 +697,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             <p className="truncate text-[11px] text-[var(--muted)]">Workspace: {workspace.data?.name ?? "Workspace"}</p>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
+          <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
           {connection === "disconnected" ? (
             <button className="button-secondary" type="button" onClick={retry}>
               <RefreshCw className="h-3.5 w-3.5" /> Retry
@@ -774,6 +775,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             />
           </Drawer>
           {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
+          </div>
         </header>
         {copyFeedback ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">{copyFeedback}</p> : null}
         {connection === "polling" ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">Live updates are unavailable in this browser. Checking periodically; notification sounds are unavailable in this fallback mode.</p> : null}

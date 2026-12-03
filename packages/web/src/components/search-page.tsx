@@ -1,46 +1,16 @@
-import type { MessageSearchResult } from "@minu/channels-core/search";
 import type { EffectiveConversationLifecycle } from "@minu/channels-core/types";
 import { ConversationClientError } from "@minu/channels-core/client";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { MessageSquare } from "lucide-react";
+import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { conversations } from "../lib/api";
 import { queryKeys } from "../lib/query-keys";
-import { highlightSegments, hasSearchFilters, lifecycleBadge, messageSearchKey, messageSearchServerFilters, newSearchRun, searchFilterState,
+import { hasSearchFilters, lifecycleBadge, messageSearchKey, messageSearchServerFilters, newSearchRun, searchFilterState,
   searchRunOf, searchWhenLabel, type MessageSearchFilterState } from "../lib/search";
 import { SearchFilterRow, type SearchParticipantOption } from "./search-filters";
+import { SearchResultLink } from "./search-result-link";
 
 type SearchViewState = { key: string; pages: number; top: number };
-
-function Excerpt({ text, query }: { text: string; query: string }) {
-  return <>{highlightSegments(text, query).map((segment, index) => segment.match
-    ? <mark key={index} className="rounded-sm bg-[var(--warning)]/25 px-px text-inherit">{segment.text}</mark>
-    : <span key={index}>{segment.text}</span>)}</>;
-}
-
-function ResultLink({ item, query, onOpen }: { item: MessageSearchResult; query: string; onOpen(): void }) {
-  const reply = Boolean(item.parentConversationId);
-  const badge = lifecycleBadge(item.lifecycle);
-  return <Link onClick={onOpen} to="/app/workspaces/$workspaceId/conversations/$conversationId"
-    params={{ workspaceId: item.workspaceId, conversationId: item.parentConversationId ?? item.conversationId }}
-    search={reply ? { threadId: item.conversationId, threadMessage: item.sequence } : { threadId: null }}
-    hash={reply ? (item.rootSequence ? `message-${item.rootSequence}` : "") : `message-${item.sequence}`}
-    data-search-result={item.id}
-    className="block rounded-md px-3 py-3 hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
-    <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--muted)]">
-      <span className="font-medium text-[var(--text)]">#{item.conversationName}</span>
-      {reply ? <span className="inline-flex min-w-0 items-center gap-1"><MessageSquare aria-hidden="true" className="h-3 w-3" />
-        Thread reply{item.threadPreview ? <span className="max-w-72 truncate">· “{item.threadPreview}”</span> : null}</span> : null}
-      {badge ? <span className="rounded-full border border-[var(--border)] px-1.5 text-[10px]">{badge}</span> : null}
-    </div>
-    <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-sm">
-      <span className="font-semibold">{item.authorName}</span>
-      <time dateTime={item.createdAt} className="text-xs text-[var(--muted)]">{new Date(item.createdAt).toLocaleString()}</time>
-    </div>
-    <p className="mt-0.5 whitespace-pre-wrap break-words text-sm"><Excerpt text={item.excerpt} query={query} /></p>
-  </Link>;
-}
 
 export function SearchPage() {
   const { workspaceId } = useParams({ from: "/app/workspaces/$workspaceId/search" });
@@ -131,7 +101,7 @@ export function SearchPage() {
   const fromOptions = filters.from && !participantOptions.some(option => option.id === filters.from)
     ? [{ id: filters.from, kind: "unknown" as const, label: fromLabel ?? "Unknown participant" }, ...participantOptions] : participantOptions;
 
-  /** Applies filters to the submitted query. The query itself only changes from the top bar. */
+  /** Applies filters to the submitted query; the advanced editor changes the query. */
   const applyFilters = (next: MessageSearchFilterState) => {
     void navigate({ to: "/app/workspaces/$workspaceId/search", params: { workspaceId }, search: { ...(q ? { q } : {}), ...next }, state: newSearchRun() });
   };
@@ -149,7 +119,7 @@ export function SearchPage() {
       <p data-search-summary className="mb-4 mt-2 text-xs text-[var(--muted)]">
         {query ? <>Results for <span className="font-medium text-[var(--text)]">“{query}”</span> · </> : null}
         Newest first · messages and thread replies {summary.join(" · ")}</p>
-      {!query ? <p className="text-sm text-[var(--muted)]">Enter a search in the bar above.</p>
+      {!query ? <p className="text-sm text-[var(--muted)]">Enter a query above, then use In, From and When to refine your search.</p>
         : results.isPending ? <p role="status" className="text-sm text-[var(--muted)]">Searching…</p>
           : results.isError && !items.length ? <div role="alert" className="empty-state max-w-lg">
             <h2 className="text-sm font-semibold">{scopeMissing ? "This Conversation isn’t available to search" : "Search failed"}</h2>
@@ -164,7 +134,7 @@ export function SearchPage() {
               : <>
                 <p role="status" className="sr-only">{items.length}{results.hasNextPage ? "+" : ""} result{items.length === 1 ? "" : "s"}</p>
                 <ol aria-label="Search results" className="divide-y divide-[var(--border)]">
-                  {items.map(item => <li key={item.id}><ResultLink item={item} query={query} onOpen={saveView} /></li>)}
+                  {items.map(item => <li key={item.id}><SearchResultLink item={item} query={query} onOpen={saveView} /></li>)}
                 </ol>
                 {results.isFetchNextPageError ? <div role="alert" className="mt-3 text-sm text-[var(--danger)]">Couldn’t load more results.
                   <button type="button" className="button-secondary ml-2" onClick={() => void results.fetchNextPage()}>Retry</button></div>

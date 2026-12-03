@@ -78,7 +78,7 @@ export function messageSearchServerFilters(state: MessageSearchFilterState, now 
 }
 
 /**
- * History-entry state for an explicit submission (top-bar Enter or a filter change). Every submission gets a new run,
+ * History-entry state for an explicit advanced-search submission or filter change. Every submission gets a new run,
  * so an identical query and filters fetch fresh results, while Back to an earlier entry keeps that entry's pages.
  */
 export const newSearchRun = (): HistoryState => ({ searchRun: crypto.randomUUID() }) as HistoryState; // Router state is untyped app data.
@@ -172,7 +172,7 @@ export function isFindShortcut(event: Pick<KeyboardEvent, "key" | "metaKey" | "c
 }
 export const isMacPlatform = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
-/** Opens the top-bar search, optionally scoped to a top-level Conversation, without navigating until submit. */
+/** Opens search scoped to a top-level Conversation, or focuses the editor on the advanced results route. */
 export interface SearchLauncher { open(options?: { conversationId?: string; returnFocus?: HTMLElement | null }): void; }
 export const SearchLauncherContext = createContext<SearchLauncher | null>(null);
 export const useSearchLauncher = () => useContext(SearchLauncherContext);

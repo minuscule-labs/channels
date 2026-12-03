@@ -1,8 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, BookOpen, Bot, Clock, KeyRound, Library, Settings, Users } from "lucide-react";
+import { ArrowLeft, BookOpen, Bot, Clock, KeyRound, Library, Search, Settings, Users } from "lucide-react";
 import { useState } from "react";
 import { DrawerCloseButton } from "./ui/drawer";
 import { ErrorNotice } from "./ui/error-notice";
+import { useSearchLauncher } from "../lib/search";
 
 export const workspaceSettingsSections = [
   { label: "General", icon: Settings, to: "/app/workspaces/$workspaceId/settings", suffix: "" },
@@ -23,6 +24,7 @@ export function WorkspaceSettingsSidebar({ workspaceId, pathname, onBack, mobile
   onNavigate?(): void;
 }) {
   const [returning, setReturning] = useState(false);
+  const search = useSearchLauncher();
   const [error, setError] = useState<string>();
   const path = pathname.replace(/\/$/, "");
   const back = async () => {
@@ -38,6 +40,11 @@ export function WorkspaceSettingsSidebar({ workspaceId, pathname, onBack, mobile
         <button type="button" className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] disabled:opacity-50" disabled={returning} onClick={() => void back()}>
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to workspace
         </button>
+        {search ? <button type="button" className="icon-button inline-flex" data-workspace-search={mobile ? "mobile" : "desktop"} aria-label="Search Workspace" onClick={event => {
+          const returnFocus = event.currentTarget;
+          onNavigate?.();
+          requestAnimationFrame(() => search.open({ returnFocus }));
+        }}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
         {mobile ? <DrawerCloseButton label="Close navigation" /> : null}
       </div>
       {error ? <ErrorNotice className="mt-2" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
