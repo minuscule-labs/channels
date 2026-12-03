@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.0.53
+
+Release overview: [Shared browser and terminal sessions, thread tabs and unified search](docs/releases/v0.0.53.md).
+
+- Add managed Chromium tabs with private owner/Workspace/Conversation profiles, streamed pages and shared human/agent interaction. Retain App preview separately. Missing browser support reports unavailable without blocking ordinary app use.
+- Add bidirectional terminal streaming, bounded replay/backpressure and explicit human/agent input ownership. Optional private tmux sessions preserve running terminals across Crew control-host recreation; closing a tab detaches and explicit Stop ends its owned session.
+- Make threads peers of browser, terminal and preview tabs. Add browser-local thread pins, preserve drafts/scroll across tab switches and retain independent parent/thread read ownership.
+- Add pointer/keyboard pane resizing, usable pane minima and narrow overlays. Align header heights, simplify titles/action menus and delivery metadata, and shrink the empty composer while retaining draft growth.
+- Unify conversation-title and message search in one modal. Add title-only/message-only matching and advanced conversation sorting/grouping across all result pages, with existing scope/author/date filters and Back/refresh state.
+- Move Add Workspace to Account settings and label the sidebar section Conversations. Display plain conversation titles without a decorative hash prefix.
+- Keep database schemas and Runtime pin `713ad793c811d21df7e98a1eee1db35656065d8d` unchanged from 0.0.52. Chromium and tmux are separately provisioned optional host capabilities; no browser binary is bundled or downloaded by startup/update.
+
 ## 0.0.52
 
 Release overview: [Discoverable threads and message-based delegation](docs/releases/v0.0.52.md).
