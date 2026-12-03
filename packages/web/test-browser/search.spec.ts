@@ -85,7 +85,7 @@ test("Search: contextual and Workspace search open exact historical messages and
   });
   try {
     await launch(page, request, `/app/workspaces/${s.main.id}/conversations/${s.planning.id}`);
-    await expect(page.getByRole("heading", { name: `#${s.planning.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${s.planning.name}`, exact: true })).toBeVisible();
     const field = page.getByRole("search", { name: "Workspace search" }).getByRole("textbox");
 
     // Contextual entry opens a scoped modal without navigating.
@@ -177,7 +177,7 @@ test("Search: contextual and Workspace search open exact historical messages and
     await capture(page, "a2-find-conversation");
     await field.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: `#${s.archived.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${s.archived.name}`, exact: true })).toBeVisible();
 
     // Failure keeps the query and scope and retries explicitly.
     let fail = true;
@@ -197,7 +197,7 @@ test("Search: contextual and Workspace search open exact historical messages and
     // Escape from results returns to the view that opened search.
     await field.focus();
     await field.press("Escape");
-    await expect(page.getByRole("heading", { name: `#${s.archived.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${s.archived.name}`, exact: true })).toBeVisible();
 
     // Switching Workspaces clears the draft and scope; the old query never carries over.
     await page.keyboard.press("ControlOrMeta+f");
@@ -389,7 +389,7 @@ test("Search freshness: an explicit identical submission fetches new arrivals; B
 
     // Leaving Search and submitting the same query again is also fresh.
     await page.getByRole("link", { name: s.planning.name }).first().click();
-    await expect(page.getByRole("heading", { name: `#${s.planning.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${s.planning.name}`, exact: true })).toBeVisible();
     const second = await s.post(s.planning.id, "SEARCH_FRESH_SECOND needle");
     await openWorkspaceSearch(page, s.main.name);
     await field.fill("needle");
@@ -407,7 +407,7 @@ test("Workspace search icon opens quick results without leaving context and prom
   const s = await seed(request, "modal");
   try {
     await launch(page, request, `/app/workspaces/${s.main.id}/conversations/${s.planning.id}`);
-    const heading = page.getByRole("heading", { name: `#${s.planning.name}`, exact: true });
+    const heading = page.getByRole("heading", { name: `${s.planning.name}`, exact: true });
     await expect(heading).toBeVisible();
     expect((await heading.boundingBox())!.y).toBeLessThan(56);
     const trigger = page.getByRole("button", { name: `Search ${s.main.name}`, exact: true });

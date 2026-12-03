@@ -30,7 +30,7 @@ async function launch(page: Page, request: APIRequestContext, data: Fixture) {
   const destination = `/app/workspaces/${data.workspaceId}/conversations/${data.primary.id}`;
   const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: `#${data.primary.name}` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${data.primary.name}` })).toBeVisible();
 }
 
 function localAgent(data: Fixture, state: LocalConversationAgent["state"] = "unbound"): LocalConversationAgent {
@@ -186,7 +186,7 @@ test("clears Conversation feedback on navigation and ignores a late bulk complet
   const results = page.getByRole("status").filter({ hasText: "Bulk action complete" });
   const navigate = async (conversation: ConversationMetadata) => {
     await page.getByRole("link", { name: new RegExp(`^${conversation.name}`) }).first().click();
-    await expect(page.getByRole("heading", { name: `#${conversation.name}` })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${conversation.name}` })).toBeVisible();
     await expect(results).toHaveCount(0);
     await expect(page.getByRole("alert")).toHaveCount(0);
   };
@@ -321,9 +321,9 @@ test("legacy channel handles stay direct and removing them restores roster-scope
 
   includeCollision = false;
   await page.getByRole("link", { name: new RegExp(`^${data.alternate.name}`) }).first().click();
-  await expect(page.getByRole("heading", { name: `#${data.alternate.name}` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${data.alternate.name}` })).toBeVisible();
   await page.getByRole("link", { name: new RegExp(`^${data.primary.name}`) }).first().click();
-  await expect(page.getByRole("heading", { name: `#${data.primary.name}` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${data.primary.name}` })).toBeVisible();
   await composer.fill("@cha");
   await expect(suggestions.getByRole("option", { name: /@channel.*Everyone allowed/ })).toBeVisible();
   await composer.press("Enter");

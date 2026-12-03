@@ -39,7 +39,7 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
     expect(heights.length).toBeGreaterThanOrEqual(3);
     expect([...new Set(heights)]).toEqual([48]);
   };
-  await expect(page.getByRole("heading", { name: "#Tabs parent A", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tabs parent A", exact: true })).toBeVisible();
   await expectAlignedHeaders();
   // Reproduce the cramped layout: opening an ordinary thread while a terminal
   // is present must reuse the work pane instead of creating a third column.
@@ -82,7 +82,7 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   await expect(pane.locator(".work-toolbar:visible")).toHaveCount(0);
   await expectAlignedHeaders();
   await expect(pane.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
-  await expect(primary.getByRole("heading", { name: "#Tabs parent A", exact: true })).toBeInViewport();
+  await expect(primary.getByRole("heading", { name: "Tabs parent A", exact: true })).toBeInViewport();
   await expect(primary.getByRole("button", { name: "Conversation actions", exact: true })).toBeInViewport();
   await page.keyboard.press("ControlOrMeta+f");
   const search = page.getByRole("dialog", { name: "Search Thread tabs", exact: true });
@@ -90,7 +90,7 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   await search.getByRole("textbox").press("Escape");
   await expect(search).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await primary.getByRole("heading", { name: "#Tabs parent A", exact: true }).click();
+  await primary.getByRole("heading", { name: "Tabs parent A", exact: true }).click();
   await page.screenshot({ path: info.outputPath("thread-tabs-responsive.png") });
   await splitter.press("End");
   await expect.poll(paneWidth).toBe(360);
@@ -114,7 +114,7 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
     await page.getByRole("button", { name: `Open ${title} in tab`, exact: true }).click();
     await expect(pane.getByRole("tab", { name: title, exact: true })).toHaveAttribute("aria-selected", "true");
   };
-  await expect(page.getByRole("heading", { name: "#Tabs parent A", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tabs parent A", exact: true })).toBeVisible();
   const draft = pane.getByRole("combobox", { name: "Thread reply", exact: true });
   await expect.poll(async () => (await summary(threads[0].id))?.count ?? 0).toBe(0);
   await draft.fill("PRESERVED_DESIGN_DRAFT");
@@ -142,7 +142,7 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   await pane.getByRole("tab", { name: "Design review", exact: true }).click();
   await page.screenshot({ path: info.outputPath("thread-tabs.png") });
   await page.locator(`a[href="${conversationBrowserPath(workspace.id, b.id)}"]:visible`).first().click();
-  await expect(page.getByRole("heading", { name: "#Tabs parent B", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tabs parent B", exact: true })).toBeVisible();
   await expect(pane.getByRole("tab", { name: "Design review", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(pane.getByRole("combobox", { name: "Thread reply", exact: true })).toHaveValue("PRESERVED_DESIGN_DRAFT");
   await expect.poll(paneWidth).toBe(savedWidth);
@@ -155,7 +155,7 @@ test("thread tabs preserve context and drafts, pin across conversations, isolate
   await expect(page).toHaveURL(new RegExp(conversationBrowserPath(workspace.id, threads[0].id)));
   await expect(page.getByRole("heading", { name: "Design review", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open in tab", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "#Tabs parent A", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tabs parent A", exact: true })).toBeVisible();
   await expect(pane.getByRole("tab", { name: "Design review", exact: true })).toHaveAttribute("aria-selected", "true");
   await pane.getByRole("button", { name: "Close Design review", exact: true }).click();
   await expect(pane.getByRole("tab", { name: "Design review", exact: true })).toHaveCount(0);
@@ -185,7 +185,7 @@ test("thread pins respect human/workspace scope and navigation survives pin stor
   const launch = async (target: typeof a) => {
     const { launchUrl } = await json(request.get(`${fixture}/control-launch?destination=${encodeURIComponent(conversationBrowserPath(target.workspace.id, target.conversation.id))}`));
     await page.goto(launchUrl);
-    await expect(page.getByRole("heading", { name: `#${target.conversation.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${target.conversation.name}`, exact: true })).toBeVisible();
   };
   const threadReads: string[] = [], actions: string[] = [];
   page.on("request", req => {
@@ -201,7 +201,7 @@ test("thread pins respect human/workspace scope and navigation survives pin stor
     localStorage.setItem(`minu.work-thread-pins.v1.${b.workspace.id}.${owner.id}`, JSON.stringify(reference));
   }, { a, b, owner, other, thread });
   await page.reload();
-  await expect(page.getByRole("heading", { name: "#Pin safety A", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pin safety A", exact: true })).toBeVisible();
   await expect(page.getByLabel("Conversation work pane")).toHaveCount(0);
   await launch(b);
   const pane = page.getByLabel("Conversation work pane");
@@ -227,6 +227,6 @@ test("thread pins respect human/workspace scope and navigation survives pin stor
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("dialog", { name: "Thread actions", exact: true }).getByRole("button", { name: "Unpin thread across conversations", exact: true })).toBeInViewport();
   await pane.getByRole("button", { name: "Close work pane", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "#Pin safety A", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pin safety A", exact: true })).toBeVisible();
   expect(actions).toEqual([]);
 });
