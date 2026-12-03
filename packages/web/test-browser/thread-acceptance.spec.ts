@@ -77,7 +77,7 @@ test("acceptance: main/A/B drafts stay independent; peer replies stay in the rig
   await send(page, "ALPHA_SECOND_REPLY");
   await reply(page).fill("ALPHA_NEXT_DRAFT");
   await close(page);
-  await expect(rootAction(page, rootAlpha)).toContainText(rootAlpha);
+  await expect(rootAction(page, rootAlpha)).toHaveText("2 replies");
   await expect(mainComposer(page)).toHaveValue("MAIN_UNSENT_DRAFT");
   await expect(page.getByText("ALPHA_FIRST_REPLY", { exact: true })).toHaveCount(0);
   await expect(page.getByText("ALPHA_SECOND_REPLY", { exact: true })).toHaveCount(0);
@@ -87,8 +87,8 @@ test("acceptance: main/A/B drafts stay independent; peer replies stay in the rig
   const alpha = threads.find(({ thread }) => thread.rootMessageId === alphaRoot.id)!;
   const beta = threads.find(({ id }) => id !== alpha.id)!;
   await json(request.post(`${api}/conversations/${beta.id}/messages`, { data: { participantId: f.owner.id, body: "BETA_PEER_REPLY" } }));
-  await expect(rootAction(page, rootBeta)).toContainText(rootBeta);
-  await expect(rootAction(page, rootAlpha)).toContainText(rootAlpha);
+  await expect(rootAction(page, rootBeta)).toHaveText("1 reply");
+  await expect(rootAction(page, rootAlpha)).toHaveText("2 replies");
   await expect(page.getByText("BETA_PEER_REPLY", { exact: true })).toHaveCount(0);
   await open(page, rootBeta);
   await expect(reply(page)).toHaveValue("BETA_UNSENT_DRAFT");
@@ -173,8 +173,8 @@ test("acceptance: lost reply acknowledgement retains A's retry key across B/main
     expect((await f.messages(id)).filter((message) => message.body === body)).toHaveLength(1);
   }
   await close(page);
-  await expect(rootAction(page, rootAlpha)).toContainText(rootAlpha);
-  await expect(rootAction(page, rootBeta)).toContainText(rootBeta);
+  await expect(rootAction(page, rootAlpha)).toHaveText("1 reply");
+  await expect(rootAction(page, rootBeta)).toHaveText("1 reply");
 });
 
 // Manual v1 (Conversation messages 59–62): a rendered summary can be transferred
@@ -219,7 +219,7 @@ test("acceptance: manual summary copy/post returns only the selected outcome to 
   await send(page, later);
   await expect(panel(page).getByText(summary, { exact: true })).toBeVisible();
   await close(page);
-  await expect(rootAction(page, rootAlpha)).toContainText(rootAlpha);
+  await expect(rootAction(page, rootAlpha)).toHaveText("3 replies");
   await expect(page.getByText(later, { exact: true })).toHaveCount(0);
   expect((await f.messages(f.conversation.id)).map(({ id, body }) => ({ id, body })))
     .toEqual(main.map(({ id, body }) => ({ id, body })));
