@@ -9,3 +9,5 @@ export {
   localRelayLibSqlUrl,
   type DrizzleLibSqlRelayStorageOptions,
 } from "./storage.ts";
+
+export { SharedExecutionStorage } from "./shared-execution.ts";

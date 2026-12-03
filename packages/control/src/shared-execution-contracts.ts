@@ -1,0 +1,11 @@
+/** Safe browser catalog; native configuration and session references stay server-only. */
+export interface SharedAgentAvailability {
+  configId: string;
+  workspaceId: string;
+  label: string;
+  adapter: string;
+  fingerprint: string;
+  revision: number;
+  state: "unapproved" | "approved" | "revoked" | "stale";
+  nativeAccess: "full-os-user";
+}

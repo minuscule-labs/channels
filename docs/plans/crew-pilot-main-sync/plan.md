@@ -8,7 +8,7 @@ The owner authorized continuing MC-08 after MC-07 acceptance and previously auth
 - [x] Update affected migration fixture cutoffs/cleanup and core storage interface/implementations so released native-task adoption and durable team receipts coexist. Prefer existing released implementation with additive Crew logic; no unrelated refactoring. Confirm private account authority/session and public join persistence survive released-baseline upgrades/reopen.
 - [x] Affected Control/dependency compile; explicit account-principals/team-auth private upgrade tests, both historical private migration fixtures, public message-task migration and team-join receipt tests; narrow current native-task contract case and actual-session hosted API case. This broadened focused set is justified by shared persistence/native-task integration; no full local suite/browser/release routine.
 - [x] Coordinator independently inspected resolutions, immutable released migrations and journals; five selected upgrade/local-init and two native-task compatibility cases passed. Recorded evidence in `summary.md`.
-- [ ] Open scoped PR to pilot integration and require current-target CI before merge. Main milestone #152 remains draft.
+- [x] PR #156 merged to pilot as `436cc80`; all seven current-target CI jobs passed in run47022180797. Main milestone #152 remains draft.
 
 ## File inventory
 

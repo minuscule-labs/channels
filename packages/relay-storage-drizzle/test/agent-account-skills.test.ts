@@ -37,6 +37,8 @@ test("agent account reference migration preserves existing configs, defaults to 
       "team_auth_provisioning", "team_auth_sessions", "team_auth_users", "team_auth_verifications"]) {
       await client.execute(`DROP TABLE ${table}`);
     }
+    await client.execute("DROP TABLE shared_execution_sessions");
+    await client.execute("DROP TABLE shared_execution_grants");
     await client.execute("DROP TABLE account_principals");
     await client.execute("DROP TABLE service_identity");
     await client.execute("ALTER TABLE conversation_agent_session_history DROP COLUMN native_task_tool_version");
