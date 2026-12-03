@@ -26,3 +26,5 @@ Continue the established MC-06 no-email setup and sharing conventions. Read-only
 Record closely related actual export/fixture/CSS paths discovered during implementation before review. New private schema should be avoided unless a concrete durability requirement needs it; never renumber or edit prior SQL. Keep privileged native lifecycle exposure closed when its authority/reconciliation contract is incomplete.
 
 Implementation/review completed on accepted core base `7af4198`; exact inventory and evidence in `summary.md`. Required scoped CI/integration acceptance remains pending. No hosted lifecycle/configuration route was added.
+
+Required CI exposed a random hex-ID collision in the existing public search fixture. The scope includes only its decomposed-marker correction and the two affected memory/SQLite cases, documented with deterministic proof in summary. No public search implementation change.
