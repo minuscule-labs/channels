@@ -1,4 +1,4 @@
-import type { SharedAgentAvailability, SharedAgentCatalog, SharedAgentGrantInput } from "@minu/channels-control/shared-execution-contracts";
+import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
 import type { TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamCredentials, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
 
 /** Proofs stay in this page's memory, never query parameters or persistent browser storage. */
@@ -74,8 +74,8 @@ export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "a
   const headers = { "X-Minu-Team-Account": principal.accountId, "X-Minu-Team-Service": principal.serviceId };
   const id = encodeURIComponent;
   return {
-    sharedAgents: (workspaceId: string, signal?: AbortSignal) => teamAccessRequest<SharedAgentCatalog>(`workspaces/${id(workspaceId)}/shared-agents`, { signal, headers }, "/api/crew"),
-    changeSharedAgent: (workspaceId: string, configId: string, body: SharedAgentGrantInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/shared-agents/${id(configId)}/grant`, { method:"POST", body, headers }, "/api/crew"),
+    workspaceAgents: (workspaceId: string, signal?: AbortSignal) => teamAccessRequest<WorkspaceAgentCatalog>(`workspaces/${id(workspaceId)}/workspace-agents`, { signal, headers }, "/api/crew"),
+    changeWorkspaceAgent: (workspaceId: string, configId: string, body: WorkspaceAgentAvailabilityInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/workspace-agents/${id(configId)}/availability`, { method:"POST", body, headers }, "/api/crew"),
     signOut: () => teamAccessRequest<{ signedOut: true }>("sign-out", { method: "POST", body: {}, headers }),
     resumePreview: (token: string, signal?: AbortSignal) => teamAccessRequest<{ invitation: TeamInvitationPreview }>("invitations/resume-preview", { method: "POST", body: { token }, signal, headers }),
     accept: (token: string) => teamAccessRequest<TeamAcceptResult>("invitations/accept", { method: "POST", body: { token }, headers }),
@@ -122,27 +122,24 @@ export async function loadTeamInvitation(token: string, session: TeamSession | n
 }
 
 /** A lost acknowledgement retains one frozen revision/intent until authoritative read. */
-export class SharedAgentGrantChange {
-  private intent?: Readonly<{ configId: string; input: Readonly<SharedAgentGrantInput> }>;
-  constructor(private readonly workspaceId: string, private readonly client: Pick<ScopedTeamAccess,"changeSharedAgent">) {}
+export class WorkspaceAgentAvailabilityChange {
+  private intent?: Readonly<{ configId: string; input: Readonly<WorkspaceAgentAvailabilityInput> }>;
+  constructor(private readonly workspaceId: string, private readonly client: Pick<ScopedTeamAccess,"changeWorkspaceAgent">) {}
   get pending() { return this.intent; }
-  async change(agent: SharedAgentAvailability, state: "approved" | "revoked", acknowledged: boolean) {
-    if (this.intent) throw new TeamAccessError(409,"Check the pending sharing change first.");
-    if (state === "approved" && !acknowledged) throw new TeamAccessError(400,"Acknowledge native access before sharing.");
-    this.intent = Object.freeze({ configId:agent.configId,input:Object.freeze({fingerprint:agent.fingerprint,expectedRevision:agent.revision,state,
-      ...(state === "approved" ? {acknowledgeNativeFullAccess:true} : {})}) });
+  async change(agent: WorkspaceAgentAvailability, enabled: boolean) {
+    if (this.intent) throw new TeamAccessError(409,"Check the pending availability change first.");
+    this.intent = Object.freeze({ configId:agent.configId,input:Object.freeze({expectedRevision:agent.revision,enabled}) });
     return this.retry();
   }
   async retry() {
-    if (!this.intent) throw new TeamAccessError(409,"No pending sharing change.");
-    await this.client.changeSharedAgent(this.workspaceId,this.intent.configId,this.intent.input);
+    if (!this.intent) throw new TeamAccessError(409,"No pending availability change.");
+    await this.client.changeWorkspaceAgent(this.workspaceId,this.intent.configId,this.intent.input);
   }
-  reconcile(catalog: SharedAgentCatalog): "confirmed" | "unchanged" | "changed" | undefined {
+  reconcile(catalog: WorkspaceAgentCatalog): "confirmed" | "unchanged" | "changed" | undefined {
     if (!this.intent) return undefined;
     const {configId,input} = this.intent, current = catalog.agents.find(agent=>agent.configId===configId);
-    if (current && (input.state!=="approved" || current.canApprove) && current.fingerprint===input.fingerprint && current.revision===input.expectedRevision) return "unchanged";
-    const confirmed = current && current.fingerprint===input.fingerprint && current.revision===input.expectedRevision+1
-      && (input.state==="revoked" ? !current.canRevoke : current.state==="approved");
+    if (current && current.revision===input.expectedRevision && (!input.enabled || current.available)) return "unchanged";
+    const confirmed = current && current.revision===input.expectedRevision+1 && current.enabled===input.enabled;
     this.intent = undefined;
     return confirmed ? "confirmed" : "changed";
   }

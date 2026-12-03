@@ -1,5 +1,5 @@
 import type { RelayBindingStore } from "./binding-store.ts";
-/** Private, durable execution authority. Membership alone never creates these records. */
+/** Durable workspace availability overrides. Historical approved/revoked values mean enabled/disabled. */
 export interface SharedExecutionGrant {
   workspaceId: string;
   configId: string;
@@ -18,6 +18,8 @@ export interface SharedExecutionSession {
   configId: string;
   conversationId: string;
   fingerprint: string;
+  /** Stable execution assignment, distinct from the immutable launch snapshot. */
+  assignmentFingerprint?: string;
 }
 export interface SharedExecutionGrantContext {
   store: SharedExecutionStore;

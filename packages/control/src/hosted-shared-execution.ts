@@ -3,7 +3,7 @@ import { DrizzleLibSqlRelayStorage, SharedExecutionStorage, TeamAuthStorage } fr
 import { AccountAccessError, AccountPrincipalResolver } from "./account-principal.ts";
 import { TeamAuth, TeamAccessError, TEAM_AUTH_PROVIDER } from "./team-auth.ts";
 import { sharedExecutionAuthority, type createSharedExecutionPolicy } from "./shared-execution.ts";
-import type { SharedAgentGrantInput } from "./shared-execution-contracts.ts";
+import type { WorkspaceAgentAvailabilityInput } from "./shared-execution-contracts.ts";
 
 /** Same private/public authority only. No native lifecycle or configuration port. */
 export class HostedSharedExecution {
@@ -26,16 +26,16 @@ export class HostedSharedExecution {
       || headers.get("x-minu-team-account") !== p.accountId || headers.get("x-minu-team-service") !== p.serviceId) throw new AccountAccessError("unauthenticated");
   }
   async change(headers: Headers, expected: Readonly<AccountPrincipal>, sessionId: string, workspaceId: string, configId: string,
-    input: SharedAgentGrantInput, admit: () => void): Promise<void> {
+    input: WorkspaceAgentAvailabilityInput, admit: () => void): Promise<void> {
     const initial = await this.auth.resolver.requireWorkspaceAccess({ headers, workspaceId, action: "manage-members" });
     if (initial.sessionId!==sessionId) throw new AccountAccessError("unauthenticated");
     this.same(initial,initial,expected,headers);
     const entries = await this.policy.catalog(workspaceId,expected.identityId);
     const entry = entries.find(entry => entry.configId === configId);
-    if (!entry || entry.fingerprint !== input.fingerprint || entry.revision !== input.expectedRevision) throw new TeamAccessError("conflict",409,"Sharing changed. Refresh before continuing.");
+    if (!entry || entry.revision !== input.expectedRevision) throw new TeamAccessError("conflict",409,"Availability changed. Refresh before continuing.");
     let admissionError: unknown, admitted = false;
     try {
-      await this.policy.changeGrant({ ...input, workspaceId, configId, actorIdentityId: expected.identityId }, async context => {
+      await this.policy.changeAvailability({ ...input, workspaceId, configId, actorIdentityId: expected.identityId }, async context => {
         try {
           if (!(context.store instanceof SharedExecutionStorage)) throw new AccountAccessError("unavailable");
           const storage = new TeamAuthStorage(context.store.database);
@@ -55,7 +55,7 @@ export class HostedSharedExecution {
     } catch (error) {
       if (admissionError) throw admissionError;
       throw new TeamAccessError(admitted ? "unavailable" : "conflict",admitted ? 503 : 409,
-        admitted ? "Unable to confirm sharing. Refresh authoritative state." : "Sharing is unavailable or changed. Refresh before continuing.");
+        admitted ? "Unable to confirm availability. Refresh authoritative state." : "Agent availability changed. Refresh before continuing.");
     }
   }
 }

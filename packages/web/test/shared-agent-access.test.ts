@@ -1,53 +1,44 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { SharedAgentAvailability, SharedAgentCatalog } from "@minu/channels-control/shared-execution-contracts";
-import { scopedTeamAccess, SharedAgentGrantChange, TeamAccessError } from "../src/lib/team-access";
-const agent:SharedAgentAvailability={workspaceId:"workspace",configId:"configured",label:"Team builder",adapter:"fake",fingerprint:"a".repeat(64),revision:0,state:"unapproved",nativeAccess:"full-os-user",canApprove:true,canRevoke:false};
-const catalog=(entry=agent):SharedAgentCatalog=>({agents:[entry],role:"owner"});
+import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog } from "@minu/channels-control/shared-execution-contracts";
+import { scopedTeamAccess, WorkspaceAgentAvailabilityChange, TeamAccessError } from "../src/lib/team-access";
+const agent:WorkspaceAgentAvailability={workspaceId:"workspace",configId:"configured",label:"Team builder",adapter:"fake",revision:0,enabled:true,available:true,state:"enabled"};
+const catalog=(entry=agent):WorkspaceAgentCatalog=>({agents:[entry],role:"owner"});
 afterEach(()=>vi.unstubAllGlobals());
-it("scopes catalog and bounded grant requests to the expected account/service",async()=>{
+it("scopes catalog and bounded availability requests without native approval fields",async()=>{
   const fetch=vi.fn().mockResolvedValue(new Response(JSON.stringify(catalog()),{status:200}));vi.stubGlobal("fetch",fetch);
-  const client=scopedTeamAccess({accountId:"account",serviceId:"service"});await client.sharedAgents("workspace");
-  expect(fetch.mock.calls[0][0]).toBe("/api/crew/workspaces/workspace/shared-agents");
+  const client=scopedTeamAccess({accountId:"account",serviceId:"service"});await client.workspaceAgents("workspace");
+  expect(fetch.mock.calls[0][0]).toBe("/api/crew/workspaces/workspace/workspace-agents");
   expect(fetch.mock.calls[0][1]).toMatchObject({credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"X-Minu-Team-Account":"account","X-Minu-Team-Service":"service"}});
   fetch.mockResolvedValueOnce(new Response('{"changed":true}',{status:200}));
-  await client.changeSharedAgent("workspace","configured",{fingerprint:agent.fingerprint,expectedRevision:0,state:"approved",acknowledgeNativeFullAccess:true});
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({fingerprint:agent.fingerprint,expectedRevision:0,state:"approved",acknowledgeNativeFullAccess:true});
+  await client.changeWorkspaceAgent("workspace","configured",{expectedRevision:0,enabled:false});
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({expectedRevision:0,enabled:false});
 });
-it("requires consent and freezes an uncertain approval until authoritative reconciliation",async()=>{
-  const changeSharedAgent=vi.fn().mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(undefined),change=new SharedAgentGrantChange("workspace",{changeSharedAgent});
-  await expect(change.change(agent,"approved",false)).rejects.toBeInstanceOf(TeamAccessError);expect(changeSharedAgent).not.toHaveBeenCalled();
-  await expect(change.change(agent,"approved",true)).rejects.toThrow("lost response");
-  const intent=change.pending;expect(Object.isFrozen(intent?.input)).toBe(true);
-  await expect(change.change({...agent,revision:1},"revoked",false)).rejects.toBeInstanceOf(TeamAccessError);
-  expect(change.reconcile(catalog())).toBe("unchanged");await change.retry();
-  expect(changeSharedAgent.mock.calls[0][2]).toBe(changeSharedAgent.mock.calls[1][2]);
-  expect(change.pending).toBe(intent);
-  expect(change.reconcile(catalog({...agent,revision:1,state:"approved",canRevoke:true}))).toBe("confirmed");expect(change.pending).toBeUndefined();
+it("freezes uncertain availability until authoritative reconciliation and retries the same revision",async()=>{
+  const changeWorkspaceAgent=vi.fn().mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(undefined),change=new WorkspaceAgentAvailabilityChange("workspace",{changeWorkspaceAgent});
+  await expect(change.change(agent,false)).rejects.toThrow("lost response");const intent=change.pending;expect(Object.isFrozen(intent?.input)).toBe(true);
+  await expect(change.change({...agent,revision:1},true)).rejects.toBeInstanceOf(TeamAccessError);
+  expect(change.reconcile(catalog())).toBe("unchanged");await change.retry();expect(changeWorkspaceAgent.mock.calls[0][2]).toBe(changeWorkspaceAgent.mock.calls[1][2]);
+  expect(change.reconcile(catalog({...agent,revision:1,enabled:false,state:"disabled"}))).toBe("confirmed");expect(change.pending).toBeUndefined();
 });
-it("an intervening revoke or changed fingerprint supersedes the old approval without recreating it",async()=>{
-  const changeSharedAgent=vi.fn().mockRejectedValue(new Error("lost response")),change=new SharedAgentGrantChange("workspace",{changeSharedAgent});
-  await expect(change.change(agent,"approved",true)).rejects.toThrow();
-  expect(change.reconcile(catalog({...agent,revision:2,state:"revoked"}))).toBe("changed");expect(change.pending).toBeUndefined();
-  expect(changeSharedAgent).toHaveBeenCalledTimes(1);await expect(change.retry()).rejects.toBeInstanceOf(TeamAccessError);
-  await expect(change.change({...agent,revision:2,state:"revoked"},"approved",true)).rejects.toThrow();
-  expect(change.reconcile(catalog({...agent,fingerprint:"b".repeat(64),revision:2,state:"stale"}))).toBe("changed");
-  expect(changeSharedAgent).toHaveBeenCalledTimes(2);
+it("an intervening disable supersedes an old enable retry without recreating availability",async()=>{
+  const changeWorkspaceAgent=vi.fn().mockRejectedValue(new Error("lost response")),change=new WorkspaceAgentAvailabilityChange("workspace",{changeWorkspaceAgent});
+  await expect(change.change({...agent,revision:1,enabled:false,state:"disabled"},true)).rejects.toThrow();
+  expect(change.reconcile(catalog({...agent,revision:3,enabled:false,state:"disabled"}))).toBe("changed");expect(change.pending).toBeUndefined();
+  await expect(change.retry()).rejects.toBeInstanceOf(TeamAccessError);expect(changeWorkspaceAgent).toHaveBeenCalledTimes(1);
 });
-it("operator-unavailable profiles supersede a pending approval while a newly designated fingerprint permits fresh consent",async()=>{
-  const changeSharedAgent=vi.fn().mockRejectedValue(new Error("lost response")),change=new SharedAgentGrantChange("workspace",{changeSharedAgent});
-  await expect(change.change(agent,"approved",true)).rejects.toThrow();
-  expect(change.reconcile(catalog({...agent,state:"stale",canApprove:false}))).toBe("changed");
-  const reviewed={...agent,fingerprint:"c".repeat(64),state:"stale" as const,canApprove:true,canRevoke:false};
-  await expect(change.change(reviewed,"approved",false)).rejects.toBeInstanceOf(TeamAccessError);
-  await expect(change.change(reviewed,"approved",true)).rejects.toThrow();
-  expect(change.pending?.input.fingerprint).toBe(reviewed.fingerprint);
+it("routine profile availability updates do not replace a frozen administrative intent",async()=>{
+  const changeWorkspaceAgent=vi.fn().mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(undefined),change=new WorkspaceAgentAvailabilityChange("workspace",{changeWorkspaceAgent});
+  await expect(change.change(agent,false)).rejects.toThrow();const frozen=change.pending;
+  expect(change.reconcile(catalog({...agent,label:"Updated label",available:false,state:"unavailable"}))).toBe("unchanged");expect(change.pending).toBe(frozen);
+  await change.retry();expect(changeWorkspaceAgent.mock.calls[1][2]).toBe(frozen?.input);
+  expect(change.reconcile(catalog({...agent,revision:1,enabled:false,available:false,state:"disabled"}))).toBe("confirmed");
 });
 
-it("revokes a stale durable approval without new native consent and reconciles the revoked grant while still stale",async()=>{
-  const changeSharedAgent=vi.fn().mockResolvedValue(undefined),change=new SharedAgentGrantChange("workspace",{changeSharedAgent});
-  const stale={...agent,revision:1,state:"stale" as const,canApprove:false,canRevoke:true};
-  await change.change(stale,"revoked",false);
-  expect(change.pending?.input).toEqual({fingerprint:stale.fingerprint,expectedRevision:1,state:"revoked"});
-  expect(change.reconcile(catalog({...stale,revision:2,canRevoke:false}))).toBe("confirmed");
-  expect(change.pending).toBeUndefined();
+it("clears an unavailable pending enable and cannot revive it after configuration repair",async()=>{
+  const changeWorkspaceAgent=vi.fn().mockRejectedValue(new Error("lost response")),change=new WorkspaceAgentAvailabilityChange("workspace",{changeWorkspaceAgent});
+  const disabled={...agent,revision:1,enabled:false,state:"disabled" as const};
+  await expect(change.change(disabled,true)).rejects.toThrow();
+  expect(change.reconcile(catalog({...disabled,available:false}))).toBe("changed");expect(change.pending).toBeUndefined();
+  expect(change.reconcile(catalog(disabled))).toBeUndefined();
+  await expect(change.retry()).rejects.toBeInstanceOf(TeamAccessError);expect(changeWorkspaceAgent).toHaveBeenCalledTimes(1);
 });

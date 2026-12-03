@@ -72,7 +72,7 @@ const fixture = createServer(async (request, response) => {
       await privateStore.putWorkspaceConfig({workspaceId:workspace.id,rootUri:cwd,createdAt:now,updatedAt:now});
       await privateStore.putAgentConfig({id:"shared-browser-builder",workspaceId:workspace.id,agentIdentityId:agent.id,runtimeAdapter:"fake",status:"active",createdAt:now,updatedAt:now});
       const policy = await createSharedExecutionPolicy({client,bindingStore:privateStore,store:privateStore.sharedExecution,resources:collaboration,
-        profiles:[{workspace:await privateStore.getWorkspaceConfig(workspace.id),agent:await privateStore.getAgentConfig("shared-browser-builder"),cwd,label:"Shared browser builder"}]});
+        profiles:[{workspace:await privateStore.getWorkspaceConfig(workspace.id),agent:await privateStore.getAgentConfig("shared-browser-builder"),cwd,label:"Workspace browser builder"}]});
       const sessions = new Map(), turns = new Map(); let dispatches=0,starts=0;
       const runtime = { async start(config){return this.startManaged(config,"legacy");}, async startManaged(_config,ownerId){const id=`session-${++starts}`;sessions.set(id,ownerId);return{id,ownerId};},
         async status(){return "idle";},async messages(){return [];},async send(){throw new Error("Legacy dispatch unavailable");},async forceStopManaged(){},
@@ -81,7 +81,7 @@ const fixture = createServer(async (request, response) => {
       agentHost = new LocalAgentHost({client,store:privateStore,runtimes:{fake:runtime},executionPolicy:policy});
       await access.close();
       access = await createHostedServer({service,auth,membership:new TeamMembership(auth),sharedExecution:new HostedSharedExecution(auth,policy),origin,webDirectory:fileURLToPath(new URL("../dist",import.meta.url)),host:"127.0.0.1",port});
-      execution = {client,originalConfig:await privateStore.getAgentConfig("shared-browser-builder"),workspaceId:workspace.id,conversationId:conversation.id,agentId:agent.id,ownerId:owner.identityId,metrics:()=>({starts,dispatches})};
+      execution = {client,workspaceId:workspace.id,conversationId:conversation.id,agentId:agent.id,ownerId:owner.identityId,metrics:()=>({starts,dispatches})};
       response.end(JSON.stringify({workspaceId:execution.workspaceId,conversationId:execution.conversationId,agentId:execution.agentId}));return;
     }
     if (request.method === "POST" && url.pathname === "/start-shared-agent") {
@@ -90,11 +90,6 @@ const fixture = createServer(async (request, response) => {
       await execution.client.updateConversationParticipants(execution.conversationId,{actorIdentityId:execution.ownerId,participantIds:members.filter(member=>member.status==="active").map(member=>member.identityId),expectedRosterRevision:conversation.rosterRevision});
       await agentHost.startConversationAgent(execution.conversationId,execution.agentId,execution.ownerId);
       response.end(JSON.stringify({started:true}));return;
-    }
-    if (request.method === "POST" && ["/drift-shared-agent","/restore-shared-agent"].includes(url.pathname)) {
-      if (!execution) throw new Error("Not configured");
-      await privateStore.putAgentConfig(url.pathname==="/drift-shared-agent" ? {...execution.originalConfig,personaPrompt:"Disposable fixture configuration drift"} : execution.originalConfig);
-      response.end(JSON.stringify({updated:true}));return;
     }
     if (request.method === "GET" && url.pathname === "/execution-metrics") {
       if (!execution) throw new Error("Not configured");
