@@ -239,6 +239,13 @@
       "when": 1799539200020,
       "tag": "0033_team_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1799539200021,
+      "tag": "0034_shared_execution_grants",
+      "breakpoints": true
     }
   ]
 }

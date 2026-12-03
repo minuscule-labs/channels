@@ -24,3 +24,7 @@ Persistence/native task integration justifies this focused set, rather than UI o
 ## Limits
 
 No MC-08 permissions implementation, release, deployment, installed-service restart, native session move or Runtime source modification. Main milestone #152 stays draft. The accepted pilot checkout advances only after scoped PR review and required CI.
+
+## Acceptance
+
+PR #156 source `d19970de9af69be9859dc4923b6c170dd867a997` against pilot `5a09f8051e273a8f4dc324a06b407038b0ad6a8c` passed all seven required CI jobs in run47022180797 and merged as `436cc80b92f6aa01068d75ebd877d0ee993c29d6`. Canonical pilot checkout fast-forwarded cleanly; no installed-service action.

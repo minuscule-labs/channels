@@ -381,3 +381,15 @@ export const accountPrincipals = sqliteTable("account_principals", {
   uniqueIndex("account_principals_subject_unique").on(table.providerId, table.subject),
   check("account_principals_status", sql`${table.status} in ('active', 'disabled')`),
 ]);
+
+export const sharedExecutionGrants = sqliteTable("shared_execution_grants", {
+  workspaceId: text("workspace_id").notNull(),
+  configId: text("config_id").notNull(),
+  revision: integer("revision").notNull(),
+  definition: text("definition", { mode: "json" }).$type<import("@minu/channels-relay").SharedExecutionGrant>().notNull(),
+}, table => [primaryKey({ columns: [table.workspaceId, table.configId] })]);
+export const sharedExecutionSessions = sqliteTable("shared_execution_sessions", {
+  runtimeAdapter: text("runtime_adapter").notNull(),
+  sessionId: text("session_id").notNull(),
+  definition: text("definition", { mode: "json" }).$type<import("@minu/channels-relay").SharedExecutionSession>().notNull(),
+}, table => [primaryKey({ columns: [table.runtimeAdapter, table.sessionId] })]);

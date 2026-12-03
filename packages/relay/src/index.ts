@@ -85,3 +85,4 @@ export { applyConversationSetup, conversationAgentConfiguration, effectiveConver
   type ConversationSetup, type ConversationPreset, type ConversationSettings, type ConversationCreationSetup } from "./conversation-presets.ts";
 
 export type { PendingMessageBatch } from "./message-batches.ts";
+export type { SharedExecutionGrant, SharedExecutionSession, SharedExecutionStore } from "./shared-execution.ts";
