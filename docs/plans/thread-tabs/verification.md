@@ -30,3 +30,28 @@ The shared pane and ordinary thread drawer now use up to 60% of available conver
 The initial follow-up CI at `767c517` passed both platform verification jobs and packaging, but its browser shard found the close button no longer anchored to the right edge after header wrapping. Grouping the controls fixes that regression. The layout assertion still checks the right edge, icon centering and participant/close alignment, and now permits the intentionally wrapped title row. The affected conversation-thread flow passed locally on desktop and mobile after the correction. Parent PR155 at `20d25b0` has all required CI checks green.
 
 Focused refinement checks: all five search flows plus the thread-tab flow passed (six tests, 15.7s); the corrected existing conversation-thread flow, modal handoff and thread-tab flow passed (three tests, 11.2s). Final mobile focus and pane width/font/avatar assertions passed (two cases); the settings-launcher case initially used an incorrectly compacted ID on a legacy `/app` URL and was corrected to the existing public `/workspaces` format, then passed alone (one case, 5.0s). The final production build/typecheck passed (7.51s Vite build). Existing large-chunk build warning remains. Browser fixture ports and one-worker/no-retry policy are unchanged. Controlled final screenshots were inspected under `/tmp/crew-search-modal-verified-ui/` and `/tmp/crew-search-modal-settings-rerun/`; user attachments were not used as repository artifacts. Required CI for the updated follow-up is still pending.
+
+## Resizable split and merged thread controls
+
+The user accepted the next refinement: a resizable split and a simpler thread header. A shared split component now sizes either the work pane or the ordinary thread drawer. It supports pointer capture, keyboard arrows (Shift for larger steps), Home/End, Enter/double-click reset and Escape cancellation of a drag. The separator exposes an accessible range and instructions. It preserves the 400px parent and 360px side-pane minima, with the existing 900px content threshold for an overlay. A saved ratio follows available content width and is clamped on smaller windows. Preferences are local to this browser, signed-in human and workspace; unavailable storage does not prevent resizing. Selection and iframe pointer handling are suppressed only during an active drag.
+
+Pin/unpin and Open in main view are compact, labelled buttons in the thread header. The separate thread toolbar is removed, recovering one row. Existing tab selection, close/unpin semantics, main-view navigation and draft/read ownership remain intact.
+
+The previous CI revision `d138d4e` exposed two stale test selectors: an exact class-order assumption for the continuation timestamp, and a deletion text locator that also matched the new thread label. Assertions now verify the timestamp classes independently of order and scope the deletion message to the actual timeline. The same delivery controls and deletion behavior are still checked.
+
+Focused local verification:
+
+- `pnpm web:test conversation-split conversation-timeline`: 22 passed, including the CI timestamp assertion.
+- `pnpm web:check` and production web build: passed (9.01s Vite build; existing large-chunk warning).
+- Selected thread-tab, ordinary-thread, read-ownership and deletion flows: five passed in 13.7s, one worker/no retries. Exercises pointer resizing followed by real terminal input, keyboard bounds/reset, drag cancellation, compact header actions, narrow overlay behavior, pin/storage fallback, read ownership and deletion.
+- Two affected flows rerun after adding explicit saved-width-on-reload and ordinary-drawer keyboard assertions: two passed in 11.7s. No full local suite repeated.
+
+Inspected final controlled screenshots under `/tmp/crew-resizable-pane-final-ui/`, including desktop and mobile thread views. Updated PR CI remains required; these results do not claim a full integration or release pass. No installed-service, Runtime, merge or release changes.
+
+## Compact header popup and matching search control
+
+The user then requested popup actions on smaller panes, removal of the redundant workspace subtitle, smaller titles and a search icon matching adjacent controls. Secondary actions now move into a labelled popup at 640px of pane width; wider panes show the same controls inline. Threads, Participants and Close remain directly accessible. Only one live copy of the controls is rendered. Hidden panes close their popup. The popup supports button keyboard activation, Escape/focus restoration, pinning and search-modal handoff. Headers use 13px titles without the workspace subtitle; message reading text remains 14px. The workspace search icon shares the borderless 36px header-control styling and focus treatment of adjacent navigation controls.
+
+Six of seven selected compact-header checks passed initially; the workspace-context test exposed an incorrect test variable introduced while replacing subtitle assertions. Corrected it to the existing workspace record. The three affected/context flows then passed (22.5s), including reconnect/roster context, named Conversation navigation, and thread-tab resizing with compact-popup search handoff. The other selected checks covered mobile navigation, ordinary thread layout, split read ownership, workspace search styling and compact pin/storage fallback. Final typecheck and production build passed (7.15s Vite build; existing chunk-size warning).
+
+Inspected controlled screenshots under `/tmp/crew-compact-header-ui/` and `/tmp/crew-compact-header-final-ui/`. Updated required CI is pending. No broad local suite, release packaging or installed-service change was performed for this refinement.

@@ -89,6 +89,12 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect.poll(() => panel.evaluate(element => element.contains(document.activeElement))).toBe(true);
   await expectCloseLayout(panel);
+  const splitter = page.getByRole("separator", { name: "Resize conversation panes", exact: true });
+  const originalWidth = (await panel.boundingBox())!.width;
+  await splitter.press("ArrowRight");
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(originalWidth - 24);
+  await splitter.press("Enter");
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(originalWidth);
   await page.screenshot({ path: testInfo.outputPath("thread-desktop.png") });
   await expect(panel.getByRole("article", { name: "Thread root" })).toContainText("Root topic for the thread");
   const replyComposer = panel.getByRole("combobox", { name: "Thread reply", exact: true });

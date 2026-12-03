@@ -284,7 +284,8 @@ describe("Message delivery controls", () => {
     </QueryClientProvider>);
     const continuation = html.slice(html.indexOf('data-message-sequence="4"'));
     expect(continuation).not.toContain("<strong");
-    expect(continuation).toMatch(/<time class="w-8 shrink-0[^"]*text-transparent[^"]*"[^>]*>[^<]+<\/time>/);
+    const timeClasses = continuation.match(/<time class="([^"]*)"[^>]*>[^<]+<\/time>/)?.[1].split(/\s+/);
+    expect(timeClasses).toEqual(expect.arrayContaining(["w-8", "shrink-0", "text-transparent"]));
     expect(continuation).toMatch(/<div data-message-controls="true"[^>]*><div[^>]*><span data-delivery-status="true"[^>]*>Queued<\/span><\/div><button[^>]*aria-label="Open actions for message 4"/);
   });
 

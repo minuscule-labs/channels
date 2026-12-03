@@ -409,6 +409,8 @@ test("Workspace search icon opens quick results without leaving context and prom
     expect((await heading.boundingBox())!.y).toBeLessThan(56);
     const trigger = page.getByRole("button", { name: `Search ${s.main.name}`, exact: true });
     const parentUrl = page.url();
+    await expect(trigger).toHaveCSS("border-top-width", "0px");
+    expect((await trigger.boundingBox())!.width).toBe((await page.getByRole("button", { name: "Add Workspace", exact: true }).boundingBox())!.width);
     await trigger.click();
     const modal = page.getByRole("dialog", { name: `Search ${s.main.name}`, exact: true });
     const field = modal.getByRole("textbox");

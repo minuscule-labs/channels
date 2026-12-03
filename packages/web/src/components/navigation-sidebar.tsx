@@ -411,7 +411,7 @@ export function NavigationSidebar({
           </select>
         </div>
         <div className="flex items-center gap-1">
-          {search ? <button type="button" className="icon-button inline-flex" data-workspace-search={onClose ? "mobile" : "desktop"}
+          {search ? <button type="button" className="header-icon-button" data-workspace-search={onClose ? "mobile" : "desktop"}
             aria-label={`Search ${workspaces.find(workspace => workspace.id === selectedWorkspaceId)?.name ?? "Workspace"}`} title="Search messages (⌘K / Ctrl+K)"
             onClick={event => {
               const returnFocus = event.currentTarget;

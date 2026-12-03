@@ -40,7 +40,7 @@ export function WorkspaceSettingsSidebar({ workspaceId, pathname, onBack, mobile
         <button type="button" className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] disabled:opacity-50" disabled={returning} onClick={() => void back()}>
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to workspace
         </button>
-        {search ? <button type="button" className="icon-button inline-flex" data-workspace-search={mobile ? "mobile" : "desktop"} aria-label="Search Workspace" onClick={event => {
+        {search ? <button type="button" className="header-icon-button" data-workspace-search={mobile ? "mobile" : "desktop"} aria-label="Search Workspace" onClick={event => {
           const returnFocus = event.currentTarget;
           onNavigate?.();
           requestAnimationFrame(() => search.open({ returnFocus }));

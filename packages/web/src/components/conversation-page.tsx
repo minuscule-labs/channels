@@ -6,7 +6,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { AlertCircle, PanelRightOpen, RefreshCw, Search, Users, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent, type ReactNode } from "react";
 import { conversations, localControl } from "../lib/api";
 import { useLiveConversation } from "../lib/live-conversation";
 import { announceLifecycleChange, snoozeRefetchInterval } from "../lib/conversation-lifecycle";
@@ -36,6 +36,9 @@ import { mergeMessages } from "../lib/messages";
 import { latestEditablePendingMessage, withDeliveries } from "../lib/steering";
 import { resolvePendingMessageControl, resolveSteeringControl } from "../lib/steering-control";
 import { MessageDeliveryControls, type MessageDeliveryContext } from "./steering-controls";
+import { CompactHeaderActions } from "./compact-header-actions";
+import { ConversationSplit } from "./conversation-split";
+import { conversationSplitKey } from "../lib/conversation-split";
 import { ConversationWorkPane } from "./conversation-work-pane";
 import type { ThreadWorkTab } from "../lib/work-surfaces";
 import { readThreadPins, subscribeThreadPins, threadPinsKey, workPaneVisibilityKey } from "../lib/thread-tab-pins";
@@ -50,12 +53,13 @@ export function ConversationPage() {
     linkedThreadId={threadId} linkedThreadMessage={threadMessage} linkedThreadTabId={threadTabId} />;
 }
 
-function ConversationPageContent({ workspaceId, conversationId, rootMessage, onCloseThread, onOpenAsTab, linkedThreadId, linkedThreadMessage, linkedThreadTabId, targetSequence, readActive = true, onReadInteraction }: {
+function ConversationPageContent({ workspaceId, conversationId, rootMessage, onCloseThread, onOpenAsTab, threadTabActions, linkedThreadId, linkedThreadMessage, linkedThreadTabId, targetSequence, readActive = true, onReadInteraction }: {
   workspaceId: string;
   conversationId: string;
   rootMessage?: ConversationMessage;
   onCloseThread?(): void;
   onOpenAsTab?(): void;
+  threadTabActions?: ReactNode;
   linkedThreadId?: string | null;
   linkedThreadMessage?: number;
   linkedThreadTabId?: string;
@@ -687,14 +691,13 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
 
   return (
     <Dialog.Root open={Boolean(selectedThread)} modal={false} onOpenChange={(open) => { if (!open) selectThread(); }}>
-    <div className="conversation-layout flex min-h-0 min-w-0 flex-1">
+    <ConversationSplit storageKey={workIdentityId ? conversationSplitKey(workspaceId, workIdentityId) : undefined} enabled={!onCloseThread && Boolean(selectedThread || workPaneOpen)}>
       <section className="conversation-primary flex min-h-0 min-w-0 flex-1 flex-col"
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
-        <header className="conversation-header flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] bg-[var(--panel)] px-4 py-2 md:px-5">
+        <header className="conversation-header flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] bg-[var(--panel)] px-4 py-1.5 md:px-5">
           <div className="conversation-heading min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : `#${metadata.data.name}`}</h1>
-            <p className="truncate text-[11px] text-[var(--muted)]">Workspace: {workspace.data?.name ?? "Workspace"}</p>
+            <h1 className="truncate text-[13px] font-semibold" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : `#${metadata.data.name}`}</h1>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
           <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
@@ -711,6 +714,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             onOpenThread={(thread, trigger) => { threadTriggerRef.current = trigger; selectThread(thread); }}
             onOpenThreadTab={openThreadTab}
             onViewMessage={message => { focusMessage(message.sequence); highlightMessage(message.sequence); }} /> : null}
+          {(searchHere || onOpenAsTab || (!onCloseThread && metadata.data.thread) || !onCloseThread || threadTabActions) ? <CompactHeaderActions label={activeThread ? "Thread actions" : "Conversation actions"}>
           {searchHere ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             aria-label="Search this Conversation" aria-keyshortcuts={isMacPlatform() ? "Meta+F" : "Control+F"} title={`Search this Conversation (${isMacPlatform() ? "⌘F" : "Ctrl+F"})`}
             onClick={event => searchHere(event.currentTarget)}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
@@ -722,6 +726,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             disabled={!workIdentityId} aria-label={workPaneOpen ? "Hide work pane" : "Show work pane"} aria-pressed={workPaneOpen} onClick={() => showWorkPane(!workPaneOpen)}>
             <PanelRightOpen aria-hidden="true" className="h-4 w-4" />
           </button> : null}
+          {threadTabActions}
+          </CompactHeaderActions> : null}
           <Drawer
             open={rosterOpen}
             onOpenChange={setRosterOpen}
@@ -923,8 +929,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       {!onCloseThread && workPaneOpen && workIdentityId ? <ConversationWorkPane key={`${conversationId}:${workIdentityId}`} workspaceId={workspaceId} identityId={workIdentityId} conversationId={conversationId}
         threadToOpen={threadTabRequest} onThreadRequestHandled={threadRequestHandled} onActiveThreadChange={setActiveWorkThread} onClose={() => showWorkPane(false)}
         onOpenThreadInMain={id => { void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId: id }, search: { threadId: null } }); }}
-        renderThread={(thread, active, close) => <ConversationPageContent key={`${thread.id}:${workIdentityId}`} workspaceId={workspaceId} conversationId={thread.id}
-          rootMessage={thread.thread?.context.find(message => message.id === thread.thread?.rootMessageId)} onCloseThread={close}
+        renderThread={(thread, active, close, actions) => <ConversationPageContent key={`${thread.id}:${workIdentityId}`} workspaceId={workspaceId} conversationId={thread.id}
+          rootMessage={thread.thread?.context.find(message => message.id === thread.thread?.rootMessageId)} onCloseThread={close} threadTabActions={actions}
           readActive={active && readingParentThreadId !== thread.id} onReadInteraction={() => setReadingParentThreadId(undefined)} />} /> : null}
       {!activeThread && !selectedThread && !workPaneOpen ? <div className="hidden lg:block">
         <MemberRoster
@@ -1013,7 +1019,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           else dismissBulkError();
         }}
       /> : null}
-    </div>
+    </ConversationSplit>
     </Dialog.Root>
   );
 }

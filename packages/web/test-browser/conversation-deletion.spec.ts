@@ -22,7 +22,7 @@ test("confirm or cancel permanent deletion, then remove the conversation and its
   const destination = conversationBrowserPath(workspace.id, conversation.id);
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.goto(launchUrl);
-  await expect(page.getByText("Delete this scratchpad", { exact: true })).toBeVisible();
+  await expect(page.getByRole("log", { name: "Conversation messages" }).getByText("Delete this scratchpad", { exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(destination);
   const openDelete = async () => {
     await page.getByRole("button", { name: "Conversation actions for Disposable conversation", exact: true }).click();

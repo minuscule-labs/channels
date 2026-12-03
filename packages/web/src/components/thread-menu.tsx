@@ -28,7 +28,7 @@ export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, on
       <button ref={triggerRef} data-thread-navigation type="button" className="button-secondary shrink-0"
         aria-label={`Threads, ${threads.length} ${threads.length === 1 ? "thread" : "threads"}${unreadCount ? `, ${unreadCount} unread ${unreadCount === 1 ? "reply" : "replies"}` : ""}`}>
         <MessageSquare aria-hidden="true" className="h-4 w-4" />
-        <span className="hidden sm:inline">Threads</span>
+        <span className="conversation-thread-label hidden sm:inline">Threads</span>
         <span className="text-xs text-[var(--muted)]">{threads.length}</span>
         <ThreadUnreadBadge count={unreadCount} />
       </button>

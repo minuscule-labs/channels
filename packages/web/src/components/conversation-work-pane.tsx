@@ -19,7 +19,7 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
   threadToOpen?: { tab: ThreadWorkTab; requestId: string };
   onThreadRequestHandled(requestId: string): void;
   onActiveThreadChange(threadId: string | null): void;
-  renderThread(thread: ConversationMetadata, active: boolean, close: () => void): ReactNode;
+  renderThread(thread: ConversationMetadata, active: boolean, close: () => void, actions: ReactNode): ReactNode;
   onOpenThreadInMain(threadId: string): void;
 }) {
   const pinKey = threadPinsKey(workspaceId, identityId);
@@ -227,13 +227,13 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
     </div> : null}
     {work.tabs.map(tab => <section key={tab.id} role="tabpanel" id={`${prefix}-panel-${tab.id}`} aria-labelledby={`${prefix}-tab-${tab.id}`}
       hidden={work.activeId !== tab.id} className="work-tab-panel">
-      {tab.kind === "thread" ? <>
-        <div className="work-toolbar flex-wrap">
-          <button data-thread-navigation type="button" className="work-stop" aria-label={pins.some(pin => pin.threadId === tab.threadId) ? "Unpin thread across conversations" : "Pin thread across conversations"} onClick={() => pin(tab)}>{pins.some(pin => pin.threadId === tab.threadId) ? <PinOff /> : <Pin />} {pins.some(pin => pin.threadId === tab.threadId) ? "Unpin" : "Pin"}</button>
-          <button data-thread-navigation type="button" className="work-stop" onClick={() => onOpenThreadInMain(tab.threadId)}>Open in main view</button>
-        </div>
-        <ThreadWorkTabContent tab={tab} workspaceId={workspaceId} active={tab.id === work.activeId} render={(thread, active) => renderThread(thread, active, () => close(tab.id))} />
-      </> : tab.kind === "browser" ? <Suspense fallback={<p>Loading managed browser…</p>}><ConversationBrowser conversationId={conversationId} sessionId={tab.sessionId} active={tab.id === work.activeId} onSession={updateBrowser} /></Suspense>
+      {tab.kind === "thread" ? <ThreadWorkTabContent tab={tab} workspaceId={workspaceId} active={tab.id === work.activeId}
+        render={(thread, active) => renderThread(thread, active, () => close(tab.id), <>
+          <button data-thread-navigation type="button" className="work-chrome-button" aria-pressed={pins.some(pin => pin.threadId === tab.threadId)}
+            aria-label={pins.some(pin => pin.threadId === tab.threadId) ? "Unpin thread across conversations" : "Pin thread across conversations"}
+            title={pins.some(pin => pin.threadId === tab.threadId) ? "Unpin thread" : "Pin thread across conversations"} onClick={() => pin(tab)}>{pins.some(pin => pin.threadId === tab.threadId) ? <PinOff /> : <Pin />}</button>
+          <button data-thread-navigation type="button" className="work-chrome-button" aria-label="Open in main view" title="Open in main view" onClick={() => onOpenThreadInMain(tab.threadId)}><ExternalLink /></button>
+        </>)} /> : tab.kind === "browser" ? <Suspense fallback={<p>Loading managed browser…</p>}><ConversationBrowser conversationId={conversationId} sessionId={tab.sessionId} active={tab.id === work.activeId} onSession={updateBrowser} /></Suspense>
         : tab.kind === "preview" ? <PreviewTab tab={tab} onChange={updatePreview} />
         : <TerminalTab conversationId={conversationId} session={sessions.find(session => session.id === tab.sessionId)}
           active={tab.id === work.activeId} loaded={loaded} onSession={updateSession} />}

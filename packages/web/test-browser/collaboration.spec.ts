@@ -210,7 +210,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   );
   await expect(page.getByLabel("Live updates live")).toBeVisible();
   await expect(page.getByRole("heading", { name: "#browser-collaboration" })).toBeVisible();
-  await expect(page.getByText("Workspace: Browser Test", { exact: true })).toBeVisible();
+  await expect(page.locator("#workspace-switcher")).toHaveValue(workspaceId);
   await expect(page.locator(".connection-pill")).toHaveCount(0);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
   await expect(page.getByText("Verify the browser collaboration flow.", { exact: false })).toBeVisible();
@@ -276,7 +276,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   await expect(participantDetails.getByText("principal builder", { exact: true })).toBeVisible();
   await expect(participantDetails.getByText("Implements features and verifies changes.", { exact: true })).toBeVisible();
   await participantDetails.getByRole("button", { name: "Close participant details" }).click();
-  await expect(page.getByText("Workspace: Browser Test", { exact: true })).toBeVisible();
+  await expect(page.locator("#workspace-switcher")).toHaveValue(workspaceId);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
 
   const disconnect = await request.post(`${fixtureBase}/disconnect`);
@@ -1465,7 +1465,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   await rosterDialog.getByRole("button", { name: "Save participants" }).click();
   await rosterDialog.getByRole("link", { name: "Back to Conversation", exact: true }).click();
   await expect(rosterDialog).toBeHidden();
-  await expect(page.getByText("Workspace: Browser Test", { exact: true })).toBeVisible();
+  await expect(page.locator("#workspace-switcher")).toHaveValue(workspace.id);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
   await expect(page.getByRole("log").getByText("Builder Agent", { exact: true })).toBeVisible();
 
@@ -1476,7 +1476,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   await rosterDialog.getByRole("button", { name: "Save participants" }).click();
   await rosterDialog.getByRole("link", { name: "Back to Conversation", exact: true }).click();
   await expect(rosterDialog).toBeHidden();
-  await expect(page.getByText("Workspace: Browser Test", { exact: true })).toBeVisible();
+  await expect(page.locator("#workspace-switcher")).toHaveValue(workspace.id);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
 });
 
