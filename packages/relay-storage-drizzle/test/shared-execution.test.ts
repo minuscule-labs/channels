@@ -25,7 +25,7 @@ test("0034 upgrades 0033, preserves configuration and durable revision/revocatio
   const grant = { workspaceId: "workspace", configId: "config", fingerprint: "a".repeat(64), revision: 1, state: "approved" as const, actorIdentityId: "owner", nativeAccess: "full-os-user" as const, updatedAt: "now" };
   assert.equal(await store.sharedExecution.putGrant(grant, 0), true);
   assert.equal(await store.sharedExecution.putGrant(grant, 0), false);
-  const session = { runtimeAdapter: "fake", sessionId: "native-session", ownerId: "runtime-owner", workspaceId: "workspace", configId: "config", conversationId: "conversation", fingerprint: grant.fingerprint };
+  const session = { runtimeAdapter: "fake", sessionId: "native-session", ownerId: "runtime-owner", workspaceId: "workspace", configId: "config", conversationId: "conversation", fingerprint: grant.fingerprint, assignmentFingerprint: "b".repeat(64) };
   await store.sharedExecution.putSession(session);
   await assert.rejects(store.sharedExecution.putSession({ ...session, workspaceId: "other" }));
   const second = await open();

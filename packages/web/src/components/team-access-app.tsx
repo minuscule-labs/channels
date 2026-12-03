@@ -1,4 +1,4 @@
-import { SharedAgentAccess } from "./shared-agent-access";
+import { WorkspaceAgentAccess } from "./shared-agent-access";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { TeamCredentials, TeamInvitation, TeamInvitationCreated, TeamInvitationPreview, TeamMember, TeamSession, TeamStatus, TeamWorkspace } from "@minu/channels-control/team-access-contracts";
 import { loadTeamInvitation, scopedTeamAccess, TeamInvitationCreation, teamAccessApi as api, TeamAccessError, type ScopedTeamAccess, type TeamAccessProof } from "../lib/team-access";
@@ -144,6 +144,7 @@ function AccountForm({ mode, busy, error, onSubmit, embedded = false }: {
       <label className="grid gap-1 text-sm">Account name<input className="settings-input" name="accountName" autoComplete="username" autoCapitalize="none" spellCheck={false} required minLength={creating ? 3 : undefined} maxLength={30} pattern={creating ? "[A-Za-z][A-Za-z0-9_-]{2,29}" : undefined} title="Start with a letter; use 3–30 letters, numbers, hyphens or underscores" disabled={busy} /></label>
       <label className="grid gap-1 text-sm">Password<input className="settings-input" name="password" type="password" autoComplete={creating ? "new-password" : "current-password"} required minLength={creating ? 12 : undefined} maxLength={128} disabled={busy} /></label>
       {creating && <p className="text-xs text-[var(--muted)]">Use at least 12 characters.</p>}
+      {mode === "setup" && <p className="text-xs text-[var(--muted)]">Administrator-installed agents run with the service OS user’s file and command access. Their working directory is not a sandbox.</p>}
       {mode === "setup" && <label className="grid gap-1 text-sm">Workspace name<input className="settings-input" name="workspaceName" required maxLength={80} disabled={busy} /></label>}
       {error && <ErrorNotice>{error}</ErrorNotice>}
       <button className="button-primary w-full" type="submit" disabled={busy}>{busy ? "Please wait…" : mode === "setup" ? "Create team" : mode === "register" ? "Create account" : "Sign in"}</button>
@@ -284,6 +285,6 @@ function WorkspacePanel({ workspace, client, onUnauthorized, onMembershipChanged
       {freshLink && <div className="mt-4 space-y-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4"><label className="grid gap-1 text-sm">Invitation link<input className="settings-input" readOnly value={freshLink.invitationUrl} onFocus={event => event.target.select()} /></label><p className="text-xs text-[var(--muted)]">{roleLabel[freshLink.invitation.role]} · Expires {expires(freshLink.invitation.expiresAt)}</p><button className="button-secondary" onClick={() => void copyLink()}>Copy link</button>{copiedLink === freshLink.invitationUrl && <p role="status" className="text-sm text-[var(--success)]">Link copied</p>}{copyError && <ErrorNotice>{copyError}</ErrorNotice>}</div>}
       {invitations.length > 0 && <ul aria-label="Invitations" className="mt-4 divide-y divide-[var(--border)]">{invitations.map(invitation => <li key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm">{roleLabel[invitation.role]} · {invitation.status === "available" ? "Available" : invitation.status[0]!.toUpperCase() + invitation.status.slice(1)}</p><p className="mt-1 text-xs text-[var(--muted)]">Expires {expires(invitation.expiresAt)}</p></div>{invitation.status === "available" && (role === "owner" || invitation.role === "member") && <button className="button-secondary" disabled={Boolean(busy)} onClick={() => void mutation("revoke", () => client.revokeInvitation(workspace.id, invitation.id), () => { if (freshLink?.invitation.id === invitation.id) setFreshLink(undefined); })}>Revoke link</button>}</li>)}</ul>}
     </section>}
-    <SharedAgentAccess workspaceId={workspace.id} client={client} onUnauthorized={onUnauthorized} onAccessChanged={onMembershipChanged} />
+    <WorkspaceAgentAccess workspaceId={workspace.id} client={client} onUnauthorized={onUnauthorized} onAccessChanged={onMembershipChanged} />
   </div>;
 }

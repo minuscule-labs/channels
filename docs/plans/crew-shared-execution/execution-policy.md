@@ -1,5 +1,7 @@
 # Shared-agent execution policy
 
+> Current single-server V1 policy: [Workspace agents](../crew-workspace-agents/execution-policy.md). The user approved admin-enabled workspace access on 3 December 2026; the per-agent consent/reapproval procedure below records the earlier MC-08 design and is superseded for workspace-owned server agents. Personal-host sharing remains later work.
+
 Crew workspaces have two permissions to consider. Team membership controls access to conversations. Running a native agent also requires explicit approval of an operator-designated agent profile in that workspace. A member should be able to request designated work without receiving host administration or arbitrary execution configuration.
 
 ## Native permissions

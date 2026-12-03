@@ -1,4 +1,4 @@
-import type { SharedAgentGrantInput } from "./shared-execution-contracts.ts";
+import type { WorkspaceAgentAvailabilityInput } from "./shared-execution-contracts.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_IMAGE_BYTES, type CreateConversationInput, type CreateMessageInput } from "@minu/channels-core";
 import { AccountAccessError } from "./account-principal.ts";
@@ -28,24 +28,22 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable", 503, "Request closed.");
         admitted = true;
       };
-      const sharing = /^\/workspaces\/([^/]+)\/shared-agents(?:\/([^/]+)\/grant)?$/.exec(path);
+      const sharing = /^\/workspaces\/([^/]+)\/workspace-agents(?:\/([^/]+)\/availability)?$/.exec(path);
       if (sharing) {
-        if (!options.sharedExecution) throw new TeamAccessError("not-found",404,"Shared execution is unavailable.");
+        if (!options.sharedExecution) throw new TeamAccessError("not-found",404,"Workspace agents are unavailable.");
         queryFields(url,[]);
         const workspaceId = decodeURIComponent(sharing[1]!), configId = sharing[2] ? decodeURIComponent(sharing[2]) : undefined;
         const guard = await scope.workspace(workspaceId,"read");
         if (request.method === "GET" && !configId) {
           const agents = await options.sharedExecution.policy.catalog(workspaceId,actor);
           const access = await guard.check();
-          sendJson(response,{agents:access.role === "member" ? agents.filter(agent=>agent.state === "approved") : agents,role:access.role}); return;
+          sendJson(response,{agents:access.role === "member" ? agents.filter(agent=>agent.state === "enabled") : agents,role:access.role}); return;
         }
         if (request.method === "POST" && configId) {
-          const body = await readObject(request); onlyFields(body,["expectedRevision","fingerprint","state","acknowledgeNativeFullAccess"]);
+          const body = await readObject(request); onlyFields(body,["expectedRevision","enabled"]);
           if (!/^[A-Za-z0-9_-]{1,512}$/.test(configId) || !Number.isSafeInteger(body.expectedRevision) || (body.expectedRevision as number) < 0
-            || typeof body.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(body.fingerprint) || !["approved","revoked"].includes(body.state as string)
-            || (body.acknowledgeNativeFullAccess !== undefined && typeof body.acknowledgeNativeFullAccess !== "boolean")
-            || (body.state === "approved" && body.acknowledgeNativeFullAccess !== true)) throw new TeamAccessError("invalid-input",400,"Review the profile and acknowledge native access before sharing.");
-          await options.sharedExecution.change(requestHeaders(request),scope.principal,scope.sessionId,workspaceId,configId,body as unknown as SharedAgentGrantInput,()=>{
+            || typeof body.enabled !== "boolean") throw new TeamAccessError("invalid-input",400,"Choose enabled or disabled for this configured workspace agent.");
+          await options.sharedExecution.change(requestHeaders(request),scope.principal,scope.sessionId,workspaceId,configId,body as unknown as WorkspaceAgentAvailabilityInput,()=>{
             if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable",503,"Request closed.");
             admitted = true;
           });

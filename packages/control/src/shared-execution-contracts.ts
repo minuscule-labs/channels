@@ -1,24 +1,19 @@
-/** Safe browser catalog; native configuration and session references stay server-only. */
-export interface SharedAgentAvailability {
+/** Safe workspace-agent availability; native configuration/session details stay private. */
+export interface WorkspaceAgentAvailability {
   configId: string;
   workspaceId: string;
   label: string;
   adapter: string;
-  fingerprint: string;
   revision: number;
-  state: "unapproved" | "approved" | "revoked" | "stale";
-  nativeAccess: "full-os-user";
-  canApprove: boolean;
-  /** Durable approval exists, even when the designated/current profile is stale. */
-  canRevoke: boolean;
+  enabled: boolean;
+  available: boolean;
+  state: "enabled" | "disabled" | "unavailable";
 }
-export interface SharedAgentCatalog {
-  agents: SharedAgentAvailability[];
+export interface WorkspaceAgentCatalog {
+  agents: WorkspaceAgentAvailability[];
   role: "owner" | "admin" | "member";
 }
-export interface SharedAgentGrantInput {
+export interface WorkspaceAgentAvailabilityInput {
   expectedRevision: number;
-  fingerprint: string;
-  state: "approved" | "revoked";
-  acknowledgeNativeFullAccess?: boolean;
+  enabled: boolean;
 }

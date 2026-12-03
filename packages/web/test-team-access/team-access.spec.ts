@@ -176,46 +176,38 @@ test("reopened near-expiry interrupted join resumes only for the claimed account
   } finally { await context.close(); }
 });
 
-test("shared-agent native consent, member availability and revocation fence real guarded dispatch",async({page,browser,request},info)=>{
+test("workspace agents default enabled, members use them and admins disable then enable future execution",async({page,browser,request},info)=>{
   const {setupUrl}=await(await request.get(`${fixture}/setup`)).json() as {setupUrl:string};
-  await page.goto(setupUrl);await credentials(page,"owner",true);await page.getByLabel("Workspace name",{exact:true}).fill("Shared execution team");
+  await page.goto(setupUrl);await credentials(page,"owner",true);await page.getByLabel("Workspace name",{exact:true}).fill("Workspace agents team");
   await page.getByRole("button",{name:"Create team",exact:true}).click();await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
   const configured=await request.post(`${fixture}/configure-shared-agent`);expect(configured.ok()).toBe(true);
   const {workspaceId,conversationId,agentId}=await configured.json() as {workspaceId:string;conversationId:string;agentId:string};
-  await page.reload();const shared=page.getByRole("region",{name:"Shared agents"});
-  await expect(shared.getByRole("heading",{name:"Shared browser builder"})).toBeVisible();
-  await expect(shared.getByRole("button",{name:"Share agent",exact:true})).toBeDisabled();
-  await shared.screenshot({path:info.outputPath("shared-agent-consent.png")});
-  await shared.getByRole("checkbox",{name:/I acknowledge.*full access/}).check();
-  await shared.getByRole("button",{name:"Share agent",exact:true}).click();await expect(shared.getByRole("button",{name:"Revoke sharing",exact:true})).toBeVisible();
+  await page.reload();const agents=page.getByRole("region",{name:"Workspace agents"});
+  await expect(agents.getByRole("heading",{name:"Workspace browser builder"})).toBeVisible();
+  await expect(agents.getByText("fake · Enabled",{exact:true})).toBeVisible();await expect(agents.getByRole("checkbox")).toHaveCount(0);
+  await expect(agents.getByRole("button",{name:"Disable agent",exact:true})).toBeEnabled();
   const inviteUrl=await createLink(page),context=await browser.newContext();
   try {
     const member=await context.newPage();await member.goto(inviteUrl);await member.getByRole("button",{name:"New here? Create account",exact:true}).click();
     await credentials(member,"teammate",true);await member.getByRole("button",{name:"Create account",exact:true}).click();
     await member.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(member.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
-    const memberShared=member.getByRole("region",{name:"Shared agents"});await expect(memberShared.getByRole("heading",{name:"Shared browser builder"})).toBeVisible();
-    await expect(memberShared.getByRole("button",{name:/Share agent|Revoke sharing/})).toHaveCount(0);
+    const memberAgents=member.getByRole("region",{name:"Workspace agents"});await expect(memberAgents.getByRole("heading",{name:"Workspace browser builder"})).toBeVisible();
+    await expect(memberAgents.getByRole("button",{name:/Enable agent|Disable agent/})).toHaveCount(0);
     expect((await request.post(`${fixture}/start-shared-agent`)).ok()).toBe(true);
     const status=await(await member.request.get("/team/api/status")).json() as {session:TeamSession};
     const send=(body:string)=>member.request.post(`/api/crew/conversations/${conversationId}/messages`,{headers:{origin:new URL(inviteUrl).origin,...expectedScope(status.session),"idempotency-key":randomUUID()},data:{body,to:[agentId]}});
-    expect((await send("Do approved browser work")).status()).toBe(201);
+    expect((await send("Do configured browser work")).status()).toBe(201);
     await expect.poll(async()=> (await(await request.get(`${fixture}/execution-metrics`)).json()).dispatches).toBe(1);
-    await shared.screenshot({path:info.outputPath("shared-agent-approved.png")});
-    expect((await request.post(`${fixture}/drift-shared-agent`)).ok()).toBe(true);
-    await shared.getByRole("button",{name:"Refresh sharing",exact:true}).click();
-    await expect(shared.getByText("fake · Operator update required",{exact:true})).toBeVisible();
-    await expect(shared.getByRole("button",{name:"Share agent",exact:true})).toBeDisabled();
-    await expect(shared.getByRole("button",{name:"Revoke sharing",exact:true})).toBeEnabled();
-    await shared.screenshot({path:info.outputPath("shared-agent-stale-revoke.png")});
-    await shared.getByRole("button",{name:"Revoke sharing",exact:true}).click();
-    await expect(shared.getByRole("button",{name:"Revoke sharing",exact:true})).toHaveCount(0);
-    expect((await request.post(`${fixture}/restore-shared-agent`)).ok()).toBe(true);
-    await shared.getByRole("button",{name:"Refresh sharing",exact:true}).click();
-    await expect(shared.getByText("fake · Revoked",{exact:true})).toBeVisible();
-    const denied=await send("Do not execute after revoke");expect(denied.status()).toBe(201);const trigger=(await denied.json()).message;
+    await agents.screenshot({path:info.outputPath("workspace-agent-enabled.png")});
+    await agents.getByRole("button",{name:"Disable agent",exact:true}).click();await expect(agents.getByText("fake · Disabled",{exact:true})).toBeVisible();
+    await expect(agents.getByRole("button",{name:"Enable agent",exact:true})).toBeEnabled();await agents.screenshot({path:info.outputPath("workspace-agent-disabled.png")});
+    const denied=await send("Do not execute while disabled");expect(denied.status()).toBe(201);const trigger=(await denied.json()).message;
     await expect.poll(async()=> (await(await request.get(`${fixture}/execution-metrics`)).json()).cursor).toBe(trigger.sequence);
     expect((await(await request.get(`${fixture}/execution-metrics`)).json()).dispatches).toBe(1);
-    await focus(member);await expect(memberShared.getByText("No shared agents are available.",{exact:true})).toBeVisible();
-    expect((await member.request.post(`/api/crew/workspaces/${workspaceId}/shared-agents/arbitrary/grant`,{headers:{origin:new URL(inviteUrl).origin,...expectedScope(status.session)},data:{fingerprint:"a".repeat(64),expectedRevision:0,state:"approved",acknowledgeNativeFullAccess:true}})).status()).toBe(403);
+    await focus(member);await expect(memberAgents.getByText("No workspace agents are available.",{exact:true})).toBeVisible();
+    expect((await member.request.post(`/api/crew/workspaces/${workspaceId}/workspace-agents/arbitrary/availability`,{headers:{origin:new URL(inviteUrl).origin,...expectedScope(status.session)},data:{expectedRevision:0,enabled:true}})).status()).toBe(403);
+    await agents.getByRole("button",{name:"Enable agent",exact:true}).click();await expect(agents.getByText("fake · Enabled",{exact:true})).toBeVisible();
+    await focus(member);await expect(memberAgents.getByRole("heading",{name:"Workspace browser builder"})).toBeVisible();
+    expect((await send("Continue after enabled")).status()).toBe(201);await expect.poll(async()=> (await(await request.get(`${fixture}/execution-metrics`)).json()).dispatches).toBe(2);
   } finally {await context.close();}
 });
