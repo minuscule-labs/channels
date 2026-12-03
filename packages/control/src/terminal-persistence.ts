@@ -37,7 +37,7 @@ export class TerminalPersistence {
   pid(id: string): number { const n = Number(this.command(["display-message", "-p", "-t", `${this.target(id)}:`, "#{pane_pid}"])); if (!Number.isSafeInteger(n) || n < 2) throw new Error("Persistent terminal unavailable"); return n; }
   attach(id: string): { file: string; args: string[] } { return { file: this.binary, args: ["-f", "/dev/null", "-S", this.socket, "attach-session", "-t", this.target(id)] }; }
   stop(id: string): void { try { this.command(["kill-session", "-t", this.target(id)]); } catch {} try { unlinkSync(this.path(id)); } catch {} }
-  restore(): PersistentTerminal[] {
+  descriptors(): PersistentTerminal[] {
     const results: PersistentTerminal[] = [];
     for (const name of readdirSync(this.root).filter(n => /^terminal_[a-f0-9]{32}\.json$/.test(n)).slice(0, 32)) {
       try {
@@ -45,9 +45,11 @@ export class TerminalPersistence {
         if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.size > 8192 || (stat.mode & 0o077)) continue;
         const value = JSON.parse(readFileSync(path, "utf8")) as PersistentTerminal;
         if (`${value.id}.json` !== name || !value.scope || ![value.scope.identityId, value.scope.workspaceId, value.scope.conversationId, value.cwd, value.createdAt].every(v => typeof v === "string" && v.length > 0 && v.length < 4096)) continue;
-        this.pid(value.id); results.push(value);
+        results.push(value);
       } catch { /* A stale descriptor is not authority to attach elsewhere. */ }
     }
     return results;
   }
+  restore(): PersistentTerminal[] { return this.descriptors().filter(value => { try { this.pid(value.id); return true; } catch { return false; } }); }
+  forgetConversations(ids: string[]): void { for (const saved of this.descriptors()) if (ids.includes(saved.scope.conversationId)) this.stop(saved.id); }
 }

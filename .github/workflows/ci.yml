@@ -62,6 +62,8 @@ jobs:
       - run: pnpm test
         env:
           RUST_BACKTRACE: full
+          MINU_RUNTIME_ROOT: ${{ github.workspace }}/runtime
+          MINU_RUNTIME_INTEGRATION_REQUIRED: "1"
       # The production adapter keeps Chromium sandboxing enabled. macOS runners
       # are non-root; root browser shards intentionally do not run this spec.
       - name: Provision sandboxed managed adapters
@@ -103,6 +105,10 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # pnpm 8 bundles node-gyp 9, which imports distutils on Python 3.12.
+      # The browser image omits setuptools and native build prerequisites.
+      - name: Install terminal native build prerequisites
+        run: apt-get update && apt-get install -y --no-install-recommends python3-setuptools make g++
       - run: pnpm install --frozen-lockfile
       - run: pnpm web:test:browser --shard=${{ matrix.shard }}/3 --reporter=line,json
         env:

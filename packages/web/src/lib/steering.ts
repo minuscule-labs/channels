@@ -101,7 +101,7 @@ export function confirmReviewedTarget(reviewedToken: string, participantId: stri
 
 export function steeringBlockMessage(reason: SteeringBlock, handle = "the agent"): string {
   switch (reason) {
-    case "control_unavailable": return "Steering isn’t available from this MinuChannels server.";
+    case "control_unavailable": return "Steering isn’t available from this MinuCrew server.";
     case "not_working": return "No recipient agent is working right now. Send queues the message.";
     case "multiple_targets": return "Steering needs exactly one agent recipient.";
     case "checking": return `Checking whether ${handle} can be steered…`;
@@ -148,7 +148,7 @@ export function receiptLabel(receipt: SteeringReceipt): { label: string; detail:
   switch (receipt.state) {
     case "pending": return { label: "Steering pending", detail: "Waiting for the Runtime to respond. It won’t be resent.", tone: "muted" };
     case "accepted": return { label: "Accepted by Runtime", detail: "The Runtime accepted this guidance for the current turn. The agent decides how to apply it.", tone: "accent" };
-    case "uncertain": return { label: "Outcome unknown", detail: "MinuChannels couldn’t confirm delivery and won’t resend it automatically.", tone: "warning" };
+    case "uncertain": return { label: "Outcome unknown", detail: "MinuCrew couldn’t confirm delivery and won’t resend it automatically.", tone: "warning" };
     case "not_delivered": return { label: "Not delivered", detail: `Not delivered: ${notDeliveredText[receipt.notDeliveredReason]}.`, tone: "danger" };
   }
 }

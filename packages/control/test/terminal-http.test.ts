@@ -13,7 +13,7 @@ function control() {
   });
 }
 
-async function authenticatedFixture(context: TestContext, sessionTtlMs?: number, checkScope: () => void = () => {}) {
+async function authenticatedFixture(context: TestContext, sessionTtlMs?: number, checkScope: () => void = () => {}, executionAllowed: () => boolean = () => true) {
   const browserSessions = new LocalControlBrowserSessions({ browserUrl: "http://127.0.0.1:5174/", currentHumanIdentityId: "human-1", sessionTtlMs });
   const terminalSessions = new TerminalSessions();
   const server = await createLocalControlHttpServer({
@@ -21,7 +21,7 @@ async function authenticatedFixture(context: TestContext, sessionTtlMs?: number,
     async resolveTerminalScope(conversationId, identityId) {
       checkScope();
       if (identityId !== "human-1" || conversationId === "forbidden") throw new LocalConfigurationRequestError("Forbidden", 403, "forbidden");
-      return { workspaceId: "workspace-1", conversationId, cwd: process.cwd() };
+      return { workspaceId: "workspace-1", conversationId, cwd: process.cwd(), executionAllowed: executionAllowed() };
     },
   });
   context.after(async () => { await terminalSessions.close(); await server.close(); });
@@ -137,4 +137,20 @@ test("terminal create rechecks permission after body admission and validates bou
     outgoing.on("error", reject); outgoing.end();
   });
   assert.equal(hostileHost, 403);
+});
+
+
+test("accepted deletion blocks terminal creation and input but preserves explicit Stop", async context => {
+  let execution = true;
+  const f = await authenticatedFixture(context, undefined, undefined, () => execution);
+  const base = `${f.server.endpoint}/local/conversations/conversation-1/terminals`;
+  const headers = { cookie: f.cookie, origin: f.origin, "content-type": "application/json" };
+  const created = await fetch(base, { method: "POST", headers, body: JSON.stringify({ cols: 80, rows: 24 }) });
+  assert.equal(created.status, 201);
+  const { session } = await created.json() as { session: { id: string } };
+  execution = false;
+  assert.equal((await fetch(base, { headers })).status, 200);
+  assert.equal((await fetch(base, { method: "POST", headers, body: "{}" })).status, 409);
+  assert.equal((await fetch(`${base}/${session.id}/input`, { method: "POST", headers, body: JSON.stringify({ data: "echo must-not-run\n" }) })).status, 409);
+  assert.equal((await fetch(`${base}/${session.id}/stop`, { method: "POST", headers })).status, 200);
 });

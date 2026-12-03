@@ -7,7 +7,7 @@ import { queryKeys } from "../lib/query-keys";
 import { uniqueActivityItems } from "../lib/activity";
 import type { ActivityView } from "@minu/channels-core";
 
-const views = ["all", "mentions", "threads"] as const;
+const views = ["all", "mentions", "threads", "unread"] as const;
 type ActivityViewState = { key: string; identityId: string; workspaceId: string; view: ActivityView; pages: number; top: number };
 
 export function ActivityPage() {
@@ -61,7 +61,7 @@ export function ActivityPage() {
   }, [viewKey, pageCount, needsMore, session.isSuccess, activity.isSuccess, saveView]);
   return <section ref={scrollRef} onScroll={saveView} className="minu-scroll h-full overflow-y-auto p-5" aria-labelledby="activity-heading">
     <h1 id="activity-heading" className="mb-5 text-xl font-semibold">Activity</h1>
-    <div role="tablist" aria-label="Activity views" className="mb-4 flex gap-1 border-b border-[var(--border)]">
+    <div role="tablist" aria-label="Activity views" className="mb-4 flex gap-1 overflow-x-auto border-b border-[var(--border)]">
       {views.map(tab => <Link key={tab} id={`activity-tab-${tab}`} role="tab" aria-selected={view === tab} aria-controls="activity-feed"
         tabIndex={view === tab ? 0 : -1} to="/app/workspaces/$workspaceId/activity" params={{ workspaceId }}
         search={{ view: tab === "all" ? undefined : tab }} onClick={saveView}
@@ -75,14 +75,15 @@ export function ActivityPage() {
           void navigate({ to: "/app/workspaces/$workspaceId/activity", params: { workspaceId }, search: { view: next === "all" ? undefined : next } });
           document.getElementById(`activity-tab-${next}`)?.focus();
         }}
-        className={`border-b-2 px-3 py-2 text-sm capitalize ${view === tab ? "border-[var(--accent)] font-semibold" : "border-transparent text-[var(--muted)]"}`}>{tab[0].toUpperCase() + tab.slice(1)}</Link>)}
+        className={`shrink-0 border-b-2 px-3 py-2 text-sm capitalize ${view === tab ? "border-[var(--accent)] font-semibold" : "border-transparent text-[var(--muted)]"}`}>{tab[0].toUpperCase() + tab.slice(1)}</Link>)}
     </div>
     <div id="activity-feed" role="tabpanel" aria-labelledby={`activity-tab-${view}`}>
     {session.isError || activity.isError ? <div role="alert">
       <p>Unable to load Activity.</p>
       <button className="button-secondary" onClick={() => void (session.isError ? session.refetch() : activity.refetch())}>Retry</button>
     </div> : session.isPending || activity.isPending ? <p role="status">Loading Activity…</p> : <>
-      {!items.length ? <p className="text-sm text-[var(--muted)]">No activity yet.</p> : <ul className="divide-y divide-[var(--border)]">
+      {view === "unread" ? <p className="mb-3 text-sm text-[var(--muted)]">All unread messages in this Workspace, including conversations and threads.</p> : null}
+      {!items.length ? <p className="text-sm text-[var(--muted)]">{view === "unread" ? "You’re all caught up." : "No activity yet."}</p> : <ul className="divide-y divide-[var(--border)]">
         {items.map(item => <li key={item.parentConversationId ? item.conversationId : item.id} data-activity-id={item.id} data-activity-conversation={item.conversationId}>
           <Link onClick={saveView} to="/app/workspaces/$workspaceId/conversations/$conversationId"
             params={{ workspaceId: item.workspaceId, conversationId: item.parentConversationId ?? item.conversationId }}
@@ -97,7 +98,7 @@ export function ActivityPage() {
               {(item.unreadCount ?? 0) > 0 ? <span className="ml-auto rounded-full bg-[var(--accent)] px-1.5 text-xs font-semibold text-white" aria-label={`${item.unreadCount} unread notification${item.unreadCount === 1 ? "" : "s"}`}>{item.unreadCount}</span> : null}
               <time dateTime={item.createdAt} className="text-xs text-[var(--muted)]">{new Date(item.createdAt).toLocaleString()}</time>
             </div>
-            <p className="mt-1 text-xs text-[var(--muted)]">{item.kind === "mention" ? "Mention" : "Thread reply"} · {item.channelName}{item.threadPreview !== undefined ? ` · ${item.threadPreview || item.conversationName}` : ""}</p>
+            <p className="mt-1 text-xs text-[var(--muted)]">{item.kind === "mention" ? "Mention" : item.kind === "thread-reply" ? "Thread reply" : "Message"} · {item.channelName}{item.threadPreview !== undefined ? ` · ${item.threadPreview || item.conversationName}` : ""}</p>
             <p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.preview}</p>
           </Link>
         </li>)}

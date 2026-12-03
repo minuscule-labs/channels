@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, chmod } from "node:fs/promises";
+import { mkdir, chmod, writeFile, readdir, lstat, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import { browserAdapter } from "./browser-native.ts";
@@ -22,6 +22,8 @@ export class BrowserSessions {
   private closingContexts = new Map<string, Promise<void>>();
   private sessions = new Map<string, Session>();
   private closed = false;
+  private creationGeneration = 0;
+  private readonly deletionFences = new Set<string>();
   private creations = 0;
   private creatingByScope = new Map<string, number>();
   constructor(private readonly root: string, private readonly adapter = browserAdapter) {}
@@ -29,11 +31,17 @@ export class BrowserSessions {
   list(scope: TerminalSessionScope) { return [...this.sessions.values()].filter(s => key(s.scope) === key(scope)).map(s => ({ ...s.view })); }
   private require(scope: TerminalSessionScope, id: string): Session { const s = this.sessions.get(id); if (!s || key(s.scope) !== key(scope)) throw new TerminalSessionError("Browser session unavailable in this scope", 404); return s; }
   control(scope: TerminalSessionScope, id: string) { return this.require(scope, id).control; }
-  async create(scope: TerminalSessionScope, authorize: () => Promise<void>): Promise<ManagedBrowserView> {
+  creationVersion(): number { return this.creationGeneration; }
+  private checkCreation(scope: TerminalSessionScope, version: number) {
+    if (this.closed || version !== this.creationGeneration || this.deletionFences.has(scope.conversationId)) throw new TerminalSessionError("Browser scope changed; retry", 409);
+  }
+  async create(scope: TerminalSessionScope, authorize: () => Promise<void>, version = this.creationGeneration): Promise<ManagedBrowserView> {
+    this.checkCreation(scope, version);
+    const admitted = async () => { await authorize(); this.checkCreation(scope, version); };
     const scopeKey = key(scope), count = this.creatingByScope.get(scopeKey) ?? 0;
     if (count + this.list(scope).filter(s => s.state === "running").length >= 4 || [...this.sessions.values()].filter(s => s.view.state === "running").length + this.creations >= 16 || this.creations >= 4) throw new TerminalSessionError("Browser creation queue full", 409);
     this.creations++; this.creatingByScope.set(scopeKey, count + 1);
-    try { return await this.createPage(scope, authorize); } finally { this.creations--; const remaining = (this.creatingByScope.get(scopeKey) ?? 1) - 1; if (remaining) this.creatingByScope.set(scopeKey, remaining); else this.creatingByScope.delete(scopeKey); }
+    try { return await this.createPage(scope, admitted); } finally { this.creations--; const remaining = (this.creatingByScope.get(scopeKey) ?? 1) - 1; if (remaining) this.creatingByScope.set(scopeKey, remaining); else this.creatingByScope.delete(scopeKey); }
   }
   private async createPage(scope: TerminalSessionScope, authorize: () => Promise<void>): Promise<ManagedBrowserView> {
     for (const [id, session] of this.sessions) if (session.view.state === "closed") this.sessions.delete(id);
@@ -64,6 +72,7 @@ export class BrowserSessions {
       const flight = (async () => {
         const directory = join(this.root, createHash("sha256").update(contextKey).digest("hex"));
         await mkdir(directory, { recursive: true, mode: 0o700 }); await chmod(directory, 0o700);
+        await writeFile(`${directory}.scope.json`, JSON.stringify(scope), { mode: 0o600 });
         await authorize();
         const context = await adapter.chromium!.launchPersistentContext(directory, {
           headless: true, chromiumSandbox: true, viewport: { width: 1024, height: 720 },
@@ -185,6 +194,43 @@ export class BrowserSessions {
       default: throw new TerminalSessionError("Unsupported browser action", 400);
     }
     return { ok: true };
+  }
+  private assertConversationsIdle(ids: string[]) {
+    if ([...this.creatingByScope].some(([scope, count]) => count && ids.includes(JSON.parse(scope)[2]))
+      || [...this.sessions.values()].some(session => ids.includes(session.scope.conversationId) && session.view.state === "running")) {
+      throw new TerminalSessionError("Close this Conversation's browser pages before deleting it", 409);
+    }
+  }
+  fenceConversationDeletion(ids: string[]): () => void {
+    this.assertConversationsIdle(ids);
+    this.creationGeneration++;
+    for (const id of ids) this.deletionFences.add(id);
+    return () => { for (const id of ids) this.deletionFences.delete(id); };
+  }
+  async purgeConversations(ids: string[]): Promise<void> {
+    const release = this.fenceConversationDeletion(ids);
+    try {
+      // Sidecars retain ownership across host recreation; paths always derive from
+      // the verified scope hash, never from user-provided filesystem input.
+      let names: string[];
+      try { names = await readdir(this.root); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+      for (const name of names.filter(name => /^[a-f0-9]{64}\.scope\.json$/.test(name))) {
+        const metadataPath = join(this.root, name), stat = await lstat(metadataPath);
+        if (!stat.isFile() || stat.size > 8192 || (stat.mode & 0o077) || stat.uid !== process.getuid?.()) throw new TerminalSessionError("Private browser profile metadata unavailable", 409);
+        const scope = JSON.parse(await readFile(metadataPath, "utf8")) as TerminalSessionScope;
+        if (![scope.identityId, scope.workspaceId, scope.conversationId].every(value => typeof value === "string" && /^[\w-]{1,200}$/.test(value))) throw new TerminalSessionError("Private browser profile scope invalid", 409);
+        const scopeKey = key(scope), digest = createHash("sha256").update(scopeKey).digest("hex");
+        if (name !== `${digest}.scope.json`) throw new TerminalSessionError("Private browser profile scope invalid", 409);
+        if (!ids.includes(scope.conversationId)) continue;
+        await this.closingContexts.get(scopeKey);
+        const context = this.contexts.get(scopeKey);
+        if (context) await (await context).close();
+        this.contexts.delete(scopeKey);
+        await rm(join(this.root, digest), { recursive: true, force: true });
+        await rm(metadataPath);
+      }
+      for (const [id, session] of this.sessions) if (ids.includes(session.scope.conversationId)) this.sessions.delete(id);
+    } finally { release(); }
   }
   async close(): Promise<void> { this.closed = true; await Promise.all([...this.contexts.values()].map(async p => { await (await p).close(); }).map(p => p.catch(() => undefined))); this.contexts.clear(); }
 }

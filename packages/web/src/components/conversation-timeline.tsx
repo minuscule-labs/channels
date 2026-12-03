@@ -1,18 +1,41 @@
 import type { LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import { hasChannelMentionCollision } from "@minu/channels-core/mentions";
-import { AlertCircle, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
-import { useId, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { AlertCircle, ChevronDown, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
+import { useCallback, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ThreadUnreadBadge } from "./thread-unread-badge";
+import { threadDisplayName } from "../lib/thread-display-name";
 import { shortId } from "../lib/messages";
 import { participantHandle, participantLabel } from "../lib/participants";
 import { projectTimeline, type TimelineRow } from "../lib/timeline";
+import { groupTurnFailureNotices, summarizeFailedAgents } from "../lib/turn-failure-notices";
 import { MessageImages } from "./message-images";
 import { MessageMarkdown } from "./message-markdown";
 import type { DeliveredMessage } from "../lib/steering-contract";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 
 type BroadcastTargetLabel = "@channel" | "@conversation";
+type OpenThread = (message: ConversationMessage, trigger: HTMLButtonElement, thread?: ConversationThread) => void;
+
+function MessageThreadLink({ message, thread, unread, onOpen }: {
+  message: ConversationMessage;
+  thread: ConversationThread;
+  unread?: number;
+  onOpen: OpenThread;
+}) {
+  const unreadId = useId();
+  return <button data-thread-navigation type="button"
+    className="mt-2 inline-flex max-w-full items-center gap-2 rounded text-left hover:underline"
+    onClick={event => onOpen(message, event.currentTarget, thread)}
+    aria-label={thread.thread.task ? `Open thread ${threadDisplayName(thread)} for message ${message.sequence}`
+      : `Open thread for message ${message.sequence}`}
+    aria-describedby={`${unreadId}-count${unread ? ` ${unreadId}` : ""}`}>
+    <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+    <span className="min-w-0 break-words text-xs leading-5 text-[var(--accent)]">{threadDisplayName(thread)}</span>
+    <span id={`${unreadId}-count`} className="shrink-0 text-xs leading-5 text-[var(--accent)]">{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
+    <ThreadUnreadBadge id={unreadId} count={unread} />
+  </button>;
+}
 
 /** Viewer-specific slots a delivery wrapper may fill; the row owns their placement. */
 export interface MessageRowParts {
@@ -38,7 +61,7 @@ function MessageRow({
   participants,
   continuation,
   broadcastTargetLabel,
-  thread,
+  threads = [],
   threadUnread,
   onOpenThread,
   onCopy,
@@ -46,9 +69,9 @@ function MessageRow({
   renderMessageDelivery,
 }: {
   renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
-  thread?: ConversationThread;
-  threadUnread?: number;
-  onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  threads?: ConversationThread[];
+  threadUnread?: ReadonlyMap<string, { count: number }>;
+  onOpenThread?: OpenThread;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   message: ConversationMessage;
@@ -57,7 +80,7 @@ function MessageRow({
   broadcastTargetLabel: BroadcastTargetLabel;
 }) {
   const actionsTriggerRef = useRef<HTMLButtonElement>(null);
-  const unreadId = useId();
+  const thread = threads.find(candidate => !candidate.thread.task);
   const openingThread = useRef(false);
   const afterMenu = useRef<() => void>(undefined);
   const author = participants.find(({ id }) => id === message.participantId);
@@ -95,7 +118,6 @@ function MessageRow({
           {!continuation ? (
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <strong className="text-sm">{participantLabel(author, message.participantId)}</strong>
-              <span className="font-mono text-[10px] text-[var(--muted)]">#{message.sequence}</span>
               <time className="text-[11px] text-[var(--muted)]" dateTime={message.createdAt}>{timestamp}</time>
             </div>
           ) : null}
@@ -108,18 +130,10 @@ function MessageRow({
             <MessageImages attachments={message.attachments ?? []} conversationId={message.conversationId} />
           </div>
           {footer}
-          {onOpenThread && thread ? <button
-            data-thread-navigation
-            type="button"
-            className="mt-2 inline-flex items-center gap-2 rounded hover:underline"
-            onClick={(event) => onOpenThread(message, event.currentTarget)}
-            aria-label={`Open thread for message ${message.sequence}: ${thread.replyCount} replies`}
-            aria-describedby={threadUnread ? unreadId : undefined}
-          >
-            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-            <span className="text-xs leading-5 text-[var(--accent)]">{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
-            <ThreadUnreadBadge id={unreadId} count={threadUnread} />
-          </button> : null}
+          {onOpenThread && threads.length ? <div className="flex flex-col items-start">
+            {threads.map(child => <MessageThreadLink key={child.id} message={message} thread={child}
+              unread={threadUnread?.get(child.id)?.count} onOpen={onOpenThread} />)}
+          </div> : null}
         </div>
         {status || onOpenThread || onCopy || menuItems ? <div data-message-controls className="flex shrink-0 items-start gap-1 self-start">
           {status ? <div className="flex h-9 items-center whitespace-nowrap text-[11px]">{status}</div> : null}
@@ -147,7 +161,7 @@ function MessageRow({
                 if (!actionsTriggerRef.current) return;
                 // New threads open asynchronously; keep focus recoverable if creation fails.
                 openingThread.current = Boolean(thread);
-                onOpenThread(message, actionsTriggerRef.current);
+                onOpenThread(message, actionsTriggerRef.current, thread);
               }}>
                 {thread ? "Open thread" : "Start thread"}
               </DropdownMenuItem> : null}
@@ -170,11 +184,11 @@ function MessageRow({
   }) ?? render({});
 }
 
-function TimelineRowView({ row, participants, broadcastTargetLabel, thread, threadUnread, onOpenThread, onCopy, canStartThread, renderMessageDelivery }: {
+function TimelineRowView({ row, participants, broadcastTargetLabel, threads, threadUnread, onOpenThread, onCopy, canStartThread, renderMessageDelivery }: {
   renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
-  thread?: ConversationThread;
-  threadUnread?: number;
-  onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  threads?: ConversationThread[];
+  threadUnread?: ReadonlyMap<string, { count: number }>;
+  onOpenThread?: OpenThread;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   row: TimelineRow;
@@ -192,8 +206,14 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, thread, thre
       </div>
     );
   }
-  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} thread={thread} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />;
+  return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} threads={threads} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />;
 }
+
+function failureTimestamp(failedAt: string) {
+  return new Date(failedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+const failureBox = "mx-auto flex w-full max-w-3xl items-start gap-3 rounded-lg border border-[var(--danger)]/30 bg-[var(--panel)] px-3 py-2.5";
 
 function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
   notice: LocalTurnFailureNotice;
@@ -201,7 +221,7 @@ function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
   onViewDetails?(identityId: string, trigger: HTMLButtonElement, notice: LocalTurnFailureNotice): void;
 }) {
   const name = notice.participant.displayLabel;
-  const timestamp = new Date(notice.failedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const timestamp = failureTimestamp(notice.failedAt);
   const content = <>
     <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" />
     <span className="min-w-0 flex-1">
@@ -212,7 +232,7 @@ function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
       <span className="mt-1 block text-[11px] text-[var(--muted)]">A Runtime turn failed. {canOpenDetails ? <span className="font-medium text-[var(--text)] underline underline-offset-2">View details</span> : "An owner or admin can review the details."}</span>
     </span>
   </>;
-  const box = "mx-auto flex w-full max-w-3xl items-start gap-3 rounded-lg border border-[var(--danger)]/30 bg-[var(--panel)] px-3 py-2.5";
+  const box = failureBox;
   return <div className="px-4 sm:px-6">
     {canOpenDetails && onViewDetails ? <button
       type="button"
@@ -220,6 +240,61 @@ function TurnFailureNoticeRow({ notice, canOpenDetails, onViewDetails }: {
       aria-label={`View Runtime issue details for ${name}`}
       onClick={(event) => onViewDetails(notice.participant.identityId, event.currentTarget, notice)}
     >{content}</button> : <article className={`${box} my-2`} role="status" aria-label={`Issue notice for ${name}`}>{content}</article>}
+  </div>;
+}
+
+/** One compact notice per triggering message when several agents failed on it. */
+function TurnFailureNoticeGroup({ notices, expanded, onToggle, canOpenDetails, onViewDetails }: {
+  notices: LocalTurnFailureNotice[];
+  expanded: boolean;
+  onToggle(): void;
+  canOpenDetails: boolean;
+  onViewDetails?(identityId: string, trigger: HTMLButtonElement, notice: LocalTurnFailureNotice): void;
+}) {
+  const listId = useId();
+  const count = notices.length;
+  const latest = notices.reduce((current, notice) => notice.failedAt > current ? notice.failedAt : current, notices[0]!.failedAt);
+  const detailsAvailable = canOpenDetails && !!onViewDetails;
+  return <div className="px-4 sm:px-6">
+    <article className={`${failureBox} my-2`} aria-label={`Issue notices for ${count} agents`}>
+      <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <strong className="text-xs text-[var(--danger)]">Something went wrong with {count} agents</strong>
+          <time className="text-[10px] text-[var(--muted)]" dateTime={latest}>{failureTimestamp(latest)}</time>
+        </div>
+        <p className="mt-1 text-[11px] text-[var(--muted)]">
+          Runtime turns failed for {summarizeFailedAgents(notices)}.{detailsAvailable ? null : " An owner or admin can review the details."}
+        </p>
+        <button
+          type="button"
+          className="mt-1.5 inline-flex items-center gap-1 rounded text-[11px] font-medium text-[var(--text)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={onToggle}
+        >
+          <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
+          {expanded ? `Hide ${count} issues` : `Show ${count} issues`}
+        </button>
+        <ul id={listId} hidden={!expanded} aria-label="Agents with issues" className="mt-2 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+          {notices.map(notice => {
+            const name = notice.participant.displayLabel;
+            return <li key={`${notice.participant.identityId}:${notice.failedAt}`} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5 text-[11px]">
+              <span className="min-w-0 truncate font-medium text-[var(--text)]">{name}</span>
+              <span className="flex items-baseline gap-3">
+                <time className="text-[10px] text-[var(--muted)]" dateTime={notice.failedAt}>{failureTimestamp(notice.failedAt)}</time>
+                {detailsAvailable ? <button
+                  type="button"
+                  className="rounded font-medium text-[var(--text)] underline underline-offset-2 hover:text-[var(--danger)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                  aria-label={`View Runtime issue details for ${name}`}
+                  onClick={(event) => onViewDetails!(notice.participant.identityId, event.currentTarget, notice)}
+                >View details</button> : null}
+              </span>
+            </li>;
+          })}
+        </ul>
+      </div>
+    </article>
   </div>;
 }
 
@@ -242,7 +317,7 @@ export function ConversationTimeline({
   renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
   threads?: ConversationThread[];
   threadUnread?: ReadonlyMap<string, { count: number }>;
-  onOpenThread?(message: ConversationMessage, trigger: HTMLButtonElement): void;
+  onOpenThread?: OpenThread;
   onCopy?(message: ConversationMessage, kind: "link" | "message"): void;
   canStartThread?: boolean;
   hideEmptyState?: boolean;
@@ -254,36 +329,46 @@ export function ConversationTimeline({
   onViewIssueDetails?(identityId: string, trigger: HTMLButtonElement, notice: LocalTurnFailureNotice): void;
 }) {
   const rows = useMemo(() => projectTimeline(messages), [messages]);
-  const threadsByRoot = useMemo(() => new Map(threads.map((thread) => [thread.thread.rootMessageId, thread])), [threads]);
+  const threadsByRoot = useMemo(() => {
+    const byRoot = new Map<string, ConversationThread[]>();
+    for (const thread of threads) {
+      const children = byRoot.get(thread.thread.rootMessageId) ?? [];
+      children.push(thread);
+      byRoot.set(thread.thread.rootMessageId, children);
+    }
+    return byRoot;
+  }, [threads]);
   // Broadcast names follow the live roster; historical identities only label authors/recipients.
   const broadcastTargetLabel = hasChannelMentionCollision(participants) ? "@conversation" : "@channel";
-  const notices = useMemo(() => [...turnFailureNotices].sort((left, right) =>
-    left.failedAt.localeCompare(right.failedAt) || left.triggerSequence - right.triggerSequence), [turnFailureNotices]);
+  const noticesByTrigger = useMemo(() => groupTurnFailureNotices(messages, turnFailureNotices), [messages, turnFailureNotices]);
+  // Expansion is view-local and keyed by the unique trigger message ID, never persisted.
+  const [expandedIssueGroups, setExpandedIssueGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleIssueGroup = useCallback((messageId: string) => setExpandedIssueGroups(current => {
+    const next = new Set(current);
+    if (!next.delete(messageId)) next.add(messageId);
+    return next;
+  }), []);
   const timelineItems = useMemo(() => {
-    const byTriggerSequence = new Map<number, LocalTurnFailureNotice[]>();
-    for (const notice of notices) {
-      const group = byTriggerSequence.get(notice.triggerSequence) ?? [];
-      group.push(notice);
-      byTriggerSequence.set(notice.triggerSequence, group);
-    }
-    const inserted = new Set<LocalTurnFailureNotice>();
-    const items: Array<{ kind: "row"; row: TimelineRow } | { kind: "issue"; notice: LocalTurnFailureNotice }> = [];
+    const items: Array<
+      | { kind: "row"; row: TimelineRow }
+      | { kind: "issue"; notice: LocalTurnFailureNotice }
+      | { kind: "issue-group"; messageId: string; notices: LocalTurnFailureNotice[] }
+    > = [];
     for (const row of rows) {
       items.push({ kind: "row", row });
       if (row.kind !== "message") continue;
-      for (const notice of byTriggerSequence.get(row.message.sequence) ?? []) {
-        items.push({ kind: "issue", notice });
-        inserted.add(notice);
-      }
-    }
-    for (const notice of notices) {
-      if (!inserted.has(notice)) items.push({ kind: "issue", notice });
+      const group = noticesByTrigger.get(row.message.sequence);
+      if (!group?.length) continue;
+      items.push(group.length === 1
+        ? { kind: "issue", notice: group[0]! }
+        : { kind: "issue-group", messageId: row.message.id, notices: group });
     }
     return items;
-  }, [notices, rows]);
+  }, [noticesByTrigger, rows]);
 
-  if (hideEmptyState && !rows.length && !notices.length) return null;
-  if (!rows.length && !notices.length) {
+  const hasNotices = noticesByTrigger.size > 0;
+  if (hideEmptyState && !rows.length && !hasNotices) return null;
+  if (!rows.length && !hasNotices) {
     return (
       <div className="grid min-h-full place-items-center p-6">
         <div className="empty-state max-w-md text-center">
@@ -299,12 +384,19 @@ export function ConversationTimeline({
     <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation messages">
       {timelineItems.map((item) => item.kind === "row"
         ? <TimelineRowView key={item.row.id} row={item.row} participants={attributionParticipants} broadcastTargetLabel={broadcastTargetLabel}
-          thread={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
-          threadUnread={item.row.kind === "message" ? threadUnread?.get(threadsByRoot.get(item.row.message.id)?.id ?? "")?.count : undefined}
+          threads={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
+          threadUnread={threadUnread}
           onOpenThread={onOpenThread} onCopy={onCopy} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />
-        : <TurnFailureNoticeRow
+        : item.kind === "issue" ? <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}
           notice={item.notice}
+          canOpenDetails={canOpenIssueDetails}
+          onViewDetails={onViewIssueDetails}
+        /> : <TurnFailureNoticeGroup
+          key={`issues:${item.messageId}`}
+          notices={item.notices}
+          expanded={expandedIssueGroups.has(item.messageId)}
+          onToggle={() => toggleIssueGroup(item.messageId)}
           canOpenDetails={canOpenIssueDetails}
           onViewDetails={onViewIssueDetails}
         />)}

@@ -1,3 +1,4 @@
+import type { PendingMessageBatch } from "./message-batches.ts";
 import { createResourceId, type ConversationClient } from "@minu/channels-core";
 import { randomUUID } from "node:crypto";
 import { getManagedRuntimeSession, resumeManagedRuntimeSession } from "./managed-sessions.ts";
@@ -127,6 +128,8 @@ export type RuntimeSessionCleanupErrorCategory =
   | "operation_failed";
 
 export interface RuntimeSessionActivation {
+  /** Native delegation declarations are fixed at Runtime session creation. */
+  nativeTaskToolVersion?: number;
   origin?: RuntimeSessionHistoryOrigin;
   conversationSequence?: number;
   contextMode?: RuntimeSessionContextMode;
@@ -135,6 +138,7 @@ export interface RuntimeSessionActivation {
 
 /** Private activation metadata. Legacy native ids are intentionally not copied into this history. */
 export interface RuntimeSessionHistoryRecord {
+  nativeTaskToolVersion?: number;
   id: string;
   workspaceId: string;
   conversationId: string;
@@ -731,12 +735,11 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
   }
 
   private assertManagedSessionReusable(binding: ConversationAgentBindingRecord): void {
-    if (binding.runtimeOwnerId === undefined) return;
     const retired = [...this.sessionHistory.values()].find((record) =>
       record.mapping === "managed"
       && record.state === "retired"
       && record.runtimeAdapter === binding.runtimeAdapter
-      && record.runtimeOwnerId === binding.runtimeOwnerId
+      && (binding.runtimeOwnerId === undefined || record.runtimeOwnerId === binding.runtimeOwnerId)
       && record.managedSessionId === binding.runtimeSessionId
       && (record.retentionStatus !== "retained"
         || record.cleanupStatus === "pending"
@@ -765,6 +768,7 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
       state: "active",
       origin: activation?.origin ?? (managed ? "started" : "migrated"),
       contextMode: activation?.contextMode ?? "with_context",
+      nativeTaskToolVersion: activation?.nativeTaskToolVersion,
       ...(activation?.authoredContext !== undefined ? { authoredContext: structuredClone(activation.authoredContext) } : {}),
       conversationSequenceAtActivation: activation?.conversationSequence,
       activatedAt: binding.updatedAt,
@@ -1011,6 +1015,21 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
     return copyBinding(binding);
   }
 
+  private readonly pendingMessageBatches = new Map<string, PendingMessageBatch>();
+  async getPendingMessageBatch(conversationId: string, participantId: string, scope: string) {
+    const value = this.pendingMessageBatches.get(JSON.stringify([conversationId, participantId, scope]));
+    return value && structuredClone(value);
+  }
+  async reservePendingMessageBatch(batch: PendingMessageBatch) {
+    const key = JSON.stringify([batch.conversationId, batch.participantId, batch.scope]);
+    if (!this.pendingMessageBatches.has(key)) this.pendingMessageBatches.set(key, structuredClone(batch));
+    return structuredClone(this.pendingMessageBatches.get(key)!);
+  }
+  async clearPendingMessageBatch(batch: PendingMessageBatch) {
+    const key = JSON.stringify([batch.conversationId, batch.participantId, batch.scope]);
+    if (this.pendingMessageBatches.get(key)?.triggerMessageId === batch.triggerMessageId) this.pendingMessageBatches.delete(key);
+  }
+
   async getCursor(conversationId: string, participantId: string): Promise<number> {
     return this.cursors.get(`${conversationId}:${participantId}`) ?? 0;
   }
@@ -1018,6 +1037,10 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
   async setCursor(conversationId: string, participantId: string, sequence: number): Promise<void> {
     const key = `${conversationId}:${participantId}`;
     this.cursors.set(key, Math.max(this.cursors.get(key) ?? 0, sequence));
+    for (const [batchKey, batch] of this.pendingMessageBatches) {
+      if (batch.conversationId === conversationId && batch.participantId === participantId
+        && batch.triggerSequence <= this.cursors.get(key)!) this.pendingMessageBatches.delete(batchKey);
+    }
   }
 
   async recordTurnFailure(input: TurnFailureDiagnosticInput): Promise<void> {
@@ -1345,6 +1368,7 @@ export class LocalRelayDirectory {
   }
 
   async bindAgent(input: {
+    nativeTaskToolVersion?: number;
     conversationId: string;
     agentIdentityId: string;
     runtimeAdapter: string;
@@ -1396,10 +1420,12 @@ export class LocalRelayDirectory {
       conversationSequence: input.conversationSequenceAtActivation,
       contextMode: input.contextMode,
       authoredContext: input.authoredContext,
+      nativeTaskToolVersion: input.nativeTaskToolVersion,
     });
   }
 
   async replaceSession(input: {
+    nativeTaskToolVersion?: number;
     bindingId: string;
     expectedGeneration: number;
     runtimeAdapter: string;
@@ -1423,6 +1449,7 @@ export class LocalRelayDirectory {
         conversationSequence: input.conversationSequenceAtActivation,
         contextMode: input.contextMode,
         authoredContext: input.authoredContext,
+        nativeTaskToolVersion: input.nativeTaskToolVersion,
       },
       input.recoveryLeaseOwner,
     );

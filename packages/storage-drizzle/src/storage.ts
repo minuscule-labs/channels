@@ -19,6 +19,7 @@ import type {
   ConversationLifecycle,
   ConversationMessage,
   ConversationMetadata,
+  ConversationThread,
   ConversationRosterUpdateResult,
   ConversationStorage,
   Identity,
@@ -64,8 +65,8 @@ async function sealThreadContext(transaction: Transaction, parentId: string, con
   }
 }
 
-function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<ConversationMetadata, "thread" | "agentTaskPolicy"> {
-  return { ...(row.agentTaskPolicy === "allowed" ? { agentTaskPolicy: "allowed" as const } : {}), ...(row.parentConversationId && row.rootMessageId ? {
+function threadMetadata(row: typeof schema.conversations.$inferSelect): Pick<ConversationMetadata, "thread" | "agentTaskPolicy" | "deletionPending"> {
+  return { ...(row.deletionPending ? { deletionPending: true } : {}), ...(row.agentTaskPolicy === "allowed" ? { agentTaskPolicy: "allowed" as const } : {}), ...(row.parentConversationId && row.rootMessageId ? {
     thread: {
       parentConversationId: row.parentConversationId,
       rootMessageId: row.rootMessageId,
@@ -296,12 +297,17 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       await client.execute("PRAGMA busy_timeout = 5000");
     }
     const database = drizzle(client, { schema });
-    await migrate(database, {
-      migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
-    });
-    // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
-    await backfillMessageSearchText(client);
-    return new DrizzleLibSqlConversationStorage(client, database, options.url);
+    try {
+      await migrate(database, {
+        migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
+      });
+      // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
+      await backfillMessageSearchText(client);
+      return new DrizzleLibSqlConversationStorage(client, database, options.url);
+    } catch (error) {
+      client.close();
+      throw error;
+    }
   }
 
   async createIdentity(identity: Identity): Promise<Identity> {
@@ -577,6 +583,62 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     return await this.getConversationMetadata(conversationId);
   }
 
+  async getConversationDeletionReceipt(conversationId: string): Promise<{ workspaceId: string } | undefined> {
+    const rows = await this.database.select({ workspaceId: schema.deletedConversations.workspaceId }).from(schema.deletedConversations)
+      .where(eq(schema.deletedConversations.id, conversationId)).limit(1);
+    return rows[0];
+  }
+
+  async listPendingConversationDeletions(): Promise<string[]> {
+    const rows = await this.database.select({ id: schema.conversations.id }).from(schema.conversations).where(and(
+      isNull(schema.conversations.parentConversationId), eq(schema.conversations.deletionPending, true),
+    ));
+    return rows.map(row => row.id);
+  }
+
+  async claimConversationDeletion(conversationId: string, actorIdentityId: string, confirmedName: string) {
+    return this.database.transaction(async tx => {
+      const [parent] = await tx.select().from(schema.conversations).where(and(eq(schema.conversations.id, conversationId),
+        isNull(schema.conversations.parentConversationId), eq(schema.conversations.name, confirmedName))).limit(1);
+      if (!parent?.workspaceId) return undefined;
+      const [authority] = await tx.select({ id: schema.identities.id }).from(schema.identities).innerJoin(schema.workspaceMembers,
+        and(eq(schema.workspaceMembers.identityId, schema.identities.id), eq(schema.workspaceMembers.workspaceId, parent.workspaceId)))
+        .where(and(eq(schema.identities.id, actorIdentityId), eq(schema.identities.type, "human"), eq(schema.identities.status, "active"),
+          eq(schema.workspaceMembers.status, "active"), inArray(schema.workspaceMembers.accessRole, ["owner", "admin"]))).limit(1);
+      const [lifecycle] = await tx.select().from(schema.conversationLifecycles).where(eq(schema.conversationLifecycles.conversationId, conversationId));
+      if (!authority || lifecycle?.state !== "settled") return undefined;
+      const rows = await tx.select({ id: schema.conversations.id }).from(schema.conversations).where(or(
+        eq(schema.conversations.id, conversationId), eq(schema.conversations.parentConversationId, conversationId)));
+      const conversationIds = rows.map(row => row.id);
+      await tx.update(schema.conversations).set({ deletionPending: true }).where(inArray(schema.conversations.id, conversationIds));
+      const attachments = await tx.update(schema.conversationAttachments).set({ status: "deleting" }).where(
+        inArray(schema.conversationAttachments.conversationId, conversationIds)).returning({ id: schema.conversationAttachments.id });
+      return { conversationIds, attachmentIds: attachments.map(a => a.id) };
+    });
+  }
+
+  async getConversationDeletionClaim(conversationId: string) {
+    const [parent] = await this.database.select().from(schema.conversations).where(and(eq(schema.conversations.id, conversationId), isNull(schema.conversations.parentConversationId)));
+    if (!parent?.deletionPending) return undefined;
+    const scopes = await this.database.select({ id: schema.conversations.id }).from(schema.conversations).where(or(eq(schema.conversations.id, conversationId), eq(schema.conversations.parentConversationId, conversationId)));
+    const conversationIds = scopes.map(c => c.id);
+    const attachments = await this.database.select({ id: schema.conversationAttachments.id }).from(schema.conversationAttachments).where(inArray(schema.conversationAttachments.conversationId, conversationIds));
+    return { conversationIds, attachmentIds: attachments.map(a => a.id) };
+  }
+
+  async completeConversationDeletion(conversationId: string): Promise<void> {
+    await this.database.transaction(async tx => {
+      const [parent] = await tx.select().from(schema.conversations).where(and(eq(schema.conversations.id, conversationId), isNull(schema.conversations.parentConversationId)));
+      if (!parent?.deletionPending) return;
+      const scope = await tx.select({ id: schema.conversations.id, workspaceId: schema.conversations.workspaceId }).from(schema.conversations).where(or(
+        eq(schema.conversations.id, conversationId), eq(schema.conversations.parentConversationId, conversationId)));
+      const ids = scope.map(c => c.id);
+      await tx.insert(schema.deletedConversations).values(scope.map(c => ({ id: c.id, workspaceId: c.workspaceId ?? "legacy-default-workspace" }))).onConflictDoNothing();
+      await tx.delete(schema.steeringIntents).where(inArray(schema.steeringIntents.conversationId, ids));
+      await tx.delete(schema.conversations).where(inArray(schema.conversations.id, ids));
+    });
+  }
+
   async createConversation(conversation: Conversation): Promise<Conversation> {
     if (conversation.thread?.task) throw new ThreadTaskUnavailableError("Focused tasks require their atomic commit");
     const folderId = conversation.folderId ?? null;
@@ -673,15 +735,15 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     });
   }
 
-  async commitFocusedThread({ candidate, seed, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
+  async commitFocusedThread({ candidate, requestKey, fingerprint }: FocusedTaskCommit): Promise<FocusedTaskReceipt> {
     const task = candidate.thread?.task;
     if (!task || !candidate.thread || candidate.messages.length || candidate.folderId != null
-      || seed.conversationId !== candidate.id || seed.id !== task.seedMessageId || seed.participantId !== task.creatorIdentityId || seed.to.length) throw new ThreadTaskUnavailableError();
+      || task.inputMessageId !== candidate.thread.rootMessageId) throw new ThreadTaskUnavailableError();
     const outcome = await this.taskWrite(async transaction => {
       const parentId = candidate.thread!.parentConversationId;
       const parent = await this.taskAuthority(transaction, parentId, task.creatorIdentityId, task.agentIdentityId);
       if ((parent.actor_type === "human" ? "human" : "agent") !== task.initiator || candidate.workspaceId !== parent.workspace_id
-        || !(await transaction.execute({ sql: "SELECT id FROM messages WHERE conversation_id=? AND id=?", args: [parentId, candidate.thread!.rootMessageId] })).rows.length) throw new ThreadTaskUnavailableError();
+        || !(await transaction.execute({ sql: "SELECT id FROM messages WHERE conversation_id=? AND id=?", args: [parentId, task.inputMessageId] })).rows.length) throw new ThreadTaskUnavailableError();
       const existing = (await transaction.execute({ sql: "SELECT id,task_fingerprint FROM conversations WHERE task_request_key=?", args: [requestKey] })).rows[0];
       if (existing) {
         if (existing.task_fingerprint !== fingerprint) throw new ThreadTaskConflictError("Task retry content changed");
@@ -695,16 +757,13 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       await sealThreadContext(transaction, parentId, candidate.thread!.context);
       await transaction.execute({ sql: `INSERT INTO conversations (id,workspace_id,name,created_at,next_sequence,roster_revision,
         parent_conversation_id,root_message_id,thread_context_json,focused_task_json,task_request_key,task_fingerprint)
-        VALUES (?,?,?,?,2,?,?,?,?,?,?,?)`, args: [candidate.id,candidate.workspaceId,candidate.name,candidate.createdAt,
-          parent.roster_revision,parentId,candidate.thread!.rootMessageId,JSON.stringify(candidate.thread!.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))),JSON.stringify(task),requestKey,fingerprint] });
+        VALUES (?,?,?,?,1,?,?,?,?,?,?,?)`, args: [candidate.id,candidate.workspaceId,candidate.name,candidate.createdAt,
+          parent.roster_revision,parentId,task.inputMessageId,JSON.stringify(candidate.thread!.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))),JSON.stringify(task),requestKey,fingerprint] });
       await transaction.execute({ sql: `INSERT INTO participants (conversation_id,id,handle,type,display_name,role,profile,status,position)
         SELECT ?,id,handle,type,display_name,role,profile,status,position FROM participants WHERE conversation_id=?`, args: [candidate.id,parentId] });
-      await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
-        VALUES (?,?,1,?,'[]',?,?,?)`, args: [seed.id,candidate.id,seed.participantId,seed.body,seed.createdAt,foldSearchText(seed.body)] });
       return { id: candidate.id, created: true };
     });
-    const conversation = (await this.getConversation(outcome.id))!;
-    return { conversation, seed: conversation.messages[0], created: outcome.created };
+    return { conversation: (await this.getConversation(outcome.id))!, created: outcome.created };
   }
 
   async transitionFocusedThread(threadId: string, input: FocusedTaskTransition): Promise<{ task: FocusedThreadTask; report?: ConversationMessage; changed: boolean }> {
@@ -712,25 +771,34 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
       const child = (await transaction.execute({ sql: "SELECT parent_conversation_id,focused_task_json FROM conversations WHERE id=?", args: [threadId] })).rows[0];
       const task = child?.focused_task_json ? JSON.parse(String(child.focused_task_json)) as FocusedThreadTask : undefined;
       if (!task || !child) throw new ThreadTaskUnavailableError();
-      const parentId = String(child.parent_conversation_id);
-      const retaining = input.retainResultOnly === true && input.result && !input.report && !input.closeAdmission && input.actorIdentityId === task.creatorIdentityId;
+      const parentId = String(child.parent_conversation_id), completing = Boolean(input.resultMessage || input.resultMessageId);
+      const retaining = input.retainResultOnly === true && completing && !input.report && !input.closeAdmission && input.actorIdentityId === task.creatorIdentityId;
       const parent = retaining ? (await transaction.execute({ sql: "SELECT id FROM conversations WHERE id=?", args: [parentId] })).rows[0]
         : await this.taskAuthority(transaction,parentId,input.actorIdentityId,task.agentIdentityId,task);
-      if (input.result && task.result) {
-        if (JSON.stringify(input.result) !== JSON.stringify(task.result)) throw new ThreadTaskConflictError();
+      const saved = task.resultMessageId ? (await transaction.execute({ sql: "SELECT id,body,participant_id FROM messages WHERE conversation_id=? AND id=?", args: [threadId, task.resultMessageId] })).rows[0] : undefined;
+      if (input.resultMessage && (input.resultMessage.conversationId !== threadId || input.resultMessage.participantId !== task.agentIdentityId || input.resultMessage.to.length)) throw new ThreadTaskUnavailableError();
+      if (completing && saved) {
+        if ((input.resultMessage && input.resultMessage.body !== saved.body) || (input.resultMessageId && !input.resultMessage && input.resultMessageId !== saved.id)
+          || input.state !== task.state) throw new ThreadTaskConflictError("Result message changed");
         if (task.reportMessageId || !input.report) return { task, reportId: task.reportMessageId, changed: false };
       }
+      if (input.resultMessageId && !saved && !input.resultMessage) throw new ThreadTaskUnavailableError();
+      if (task.resultMessageId && (!saved || (!completing && !input.closeAdmission))) throw new ThreadTaskUnavailableError();
       if (task.closedAt) { if (input.closeAdmission) return { task, changed: false }; throw new ThreadTaskUnavailableError(); }
       if (!input.expectedStates.includes(task.state)) throw new ThreadTaskConflictError("Task state changed");
       if (input.closeAdmission && (parent.actor_type !== "human" || !taskTerminal(task) || !Number.isFinite(Date.parse(input.closeAdmission.expiresAt))
         || Date.parse(input.closeAdmission.expiresAt) <= Date.now())) throw new ThreadTaskUnavailableError();
-      if (input.sourceMessageId && !(await transaction.execute({ sql: "SELECT id FROM messages WHERE id=? AND conversation_id=? AND participant_id=?",
-        args: [input.sourceMessageId,threadId,task.agentIdentityId] })).rows.length) throw new ThreadTaskUnavailableError();
-      const next = { ...task, ...(input.state ? { state: input.state } : {}), ...(input.result ? { result: input.result } : {}),
-        ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}), ...(input.closeAdmission ? { closedAt: new Date().toISOString() } : {}) };
+      if (input.report && (!completing || input.report.conversationId !== parentId || input.report.participantId !== task.agentIdentityId || input.report.to.length)) throw new ThreadTaskUnavailableError();
+      const next = { ...task, ...(input.state ? { state: input.state } : {}), ...(input.closeAdmission ? { closedAt: new Date().toISOString() } : {}) };
+      if (input.resultMessage && !saved) {
+        const message = input.resultMessage;
+        const allocated = (await transaction.execute({ sql: "UPDATE conversations SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS n", args: [threadId] })).rows[0];
+        await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
+          VALUES (?,?,?,?,'[]',?,?,?)`, args: [message.id,threadId,allocated.n,message.participantId,message.body,message.createdAt,foldSearchText(message.body)] });
+        next.resultMessageId = message.id;
+      }
       if (input.report) {
         const report = input.report;
-        if (!input.result || report.conversationId !== parentId || report.participantId !== task.agentIdentityId || report.to.length) throw new ThreadTaskUnavailableError();
         const allocated = (await transaction.execute({ sql: "UPDATE conversations SET next_sequence=next_sequence+1 WHERE id=? RETURNING next_sequence-1 AS n", args: [parentId] })).rows[0];
         await transaction.execute({ sql: `INSERT INTO messages (id,conversation_id,sequence,participant_id,targets_json,body,created_at,search_text)
           VALUES (?,?,?,?,'[]',?,?,?)`, args: [report.id,parentId,allocated.n,report.participantId,report.body,report.createdAt,foldSearchText(report.body)] });
@@ -815,6 +883,32 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     return { conversation, created };
   }
 
+  async listThreadSummaries(parentConversationId: string): Promise<ConversationThread[]> {
+    const parent = await this.getConversationMetadata(parentConversationId);
+    if (!parent) return [];
+    // Filter children in storage and count through the existing message
+    // conversation/sequence index. Never project reply bodies/attachments or
+    // use nextSequence as a row count.
+    const children = await this.database.select({
+      conversation: schema.conversations,
+      replyCount: sql<number>`(select count(*) from messages where messages.conversation_id = conversations.id)`.mapWith(Number),
+    }).from(schema.conversations)
+      .where(eq(schema.conversations.parentConversationId, parentConversationId))
+      .orderBy(asc(schema.conversations.createdAt));
+    return children.filter(({ conversation }) => conversation.rootMessageId !== null).map(({ conversation, replyCount }) => ({
+      ...threadMetadata(conversation),
+      id: conversation.id,
+      workspaceId: conversation.workspaceId ?? "legacy-default-workspace",
+      name: conversation.name,
+      folderId: conversation.folderId,
+      createdAt: conversation.createdAt,
+      participants: parent.participants.map(participant => ({ ...participant })),
+      rosterRevision: parent.rosterRevision,
+      thread: threadMetadata(conversation).thread!,
+      replyCount,
+    }));
+  }
+
   async listWorkspaceConversations(workspaceId: string): Promise<ConversationMetadata[]> {
     const conversations = await this.database
       .select({ id: schema.conversations.id })
@@ -854,7 +948,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         profile: participant.profile ?? undefined,
         status: participant.status,
       })),
-      ...(parent ? { participants: parent.participants, rosterRevision: parent.rosterRevision } : {}),
+      ...(parent ? { participants: parent.participants, rosterRevision: parent.rosterRevision, ...(parent.deletionPending ? { deletionPending: true } : {}) } : {}),
     };
   }
 
@@ -1078,7 +1172,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         profile: participant.profile ?? undefined,
         status: participant.status,
       })),
-      ...(inherited ? { participants: inherited.participants, rosterRevision: inherited.rosterRevision } : {}),
+      ...(inherited ? { participants: inherited.participants, rosterRevision: inherited.rosterRevision, ...(inherited.deletionPending ? { deletionPending: true } : {}) } : {}),
       messages: messages.map((message) => ({
         id: message.id,
         conversationId: message.conversationId,

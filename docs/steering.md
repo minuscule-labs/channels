@@ -4,7 +4,7 @@ Status: implemented for review; required CI and release acceptance remain separa
 
 ## Send and Steer now
 
-Send retains ordinary queued delivery. Steer now sends guidance to one selected, working agent's exact current turn. It is an explicit action for one submission; the selected recipient stays sticky, but steering does not become a persistent composer mode.
+Send retains ordinary queued delivery. [Pending ordinary messages](conversation-message-batching.md) can be delivered together in one bounded next turn. Steer now sends guidance to one selected, working agent's exact current turn. It is an explicit action for one submission; the selected recipient stays sticky, but steering does not become a persistent composer mode.
 
 While the selected agent is working, the composer’s split control labels its primary action Queue and exposes Steer @agent now in the dropdown. The popup contains only the actions and keyboard shortcuts when steering is available; a concise explanation appears when it is unavailable. This is a one-shot choice; it does not switch the composer into a persistent steering mode. Cmd/Ctrl+Shift+Enter invokes steering while Queue is the default. An ineligible action preserves the text and attachments and explains why it cannot proceed. Existing Cmd/Ctrl+Enter and Shift+Enter newline behavior, Tab navigation/completion, mentions and skills keep their existing roles. The steering shortcut is handled before the general Cmd/Ctrl+Enter newline handler.
 
@@ -46,6 +46,10 @@ Fresh steering and pending-to-steering conversion with images remain unavailable
 Authored-skill invocation messages remain ineligible for edit, cancel or conversion in this guarded slice. Their public body is validated against private invocation arguments and linkage; preserving a visible skill chip is insufficient to authorize a rewrite. Existing skill sending remains available. Supporting invocation mutations requires a coordinated private-invocation contract.
 
 Each adapter advertises exact-turn support only after verification of its public, managed-worker and native boundaries. Legacy session-only steering is insufficient. Fixture tests do not establish genuine-provider acceptance.
+
+The pinned Runtime implements text steering for eligible owned Codex, Pi and Claude Code workers. Pi holds later input until native steering requests finish and the native queue is verified empty; ambiguous or leftover input makes that worker unavailable pending explicit recovery. Claude Code binds guidance to its native prompt ID and delivers through same-turn tool/Stop hooks. Acceptance does not guarantee model application.
+
+Older workers, attached Pi sessions and native producers without verified targeting remain unavailable for exact steering. Updating Channels does not replace an existing worker automatically; eligibility follows the actual running worker's capability. Existing recovery and session-replacement controls govern adoption.
 
 ## Verification
 

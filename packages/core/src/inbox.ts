@@ -15,7 +15,7 @@ export interface ConversationUnreadSummary {
   firstUnreadSequence?: number;
 }
 
-export type ActivityView = "all" | "mentions" | "threads";
+export type ActivityView = "all" | "mentions" | "threads" | "unread";
 
 export interface ActivityItem {
   id: string;
@@ -33,7 +33,7 @@ export interface ActivityItem {
   preview: string;
   sequence: number;
   createdAt: string;
-  kind: "mention" | "thread-reply";
+  kind: "mention" | "thread-reply" | "message";
   unread: boolean;
   firstUnreadSequence?: number;
 }

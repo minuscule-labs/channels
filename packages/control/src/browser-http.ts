@@ -44,6 +44,7 @@ export async function handleSurfaceHttp(request: IncomingMessage, response: Serv
   const agent = path.match(/^\/api\/agent\/v1\/work-surfaces\/(terminal|browser)$/);
   const browser = path.match(/^\/local\/conversations\/([\w-]+)\/browsers$/);
   if (!agent && !browser) return false;
+  const terminalVersion = host.terminals.creationVersion(), browserVersion = host.browsers.creationVersion();
   if (active >= 16) { surfaceJson(response, 409, { error: "Work surface host busy" }); return true; }
   active++;
   try {
@@ -68,8 +69,8 @@ export async function handleSurfaceHttp(request: IncomingMessage, response: Serv
     if (operation === "list") result = kind === "terminal" ? { sessions: host.terminals.list(scope), support: host.terminals.support() } : { sessions: host.browsers.list(scope), support: host.browsers.support() };
     else if (operation === "create") {
       await alive();
-      if (kind === "terminal") { const current = host.resolveDirectory ? await host.resolveDirectory(conversationId, scope.identityId) : await host.resolveScope(conversationId, scope.identityId); await alive(); if (!current.cwd || current.workspaceId !== scope.workspaceId || current.conversationId !== conversationId) throw new TerminalSessionError("Terminal working directory unavailable", 409); result = { session: host.terminals.create(scope, current.cwd, { cols: 80, rows: 24, persistent: input.persistent === true }) }; }
-      else result = { session: await host.browsers.create(scope, alive) };
+      if (kind === "terminal") { const current = host.resolveDirectory ? await host.resolveDirectory(conversationId, scope.identityId) : await host.resolveScope(conversationId, scope.identityId); await alive(); if (current.executionAllowed === false) throw new TerminalSessionError("Conversation deletion is in progress", 409); if (!current.cwd || current.workspaceId !== scope.workspaceId || current.conversationId !== conversationId) throw new TerminalSessionError("Terminal working directory unavailable", 409); result = { session: host.terminals.create(scope, current.cwd, { cols: 80, rows: 24, persistent: input.persistent === true }, terminalVersion) }; }
+      else result = { session: await host.browsers.create(scope, alive, browserVersion) };
     } else {
       if (typeof input.sessionId !== "string") throw new TerminalSessionError("Session required", 400);
       const id = input.sessionId;

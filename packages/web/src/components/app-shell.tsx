@@ -1,6 +1,6 @@
 import type { ConversationMessage, ConversationMetadata, EffectiveConversationLifecycle } from "@minu/channels-core/types";
 import { useMutation, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
-import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { conversations, localControl } from "../lib/api";
@@ -13,7 +13,7 @@ import { announceLifecycleChange, listenForLifecycleChanges, snoozeRefetchInterv
 import { playNotificationSound } from "../lib/notification-sound";
 import { readSequence, readSound, writeSound, type NotificationSound } from "../lib/conversation-notifications";
 import { inboxKey, activityKey, useInbox } from "../lib/inbox";
-import { navigationUnread, recentConversations } from "../lib/conversation-discovery";
+import { navigationUnread, recentConversations, unreadSyncStatus } from "../lib/conversation-discovery";
 import { Drawer } from "./ui/drawer";
 import { NavigationSidebar, type WorkspaceNavigationItem } from "./navigation-sidebar";
 import { NotificationPreferencesContext } from "./notification-preferences";
@@ -21,6 +21,7 @@ import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsSidebar } from "./workspace-settings-sidebar";
 import { SearchTopBar } from "./search-top-bar";
 import { SearchLauncherContext, type SearchLauncher } from "../lib/search";
+import { optionalLocalStorage, readKnownConversations, rememberWorkspaceConversations, writeKnownConversations } from "../lib/browser-storage";
 
 export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -32,6 +33,7 @@ export function AppShell() {
   const onSearchResults = /^\/app\/workspaces\/[^/]+\/search$/.test(pathname);
   useEffect(() => { if (!onSearchResults) returnHref.current = href; }, [href, onSearchResults]);
   const activityView = useRouterState({ select: state => state.location.search.view });
+  const routeParams = useParams({ strict: false });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -44,14 +46,14 @@ export function AppShell() {
   const [knownConversations, setKnownConversations] = useState<ConversationMetadata[]>([]);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const changeFolderCollapse = useCallback((key: string, collapsed: boolean) => {
-    writeFolderCollapsed(localStorage, key, collapsed);
+    writeFolderCollapsed(optionalLocalStorage, key, collapsed);
     setCollapsedFolders(current => current[key] === collapsed ? current : { ...current, [key]: collapsed });
   }, []);
   const workspaces = useQuery({ queryKey: queryKeys.workspaces(), queryFn: () => conversations.listWorkspaces() });
-  const routeWorkspaceId = pathname.match(/\/app\/workspaces\/([^/]+)/)?.[1];
-  const settingsWorkspaceId = pathname.match(/^\/app\/workspaces\/([^/]+)\/(?:settings|agents)(?:\/|$)/)?.[1];
+  const routeWorkspaceId = routeParams.workspaceId;
+  const settingsWorkspaceId = /^\/app\/workspaces\/[^/]+\/(?:settings|agents)(?:\/|$)/.test(pathname) ? routeWorkspaceId : undefined;
   const selectedWorkspaceId = routeWorkspaceId
-    ?? (workspaces.data ?? []).find((workspace) => workspace.id === localStorage.getItem("minu-channels:last-workspace"))?.id
+    ?? (workspaces.data ?? []).find((workspace) => workspace.id === optionalLocalStorage.getItem("minu-channels:last-workspace"))?.id
     ?? workspaces.data?.[0]?.id;
   const selectedWorkspace = (workspaces.data ?? []).find((workspace) => workspace.id === selectedWorkspaceId);
   useEffect(() => {
@@ -140,7 +142,7 @@ export function AppShell() {
     lifecycleAction.reset();
     lifecycleAction.mutate({ conversationId, ...input });
   };
-  const routeConversationId = pathname.match(/\/conversations\/([^/]+)/)?.[1];
+  const routeConversationId = routeParams.conversationId;
   const selectedConversationId = routeConversationId === "new" ? undefined : routeConversationId;
   const activeConversationId = /\/conversations\/[^/]+\/?$/.test(pathname) ? selectedConversationId : undefined;
   const observedConversations = useMemo(() => {
@@ -167,8 +169,9 @@ export function AppShell() {
       staleTime: Infinity,
     })),
   });
-  const activeAgentsWorkspaceId = pathname.match(/\/workspaces\/([^/]+)\/agents(?:\/|$)/)?.[1];
+  const activeAgentsWorkspaceId = /\/workspaces\/[^/]+\/agents(?:\/|$)/.test(pathname) ? routeWorkspaceId : undefined;
   const inbox = useInbox(currentSession.data?.identityId);
+  const unreadStatus = currentSession.data?.identityId ? unreadSyncStatus(inbox.data, inbox.isError) : undefined;
   const allUnread = useMemo(() => new Map((inbox.data ?? []).map(summary => [summary.conversationId, summary])), [inbox.data]);
   useEffect(() => {
     const identityId = currentSession.data?.identityId;
@@ -176,7 +179,7 @@ export function AppShell() {
     // Preserve existing browser read marks once, without overwriting server state.
     for (const summary of inbox.data ?? []) {
       const key = `${identityId}:${summary.conversationId}`;
-      const sequence = readSequence(localStorage, identityId, summary.conversationId);
+      const sequence = readSequence(optionalLocalStorage, identityId, summary.conversationId);
       if (sequence <= (summary.readSequence ?? 0) || sequence > summary.latestSequence || importedReadCursors.current.has(key)) continue;
       importedReadCursors.current.add(key);
       void conversations.acknowledgeRead(summary.conversationId, sequence).then(() => {
@@ -208,21 +211,40 @@ export function AppShell() {
     unread,
   }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread, inbox.data]);
 
+  const workspaceSelectionGeneration = useRef(0);
+  const [workspaceSelectionError, setWorkspaceSelectionError] = useState<{
+    workspaceId: string; returnToWorkspace: boolean; message: string;
+  }>();
+  // Other navigation (including settings links and browser history) supersedes
+  // any outstanding selection, just as another workspace selection does.
+  useEffect(() => {
+    setWorkspaceSelectionError(undefined);
+    return () => { workspaceSelectionGeneration.current += 1; };
+  }, [href]);
   const selectWorkspace = async (workspaceId: string, returnToWorkspace = false) => {
+    const generation = ++workspaceSelectionGeneration.current;
+    setWorkspaceSelectionError(undefined);
     const workspace = (workspaces.data ?? []).find((candidate) => candidate.id === workspaceId);
     if (!workspace) return;
-    localStorage.setItem("minu-channels:last-workspace", workspaceId);
-    if (pathname.endsWith("/activity")) {
-      void navigate({ to: "/app/workspaces/$workspaceId/activity", params: { workspaceId }, search: { view: activityView } });
-      return;
+    try {
+      if (pathname.endsWith("/activity")) {
+        await navigate({ to: "/app/workspaces/$workspaceId/activity", params: { workspaceId }, search: { view: activityView } });
+        return;
+      }
+      const conversationList = await conversations.listWorkspaceConversations(workspaceId);
+      if (generation !== workspaceSelectionGeneration.current) return;
+      const rememberedConversationId = optionalLocalStorage.getItem(`minu-channels:last-conversation:${workspaceId}`);
+      const conversation = conversationList.find(({ id }) => id === rememberedConversationId) ?? conversationList[0];
+      // Optional persistence: a blocked write must not surface as a Workspace load failure.
+      optionalLocalStorage.setItem("minu-channels:last-workspace", workspaceId);
+      await navigate(conversation ? {
+        to: "/app/workspaces/$workspaceId/conversations/$conversationId",
+        params: { workspaceId, conversationId: conversation.id },
+      } : returnToWorkspace ? { to: "/" } : { to: "/app/workspaces/$workspaceId/agents", params: { workspaceId } });
+    } catch (cause) {
+      if (generation !== workspaceSelectionGeneration.current) return;
+      setWorkspaceSelectionError({ workspaceId, returnToWorkspace, message: cause instanceof Error ? cause.message : "Could not load Workspace." });
     }
-    const conversationList = await conversations.listWorkspaceConversations(workspaceId);
-    const rememberedConversationId = localStorage.getItem(`minu-channels:last-conversation:${workspaceId}`);
-    const conversation = conversationList.find(({ id }) => id === rememberedConversationId) ?? conversationList[0];
-    void navigate(conversation ? {
-      to: "/app/workspaces/$workspaceId/conversations/$conversationId",
-      params: { workspaceId, conversationId: conversation.id },
-    } : returnToWorkspace ? { to: "/" } : { to: "/app/workspaces/$workspaceId/agents", params: { workspaceId } });
   };
 
   const activateAudio = useCallback(() => {
@@ -251,7 +273,7 @@ export function AppShell() {
     const identityId = currentSession.data?.identityId;
     if (!identityId) return;
     setSound(value);
-    writeSound(localStorage, identityId, value);
+    writeSound(optionalLocalStorage, identityId, value);
     // Create/resume within this user gesture so future notifications may play,
     // without treating a preference change as a notification itself.
     if (value !== "off") activateAudio();
@@ -283,23 +305,15 @@ export function AppShell() {
       setKnownConversations([]);
       return;
     }
-    setSound(readSound(localStorage, identityId));
-    try {
-      setKnownConversations(JSON.parse(localStorage.getItem(`minu-channels:known-conversations:${identityId}`) ?? "[]") as ConversationMetadata[]);
-    } catch {
-      setKnownConversations([]);
-    }
+    setSound(readSound(optionalLocalStorage, identityId));
+    setKnownConversations(readKnownConversations(optionalLocalStorage, identityId));
   }, [currentSession.data?.identityId]);
   useEffect(() => {
     const identityId = currentSession.data?.identityId;
     if (!identityId || !selectedConversations.data) return;
     setKnownConversations((current) => {
-      const byId = new Map(current
-        .filter((conversation) => conversation.workspaceId !== selectedWorkspaceId)
-        .map((conversation) => [conversation.id, conversation]));
-      for (const conversation of selectedConversations.data) byId.set(conversation.id, conversation);
-      const next = [...byId.values()];
-      localStorage.setItem(`minu-channels:known-conversations:${identityId}`, JSON.stringify(next));
+      const next = rememberWorkspaceConversations(current, selectedWorkspaceId, selectedConversations.data);
+      writeKnownConversations(optionalLocalStorage, identityId, next);
       return next;
     });
   }, [currentSession.data?.identityId, selectedConversations.data, selectedWorkspaceId]);
@@ -331,7 +345,7 @@ export function AppShell() {
             const previous = current.find(item => item.id === updated.id);
             if (!previous || JSON.stringify(previous) === JSON.stringify(updated)) return current;
             const next = current.map(item => item.id === updated.id ? updated : item);
-            localStorage.setItem(`minu-channels:known-conversations:${identityId}`, JSON.stringify(next));
+            writeKnownConversations(optionalLocalStorage, identityId, next);
             return next;
           });
         }).catch(() => undefined);
@@ -410,11 +424,11 @@ export function AppShell() {
     };
   }, [activeConversationId, currentSession.data?.identityId, queryClient]);
   useEffect(() => {
-    document.title = unreadTotal ? `(${unreadTotal}) MinuChannels` : "MinuChannels";
+    document.title = unreadTotal ? `(${unreadTotal}) MinuCrew` : "MinuCrew";
   }, [unreadTotal]);
   useEffect(() => {
-    if (routeWorkspaceId) localStorage.setItem("minu-channels:last-workspace", routeWorkspaceId);
-    if (routeWorkspaceId && activeConversationId) localStorage.setItem(`minu-channels:last-conversation:${routeWorkspaceId}`, activeConversationId);
+    if (routeWorkspaceId) optionalLocalStorage.setItem("minu-channels:last-workspace", routeWorkspaceId);
+    if (routeWorkspaceId && activeConversationId) optionalLocalStorage.setItem(`minu-channels:last-conversation:${routeWorkspaceId}`, activeConversationId);
   }, [activeConversationId, routeWorkspaceId]);
   useEffect(() => {
     if (pathname !== "/" || !selectedWorkspaceId) return;
@@ -425,7 +439,7 @@ export function AppShell() {
   }, [pathname, selectedWorkspaceId]);
 
   if (workspaces.isLoading) {
-    return <div className="grid min-h-screen place-items-center text-sm text-[var(--muted)]">Loading MinuChannels…</div>;
+    return <div className="grid min-h-screen place-items-center text-sm text-[var(--muted)]">Loading MinuCrew…</div>;
   }
   if (workspaces.error) {
     return (
@@ -444,7 +458,7 @@ export function AppShell() {
     return (
       <div className="grid min-h-screen place-items-center bg-[var(--bg)] p-6">
         <div className="empty-state max-w-lg text-center">
-          <h1 className="text-lg font-semibold">Welcome to MinuChannels</h1>
+          <h1 className="text-lg font-semibold">Welcome to MinuCrew</h1>
           <p>Choose a local source folder to create your first Workspace.</p>
         </div>
         <WorkspaceCreateDialog onboarding />
@@ -489,6 +503,9 @@ export function AppShell() {
             onSelectWorkspace={(workspaceId) => { void selectWorkspace(workspaceId); setNavigationOpen(false); }}
             workspaceUnread={workspaceUnread}
             activityUnread={activityUnread}
+            unreadStatus={unreadStatus}
+            onRetryUnread={() => { void inbox.refetch(); }}
+            unreadRefreshing={inbox.isFetching}
             sound={sound}
             onSoundChange={currentSession.isSuccess ? changeSound : undefined}
             onLifecycleChange={canAdministerLifecycle ? runLifecycleChange : undefined}
@@ -501,6 +518,13 @@ export function AppShell() {
   return (
     <SearchLauncherContext.Provider value={selectedWorkspace ? searchLauncher : null}>
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+      {workspaceSelectionError ? (
+        <div role="alert" className="shrink-0 border-b border-[var(--danger)] bg-[var(--panel)] px-3 py-2 text-sm">
+          <span>{workspaceSelectionError.message}</span>
+          <button className="ml-2 underline" type="button" onClick={() => void selectWorkspace(workspaceSelectionError.workspaceId, workspaceSelectionError.returnToWorkspace)}>Retry</button>
+          <button className="ml-2 underline" type="button" aria-label="Dismiss workspace error" onClick={() => setWorkspaceSelectionError(undefined)}>Dismiss</button>
+        </div>
+      ) : null}
       {lifecycleAction.error ? (
         <div className="fixed inset-x-4 top-3 z-50 flex items-center justify-between gap-3 rounded-md border border-[var(--danger)]/40 bg-[var(--panel)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg" role="alert">
           <span>{lifecycleAction.error.message}</span>
@@ -536,6 +560,9 @@ export function AppShell() {
           onSelectWorkspace={(workspaceId) => void selectWorkspace(workspaceId)}
           workspaceUnread={workspaceUnread}
           activityUnread={activityUnread}
+          unreadStatus={unreadStatus}
+          onRetryUnread={() => { void inbox.refetch(); }}
+          unreadRefreshing={inbox.isFetching}
           sound={sound}
           onSoundChange={currentSession.isSuccess ? changeSound : undefined}
           onLifecycleChange={canAdministerLifecycle ? runLifecycleChange : undefined}
@@ -543,6 +570,7 @@ export function AppShell() {
         />}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
         <NotificationPreferencesContext.Provider value={currentSession.data ? { sound, onSoundChange: changeSound } : null}><Outlet /></NotificationPreferencesContext.Provider>
       </div>
       </div>

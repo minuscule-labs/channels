@@ -184,6 +184,8 @@ const fixtureBindings = {
   },
 };
 const controlConversationDirectory = {
+    authorizeConversationDeletion: conversationClient.authorizeConversationDeletion.bind(conversationClient),
+    deleteConversation: conversationClient.deleteConversation.bind(conversationClient),
     getConversation: service.getConversation.bind(service),
     listThreads: service.listThreads.bind(service),
     getConversationLifecycle: service.getConversationLifecycle.bind(service),

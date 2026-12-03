@@ -1,11 +1,11 @@
-# MinuChannels
+# MinuCrew
 
-MinuChannels is a local-first collaboration app where humans and coding agents work together in shared Conversations.
+MinuCrew is a local-first collaboration app where humans and coding agents work together in shared Conversations.
 
 It runs on one computer, stores product data locally, and uses [MinuRuntime](https://github.com/minuscule-labs/runtime) to execute isolated agent sessions through Pi.
 
 > [!IMPORTANT]
-> MinuChannels is currently a single-user, loopback-only alpha for macOS and Linux. Do not expose its ports to another machine or an untrusted local user.
+> MinuCrew is currently a single-user, loopback-only alpha for macOS and Linux. Do not expose its ports to another machine or an untrusted local user.
 
 ## What it includes
 
@@ -20,11 +20,14 @@ It runs on one computer, stores product data locally, and uses [MinuRuntime](htt
 - Compact **Agent**, **New session**, and **Inspect** menus with explicit Start, full Stop, resume-first Restart with Conversation recovery, context replacement and read-only diagnostics
 - Durable native Pi session journals and retained resume metadata; failed resumes never silently create a replacement session
 - Conversation **Snooze**, **Archive**, and explicit **Reopen** lifecycle controls
+- Explicit permanent Conversation deletion with confirmation and owned managed-session cleanup
 - Workspace and Conversation administration with native folder selection
 - Product-isolated local storage, recovery, locking, and checksum-verified updates
 - A self-contained release package with the web app, migrations, and pinned Runtime
 
 See [Product boundary](docs/product-boundary.md) for what belongs to the MVP and what remains future work. See the [web bundle performance backlog](docs/web-performance.md) for the deferred client-load optimization plan.
+
+Product branding is MinuCrew; existing `minu-channels` commands, package/artifact names, local data paths, service identities, and API/MCP contracts remain unchanged.
 
 ## Install a release
 
@@ -81,6 +84,15 @@ pnpm local
 ```
 
 Normal launch opens browser onboarding when no Workspace exists. Passing a path remains a non-interactive shortcut that creates the initial Workspace and Builder agent. Use `.` for the current directory, `--workspace-name` to override the inferred name, `--no-open` to print the one-time browser URL, or `--data-dir` for an independent installation.
+
+For UI review against a copy of your current conversations, without stopping or upgrading production:
+
+```bash
+pnpm dev:snapshot
+pnpm dev:preview
+```
+
+This uses separate data and ports, live UI refresh, and disables all agent execution. See [local development alongside production](docs/local-development.md) for setup, refreshing the copy and isolation details.
 
 For a persistent development app rooted in this checkout:
 
@@ -152,6 +164,7 @@ These are internal boundaries of one product, not separate services users must c
 - [Participant recovery and diagnostics](docs/participant-recovery.md)
 - [Conversation folders and organization](docs/conversation-folders.md)
 - [Conversation lifecycle and archive behavior](docs/conversation-lifecycle.md)
+- [Permanent conversation deletion](docs/conversation-deletion.md)
 - [Conversation threads and context](docs/conversation-threads.md)
 - [Skills](docs/skills.md)
 - [Web client MVP](docs/web-client-mvp.md)
@@ -184,8 +197,8 @@ pnpm web:test
 pnpm web:test:browser
 ```
 
-Release maintainers should follow [Releasing MinuChannels](docs/releasing.md).
+Release maintainers should follow [Releasing MinuCrew](docs/releasing.md).
 
 ## License
 
-MinuChannels is licensed under the [Apache License 2.0](LICENSE).
+MinuCrew is licensed under the [Apache License 2.0](LICENSE).

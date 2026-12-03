@@ -1,5 +1,7 @@
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import {
   ConversationClient,
+  ConversationClientError,
   ConversationService,
   FilesystemAttachmentContentStore,
   createResourceId,
@@ -57,6 +59,8 @@ interface LocalInitializationState extends LegacyLocalProfile {
 
 export interface LocalProductAppOptions {
   dataDirectory?: string;
+  /** Copied-data UI preview: no executable Runtime adapters or authored Skill publication. */
+  uiPreview?: boolean;
   workspaceRoot?: string;
   workspaceName?: string;
   selectWorkspaceRoot?: boolean;
@@ -193,7 +197,7 @@ function parseProfile(value: string): LocalProfile {
       builderIdentityId: candidate.builderIdentityId as string,
     };
   }
-  throw new Error("Local MinuChannels profile is invalid or unsupported");
+  throw new Error("Local MinuCrew profile is invalid or unsupported");
 }
 
 async function readProfile(path: string): Promise<LocalProfile | undefined> {
@@ -212,20 +216,24 @@ async function writeProfile(path: string, profile: LocalProfile): Promise<void> 
   await chmod(path, 0o600);
 }
 
-async function validateProfile(client: ConversationClient, profile: LocalProfile): Promise<void> {
+async function validateProfile(client: ConversationClient, profile: LocalProfile): Promise<LocalProfile> {
   const human = await client.getIdentity(profile.currentHumanIdentityId);
   if (human.type !== "human") {
-    throw new Error("Local MinuChannels profile does not match the collaboration database");
+    throw new Error("Local MinuCrew profile does not match the collaboration database");
   }
-  if (profile.version === PROFILE_VERSION) return;
+  if (profile.version === PROFILE_VERSION) return profile;
   const [workspace, conversation, builder] = await Promise.all([
     client.getWorkspace(profile.workspaceId),
-    client.getConversation(profile.conversationId),
+    client.getConversation(profile.conversationId).catch(error => {
+      if (error instanceof ConversationClientError && error.status === 410) return undefined;
+      throw error;
+    }),
     client.getIdentity(profile.builderIdentityId),
   ]);
-  if (builder.type !== "agent" || conversation.workspaceId !== workspace.id) {
-    throw new Error("Local MinuChannels profile does not match the collaboration database");
+  if (builder.type !== "agent" || (conversation && conversation.workspaceId !== workspace.id)) {
+    throw new Error("Local MinuCrew profile does not match the collaboration database");
   }
+  return conversation ? profile : { version: PROFILE_VERSION, currentHumanIdentityId: profile.currentHumanIdentityId };
 }
 
 async function initializeBrowserFirstProfile(
@@ -322,7 +330,7 @@ async function initializeProfile(
       id: state.workspaceId,
       slug: state.workspaceSlug,
       name: state.workspaceName,
-      description: "Local MinuChannels Workspace.",
+      description: "Local MinuCrew Workspace.",
     });
   }
   const members = new Set((await client.listWorkspaceMembers(state.workspaceId)).map(({ identityId }) => identityId));
@@ -392,6 +400,22 @@ export async function createLocalProductApp(
   options: LocalProductAppOptions,
 ): Promise<LocalProductApp> {
   const dataDirectory = resolveConversationsDataDirectory({ explicit: options.dataDirectory });
+  let previewMarker: unknown;
+  try { previewMarker = JSON.parse(await readFile(join(dataDirectory, "preview.json"), "utf8")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  if (options.uiPreview) {
+    const marker = previewMarker as { kind?: string; version?: number; sourceDirectory?: string } | undefined;
+    if (marker?.kind !== "channels-ui-preview" || marker.version !== 1 || !marker.sourceDirectory) {
+      throw new Error("UI preview requires data created by pnpm dev:snapshot");
+    }
+    const canonicalData = await realpath(dataDirectory);
+    const canonicalSource = await realpath(marker.sourceDirectory);
+    if (canonicalData === canonicalSource || canonicalData.startsWith(canonicalSource + "/")) {
+      throw new Error("UI preview cannot use the source data directory");
+    }
+  } else if (previewMarker !== undefined) {
+    throw new Error("Copied preview data must be opened with pnpm dev:preview; live agents are disabled");
+  }
   let workspaceRoot: string | undefined;
   if (options.workspaceRoot !== undefined) {
     const requestedWorkspaceRoot = resolve(options.workspaceRoot);
@@ -439,6 +463,19 @@ export async function createLocalProductApp(
     const service = new ConversationService(
       storage,
       new FilesystemAttachmentContentStore(join(dataDirectory, "attachments")),
+      { beforeConversationDeletion: async ids => {
+        if (!controlDaemon) throw new Error("Conversation deletion is not ready");
+        await controlDaemon.deleteConversationData(ids);
+        if (profile?.version === LEGACY_PROFILE_VERSION && ids.includes(profile.conversationId)) {
+          const next: BrowserFirstLocalProfile = { version: PROFILE_VERSION, currentHumanIdentityId: profile.currentHumanIdentityId };
+          await writeProfile(profilePath, next);
+          profile = next;
+          if (selectedConversationId && ids.includes(selectedConversationId)) {
+            selectedWorkspaceId = undefined;
+            selectedConversationId = undefined;
+          }
+        }
+      } },
     );
     await service.cleanupStagedAttachments();
     conversationsServer = await createConversationHttpServer({
@@ -459,7 +496,9 @@ export async function createLocalProductApp(
     let profile = await readProfile(profilePath);
     const initialized = profile === undefined;
     if (profile) {
-      await validateProfile(client, profile);
+      const validated = await validateProfile(client, profile);
+      if (validated.version !== profile.version) await writeProfile(profilePath, validated);
+      profile = validated;
     } else if (workspaceRoot) {
       profile = await initializeProfile(
         client,
@@ -494,7 +533,7 @@ export async function createLocalProductApp(
           }
         }
         if (matches.length === 0) {
-          throw new Error(`No existing Workspace uses source folder: ${workspaceRoot}. Add it from the MinuChannels navigation instead.`);
+          throw new Error(`No existing Workspace uses source folder: ${workspaceRoot}. Add it from the MinuCrew navigation instead.`);
         }
         if (matches.length > 1) {
           throw new Error(`More than one Workspace uses source folder: ${workspaceRoot}. Start without a directory and choose one in the app.`);
@@ -518,9 +557,10 @@ export async function createLocalProductApp(
       sessionKeyPath: join(dataDirectory, "browser-session.key"),
       webUrl: options.webUrl ?? localConversationsUrl(DEFAULT_WEB_PORT),
       port: options.controlPort ?? DEFAULT_CONTROL_PORT,
-      runtimes: { ...options.runtimes, [options.runtimeAdapter]: options.runtime },
-      autoResumeOfflineAgents: true,
-      authoredSkillPublicationEnabled: options.authoredSkillPublicationEnabled,
+      // Preview never registers real adapters, even if a caller supplies one.
+      runtimes: options.uiPreview ? {} : { ...options.runtimes, [options.runtimeAdapter]: options.runtime },
+      autoResumeOfflineAgents: !options.uiPreview,
+      authoredSkillPublicationEnabled: options.uiPreview ? false : options.authoredSkillPublicationEnabled,
       onAudit: options.onAudit,
       onDiagnostic: options.onDiagnostic,
     });
@@ -537,7 +577,7 @@ export async function createLocalProductApp(
       initialized,
       issueBrowserLaunchUrl: () => controlDaemon!.issueBrowserLaunchUrl(
         selectedWorkspaceId && selectedConversationId
-          ? `/app/workspaces/${selectedWorkspaceId}/conversations/${selectedConversationId}`
+          ? conversationBrowserPath(selectedWorkspaceId, selectedConversationId)
           : "/",
       ),
       authenticateBrowser: (cookieHeader) => controlDaemon!.authenticateBrowser(cookieHeader),

@@ -3,6 +3,81 @@ import { expect, test } from "@playwright/test";
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
 
+test("reading the timeline end after collapsed and expanded failure notices persists without browser read marks", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const { identities } = await (await request.get(`${api}/identities`)).json();
+  const human = identities.find((person: { displayName: string }) => person.displayName === "Workspace Member");
+  const other = identities.find((person: { displayName: string }) => person.displayName === "David Kennedy");
+  const { workspace } = await (await request.post(`${api}/workspaces`, { data: { name: "Read after failures", slug: "read-after-failures" } })).json();
+  for (const [index, person] of [human, other].entries()) expect((await request.post(`${api}/workspaces/${workspace.id}/members`, {
+    data: { identityId: person.id, mentionHandle: `person${index}`, accessRole: "owner" },
+  })).ok()).toBe(true);
+  const { conversation } = await (await request.post(`${api}/conversations`, { data: {
+    workspaceId: workspace.id, name: "Read after failures", participantIds: [human.id, other.id],
+  } })).json();
+  const { message } = await (await request.post(`${api}/conversations/${conversation.id}/messages`, { data: {
+    participantId: other.id, body: "Latest message before failures", to: [],
+  } })).json();
+  // One real participant among the failures proves the expanded row opens that participant's details.
+  const notices = Array.from({ length: 6 }, (_, index) => ({
+    participant: index === 3 ? { identityId: other.id, displayLabel: other.displayName }
+      : { identityId: `agent-${index}`, displayLabel: `Failed agent ${index}` },
+    triggerSequence: message.sequence, failedAt: "2026-09-18T13:00:00.000Z",
+  }));
+  await page.route(`**/local/conversations/${conversation.id}/turn-failures`, route => route.fulfill({ json: {
+    protocolVersion: 1, conversationId: conversation.id, notices, diagnostics: [],
+  } }));
+  let allowRead = false;
+  await page.route(`**/conversations/${conversation.id}/read`, route => allowRead ? route.continue()
+    : route.fulfill({ status: 503, json: { error: "Hold acknowledgement until notices finish layout" } }));
+  const summary = async () => {
+    const { summaries } = await (await request.get(`${api}/identities/me/inbox`, { headers: { "x-minu-actor-id": human.id } })).json();
+    return summaries.find((item: { conversationId: string }) => item.conversationId === conversation.id);
+  };
+  try {
+    const destination = `/app/workspaces/${workspace.id}/conversations/${conversation.id}`;
+    const { launchUrl } = await (await request.get(`${fixture}/control-launch?actor=member&destination=${encodeURIComponent(destination)}`)).json();
+    await page.goto(launchUrl);
+    // Six agents failing one trigger collapse into one summary that leaves the message readable.
+    const group = page.getByRole("article", { name: "Issue notices for 6 agents", exact: true });
+    await expect(group).toBeInViewport();
+    await expect(group).toContainText("Something went wrong with 6 agents");
+    await expect(page.getByRole("button", { name: /^View Runtime issue details for / })).toHaveCount(0);
+    await expect(page.getByText(message.body, { exact: true })).toBeInViewport();
+    const toggle = group.getByRole("button", { name: "Show 6 issues", exact: true });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(group.getByRole("button", { name: "Hide 6 issues", exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(group.getByRole("button", { name: /^View Runtime issue details for / })).toHaveCount(6);
+    await expect(group.getByRole("button", { name: "View Runtime issue details for Failed agent 5", exact: true })).toBeInViewport();
+    await expect(page.getByText(message.body, { exact: true })).not.toBeInViewport();
+    expect((await summary()).count).toBe(1);
+    // Retry with unchanged messages after the failed request has settled.
+    await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+    allowRead = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(async () => (await summary()).count).toBe(0);
+    expect((await summary()).readSequence).toBe(message.sequence);
+    const details = group.getByRole("button", { name: `View Runtime issue details for ${other.displayName}`, exact: true });
+    await details.click();
+    const dialog = page.getByRole("dialog", { name: `Details for ${other.displayName}`, exact: true });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(details).toBeFocused();
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(`/app/workspaces/${workspace.id}/activity`);
+    await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible();
+    await page.reload();
+    expect((await summary()).count).toBe(0);
+  } finally {
+    expect((await request.post(`${api}/conversations/${conversation.id}/read`, {
+      headers: { "x-minu-actor-id": human.id }, data: { sequence: message.sequence },
+    })).ok()).toBe(true);
+  }
+});
+
 test("split-view read ownership follows parent/thread interaction without acknowledging the other pane", async ({ page, request }) => {
   const { identities } = await (await request.get(`${api}/identities`)).json();
   const human = identities.find((person: { displayName: string }) => person.displayName === "Workspace Member");
@@ -105,7 +180,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
     expect((await summary(parent.id))?.count).toBe(1);
 
     // Clicking/focusing a thread-navigation control must not acknowledge its contextual parent first.
-    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}: 1 replies`, exact: true }).click();
+    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect(panel.getByRole("article", { name: "Thread root", exact: true })).toContainText("PANE_SECOND_ROOT");
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
     expect((await summary(parent.id))?.count).toBe(1);
@@ -128,7 +203,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
     await painted();
     expect(reads.filter(read => read.id === second.id && read.sequence >= closingHeld.sequence)).toEqual([]);
     expect((await summary(second.id))?.count, "closing an inactive thread is navigation, not reading its pending reply").toBe(1);
-    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}: 2 replies`, exact: true }).click();
+    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
     await threadComposer.click();
     await parentLog.evaluate(element => { const scroll = element.closest<HTMLElement>(".minu-scroll")!; scroll.scrollTop = scroll.scrollHeight; });
@@ -144,7 +219,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
     await painted();
     expect(reads.filter(read => read.id === second.id && read.sequence >= escapeHeld.sequence)).toEqual([]);
     expect((await summary(second.id))?.count).toBe(1);
-    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}: 3 replies`, exact: true }).click();
+    await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
     await threadComposer.click();
     // Opening the earlier thread root can scroll the parent away from its end once badges add height.

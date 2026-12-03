@@ -260,6 +260,8 @@ export function normalizeConversationFolderName(value: unknown): string {
 }
 
 export interface ConversationMetadata {
+  /** An explicitly confirmed deletion is in progress; mutations and reopen are blocked. */
+  deletionPending?: boolean;
   agentTaskPolicy?: "approval_required" | "allowed";
   id: string;
   workspaceId: string;

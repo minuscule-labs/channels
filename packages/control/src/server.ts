@@ -37,7 +37,7 @@ async function chooseLocalFolder(): Promise<string | undefined> {
     try {
       const { stdout } = await execFileAsync("/usr/bin/osascript", [
         "-e",
-        "POSIX path of (choose folder with prompt \"Choose a MinuChannels Workspace source folder\")",
+        "POSIX path of (choose folder with prompt \"Choose a MinuCrew Workspace source folder\")",
       ], { signal });
       return normalizedSelectedPath(stdout);
     } catch (error) {
@@ -47,7 +47,7 @@ async function chooseLocalFolder(): Promise<string | undefined> {
   }
   if (process.platform === "linux") {
     try {
-      const { stdout } = await execFileAsync("zenity", ["--file-selection", "--directory", "--title=Choose a MinuChannels Workspace source folder"], { signal });
+      const { stdout } = await execFileAsync("zenity", ["--file-selection", "--directory", "--title=Choose a MinuCrew Workspace source folder"], { signal });
       return normalizedSelectedPath(stdout);
     } catch (error) {
       if ((error as { code?: unknown }).code === 1) return undefined;
@@ -111,6 +111,8 @@ import {
 } from "./contracts.ts";
 
 export interface LocalControlConversationDirectory {
+  authorizeConversationDeletion?(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<ConversationMetadata | undefined>;
+  deleteConversation?(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<void>;
   deliveryOperation?(conversationId: string, input: Record<string, unknown>): Promise<import("@minu/channels-core").DeliveryResult>;
   getConversation(conversationId: string): Promise<ConversationMetadata>;
   listMessages?(conversationId: string, options?: { limit?: number }): Promise<ConversationMessage[]>;
@@ -208,6 +210,11 @@ export interface LocalControlAgentLifecyclePort {
   startAllConversationAgents?(
     conversationId: string,
     actorIdentityId: string,
+  ): Promise<LocalBulkAgentLifecycleResult[]>;
+  replaceAllConversationAgents?(
+    conversationId: string,
+    actorIdentityId: string,
+    contextMode: LocalSessionContextMode,
   ): Promise<LocalBulkAgentLifecycleResult[]>;
   stopAllConversationAgents?(
     conversationId: string,
@@ -313,6 +320,8 @@ export interface LocalControlServiceOptions {
   conversations: LocalControlConversationDirectory;
   /** In-process Conversation service gate, held from head verification through lifecycle commit. */
   withConversationMessageAdmission?<T>(conversationId: string, operation: () => Promise<T>): Promise<T>;
+  /** Fence local terminal creation while an authorized deletion is in progress. */
+  fenceConversationDeletion?(conversationIds: string[]): () => void;
   bindings: LocalControlBindingDirectory;
   runtimes: Readonly<Record<string, LocalControlRuntimePort>>;
   configuration?: LocalControlConfigurationPort;
@@ -401,14 +410,33 @@ export class LocalControlService {
     return await this.options.conversations.getConversationLifecycle(conversationId);
   }
 
+  async deleteConversation(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<void> {
+    if (!this.options.conversations.authorizeConversationDeletion || !this.options.conversations.deleteConversation) throw new LocalConfigurationRequestError("Conversation deletion unavailable", 409, "unavailable");
+    try {
+      // Do this before fencing or stopping any agent, including on retry.
+      const conversation = await this.options.conversations.authorizeConversationDeletion(conversationId, actorIdentityId, confirmedName);
+      if (!conversation) return;
+      await this.updateConversationLifecycle(conversationId, actorIdentityId, { state: "settled" }, { confirmedName });
+    } catch (error) {
+      if (error instanceof LocalConfigurationRequestError) throw error;
+      if (error instanceof ConversationClientError) {
+        if (error.status === 410 && !await this.options.conversations.authorizeConversationDeletion(conversationId, actorIdentityId, confirmedName)) return;
+        const status = error.status === 400 ? 400 : error.status === 403 ? 403 : error.status === 404 ? 404 : 409;
+        throw new LocalConfigurationRequestError(error.status >= 500 ? "Deletion is incomplete. Retry when agent sessions and storage are available." : error.message, status, status === 403 ? "forbidden" : status === 400 ? "invalid" : "unavailable");
+      }
+      throw error;
+    }
+  }
+
   async updateConversationLifecycle(
     conversationId: string,
     actorIdentityId: string,
     input: Omit<UpdateConversationLifecycleInput, "actorIdentityId">,
+    deletion?: { confirmedName: string },
   ): Promise<EffectiveConversationLifecycle> {
     const prior = this.lifecycleTransitions.get(conversationId) ?? Promise.resolve({ state: "active" });
     const operation = prior.catch(() => ({ state: "active" } as EffectiveConversationLifecycle)).then(
-      () => this.updateConversationLifecycleOnce(conversationId, actorIdentityId, input),
+      () => this.updateConversationLifecycleOnce(conversationId, actorIdentityId, input, deletion),
     );
     this.lifecycleTransitions.set(conversationId, operation);
     try {
@@ -424,6 +452,7 @@ export class LocalControlService {
     conversationId: string,
     actorIdentityId: string,
     input: Omit<UpdateConversationLifecycleInput, "actorIdentityId">,
+    deletion?: { confirmedName: string },
   ): Promise<EffectiveConversationLifecycle> {
     if (!this.options.conversations.updateConversationLifecycle) {
       throw new LocalConfigurationRequestError("Conversation lifecycle is unavailable", 409, "unavailable");
@@ -441,7 +470,7 @@ export class LocalControlService {
     const conversation = await this.options.conversations.getConversation(conversationId);
     if (conversation.thread) throw new LocalConfigurationRequestError("Threads inherit the parent Conversation lifecycle", 409, "unavailable");
     const current = await this.getConversationLifecycle(conversationId);
-    if (current.state === "settled" && input.state !== "active") {
+    if (current.state === "settled" && input.state !== "active" && !deletion) {
       throw new LocalConfigurationRequestError("A settled Conversation must be reopened first", 409, "unavailable");
     }
     if (input.state === "active") {
@@ -458,8 +487,13 @@ export class LocalControlService {
     }
     const releaseFence = this.options.lifecycle?.fenceConversationAdmission?.(conversationId);
     let committed = false;
+    let releaseLocalWork: (() => void) | undefined;
     try {
       return await this.options.withConversationMessageAdmission(conversationId, async () => {
+        if (deletion) {
+          if (!this.options.conversations.deleteConversation || !this.options.conversations.authorizeConversationDeletion) throw new LocalConfigurationRequestError("Conversation deletion unavailable", 409, "unavailable");
+          await this.options.conversations.authorizeConversationDeletion!(conversationId, actorIdentityId, deletion.confirmedName);
+        }
         let scopeIds = [conversationId];
         try {
           const threads = await this.options.conversations.listThreads?.(conversationId) ?? [];
@@ -472,6 +506,7 @@ export class LocalControlService {
             "unavailable",
           );
         }
+        if (deletion) releaseLocalWork = this.options.fenceConversationDeletion?.(scopeIds);
         const agents = (await Promise.all(scopeIds.map(async (id) =>
           (await this.listConversationAgents(id)).agents.map((agent) => ({ ...agent, scopeId: id })),
         ))).flat();
@@ -501,17 +536,24 @@ export class LocalControlService {
             "unavailable",
           );
         }
-        const lifecycle = await this.options.conversations.updateConversationLifecycle!(conversationId, {
+        const lifecycle = deletion && current.state === "settled" ? current : await this.options.conversations.updateConversationLifecycle!(conversationId, {
           actorIdentityId,
           state: input.state,
           ...(input.state === "snoozed" ? { snoozedUntil: input.snoozedUntil } : {}),
         });
         committed = true;
+        if (deletion) {
+          await this.options.conversations.deleteConversation!(conversationId, actorIdentityId, deletion.confirmedName);
+          this.options.lifecycle?.clearConversationAdmissionFence?.(conversationId);
+        }
         return lifecycle;
       });
     } finally {
       // A persisted non-active lifecycle keeps the admission fence until an explicit reopen.
-      if (!committed) releaseFence?.();
+      // Deletion is protected by durable archive/claim state. Do not
+      // accumulate another in-process fence on each failed cleanup retry.
+      releaseLocalWork?.();
+      if (!committed || deletion) releaseFence?.();
     }
   }
 
@@ -538,6 +580,8 @@ export class LocalControlService {
         agentStop: Boolean(this.options.lifecycle?.available),
         agentBulkStart: Boolean(this.options.lifecycle?.available && this.options.lifecycle.startAllConversationAgents),
         agentBulkStop: Boolean(this.options.lifecycle?.available && this.options.lifecycle.stopAllConversationAgents),
+        agentBulkReplace: Boolean(this.options.lifecycle?.available && this.options.lifecycle.replaceAllConversationAgents),
+        agentBulkFresh: Boolean(this.options.lifecycle?.available && this.options.lifecycle.replaceAllConversationAgents),
         steer: false,
         interrupt: Boolean(this.options.lifecycle?.available),
         reconnect: Boolean(this.options.lifecycle?.available && this.options.lifecycle.reconnectConversationAgent),
@@ -1136,6 +1180,10 @@ export class LocalControlService {
       case "start-all":
         if (!lifecycle.startAllConversationAgents) throw new LocalConfigurationRequestError("Bulk agent lifecycle unavailable", 404, "unavailable");
         return this.withConversationSendOrder(conversationId, () => lifecycle.startAllConversationAgents!(conversationId, actorIdentityId));
+      case "replace-all": case "replace-all-fresh":
+        if (!lifecycle.replaceAllConversationAgents) throw new LocalConfigurationRequestError("Bulk session replacement unavailable", 404, "unavailable");
+        return this.withConversationSendOrder(conversationId, () => lifecycle.replaceAllConversationAgents!(conversationId, actorIdentityId,
+          input.action === "replace-all-fresh" ? "fresh" : "with_context"));
       case "stop-all":
         if (!lifecycle.stopAllConversationAgents) throw new LocalConfigurationRequestError("Bulk agent lifecycle unavailable", 404, "unavailable");
         return this.withStopAdmissionFence(conversationId, () => lifecycle.stopAllConversationAgents!(conversationId, actorIdentityId));
@@ -1706,8 +1754,9 @@ export async function createLocalControlHttpServer(
       || /^\/local\/conversations\/[^/]+\/browsers$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/terminals(?:\/[^/]+\/(?:input|resize|stop))?$/.test(requestPath)
     );
-    const isAllowedDelete = request.method === "DELETE"
-      && /^\/local\/workspaces\/[^/]+\/conversation-presets\/[^/]+$/.test(requestPath);
+    const isAllowedDelete = request.method === "DELETE" && (
+      /^\/local\/workspaces\/[^/]+\/conversation-presets\/[^/]+$/.test(requestPath)
+      || /^\/local\/conversations\/[^/]+$/.test(requestPath));
     if (request.method !== "GET" && request.method !== "PATCH" && request.method !== "PUT" && !isAllowedPost && !isAllowedDelete) {
       response.setHeader("allow", "GET, PATCH, PUT, POST, DELETE");
       json(response, 405, { error: "Method not allowed" }, origin);
@@ -1898,6 +1947,15 @@ export async function createLocalControlHttpServer(
           limit,
         ), origin);
         return;
+      }
+      const deleteConversationMatch = path.match(/^\/local\/conversations\/([^/]+)$/);
+      if (deleteConversationMatch && request.method === "DELETE" && browserSession) {
+        const input = await readJson(request) as Record<string, unknown>;
+        if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "confirmedName") || typeof input.confirmedName !== "string") {
+          throw new LocalConfigurationRequestError("Conversation name confirmation is required", 400, "invalid");
+        }
+        await options.service.deleteConversation(decodeURIComponent(deleteConversationMatch[1]!), browserSession.identityId, input.confirmedName);
+        json(response, 200, { deleted: true }, origin); return;
       }
       const conversationLifecycleMatch = path.match(/^\/local\/conversations\/([^/]+)\/lifecycle$/);
       if (conversationLifecycleMatch && request.method === "GET" && browserSession) {

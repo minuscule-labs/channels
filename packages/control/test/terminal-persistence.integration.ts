@@ -21,7 +21,13 @@ test("dedicated tmux command survives manager recreation with same ID; Stop clea
   const session = host.create(scope, work, { cols: 80, rows: 24, persistent: true });
   const second = host.create(scope, root, { cols: 80, rows: 24, persistent: true });
   execFileSync(adapter.binary, ['-S', adapter.socket, 'new-session', '-d', '-s', unrelated]);
-  assert.equal((await stat(adapter.socket)).mode & 0o777, 0o600);
+  // tmux's server_update_socket toggles owner execute to indicate an attached
+  // client. Require owner read/write and no group/other access in either state.
+  // https://github.com/tmux/tmux/blob/master/server.c
+  const socket = await stat(adapter.socket);
+  assert.equal(socket.mode & 0o600, 0o600);
+  assert.equal(socket.mode & 0o077, 0);
+  assert.equal(socket.uid, process.getuid!());
   const heartbeat = join(root, 'heartbeat');
   host.input(scope, session.id, `while true; do echo tick >> '${heartbeat}'; sleep 0.1; done &\n`);
   await until(async () => (await readFile(heartbeat, 'utf8').catch(() => '')).split('\n').length >= 3);

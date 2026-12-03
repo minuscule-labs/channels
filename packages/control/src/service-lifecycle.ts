@@ -97,7 +97,7 @@ export class LocalServiceLifecycle {
       if (status.ready && pid !== undefined && pid !== previousPid) return status;
       await new Promise((resolveDelay) => setTimeout(resolveDelay, this.pollIntervalMs));
     }
-    throw new Error("MinuChannels did not restart in time");
+    throw new Error("MinuCrew did not restart in time");
   }
 
   async waitForStop(previousPid: number, timeoutMs = this.lifecycleTimeoutMs): Promise<LocalServiceStatus> {
@@ -107,7 +107,7 @@ export class LocalServiceLifecycle {
       if (!status.running || pid !== previousPid) return status;
       await new Promise((resolveDelay) => setTimeout(resolveDelay, this.pollIntervalMs));
     }
-    throw new Error("MinuChannels did not stop for update in time");
+    throw new Error("MinuCrew did not stop for update in time");
   }
 
   async start(): Promise<LocalServiceStatus> {
@@ -116,21 +116,21 @@ export class LocalServiceLifecycle {
     if (before.running && !changed) {
       return before.ready
         ? before
-        : this.waitFor((status) => status.ready, "MinuChannels did not become ready in time");
+        : this.waitFor((status) => status.ready, "MinuCrew did not become ready in time");
     }
     if (before.loaded && changed) await this.launchctl(["bootout", this.target]);
     await this.assertDataDirectoryAvailable();
     await this.ensureLoaded();
     await this.launchctl(["kickstart", this.target]);
-    return this.waitFor((status) => status.ready, "MinuChannels did not start in time");
+    return this.waitFor((status) => status.ready, "MinuCrew did not start in time");
   }
 
   async stop(): Promise<LocalServiceStatus> {
     const current = await this.status();
     if (current.loaded && current.running) {
       const stopped = await this.tryLaunchctl(["kill", "SIGTERM", this.target]);
-      if (!stopped.ok) throw new Error("MinuChannels could not be stopped");
-      return this.waitFor((status) => !status.running, "MinuChannels did not stop in time");
+      if (!stopped.ok) throw new Error("MinuCrew could not be stopped");
+      return this.waitFor((status) => !status.running, "MinuCrew did not stop in time");
     }
     return current;
   }
@@ -141,13 +141,13 @@ export class LocalServiceLifecycle {
     if (before.loaded && changed) await this.launchctl(["bootout", this.target]);
     else if (before.running) {
       const stopped = await this.tryLaunchctl(["kill", "SIGTERM", this.target]);
-      if (!stopped.ok) throw new Error("MinuChannels could not be stopped for restart");
-      await this.waitFor((status) => !status.running, "MinuChannels did not stop in time");
+      if (!stopped.ok) throw new Error("MinuCrew could not be stopped for restart");
+      await this.waitFor((status) => !status.running, "MinuCrew did not stop in time");
     }
     await this.assertDataDirectoryAvailable();
     await this.ensureLoaded();
     await this.launchctl(["kickstart", this.target]);
-    return this.waitFor((status) => status.ready, "MinuChannels did not restart in time");
+    return this.waitFor((status) => status.ready, "MinuCrew did not restart in time");
   }
 
   async setLoginEnabled(enabled: boolean): Promise<LocalServiceStatus> {
@@ -172,7 +172,7 @@ export class LocalServiceLifecycle {
   private async ensureDefinition(loginEnabled: boolean): Promise<boolean> {
     await Promise.all([
       assertExecutable(this.nodeExecutable, "Node.js executable"),
-      assertReadable(this.cliEntryPoint, "MinuChannels executable"),
+      assertReadable(this.cliEntryPoint, "MinuCrew executable"),
       mkdir(dirname(this.plistPath), { recursive: true, mode: 0o700 }),
       mkdir(join(this.dataDirectory, "logs"), { recursive: true, mode: 0o700 }),
     ]);
@@ -213,8 +213,8 @@ export class LocalServiceLifecycle {
     try {
       lock = await acquireConversationsDataDirectoryLock(this.dataDirectory);
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith("MinuChannels is already using data directory:")) {
-        throw new Error("MinuChannels is already running for this data directory");
+      if (error instanceof Error && error.message.startsWith("MinuCrew is already using data directory:")) {
+        throw new Error("MinuCrew is already running for this data directory");
       }
       throw error;
     }
@@ -243,7 +243,7 @@ export class LocalServiceLifecycle {
     try {
       return await this.runCommand("/bin/launchctl", args);
     } catch {
-      throw new Error("The MinuChannels background service command failed");
+      throw new Error("The MinuCrew background service command failed");
     }
   }
 

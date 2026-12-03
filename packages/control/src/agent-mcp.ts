@@ -43,7 +43,7 @@ export function agentMcpConfiguration(env: NodeJS.ProcessEnv = process.env): Age
   }
   const apiKey = env.CHANNELS_API_KEY;
   if (!apiKey || !/^chak_[a-f0-9]{32}_[A-Za-z0-9_-]{43}$/.test(apiKey)) {
-    throw new Error("Set CHANNELS_API_KEY privately to an active Channels API key.");
+    throw new Error("Set CHANNELS_API_KEY privately to an active MinuCrew API key.");
   }
   return { apiOrigin: url.origin, apiKey };
 }
@@ -149,19 +149,19 @@ export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpS
   };
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   server.registerTool(AGENT_MCP_TOOL, {
-    title: "Inspect Channels Conversation status", description: "Inspect public participant and agent status for a permitted Conversation/thread ID. Requires conversation.inspect; does not return messages or start agents.",
+    title: "Inspect MinuCrew Conversation status", description: "Inspect public participant and agent status for a permitted Conversation/thread ID. Requires conversation.inspect; does not return messages or start agents.",
     inputSchema, annotations,
   }, (input, extra) => run(input, extra.signal, AGENT_INSPECTION_PATH, snapshotSchema, AGENT_INSPECTION_BOUNDS.responseBytes, "inspection_unavailable"));
   server.registerTool(AGENT_MCP_MESSAGES_TOOL, {
-    title: "Read Channels Conversation messages", description: "Read a bounded page of full message text in a known permitted Conversation/thread. Requires conversation.read. Defaults to recent history; use either beforeSequence (older) or afterSequence (newer). Follow continuation. No attachment bytes, posting or read acknowledgments.",
+    title: "Read MinuCrew Conversation messages", description: "Read a bounded page of full message text in a known permitted Conversation/thread. Requires conversation.read. Defaults to recent history; use either beforeSequence (older) or afterSequence (newer). Follow continuation. No attachment bytes, posting or read acknowledgments.",
     inputSchema: agentMessagesInputSchema, annotations,
   }, (input, extra) => run(input, extra.signal, AGENT_MESSAGES_PATH, agentMessagesResultSchema, AGENT_MESSAGES_BOUNDS.responseBytes, "messages_unavailable"));
   server.registerTool(AGENT_MCP_SEARCH_TOOL, {
-    title: "Search Channels Conversation messages", description: "Search one permitted Conversation/thread using Unicode-lowercase literal substring matching. Requires conversation.read. Scans at most 50 history messages per call. Follow continuation, including after an empty matching page; moreHistory means history remains to scan, not that more matches are guaranteed. Use only one sequence cursor.",
+    title: "Search MinuCrew Conversation messages", description: "Search one permitted Conversation/thread using Unicode-lowercase literal substring matching. Requires conversation.read. Scans at most 50 history messages per call. Follow continuation, including after an empty matching page; moreHistory means history remains to scan, not that more matches are guaranteed. Use only one sequence cursor.",
     inputSchema: agentSearchInputSchema, annotations,
   }, (input, extra) => run(input, extra.signal, AGENT_MESSAGE_SEARCH_PATH, agentMessagesResultSchema, AGENT_MESSAGES_BOUNDS.responseBytes, "messages_unavailable"));
   server.registerTool(AGENT_MCP_CREATE_THREAD_TOOL, {
-    title: "Create a Channels message thread", description: "Create or reopen the existing message thread for one message in a permitted top-level Conversation. Requires conversation.thread.create and the key owner’s current owner/admin role and active parent participation. Returns only the thread ID, captures normal public parent background, and starts no agents. A failure/disconnect may follow a committed write: retry the exact same conversationId/rootMessageId; one parent/root always identifies the same thread. Read access needs its own permission and scope.",
+    title: "Create a MinuCrew message thread", description: "Create or reopen the existing message thread for one message in a permitted top-level Conversation. Requires conversation.thread.create and the key owner’s current owner/admin role and active parent participation. Returns only the thread ID, captures normal public parent background, and starts no agents. A failure/disconnect may follow a committed write: retry the exact same conversationId/rootMessageId; one parent/root always identifies the same thread. Read access needs its own permission and scope.",
     inputSchema: agentThreadInputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, (input, extra) => run(input, extra.signal, AGENT_THREAD_CREATE_PATH, agentThreadResultSchema, AGENT_THREAD_BOUNDS.responseBytes, "thread_create_unavailable"));
@@ -173,7 +173,7 @@ export const createAgentInspectionMcpServer = createAgentMcpServer;
 
 export const AGENT_MCP_HELP = `Usage: minu-channels mcp
 
-Serve conversation_inspect, conversation_messages, conversation_search and conversation_thread_create over stdio. Start Channels separately.
+Serve conversation_inspect, conversation_messages, conversation_search and conversation_thread_create over stdio. Start MinuCrew separately.
 CHANNELS_API_KEY  Required. Supply an API key privately through the client environment.
 CHANNELS_API_URL  Numeric-loopback control origin (default: http://127.0.0.1:47411).
 
@@ -199,7 +199,7 @@ export async function runAgentInspectionMcp(args: string[]): Promise<void> {
   server.server.onclose = () => { onclose?.(); cleanup(); };
   server.server.onerror = () => {
     process.exitCode = 1;
-    process.stderr.write("Channels MCP transport error.\n");
+    process.stderr.write("MinuCrew MCP transport error.\n");
     stop();
   };
   process.stdin.once("end", stop);
@@ -210,6 +210,6 @@ export async function runAgentInspectionMcp(args: string[]): Promise<void> {
   } catch {
     await server.close().catch(() => undefined);
     cleanup();
-    throw new Error("Channels MCP could not start.");
+    throw new Error("MinuCrew MCP could not start.");
   }
 }

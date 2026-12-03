@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.0.52
+
+Release overview: [Discoverable threads and message-based delegation](docs/releases/v0.0.52.md).
+
+- Add a persistent Threads menu for ordinary and delegated threads, with reply totals, unread badges, starting-message previews and jump links. Keep a separate link for every thread beneath its starting message.
+- Use optional thread titles with starting-message previews as the default. Hide per-message sequence labels beside the author and timestamp while retaining reply totals and navigation identifiers.
+- Add Activity → Unread for accessible incoming parent messages and thread replies. Preserve the existing mention/participation filters in All and Threads and independent parent/thread read state.
+- Replace structured task briefs and mandatory JSON results with selected instruction messages, attachments, artifact links and ordinary result messages. Retain retry protection, permission checks, quotas, timeouts, Stop and reliable result reporting. Execution completion does not assert that checks passed.
+- Add public migration `0022_message_task_contract` and private Relay migration `0031_native_task_tool_version`. Preserve terminal legacy task history and retry identities; refuse unfinished tasks or broken references before conversion. Older callers are unsupported. Existing parent sessions need explicit New session with context to adopt the changed tool schema; reconnect never silently replaces them.
+- Correct upgrade-test schema rewind fixtures and browser expectations for restored reply totals. Keep Runtime pinned to `713ad793c811d21df7e98a1eee1db35656065d8d`.
+
+## 0.0.51
+
+Release overview: [MinuCrew work tabs, delegation and reliability](docs/releases/v0.0.51.md).
+
+- Rename product labels to MinuCrew and Conversations; use compact browser links while retaining existing stored IDs and legacy bookmarks. Package, CLI and data-directory names remain compatible.
+- Add local terminal tabs and isolated loopback or remote HTTPS previews alongside a Conversation. Closing a terminal tab detaches; explicit Stop ends its owned processes. Missing native support reports unavailable without blocking the app.
+- Enable native focused-task delegation for eligible new Codex and Claude Code sessions and fix Stop for running focused tasks. Extend reviewed exact-turn text steering to eligible owned Pi and Claude workers alongside Codex.
+- Batch queued ordinary messages into bounded, recoverable turns with durable admission and uncertainty handling. Keep the active-turn phase clear when pending counts are unverified.
+- Add owner/admin permanent Conversation deletion with exact-name confirmation, child-thread cleanup, durable recovery and conservative managed-session ownership checks. Require explicit terminal Stop before deletion.
+- Improve workspace navigation ordering and Retry, unread synchronization feedback and parent/thread explanations, failure-notice grouping, visible-end read acknowledgements, optional browser storage and successful skill-send cleanup. Add backend bulk Fresh/context session operations; their new bulk-menu UI remains separate work.
+- Add isolated copied-data local UI preview and stabilize service-readiness and browser fixtures under shared test load. The terminal browser flow waits for input delivery before probing its test app.
+- Add public migration `0021_conversation_deletion` and private Relay migration `0030_pending_message_batches`. Pin Runtime `713ad793c811d21df7e98a1eee1db35656065d8d`. Hosted-account foundation PR #148 is excluded.
+
 ## 0.0.50
 
 Release overview: [Search, steering and clearer agent context](docs/releases/v0.0.50.md).

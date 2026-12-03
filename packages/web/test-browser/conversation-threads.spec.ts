@@ -101,7 +101,7 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await expect(panel.getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
   await expect(panel).toBeVisible();
   await expect(mainComposer).toHaveValue("Main draft remains here");
-  await expect(page.getByRole("button", { name: "Open thread for message 1: 1 replies", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true })).toBeVisible();
 
   const { threads } = await (await request.get(`${api}/conversations/${conversation.id}/threads`)).json();
   expect(threads).toHaveLength(1);
@@ -111,7 +111,7 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   } });
   expect(response.ok()).toBe(true);
   await expect(panel.getByText("Agent thread answer", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open thread for message 1: 2 replies", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true })).toBeVisible();
   await replyComposer.fill("Unsent thread draft");
   await panel.getByRole("button", { name: "Close thread", exact: true }).click();
   await expect(panel).toHaveCount(0);
@@ -127,7 +127,7 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
 
   await page.reload();
   await expect(mainComposer).toHaveValue("Main draft remains here");
-  const threadButton = page.getByRole("button", { name: "Open thread for message 1: 2 replies", exact: true });
+  const threadButton = page.getByRole("button", { name: "Open thread for message 1", exact: true });
   await threadButton.click();
   await expect(replyComposer).toHaveValue("Unsent thread draft");
   await expect(panel.getByText("Agent thread answer", { exact: true })).toBeVisible();

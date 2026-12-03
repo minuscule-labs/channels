@@ -29,6 +29,7 @@ export function SessionContextInspection({ state, surface, loadedSequences, onVi
       <p className="text-[var(--muted)]">Inspection captured {value.capturedAt} · {value.availability === "changed" ? "Session changed during read; earlier evidence was discarded." : value.availability === "unbound" ? "No current binding." : value.availability === "conflict" ? "Conflicting bindings; no current session is asserted." : value.availability === "legacy" ? "Legacy/unmapped session; context and live profile are not verified." : `Metadata: ${value.availability}.`}</p>
       <section aria-label="Recorded activation and context" className="space-y-1">
         <h4 className="font-semibold">Recorded activation &amp; context</h4>
+        {recorded?.delegation === "requires_new_session" ? <p role="status" className="text-[var(--danger)]">This session has older delegation tools. Choose “New session with context” to use message-based delegation. Restarting or resuming this session keeps its previous tools.</p> : null}
         {recorded ? <>
           <p>Recorded activation origin: {observationLabel(recorded.origin)}</p>
           <p>Recorded binding state: {recorded.bindingState} (not fresh Runtime liveness evidence)</p>

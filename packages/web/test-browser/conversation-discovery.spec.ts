@@ -28,6 +28,100 @@ async function setup(request: APIRequestContext, name: string) {
   return { workspace, human, other, agent, post, makeConversation, launch };
 }
 
+test("navigation unread synchronization reports initial failure, stale refresh and Retry without reading messages", async ({ page, request }) => {
+  const f = await setup(request, "Unread recovery");
+  try {
+    const background = await f.makeConversation("Unread recovery background");
+    await f.post(background.id, "First unread message");
+    const empty = await f.makeConversation("Empty active conversation");
+    let failInbox = true;
+    let failedInboxRequests = 0;
+    await page.route("**/identities/me/inbox", route => {
+      if (!failInbox) return route.continue();
+      failedInboxRequests++;
+      return route.fulfill({ status: 503, json: { error: "Inbox unavailable" } });
+    });
+    const readRequests: string[] = [];
+    page.on("request", event => {
+      if (event.method() === "POST" && /\/conversations\/[^/]+\/read$/.test(new URL(event.url()).pathname)) readRequests.push(event.url());
+    });
+    await page.goto(await f.launch(`/app/workspaces/${f.workspace.id}/conversations/${empty.id}`));
+    const navigation = page.getByRole("navigation", { name: "Workspaces and Conversations", exact: true });
+    const status = navigation.getByRole("status", { name: "Unread synchronization", exact: true });
+    const backgroundLink = navigation.getByRole("link").filter({ hasText: background.name });
+    await expect(status).toContainText("Unread counts unavailable.");
+    await expect(backgroundLink.getByLabel(/unread message/)).toHaveCount(0);
+    // Let the observer's initial ready refresh fail too, so it cannot recover
+    // automatically between enabling success and activating Retry.
+    await expect.poll(() => failedInboxRequests).toBeGreaterThanOrEqual(2);
+    await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
+    failInbox = false;
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await expect(status).toHaveCount(0);
+    await expect(backgroundLink.getByLabel(/1 unread message/)).toBeVisible();
+    failInbox = true;
+    // A live inbox hint exercises a real background refresh rather than reload,
+    // so the previous successful snapshot must remain visible but marked stale.
+    await f.post(background.id, "Second unread message");
+    await expect(status).toContainText("Unread counts may be outdated.");
+    await expect(backgroundLink.getByLabel(/1 unread message/)).toBeVisible();
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
+    await expect(status).toContainText("Unread counts may be outdated.");
+    failInbox = false;
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await expect(status).toHaveCount(0);
+    await expect(backgroundLink.getByLabel(/2 unread messages/)).toBeVisible();
+    expect(readRequests).toEqual([]);
+    const response = await request.get(`${api}/identities/me/inbox`, { headers: { "x-minu-actor-id": f.human.id } });
+    expect(response.ok()).toBe(true);
+    const { summaries } = await response.json();
+    expect(summaries.find((summary: { conversationId: string }) => summary.conversationId === background.id).count).toBe(2);
+  } finally {
+    // Fixture identities are shared across files; do not leak actor-wide unread totals.
+    for (const person of [f.human, f.other]) {
+      const response = await request.get(`${api}/identities/me/inbox`, { headers: { "x-minu-actor-id": person.id } });
+      expect(response.ok()).toBe(true);
+      const { summaries } = await response.json();
+      for (const summary of summaries.filter((item: { workspaceId: string; latestSequence: number }) => item.workspaceId === f.workspace.id && item.latestSequence > 0)) {
+        expect((await request.post(`${api}/conversations/${summary.conversationId}/read`, {
+          headers: { "x-minu-actor-id": person.id }, data: { sequence: summary.latestSequence },
+        })).ok()).toBe(true);
+      }
+    }
+  }
+});
+
+test("navigation unread badge explains independent parent and thread counts", async ({ page, request }) => {
+  const f = await setup(request, "Unread breakdown");
+  const parent = await f.makeConversation("Unread breakdown parent");
+  const root = await f.post(parent.id, "Root", f.human.id);
+  const threadResponse = await request.post(`${api}/conversations/${parent.id}/threads`, { data: { actorIdentityId: f.human.id, rootMessageId: root.id } });
+  expect(threadResponse.ok()).toBe(true);
+  const { thread } = await threadResponse.json();
+  await f.post(parent.id, "Unread parent message");
+  await f.post(thread.id, "Unread thread reply one");
+  await f.post(thread.id, "Unread thread reply two");
+  const other = await f.makeConversation("Open elsewhere");
+  await page.goto(await f.launch(`/app/workspaces/${f.workspace.id}/conversations/${other.id}`));
+  const parentLink = page.getByRole("link").filter({ hasText: parent.name });
+  const badge = parentLink.getByLabel("3 unread messages; 1 parent message, 2 thread replies", { exact: true });
+  await expect(badge).toHaveText("3");
+  await expect(badge).toHaveAttribute("title", "3 unread messages; 1 parent message, 2 thread replies");
+  await parentLink.click();
+  // Reading the parent must not implicitly mark either thread reply read.
+  await expect(parentLink.getByLabel("2 unread messages; 0 parent messages, 2 thread replies", { exact: true })).toHaveText("2");
+  await page.getByRole("button", { name: "Open thread for message 1", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+  await expect(panel).toBeVisible();
+  await expect(parentLink.getByLabel(/unread message/)).toHaveCount(0);
+  // While the thread owns the read pane, a new parent message stays unread.
+  await f.post(parent.id, "New parent message while reading the thread");
+  await expect(parentLink.getByLabel("1 unread message; 1 parent message, 0 thread replies", { exact: true })).toHaveText("1");
+  await panel.getByRole("button", { name: "Close thread", exact: true }).click();
+  await expect(parentLink.getByLabel(/unread message/)).toHaveCount(0);
+});
+
 test("thread unread counts and parent recency update from inbox without reading child history", async ({ page, request }) => {
   const f = await setup(request, "Thread discovery");
   try {
@@ -51,30 +145,32 @@ test("thread unread counts and parent recency update from inbox without reading 
     const projects = page.getByRole("region", { name: "Folder Projects", exact: true });
     const names = () => projects.getByRole("link").allTextContents();
     await expect.poll(names).toEqual(["Newer conversation", "Older conversation102"]);
-    const button = page.getByRole("button", { name: "Open thread for message 1: 102 replies", exact: true });
+    const button = page.getByRole("button", { name: "Open thread for message 1", exact: true });
     await expect(button.getByLabel("102 unread replies", { exact: true })).toBeVisible();
     expect(childReads).toEqual([]);
     await f.post(thread.id, "Latest child activity", f.human.id);
     await expect.poll(names).toEqual(["Older conversation102", "Newer conversation"]);
     await expect(page.getByRole("region", { name: "Unfiled Conversations", exact: true }).getByRole("link")).toContainText("Unfiled conversation");
     // Viewing a child consumes only its read cursor; own latest messages do not add unread.
-    await page.getByRole("button", { name: "Open thread for message 1: 103 replies", exact: true }).click();
+    await page.getByRole("button", { name: "Open thread for message 1", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "Thread", exact: true });
     await expect(panel).toBeVisible();
-    await expect(page.getByRole("button", { name: "Open thread for message 1: 103 replies", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
     await panel.getByRole("button", { name: "Close thread", exact: true }).click();
     await page.reload();
-    await expect(page.getByRole("button", { name: "Open thread for message 1: 103 replies", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
     await expect.poll(names).toEqual(["Older conversation", "Newer conversation"]);
     await f.post(thread.id, "Unread after reload");
-    const fresh = page.getByRole("button", { name: "Open thread for message 1: 104 replies", exact: true });
+    const fresh = page.getByRole("button", { name: "Open thread for message 1", exact: true });
     await expect(fresh.getByLabel("1 unread reply", { exact: true })).toBeVisible();
     await page.route("**/identities/me/inbox", route => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"Unavailable"}' }));
     await page.reload();
-    await expect(page.getByText("Unread counts unavailable.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Workspaces and Conversations", exact: true }).getByText("Unread counts unavailable.", { exact: true })).toBeVisible();
     await expect(fresh.getByLabel(/unread repl/)).toHaveCount(0);
     await page.unroute("**/identities/me/inbox");
-    await page.getByRole("button", { name: "Retry unread counts", exact: true }).click();
+    // Navigation Retry is covered above. Reload deterministically reconciles
+    // this thread fallback without racing an automatic inbox recovery.
+    await page.reload();
     await expect(fresh.getByLabel("1 unread reply", { exact: true })).toBeVisible();
   } finally {
     // Each browser shard shares its fixture across files; leave only this test's scopes read.

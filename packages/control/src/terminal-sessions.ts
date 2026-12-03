@@ -78,6 +78,8 @@ function shell(): { file: string; args: string[] } {
 export class TerminalSessions {
   private readonly sessions = new Map<string, ManagedSession>();
   private closed = false;
+  private readonly deletionFences = new Set<string>();
+  private creationGeneration = 0;
   private ownershipTimer?: NodeJS.Timeout;
 
   private readonly persistence?: TerminalPersistence;
@@ -109,7 +111,11 @@ export class TerminalSessions {
     return [...this.sessions.values()].filter(session => this.matches(session, scope)).map(view);
   }
 
-  create(scope: TerminalSessionScope, cwd: string, dimensions: { cols: number; rows: number; persistent?: boolean }): TerminalSessionView {
+  creationVersion(): number { return this.creationGeneration; }
+
+  create(scope: TerminalSessionScope, cwd: string, dimensions: { cols: number; rows: number; persistent?: boolean }, admissionVersion = this.creationGeneration): TerminalSessionView {
+    if (admissionVersion !== this.creationGeneration) throw new TerminalSessionError("Terminal scope changed; retry", 409);
+    if (this.deletionFences.has(scope.conversationId)) throw new TerminalSessionError("Conversation deletion is in progress", 409);
     return this.start(scope, cwd, dimensions);
   }
 
@@ -238,6 +244,38 @@ export class TerminalSessions {
     this.beginCleanup(session);
     if (session.persistent) { this.persistence?.stop(session.id); try { session.process?.kill(); } catch {} }
     return view(session);
+  }
+
+  fenceConversationDeletion(conversationIds: string[]): () => void {
+    this.assertConversationsIdle(conversationIds);
+    this.creationGeneration++;
+    for (const id of conversationIds) this.deletionFences.add(id);
+    return () => { for (const id of conversationIds) this.deletionFences.delete(id); };
+  }
+
+  purgeConversations(conversationIds: string[]): void {
+    // Invalidate creates whose asynchronous authorization began before this cleanup,
+    // including a newly claimed child absent from an earlier scope listing.
+    this.creationGeneration++;
+    this.assertConversationsIdle(conversationIds);
+    this.persistence?.forgetConversations(conversationIds);
+    for (const [id, session] of this.sessions) {
+      if (!conversationIds.includes(session.conversationId)) continue;
+      session.listeners.clear();
+      session.replay = [];
+      this.sessions.delete(id);
+    }
+  }
+
+  private assertConversationsIdle(conversationIds: string[]): void {
+    if (this.persistence?.descriptors().some(saved => conversationIds.includes(saved.scope.conversationId)) && !this.persistence.available()) {
+      throw new TerminalSessionError("Restore tmux and Stop persistent terminals before deleting this Conversation", 409);
+    }
+    this.refreshOwnership();
+    if ([...this.sessions.values()].some(session => conversationIds.includes(session.conversationId)
+      && (session.state === "running" || session.cleanup || session.owned.size))) {
+      throw new TerminalSessionError("Stop this Conversation's terminals before deleting it", 409);
+    }
   }
 
   async close(): Promise<void> {

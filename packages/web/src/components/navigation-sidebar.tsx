@@ -1,3 +1,4 @@
+import { DeleteConversationDialog } from "./delete-conversation-dialog";
 import type { ConversationFolder, ConversationLifecycleState, ConversationMetadata, Workspace } from "@minu/channels-core/types";
 import { Link } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
@@ -10,6 +11,8 @@ import { CreateConversationDialog, EditConversationParticipantsDialog } from "./
 import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsDialog } from "./workspace-settings-dialog";
 import { FindConversation } from "./find-conversation";
+import { navigationUnreadLabel, type NavigationUnread } from "../lib/conversation-discovery";
+import { optionalLocalStorage } from "../lib/browser-storage";
 
 function snoozeAt(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString();
@@ -49,7 +52,7 @@ export interface WorkspaceNavigationItem {
   folders?: ConversationFolder[];
   loading: boolean;
   lifecycle?: ReadonlyMap<string, ConversationLifecycleState>;
-  unread?: ReadonlyMap<string, { count: number; mentionCount: number }>;
+  unread?: ReadonlyMap<string, NavigationUnread>;
 }
 
 function ConversationNavigationLink({
@@ -66,7 +69,7 @@ function ConversationNavigationLink({
   conversation: ConversationMetadata;
   workspaceId: string;
   activeConversationId?: string;
-  unread?: ReadonlyMap<string, { count: number; mentionCount: number }>;
+  unread?: ReadonlyMap<string, NavigationUnread>;
   lifecycleState: ConversationLifecycleState;
   onLifecycleChange?(
     conversationId: string,
@@ -82,6 +85,7 @@ function ConversationNavigationLink({
   const [menuOpen, setMenuOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const actionsRef = useRef<HTMLButtonElement>(null);
   const evening = upcomingEvening();
   const snoozePresets: ReadonlyArray<readonly [string, string]> = [
@@ -109,7 +113,8 @@ function ConversationNavigationLink({
         {unreadState?.count ? (
           <span
             className={`min-w-5 rounded-full px-1.5 text-center text-[10px] font-semibold ${unreadState.mentionCount ? "bg-[var(--accent)] text-white" : "bg-[var(--border)] text-[var(--text)]"}`}
-            aria-label={`${unreadState.count} unread message${unreadState.count === 1 ? "" : "s"}${unreadState.mentionCount ? `, ${unreadState.mentionCount} direct mention${unreadState.mentionCount === 1 ? "" : "s"}` : ""}`}
+            aria-label={navigationUnreadLabel(unreadState)}
+            title={navigationUnreadLabel(unreadState)}
           >
             {unreadState.count}
           </span>
@@ -174,10 +179,12 @@ function ConversationNavigationLink({
                   </button>
                 </div>
               ) : null}
+              <div className="mt-1 border-t border-[var(--border)] pt-1"><button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--hover)]" disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); setDeleteOpen(true); }}>Delete conversation…</button></div>
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
       ) : null}
+      {deleteOpen ? <DeleteConversationDialog conversation={conversation} onClose={() => setDeleteOpen(false)} onCloseAutoFocus={event => { event.preventDefault(); actionsRef.current?.focus(); }} /> : null}
       {onLifecycleChange && lifecycleState !== "settled" ? (
         <EditConversationParticipantsDialog
           conversation={conversation}
@@ -200,14 +207,14 @@ function FolderConversationGroup({ group, workspace, identityId, actorIdentityId
   identityId?: string;
   actorIdentityId?: string;
   activeConversationId?: string;
-  unread?: ReadonlyMap<string, { count: number; mentionCount: number }>;
+  unread?: ReadonlyMap<string, NavigationUnread>;
   collapsedFolders: Readonly<Record<string, boolean>>;
   onFolderCollapseChange(key: string, collapsed: boolean): void;
   onNavigate?(): void;
   children: ReactNode;
 }) {
   const key = identityId ? folderCollapseKey(identityId, workspace.id, group.folder?.id) : undefined;
-  const collapsed = key ? collapsedFolders[key] ?? readFolderCollapsed(typeof window === "undefined" ? undefined : localStorage, key) : false;
+  const collapsed = key ? collapsedFolders[key] ?? readFolderCollapsed(optionalLocalStorage, key) : false;
   const selected = group.conversations.some(conversation => conversation.id === activeConversationId);
   const listId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -349,6 +356,9 @@ export function NavigationSidebar({
   onSoundChange,
   workspaceUnread = new Map(),
   activityUnread = 0,
+  unreadStatus,
+  onRetryUnread,
+  unreadRefreshing = false,
   onLifecycleChange,
   pendingLifecycleConversationId,
 }: {
@@ -368,6 +378,9 @@ export function NavigationSidebar({
   onSoundChange?(sound: NotificationSound): void;
   workspaceUnread?: ReadonlyMap<string, number>;
   activityUnread?: number;
+  unreadStatus?: "loading" | "unavailable" | "stale";
+  onRetryUnread?(): void;
+  unreadRefreshing?: boolean;
   onLifecycleChange?(
     conversationId: string,
     input: { state: ConversationLifecycleState; snoozedUntil?: string },
@@ -405,6 +418,10 @@ export function NavigationSidebar({
         </div>
       </div>
       <nav className="minu-scroll min-h-0 flex-1 overflow-y-auto p-3" aria-label="Workspaces and Conversations">
+        {unreadStatus ? <div role="status" aria-label="Unread synchronization" className="mb-3 px-2 text-xs text-[var(--muted)]">
+          <span>{unreadStatus === "loading" ? "Loading unread counts…" : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable."}</span>
+          {unreadStatus !== "loading" && onRetryUnread ? <button type="button" className="ml-2 underline underline-offset-2 disabled:opacity-50" disabled={unreadRefreshing} onClick={onRetryUnread}>Retry unread counts</button> : null}
+        </div> : null}
         {selectedWorkspaceId ? <FindConversation workspaceId={selectedWorkspaceId}
           conversations={items.find(item => item.workspace.id === selectedWorkspaceId)?.conversations ?? []}
           lifecycle={items.find(item => item.workspace.id === selectedWorkspaceId)?.lifecycle} onNavigate={onNavigate} /> : null}

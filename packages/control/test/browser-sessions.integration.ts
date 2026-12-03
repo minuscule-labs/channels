@@ -1,12 +1,44 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { ConversationClient } from "@minu/channels-core";
+import { createLocalProductApp } from "../src/local.ts";
 import { chromium, type Browser } from "playwright-core";
 import { BrowserSessions } from "../src/browser-sessions.ts";
 import { browserAdapter } from "../src/browser-native.ts";
 const scope = { identityId: "owner", workspaceId: "workspace", conversationId: "conversation" };
 const auth = `Basic ${Buffer.from('fixture:password').toString('base64')}`;
+
+test("product deletion requires browser Close and purges its private profile through the daemon", async t => {
+  const root = await mkdtemp('/tmp/crew-browser-product-deletion-');
+  const app = await createLocalProductApp({ dataDirectory: join(root, 'data'), workspaceRoot: root,
+    conversationsPort: 0, controlPort: 0, webUrl: 'http://127.0.0.1:5199/', runtimeAdapter: 'fake', runtime: { async status() { return 'offline'; } } });
+  t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
+  const client = new ConversationClient(app.conversationsEndpoint, { serviceToken: app.conversationsServiceToken });
+  const workspace = (await client.listWorkspaces())[0]!;
+  const conversation = (await client.listWorkspaceConversations(workspace.id))[0]!;
+  const launch = new URL(app.issueBrowserLaunchUrl()); launch.host = new URL(app.controlEndpoint).host;
+  const boot = await fetch(launch, { redirect: 'manual' });
+  const cookie = boot.headers.get('set-cookie')!.split(';', 1)[0]!;
+  const headers = { cookie, origin: 'http://127.0.0.1:5199', 'content-type': 'application/json' };
+  const base = `${app.controlEndpoint}/local/conversations/${conversation.id}`;
+  const call = (body: unknown) => fetch(`${base}/browsers`, { method: 'POST', headers, body: JSON.stringify(body) });
+  const created = await call({ operation: 'create' }); assert.equal(created.status, 200);
+  const { session } = await created.json() as { session: { id: string } };
+  const remove = () => fetch(base, { method: 'DELETE', headers, body: JSON.stringify({ confirmedName: conversation.name }) });
+  const rejected = await remove(); assert.equal(rejected.status, 409);
+  assert.match((await rejected.json() as { error: string }).error, /Close this Conversation's browser pages/);
+  assert.equal((await client.getConversationLifecycle(conversation.id)).state, 'active');
+  const claimed = await call({ operation: 'claim', sessionId: session.id, takeover: true }); assert.equal(claimed.status, 200);
+  const { lease } = await claimed.json() as { lease: unknown };
+  assert.equal((await call({ operation: 'action', sessionId: session.id, lease, input: { action: 'close' } })).status, 200);
+  assert.equal((await remove()).status, 200);
+  await assert.rejects(client.getConversation(conversation.id), { status: 410 });
+  assert.deepEqual(await readdir(join(root, 'data', 'work-surfaces', 'browser-profiles')), []);
+});
+
 test("real managed profile isolates primed native HTTP auth/cookies/storage; frame-denying page is shared and profile persists", async t => {
   const root = await mkdtemp('/tmp/crew-browser-'); let manager = new BrowserSessions(root);
   const site = createServer((req, res) => {

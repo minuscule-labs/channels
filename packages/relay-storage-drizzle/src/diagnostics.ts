@@ -200,9 +200,11 @@ export class DiagnosticJournal {
     if (summary.parentOperationId) {
       const parent = (await this.client.execute({
         sql: `SELECT id FROM operations WHERE id=? AND workspace_id=? AND conversation_id=?
-          AND json_extract(snapshot,'$.action')=? AND (outcome='pending' OR closed_at>?)`,
+          AND json_extract(snapshot,'$.action') IN (?, ?, ?) AND (outcome='pending' OR closed_at>?)`,
         args: [summary.parentOperationId, record.workspaceId, record.conversationId,
-          record.action === "start" || record.action === "resume" ? "bulk_start" : record.action === "stop" ? "bulk_stop" : "", cutoff],
+          record.action === "start" || record.action === "resume" ? "bulk_start" : record.action === "stop" ? "bulk_stop" : "",
+          record.action === "start" || record.action === "replace" ? "bulk_replace" : "",
+          record.action === "start" || record.action === "replace_fresh" ? "bulk_replace_fresh" : "", cutoff],
       })).rows[0];
       if (!parent) delete summary.parentOperationId;
     }
@@ -254,11 +256,13 @@ export class DiagnosticJournal {
     const cutoff = new Date(Date.parse(now) - DIAGNOSTIC_LIMITS.days * 86_400_000).toISOString();
     const row = (await this.client.execute({
       sql: `SELECT o.id FROM operations o WHERE o.id=? AND o.workspace_id=? AND o.conversation_id=?
-        AND (o.participant_id=? OR (json_extract(o.snapshot,'$.action') IN ('bulk_start','bulk_stop') AND EXISTS(
+        AND (o.participant_id=? OR (json_extract(o.snapshot,'$.action') IN ('bulk_start','bulk_stop','bulk_replace','bulk_replace_fresh') AND EXISTS(
           SELECT 1 FROM operations child WHERE child.parent_id=o.id AND child.workspace_id=o.workspace_id
           AND child.conversation_id=o.conversation_id AND child.participant_id=?
           AND ((json_extract(o.snapshot,'$.action')='bulk_start' AND json_extract(child.snapshot,'$.action') IN ('start','resume'))
-            OR (json_extract(o.snapshot,'$.action')='bulk_stop' AND json_extract(child.snapshot,'$.action')='stop'))
+            OR (json_extract(o.snapshot,'$.action')='bulk_stop' AND json_extract(child.snapshot,'$.action')='stop')
+            OR (json_extract(o.snapshot,'$.action')='bulk_replace' AND json_extract(child.snapshot,'$.action') IN ('start','replace'))
+            OR (json_extract(o.snapshot,'$.action')='bulk_replace_fresh' AND json_extract(child.snapshot,'$.action') IN ('start','replace_fresh')))
           AND (child.outcome='pending' OR child.closed_at>?)))) AND (o.outcome='pending' OR o.closed_at>?)`,
       args: [id, scope.workspaceId, scope.conversationId, scope.participantIdentityId, scope.participantIdentityId, cutoff, cutoff],
     })).rows[0];

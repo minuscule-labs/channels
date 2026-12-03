@@ -1,19 +1,28 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
-import { taskBrief, type TaskBrief } from "@minu/channels-core";
+import { taskTitle } from "@minu/channels-core";
 
+/** Saved with the activation; reconnecting cannot change Runtime declarations. */
+export const NATIVE_TASK_TOOL_VERSION = 2;
 export const NATIVE_TASK_TOOL = { name: "channels_delegate_task",
   // Control owns the workspace deadline; Runtime still fences cancellation and turn ownership.
   timeoutMs: 0,
-  description: "Run one bounded task in a focused child thread using a separate session of this agent, wait for its result, then continue this main session. Give an explicit brief; the child also receives the same saved public parent snapshot as a normal thread, without private session memory or sibling history. Identify tested revision, checks, evidence and limits. Requires the channel's Allowed delegation policy; at most five open agent-created children until a human closes them. Retry the exact same requestId and brief after uncertainty; do not invent a new key to repeat effects.",
+  description: "Run the request from a starting message in this conversation in a separate thread session of this agent, wait for its result, then continue this main session. By default use the current incoming message; rootMessageId can select another existing message in this same conversation. Put instructions, constraints and artifact references in that message; do not copy them into tool fields. The child receives the same saved public parent snapshot as an ordinary thread, without private session memory or sibling history. Its result is a normal message; completed means execution finished, not that checks passed. Requires the channel's Allowed delegation policy; at most five open agent-created children until a human closes them. Retry the exact same requestId, starting message and optional title after uncertainty; do not invent a new key to repeat effects.",
   inputSchema: { type: "object", additionalProperties: false,
     properties: { requestId: { type: "string", minLength: 16, maxLength: 128 }, title: { type: "string", maxLength: 160 },
-      objective: { type: "string", maxLength: 6000 },
-      ...Object.fromEntries(["constraints", "decisions", "acceptanceCriteria", "artifacts"].map(key => [key,
-        { type: "array", maxItems: 12, items: { type: "string", maxLength: 1200 } }])) },
-    required: ["requestId", "title", "objective", "constraints", "decisions", "acceptanceCriteria", "artifacts"] },
+      rootMessageId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,200}$" } },
+    required: ["requestId"] },
 };
-export interface NativeTaskCall { operationId: string; toolCallId: string; requestId: string; brief: TaskBrief }
+/** Keep native adapter limits explicit without changing the Workspace's execution policy. */
+export function nativeTaskToolOptions(runtime: { readonly hostToolCapabilities?: { unboundedWait: boolean; maxCallMs?: number } }): { hostTools?: Array<typeof NATIVE_TASK_TOOL> } {
+  const capability = runtime.hostToolCapabilities;
+  if (capability?.unboundedWait !== false) return { hostTools: [NATIVE_TASK_TOOL] };
+  const limit = capability.maxCallMs;
+  if (!Number.isSafeInteger(limit) || !limit || limit < 1 || limit > 2_147_483_647) return {};
+  return { hostTools: [{ ...NATIVE_TASK_TOOL, description: NATIVE_TASK_TOOL.description
+    + ` This harness also has a native maximum of ${limit} ms (about ${(limit / 86_400_000).toFixed(1)} days) per tool call. Workspace Indefinite removes the Channels deadline; it does not remove this native limit.` }] };
+}
+export interface NativeTaskCall { operationId: string; toolCallId: string; requestId: string; title?: string; rootMessageId?: string }
 export function nativeTaskCall(value: unknown): NativeTaskCall {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
   const input = value as Record<string, unknown>;
@@ -21,9 +30,12 @@ export function nativeTaskCall(value: unknown): NativeTaskCall {
     || input.toolName !== NATIVE_TASK_TOOL.name || typeof input.operationId !== "string" || input.operationId.length > 700
     || typeof input.toolCallId !== "string" || !input.toolCallId || input.toolCallId.length > 200
     || !input.arguments || typeof input.arguments !== "object" || Array.isArray(input.arguments)) throw new Error();
-  const { requestId, ...brief } = input.arguments as Record<string, unknown>;
+  const args = input.arguments as Record<string, unknown>;
+  if (Object.keys(args).some(key => !["requestId", "title", "rootMessageId"].includes(key))) throw new Error();
+  const { requestId } = args;
   if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw new Error();
-  return { operationId: input.operationId, toolCallId: input.toolCallId, requestId, brief: taskBrief(brief) };
+  if (args.rootMessageId !== undefined && (typeof args.rootMessageId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(args.rootMessageId))) throw new Error();
+  return { operationId: input.operationId, toolCallId: input.toolCallId, requestId, ...(args.rootMessageId === undefined ? {} : { rootMessageId: args.rootMessageId as string }), ...(args.title === undefined ? {} : { title: taskTitle(args.title) }) };
 }
 async function body(request: IncomingMessage): Promise<unknown> {
   if (request.headers["content-type"]?.split(";")[0].trim() !== "application/json") throw new Error();
@@ -33,7 +45,7 @@ async function body(request: IncomingMessage): Promise<unknown> {
 }
 /** One process-private loopback server; a separate volatile capability for each binding generation. */
 export async function createNativeThreadTools() {
-  const handlers = new Map<string, { token: string; run(call: NativeTaskCall, signal: AbortSignal): Promise<unknown>; active: number }>();
+  const handlers = new Map<string, { token: string; requiresNewSession: boolean; run(call: NativeTaskCall, signal: AbortSignal): Promise<unknown>; calls: Set<AbortController> }>();
   const calls = new Set<AbortController>(); let authority = "", closed = false;
   const server = createServer((request, response) => { void (async () => {
     const send = (status: number, value: unknown) => { if (!response.destroyed && !response.writableEnded) {
@@ -43,29 +55,38 @@ export async function createNativeThreadTools() {
       && timingSafeEqual(Buffer.from(secret), Buffer.from(value.token)));
     if (closed || request.method !== "POST" || request.url !== "/invoke" || request.headers.host !== authority
       || request.headers.origin !== undefined || request.rawHeaders.filter((value,index) => index % 2 === 0 && value.toLowerCase() === "authorization").length !== 1 || !entry) { send(401, { error: "native_task_unavailable" }); return; }
-    if (entry.active >= 1 || calls.size >= 4) { send(503, { error: "native_task_unavailable" }); return; }
-    entry.active++; const controller = new AbortController(); calls.add(controller);
+    if (entry.requiresNewSession) {
+      send(200, { error: "native_task_session_refresh_required", message: "This session has older delegation tools. Ask a human to choose New session with context before delegating. No task was created or restarted." });
+      return;
+    }
+    if (entry.calls.size >= 1 || calls.size >= 4) { send(503, { error: "native_task_unavailable" }); return; }
+    const controller = new AbortController(); calls.add(controller); entry.calls.add(controller);
     const abort = () => controller.abort(); response.once("close", abort);
     controller.signal.addEventListener("abort", () => { if (!request.complete) request.destroy(); }, { once: true });
     const timer = setTimeout(abort, 4 * 60_000);
     try {
       const call = nativeTaskCall(await body(request)); controller.signal.throwIfAborted();
+      // Parsing is bounded; the admitted task uses the Workspace execution deadline.
+      clearTimeout(timer);
       const value = await entry.run(call, controller.signal); controller.signal.throwIfAborted();
       if (Buffer.byteLength(JSON.stringify(value)) > 65536) throw new Error(); send(200, value);
-    } catch { send(503, { error: "native_task_unavailable", message: "Task may have been created or completed. Inspect its thread; retry only the original requestId and brief." }); }
-    finally { clearTimeout(timer); response.off("close", abort); calls.delete(controller); entry.active--; }
+    } catch { send(503, { error: "native_task_unavailable", message: "Task may have been created or completed. Inspect its thread; retry only the original requestId and optional title." }); }
+    finally { clearTimeout(timer); response.off("close", abort); calls.delete(controller); entry.calls.delete(controller); }
   })().catch(() => response.destroy()); });
   await new Promise<void>((resolve,reject) => { server.once("error",reject); server.listen(0,"127.0.0.1",resolve); });
   authority = `127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
-    register(key: string, run: (call: NativeTaskCall, signal: AbortSignal) => Promise<unknown>) {
+    register(key: string, run: (call: NativeTaskCall, signal: AbortSignal) => Promise<unknown>, requiresNewSession = false) {
       if (closed) throw new Error("Native tools unavailable");
       const existing = handlers.get(key); if (existing) return { origin: `http://${authority}`, token: existing.token };
       if (handlers.size >= 256) throw new Error("Native tool capacity reached");
-      const token = randomBytes(32).toString("base64url"); handlers.set(key,{ token,run,active:0 });
+      const token = randomBytes(32).toString("base64url"); handlers.set(key,{ token,run,requiresNewSession,calls:new Set() });
       return { origin: `http://${authority}`, token };
     },
-    revoke(key: string) { handlers.delete(key); },
+    revoke(key: string) {
+      const entry = handlers.get(key); handlers.delete(key);
+      for (const call of entry?.calls ?? []) call.abort();
+    },
     async close() { closed = true; handlers.clear(); for (const call of calls) call.abort(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); },
   };
 }

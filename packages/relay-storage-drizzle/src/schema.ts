@@ -1,3 +1,4 @@
+import type { PendingMessageBatch } from "@minu/channels-relay";
 import { sql } from "drizzle-orm";
 import type { AgentCredentialRecord } from "./agent-credentials.ts";
 import type { WorkspaceComposition, WorkspaceAgentConfig, AccountLibraryItem, AuthoredInvocationTarget } from "@minu/channels-relay";
@@ -257,6 +258,7 @@ export const deliveryDeadLetters = sqliteTable("delivery_dead_letters", {
 ]);
 
 export const conversationAgentSessionHistory = sqliteTable("conversation_agent_session_history", {
+  nativeTaskToolVersion: integer("native_task_tool_version"),
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id").notNull(),
   conversationId: text("conversation_id").notNull(),
@@ -350,3 +352,11 @@ export const conversationAgentBindings = sqliteTable("conversation_agent_binding
   index("conversation_agent_bindings_conversation_idx").on(table.conversationId),
   index("conversation_agent_bindings_idle_idx").on(table.state, table.lastActiveAt),
 ]);
+
+/** One recoverable ordinary-message group per activation route. No transcript copy. */
+export const pendingMessageBatches = sqliteTable("pending_message_batches", {
+  conversationId: text("conversation_id").notNull(),
+  participantId: text("participant_id").notNull(),
+  scope: text("scope").notNull(),
+  definition: text("definition", { mode: "json" }).$type<PendingMessageBatch>().notNull(),
+}, table => [primaryKey({ columns: [table.conversationId, table.participantId, table.scope] })]);

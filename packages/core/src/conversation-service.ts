@@ -30,7 +30,7 @@ import {
   type WorkspaceMemberUpdateResult,
 } from "./storage.ts";
 import { normalizeConversationFolderName } from "./types.ts";
-import { taskBrief, taskResult, taskBriefBody, taskResultBody, ThreadTaskUnavailableError, ThreadTaskConflictError,
+import { taskTitle, threadResultBody, threadResultPreview, ThreadTaskUnavailableError, ThreadTaskConflictError,
   type CreateFocusedTaskInput, type FocusedTaskTransition, type FocusedThreadTask } from "./thread-tasks.ts";
 import type {
   AssignConversationFolderInput,
@@ -68,6 +68,7 @@ import type {
 } from "./types.ts";
 
 export class ConversationNotFoundError extends Error {}
+export class ConversationGoneError extends Error {}
 export class ConversationValidationError extends Error {}
 export class ConversationConflictError extends Error {}
 export class ConversationPayloadTooLargeError extends ConversationValidationError {}
@@ -274,7 +275,7 @@ export class ConversationService {
       if (before !== undefined && before.length > 512) throw new Error("Cursor too long");
       activityBoundary(before);
     } catch { throw new ConversationValidationError("Invalid Activity cursor"); }
-    if (view !== undefined && view !== "all" && view !== "mentions" && view !== "threads") {
+    if (view !== undefined && view !== "all" && view !== "mentions" && view !== "threads" && view !== "unread") {
       throw new ConversationValidationError("Invalid Activity view");
     }
     return this.storage.listActivity(identityId, before, workspaceId, view as ActivityView | undefined);
@@ -379,6 +380,7 @@ export class ConversationService {
   constructor(
     readonly storage: ConversationStorage = new InMemoryConversationStorage(),
     attachmentContentStore?: AttachmentContentStore,
+    private readonly options: { beforeConversationDeletion?(conversationIds: string[]): Promise<void> } = {},
   ) {
     // Persistent metadata must never silently use ephemeral bytes.
     this.attachmentContentStore = attachmentContentStore
@@ -823,15 +825,11 @@ export class ConversationService {
   async listThreads(conversationId: string): Promise<ConversationThread[]> {
     const parent = await this.getConversationMetadata(conversationId);
     if (parent.thread) throw new ConversationValidationError("Nested threads are not supported");
-    const children = (await this.storage.listWorkspaceConversations(parent.workspaceId))
-      .filter((conversation) => conversation.thread?.parentConversationId === conversationId);
-    return Promise.all(children.map(async (child) => ({
+    return (await this.storage.listThreadSummaries(conversationId)).map(child => ({
       ...child,
       participants: parent.participants,
       rosterRevision: parent.rosterRevision,
-      thread: child.thread!,
-      replyCount: (await this.storage.listMessages(child.id))!.length,
-    })));
+    }));
   }
 
   async createThread(conversationId: string, input: CreateThreadInput): Promise<ConversationThread> {
@@ -926,23 +924,21 @@ export class ConversationService {
   }
 
   async createFocusedTask(conversationId: string, input: CreateFocusedTaskInput): Promise<ConversationThread> {
-    if (!input || Object.keys(input).some(key => !["actorIdentityId", "agentIdentityId", "rootMessageId", "requestId", "brief"].includes(key))
-      || [input.actorIdentityId,input.agentIdentityId,input.rootMessageId,input.requestId].some(value => typeof value !== "string" || !value || value.length > 200)) throw new ConversationValidationError("Invalid focused task");
+    if (!input || Object.keys(input).some(key => !["actorIdentityId", "agentIdentityId", "rootMessageId", "requestId", "title"].includes(key))
+      || [input.actorIdentityId,input.agentIdentityId,input.rootMessageId,input.requestId].some(value => typeof value !== "string" || !value || value.length > 200)) throw new ConversationValidationError("Invalid thread execution");
     return this.taskMutation(async () => {
-      const brief = taskBrief(input.brief), parent = await this.getConversation(conversationId), actor = await this.getIdentity(input.actorIdentityId);
+      const title = taskTitle(input.title), parent = await this.getConversation(conversationId), actor = await this.getIdentity(input.actorIdentityId);
       if (parent.thread) throw new ConversationValidationError("Nested threads are not supported");
-      // V1 uses the normal thread snapshot. If real usage needs brief-only tasks,
-      // add an explicit creation-time opt-out here; do not build a context mode yet.
       const context = threadContext(parent, input.rootMessageId);
-      const now = new Date().toISOString(), id = createResourceId("conversation"), seedId = createResourceId("message");
+      const root = context.find(message => message.id === input.rootMessageId)!;
       const task: FocusedThreadTask = { creatorIdentityId: actor.id, initiator: actor.type === "human" ? "human" : "agent",
-        agentIdentityId: input.agentIdentityId, brief, seedMessageId: seedId, state: "pending" };
+        agentIdentityId: input.agentIdentityId, inputMessageId: root.id, state: "pending" };
       const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
       const committed = await this.storage.commitFocusedThread({
-        candidate: { id, workspaceId: parent.workspaceId, name: brief.title, createdAt: now, participants: parent.participants,
-          rosterRevision: parent.rosterRevision, messages: [], thread: { parentConversationId: parent.id, rootMessageId: input.rootMessageId, context, task } },
-        seed: { id: seedId, conversationId: id, participantId: actor.id, to: [], body: taskBriefBody(brief), createdAt: now },
-        requestKey: hash([parent.id,actor.id,input.requestId]), fingerprint: hash([parent.id,actor.id,input.agentIdentityId,input.rootMessageId,brief]),
+        candidate: { id: createResourceId("conversation"), workspaceId: parent.workspaceId, name: title ?? `Thread #${root.sequence}`,
+          createdAt: new Date().toISOString(), participants: parent.participants, rosterRevision: parent.rosterRevision, messages: [],
+          thread: { parentConversationId: parent.id, rootMessageId: root.id, context, task } },
+        requestKey: hash([parent.id,actor.id,input.requestId]), fingerprint: hash([parent.id,actor.id,input.agentIdentityId,root.id,title ?? null]),
       });
       if (committed.created) { this.notifyConversationUpdated(parent.id); await this.invalidateInbox(committed.conversation.id).catch(() => undefined); }
       return { ...committed.conversation, thread: committed.conversation.thread!, replyCount: committed.conversation.messages.length };
@@ -954,27 +950,35 @@ export class ConversationService {
     return this.taskMutation(async () => {
       const child = await this.getConversationMetadata(threadId), task = child.thread?.task;
       if (!task || !child.thread) throw new ThreadTaskUnavailableError();
-      if (!input || Object.keys(input).some(key => !["actorIdentityId", "expectedStates", "state", "result", "sourceMessageId", "closeAdmission", "retainResultOnly"].includes(key))
+      const states = ["pending", "starting", "running", "completed", "failed", "blocked", "cancelled"];
+      if (!input || Object.keys(input).some(key => !["actorIdentityId", "expectedStates", "state", "resultBody", "resultMessageId", "closeAdmission", "retainResultOnly"].includes(key))
         || typeof input.actorIdentityId !== "string" || !Array.isArray(input.expectedStates) || input.expectedStates.length > 7
-        || input.expectedStates.some(state => !["pending", "starting", "running", "completed", "failed", "blocked", "cancelled"].includes(state))
-        || (input.state && !["starting", "running", "completed", "failed", "blocked", "cancelled"].includes(input.state))) throw new ConversationValidationError("Invalid task transition");
-      const result = input.result ? taskResult(input.result) : undefined;
-      if (!input.closeAdmission && (!input.state || (result
-        ? !["starting","running",result.outcome === "passed" ? "completed" : result.outcome].includes(input.state)
-        : !["starting","running"].includes(input.state)))) throw new ConversationValidationError("Invalid task transition state");
-      if (input.retainResultOnly !== undefined && (input.retainResultOnly !== true || !result || input.closeAdmission)) throw new ConversationValidationError("Invalid retained result");
-      const source = input.sourceMessageId ? (await this.storage.listMessages(threadId))?.find(message => message.id === input.sourceMessageId) : undefined;
-      const report = result && !input.retainResultOnly ? { id: createResourceId("message"), conversationId: child.thread.parentConversationId,
+        || input.expectedStates.some(state => !states.includes(state)) || (input.state && (!states.includes(input.state) || input.state === "pending"))) throw new ConversationValidationError("Invalid thread execution transition");
+      const completing = input.resultBody !== undefined || input.resultMessageId !== undefined;
+      if (input.closeAdmission && (completing || input.state !== undefined)) throw new ConversationValidationError("Close cannot change the result or execution state");
+      if (input.resultBody !== undefined && input.resultMessageId !== undefined) throw new ConversationValidationError("Supply a result body or its saved reference");
+      if (!input.closeAdmission && (!input.state || (!completing && !["starting", "running"].includes(input.state)))) throw new ConversationValidationError("A terminal execution requires a result message");
+      if (input.retainResultOnly !== undefined && (input.retainResultOnly !== true || !completing || input.closeAdmission)) throw new ConversationValidationError("Invalid retained result");
+      if (input.resultMessageId !== undefined && (typeof input.resultMessageId !== "string" || !input.resultMessageId || input.resultMessageId !== task.resultMessageId)) throw new ConversationValidationError("Invalid saved result reference");
+      const messages = task.resultMessageId ? await this.storage.listMessages(threadId) : [];
+      const saved = messages?.find(message => message.id === task.resultMessageId);
+      const body = input.resultBody === undefined ? saved?.body : threadResultBody(input.resultBody);
+      if (task.resultMessageId && completing && (!saved || saved.participantId !== task.agentIdentityId || body !== saved.body)) throw new ThreadTaskConflictError("Result message changed");
+      const resultMessage = completing && !saved ? { id: createResourceId("message"), conversationId: threadId,
+        participantId: task.agentIdentityId, to: [], createdAt: new Date().toISOString(), body: body! } : undefined;
+      const resultMessageId = completing ? saved?.id ?? resultMessage?.id : undefined;
+      const preview = body === undefined ? undefined : threadResultPreview(body);
+      const report = completing && !input.retainResultOnly ? { id: createResourceId("message"), conversationId: child.thread.parentConversationId,
         participantId: task.agentIdentityId, to: [], createdAt: new Date().toISOString(),
-        body: `[View task thread](/app/workspaces/${encodeURIComponent(child.workspaceId)}/conversations/${encodeURIComponent(child.thread.parentConversationId)}?threadId=${encodeURIComponent(child.id)}${source ? `&threadMessage=${source.sequence}` : ""})\n\n${taskResultBody(result)}` } : undefined;
-      const committed = await this.storage.transitionFocusedThread(threadId, { ...input, ...(result ? { result, report } : {}) });
+        body: `[View thread](/app/workspaces/${encodeURIComponent(child.workspaceId)}/conversations/${encodeURIComponent(child.thread.parentConversationId)}?threadId=${encodeURIComponent(child.id)})\n\n${preview!.body}${preview!.bodyTruncated ? "\n\nFull result continues in the linked thread." : ""}` } : undefined;
+      const committed = await this.storage.transitionFocusedThread(threadId, { ...input, resultMessage, resultMessageId, report });
       if (committed.changed) {
         this.notifyConversationUpdated(threadId); this.notifyConversationUpdated(child.thread.parentConversationId);
+        await this.invalidateInbox(threadId).catch(() => undefined);
         if (committed.report) {
           const event: ConversationEvent = { id: createResourceId("event"), type: "message.created", conversationId: child.thread.parentConversationId,
             message: committed.report, createdAt: new Date().toISOString() };
           for (const listener of this.listeners.get(child.thread.parentConversationId) ?? []) listener(event);
-          await this.invalidateInbox(child.thread.parentConversationId).catch(() => undefined);
         }
       }
       return committed;
@@ -1033,6 +1037,7 @@ export class ConversationService {
       throw new ConversationValidationError("actorIdentityId is required");
     }
     await this.assertWorkspaceAdministrator(conversation.workspaceId, input.actorIdentityId);
+    if (conversation.deletionPending) throw new ConversationConflictError("Conversation deletion is in progress");
     const prior = await this.storage.getConversationLifecycle(conversationId);
     if (prior?.state === "settled" && input.state !== "active") {
       throw new ConversationValidationError("A settled Conversation must be reopened before changing lifecycle");
@@ -1312,7 +1317,7 @@ export class ConversationService {
       }
     }
     const conversationId = input.id ?? createResourceId("conversation");
-    if (input.id !== undefined && await this.storage.getConversationMetadata(input.id)) {
+    if (input.id !== undefined && (await this.storage.getConversationDeletionReceipt(input.id) || await this.storage.getConversationMetadata(input.id))) {
       throw new ConversationConflictError(`Conversation id already exists: ${input.id}`);
     }
     return await this.storage.createConversation({
@@ -1325,6 +1330,53 @@ export class ConversationService {
       rosterRevision: 1,
       createdAt: new Date().toISOString(),
     });
+  }
+
+  /** Human preflight used by control before any Runtime mutation. */
+  async authorizeConversationDeletion(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<ConversationMetadata | undefined> {
+    if (typeof actorIdentityId !== "string" || !actorIdentityId.trim() || typeof confirmedName !== "string") throw new ConversationValidationError("Deletion confirmation is required");
+    const conversation = await this.storage.getConversationMetadata(conversationId);
+    const receipt = conversation ? undefined : await this.storage.getConversationDeletionReceipt(conversationId);
+    if (!conversation && !receipt) throw new ConversationNotFoundError("Conversation not found");
+    await this.assertWorkspaceAdministrator(conversation?.workspaceId ?? receipt!.workspaceId, actorIdentityId);
+    if (!conversation) return undefined;
+    if (conversation.thread) throw new ConversationValidationError("Delete the parent Conversation instead");
+    if (conversation.name !== confirmedName) throw new ConversationConflictError("Conversation name changed; review the deletion confirmation again");
+    return conversation;
+  }
+
+  /** Private control transport only. Managed work must be fenced/stopped before archiving. */
+  async deleteConversation(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<void> {
+    return this.serializeConversation(conversationId, async () => {
+      const conversation = await this.authorizeConversationDeletion(conversationId, actorIdentityId, confirmedName);
+      if (!conversation) return;
+      if ((await this.storage.getConversationLifecycle(conversationId))?.state !== "settled") throw new ConversationConflictError("Conversation must be safely archived before deletion");
+      const claim = await this.storage.claimConversationDeletion(conversationId, actorIdentityId, confirmedName);
+      if (!claim) throw new ConversationConflictError("Conversation or deletion authority changed; retry");
+      this.notifyConversationUpdated(conversationId);
+      await this.finishConversationDeletion(conversationId);
+    });
+  }
+
+  async listPendingConversationDeletions(): Promise<string[]> { return this.storage.listPendingConversationDeletions(); }
+
+  /** Retry only an already accepted durable intent; never initiates a new deletion. */
+  async retryConversationDeletion(conversationId: string): Promise<void> {
+    return this.serializeConversation(conversationId, () => this.finishConversationDeletion(conversationId));
+  }
+
+  private async finishConversationDeletion(conversationId: string): Promise<void> {
+    const parent = await this.storage.getConversationMetadata(conversationId);
+    if (!parent) return;
+    if (!parent.deletionPending || parent.thread) throw new ConversationConflictError("No accepted deletion request");
+    const claim = await this.storage.getConversationDeletionClaim(conversationId);
+    if (!claim) throw new ConversationConflictError("Deletion claim unavailable");
+    await this.options.beforeConversationDeletion?.(claim.conversationIds);
+    if (claim.attachmentIds.length && !this.attachmentContentStore) throw new ConversationAttachmentStorageError("Image storage is unavailable");
+    for (const id of claim.attachmentIds) await this.attachmentContentStore!.delete(id);
+    await this.storage.completeConversationDeletion(conversationId);
+    for (const id of claim.conversationIds) this.notifyConversationUpdated(id);
+    for (const listeners of this.inboxListeners.values()) for (const listener of listeners) listener();
   }
 
   async updateConversation(conversationId: string, input: UpdateConversationInput): Promise<ConversationMetadata> {
@@ -1420,12 +1472,14 @@ export class ConversationService {
 
   async getConversation(conversationId: string): Promise<Conversation> {
     const conversation = await this.storage.getConversation(conversationId);
+    if (!conversation && await this.storage.getConversationDeletionReceipt(conversationId)) throw new ConversationGoneError("This Conversation has been permanently deleted");
     if (!conversation) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
     return conversation;
   }
 
   async getConversationMetadata(conversationId: string): Promise<ConversationMetadata> {
     const conversation = await this.storage.getConversationMetadata(conversationId);
+    if (!conversation && await this.storage.getConversationDeletionReceipt(conversationId)) throw new ConversationGoneError("This Conversation has been permanently deleted");
     if (!conversation) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
     return conversation;
   }

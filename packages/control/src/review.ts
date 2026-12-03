@@ -1,3 +1,4 @@
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import {
   ConversationClient,
   ConversationService,
@@ -137,7 +138,7 @@ export async function createLocalReviewApp(
     ]);
     const workspace = await client.createWorkspace({
       slug: "review-workspace",
-      name: "MinuChannels Review",
+      name: "MinuCrew Review",
       description: "Disposable seeded Workspace for reviewing the local application.",
     });
     await Promise.all([
@@ -262,7 +263,7 @@ export async function createLocalReviewApp(
       conversationId: conversation.id,
       humanIdentityId: human.id,
       issueBrowserLaunchUrl: () => controlDaemon!.issueBrowserLaunchUrl(
-        `/app/workspaces/${workspace.id}/conversations/${conversation.id}`,
+        conversationBrowserPath(workspace.id, conversation.id),
       ),
       authenticateBrowser: (cookieHeader) => controlDaemon!.authenticateBrowser(cookieHeader),
       async close() {

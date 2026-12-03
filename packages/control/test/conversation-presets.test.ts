@@ -470,7 +470,7 @@ test("work surface authority needs no source folder; new terminals still require
   const now = new Date().toISOString();
   const readWorkspaceConfig = f.store.getWorkspaceConfig.bind(f.store);
   f.store.getWorkspaceConfig = async () => undefined;
-  assert.deepEqual(await f.config.resolveConversationResourceScope(conversation.id, f.owner.id), { workspaceId: f.workspace.id, conversationId: conversation.id });
+  assert.deepEqual(await f.config.resolveConversationResourceScope(conversation.id, f.owner.id), { workspaceId: f.workspace.id, conversationId: conversation.id, executionAllowed: true });
   await assert.rejects(f.config.resolveConversationWorkingDirectory(conversation.id, f.owner.id), { status: 409 });
   assert.equal((await fetch(base + "/browsers", { method: "POST", headers, body: JSON.stringify({ operation: "list" }) })).status, 200);
   assert.equal((await fetch(base + "/terminals", { headers })).status, 200);
