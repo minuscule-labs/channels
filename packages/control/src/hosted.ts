@@ -122,7 +122,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
       onDiagnostic:event=>emit({category:event.category,outcome:event.outcome,conversationId:event.conversationId}),
       onError:()=>emit({category:"agent-host",outcome:"error"}),
       onAudit:event=>emit({category:event.action,outcome:event.outcome,workspaceId:event.workspaceId,conversationId:event.conversationId})});
-    const sharing=new HostedSharedExecution(auth,policy),actions=new HostedAgentActions(service,sharing,host);
+    const sharing=new HostedSharedExecution(auth,policy),actions=new HostedAgentActions(service,sharing,host,options.runtimes);
     const reconcile=()=>{
       if(closed)throw new Error("Hosted app is closed");
       const next=reconciliation.then(async()=>{

@@ -1,3 +1,4 @@
+import {optionalLocalStorage as localStorage} from "./browser-storage";
 import type { MessageAttachment } from "@minu/channels-core/types";
 import { useEffect, useRef, useState } from "react";
 import { conversations } from "./api";

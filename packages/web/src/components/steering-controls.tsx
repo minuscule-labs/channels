@@ -1,3 +1,4 @@
+import {optionalLocalStorage as localStorage} from "../lib/browser-storage";
 import type { ConversationMessage, Participant } from "@minu/channels-core/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, LoaderCircle } from "lucide-react";

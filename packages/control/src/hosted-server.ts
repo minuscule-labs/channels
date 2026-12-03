@@ -1,3 +1,6 @@
+import {readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {isBrowserNavigation} from "@minu/channels-core/browser-urls";
 import { HostedAgentActions } from "./hosted-agent-actions.ts";
 import { HostedSharedExecution } from "./hosted-shared-execution.ts";
 import { createServer } from "node:http";
@@ -44,7 +47,10 @@ export async function createHostedServer(options: HostedServerOptions) {
       if (closing) { response.writeHead(503); response.end(); return; }
       const url = requestTarget(request, options.origin);
       if (url.pathname.startsWith("/api/crew/")) await routes(request, response, url, clearDeadline);
-      else await team(request, response);
+      else if((url.pathname==="/" || isBrowserNavigation(url.pathname,request.method,request.headers.accept,String(request.headers["sec-fetch-dest"]??""))) && (request.method==="GET"||request.method==="HEAD")){
+        let data:Buffer;try{data=await readFile(join(options.webDirectory,"hosted.html"));}catch(error){if((error as NodeJS.ErrnoException).code==="ENOENT"){response.writeHead(404);response.end();return;}throw error;}
+        response.writeHead(200,{"content-type":"text/html; charset=utf-8"});response.end(request.method==="HEAD"?undefined:data);
+      }else await team(request,response);
     } catch (error) { sendError(response, error); }
   });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;

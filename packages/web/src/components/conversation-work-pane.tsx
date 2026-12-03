@@ -1,3 +1,4 @@
+import {optionalSessionStorage as sessionStorage} from "../lib/browser-storage";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { LocalTerminalSession, LocalTerminalSupport } from "@minu/channels-control/contracts";
 import { ArrowRight, ExternalLink, Globe, Monitor, Plus, RefreshCw, Square, Terminal as TerminalIcon, X } from "lucide-react";

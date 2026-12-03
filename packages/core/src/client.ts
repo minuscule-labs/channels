@@ -53,6 +53,8 @@ export interface ClientMessageListOptions extends MessageListOptions {
 export interface ConversationClientOptions {
   serviceToken?: string;
   actorIdentityId?: string;
+  /** Per-instance browser adapter; unsupported paths must be rejected by that adapter. */
+  transport?: (path: string, init: RequestInit) => Promise<Response>;
 }
 
 /** HTTP failures retain their status without exposing response internals to callers. */
@@ -488,14 +490,15 @@ export class ConversationClient {
   }
 
   private async request(path: string, init?: RequestInit): Promise<Response> {
-    const response = await fetch(`${this.endpoint}${path}`, {
+    const request = {
       ...init,
       headers: {
         ...(this.options.serviceToken ? { authorization: `Bearer ${this.options.serviceToken}` } : {}),
         ...(this.options.actorIdentityId ? { "x-minu-actor-id": this.options.actorIdentityId } : {}),
         ...init?.headers,
       },
-    });
+    };
+    const response = await (this.options.transport ? this.options.transport(path, request) : fetch(`${this.endpoint}${path}`, request));
     if (!response.ok) {
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       throw new ConversationClientError(

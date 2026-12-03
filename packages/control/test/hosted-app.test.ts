@@ -19,7 +19,7 @@ import type {LocalAgentActionReceipt} from "../src/contracts.ts";
 async function until(check:()=>boolean|Promise<boolean>){const deadline=Date.now()+6000;while(!await check()){assert.ok(Date.now()<deadline,"hosted condition timed out");await new Promise(resolve=>setTimeout(resolve,10));}}
 async function fixture(t:TestContext){
   const directory=await mkdtemp(join(tmpdir(),"crew-hosted-app-")),data=join(directory,"state"),root=join(directory,"source"),web=join(directory,"web");
-  await mkdir(root);await mkdir(web);await writeFile(join(web,"team.html"),"<!doctype html><title>Team fixture</title>");
+  await mkdir(root);await mkdir(web);await writeFile(join(web,"team.html"),"<!doctype html><title>Team fixture</title>");await writeFile(join(web,"hosted.html"),'<!doctype html><meta name="minu-crew-mode" content="hosted"><title>MinuCrew</title>');
   const listener=createServer();await new Promise<void>(resolve=>listener.listen(0,"127.0.0.1",resolve));const port=(listener.address()as AddressInfo).port;await new Promise<void>(resolve=>listener.close(()=>resolve()));
   const origin=`http://127.0.0.1:${port}`,sessions=new Map<string,{ownerId:string;state:"active"|"suspended"}>();
   let starts=0,dispatches=0;const events:unknown[]=[];
@@ -48,7 +48,7 @@ async function fixture(t:TestContext){
 
 test("persistent hosted app bootstraps once, gives members configured start/stop and reuses account/native ownership after restart",async t=>{
   const f=await fixture(t),app=await f.open();const owner=await f.bootstrap(app);
-  assert.equal((await f.call("/team")).status,200);assert.equal((await f.call("/")).status,404,"rich UI adapter is the next slice, not a parallel chat app");
+  assert.equal((await f.call("/team")).status,200);assert.equal((await f.call("/")).status,200);
   const profile=JSON.parse(await readFile(join(f.data,"hosted-profile.json"),"utf8")),agentId=profile.slots[0].identityId,workspaceId=owner.workspace.id;
   const invite=await f.call(`/team/api/workspaces/${workspaceId}/invitations`,{requestId:randomUUID(),role:"member"},owner.headers);assert.equal(invite.status,200);
   const token=new URLSearchParams(new URL((await invite.json()).invitationUrl).hash.slice(1)).get("invite");

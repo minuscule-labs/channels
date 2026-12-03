@@ -1,3 +1,4 @@
+import {hostedAppRoute} from "./hosted-app-routes.ts";
 import type { WorkspaceAgentAvailabilityInput } from "./shared-execution-contracts.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_IMAGE_BYTES, type CreateConversationInput, type CreateMessageInput } from "@minu/channels-core";
@@ -28,6 +29,7 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable", 503, "Request closed.");
         admitted = true;
       };
+      if(await hostedAppRoute(options,scope,request,response,url,()=>{admitted=true;}))return;
       const actions=/^\/conversations\/([^/]+)\/agent-actions(?:\/([^/]+))?$/.exec(path);
       if(actions){
         if(!options.agentActions)throw new TeamAccessError("not-found",404,"Hosted participant actions unavailable.");
@@ -71,12 +73,12 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
       }
       if (path === "/workspaces" && request.method === "GET") {
         queryFields(url, []);
-        const result = await options.membership.workspaces(options.auth.headers(request.headers.cookie)), workspaces = [];
+        const result = await options.membership.workspaces(options.auth.headers(request.headers.cookie)), workspaces = [],guards:HostedWorkspaceGuard[]=[];
         for (const item of result.workspaces) {
-          try { const access = await (await scope.workspace(item.id, "read")).check(); workspaces.push({ ...item, role: access.role }); }
+          try { const guard=await scope.workspace(item.id,"read"),access=await guard.check(); const workspace=await service.getWorkspace(item.id);await (await scope.workspace(item.id,"read")).check();guards.push(guard);workspaces.push({ ...workspace, role: access.role }); }
           catch (error) { if (!(error instanceof AccountAccessError) || error.code !== "forbidden") throw error; }
         }
-        await scope.check(); sendJson(response, { workspaces }); return;
+        await Promise.all(guards.map(guard=>guard.check()));await scope.check(); sendJson(response, { workspaces }); return;
       }
       const workspace = /^\/workspaces\/([^/]+)\/(conversations|messages\/search)$/.exec(path);
       if (workspace) {
@@ -139,7 +141,7 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         if (route === "read" && request.method === "POST" && !attachmentId) {
           queryFields(url, []); const body = await readObject(request); onlyFields(body, ["sequence"]);
           const sequence = await service.acknowledgeRead(id, actor, body.sequence as number, admission(guard));
-          await reply({ sequence }, guard); return;
+          await reply({ sequence, readSequence:sequence }, guard); return;
         }
         if (route === "attachments") {
           if (attachmentId && request.method === "GET") {

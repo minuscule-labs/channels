@@ -1,3 +1,4 @@
+import {hostedPage} from "../lib/hosted-scope";
 import * as Dialog from "@radix-ui/react-dialog";
 import { EllipsisVertical, LoaderCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from "./ui/dropdown-menu";
@@ -70,7 +71,7 @@ export function ParticipantSessionActionsMenu({
   const pending = pendingAction !== undefined || submitting;
   const blocked = actionsDisabled || pending;
   const hasAgentActions = Boolean(((canStart || canResume) && onStart) || (canReconnect && onReconnect) || (canRecover && onRecover) || (canCancel && onCancel) || (canStop && onStop));
-  const hasNewSession = Boolean((canReplace && onReplace) || (canStart && onStart));
+  const hasNewSession = !hostedPage() && Boolean((canReplace && onReplace) || (canStart && onStart));
   const hasInspection = Boolean(onRefresh || diagnosticsHref || onDetails || (hasError && onDismissError));
   const hasActions = hasAgentActions || hasNewSession;
 

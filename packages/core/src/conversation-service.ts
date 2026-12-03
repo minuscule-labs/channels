@@ -1034,16 +1034,18 @@ export class ConversationService {
   async updateConversationLifecycle(
     conversationId: string,
     input: UpdateConversationLifecycleInput,
+    admit?: () => Promise<void>,
   ): Promise<EffectiveConversationLifecycle> {
     return await this.serializeConversation(
       conversationId,
-      () => this.updateConversationLifecycleOnce(conversationId, input),
+      () => this.updateConversationLifecycleOnce(conversationId, input, admit),
     );
   }
 
   private async updateConversationLifecycleOnce(
     conversationId: string,
     input: UpdateConversationLifecycleInput,
+    admit?: () => Promise<void>,
   ): Promise<EffectiveConversationLifecycle> {
     const conversation = await this.getConversationMetadata(conversationId);
     if (conversation.thread) throw new ConversationValidationError("Threads inherit the parent Conversation lifecycle");
@@ -1095,6 +1097,7 @@ export class ConversationService {
         updatedAt: now,
       };
     }
+    await admit?.();
     const saved = await this.storage.putConversationLifecycle(lifecycle);
     const event: ConversationEvent = {
       id: createResourceId("event"),
@@ -1176,13 +1179,14 @@ export class ConversationService {
     return await this.storage.listWorkspaceConversationFolders(workspaceId);
   }
 
-  async createWorkspaceFolder(workspaceId: string, input: CreateConversationFolderInput): Promise<ConversationFolder> {
+  async createWorkspaceFolder(workspaceId: string, input: CreateConversationFolderInput, admit?: () => Promise<void>): Promise<ConversationFolder> {
     const name = folderMutationName(input);
     const workspace = await this.getWorkspace(workspaceId);
     if (workspace.status !== "active") throw new ConversationValidationError("Workspace is archived");
     await this.assertWorkspaceAdministrator(workspaceId, input.actorIdentityId);
     const timestamp = new Date().toISOString();
     try {
+      await admit?.();
       return await this.storage.createConversationFolder({
         id: createResourceId("folder"), workspaceId, name, createdAt: timestamp, updatedAt: timestamp,
       });
@@ -1192,13 +1196,14 @@ export class ConversationService {
     }
   }
 
-  async updateWorkspaceFolder(workspaceId: string, folderId: string, input: UpdateConversationFolderInput): Promise<ConversationFolder> {
+  async updateWorkspaceFolder(workspaceId: string, folderId: string, input: UpdateConversationFolderInput, admit?: () => Promise<void>): Promise<ConversationFolder> {
     const name = folderMutationName(input);
     const workspace = await this.getWorkspace(workspaceId);
     if (workspace.status !== "active") throw new ConversationValidationError("Workspace is archived");
     await this.assertWorkspaceAdministrator(workspaceId, input.actorIdentityId);
     await this.resolveWorkspaceFolder(workspaceId, folderId);
     try {
+      await admit?.();
       const updated = await this.storage.updateConversationFolderName(folderId, name, new Date().toISOString());
       if (!updated) throw new ConversationNotFoundError(`Folder not found: ${folderId}`);
       return updated;
@@ -1208,7 +1213,7 @@ export class ConversationService {
     }
   }
 
-  async assignConversationFolder(conversationId: string, input: AssignConversationFolderInput): Promise<ConversationMetadata> {
+  async assignConversationFolder(conversationId: string, input: AssignConversationFolderInput, admit?: () => Promise<void>): Promise<ConversationMetadata> {
     return await this.serializeConversation(conversationId, async () => {
       if (!input || typeof input !== "object" || Array.isArray(input)
         || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
@@ -1226,6 +1231,7 @@ export class ConversationService {
       if (conversation.thread) throw new ConversationValidationError("Threads inherit parent Conversation organization");
       if (folderId !== null) await this.resolveWorkspaceFolder(conversation.workspaceId, folderId);
       if ((conversation.folderId ?? null) === folderId) return conversation;
+      await admit?.();
       const updated = await this.storage.assignConversationFolder(conversationId, folderId);
       if (!updated) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
       this.notifyConversationUpdated(conversationId);
@@ -1402,14 +1408,14 @@ export class ConversationService {
     for (const listeners of this.inboxListeners.values()) for (const listener of listeners) listener();
   }
 
-  async updateConversation(conversationId: string, input: UpdateConversationInput): Promise<ConversationMetadata> {
+  async updateConversation(conversationId: string, input: UpdateConversationInput, admit?: () => Promise<void>): Promise<ConversationMetadata> {
     return await this.serializeConversation(
       conversationId,
-      () => this.updateConversationOnce(conversationId, input),
+      () => this.updateConversationOnce(conversationId, input, admit),
     );
   }
 
-  private async updateConversationOnce(conversationId: string, input: UpdateConversationInput): Promise<ConversationMetadata> {
+  private async updateConversationOnce(conversationId: string, input: UpdateConversationInput, admit?: () => Promise<void>): Promise<ConversationMetadata> {
     if (!input || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
       throw new ConversationValidationError("actorIdentityId is required");
     }
@@ -1426,6 +1432,7 @@ export class ConversationService {
     await this.assertConversationMutable(conversationId);
     await this.assertWorkspaceAdministrator(conversation.workspaceId, input.actorIdentityId);
     if (conversation.thread) throw new ConversationValidationError("Threads inherit parent Conversation administration");
+    await admit?.();
     const updated = await this.storage.updateConversationName(conversationId, name);
     if (!updated) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
     const event: ConversationEvent = {
@@ -1441,16 +1448,18 @@ export class ConversationService {
   async updateConversationParticipants(
     conversationId: string,
     input: UpdateConversationParticipantsInput,
+    admit?: () => Promise<void>,
   ): Promise<ConversationMetadata> {
     return await this.serializeConversation(
       conversationId,
-      () => this.updateConversationParticipantsOnce(conversationId, input),
+      () => this.updateConversationParticipantsOnce(conversationId, input, admit),
     );
   }
 
   private async updateConversationParticipantsOnce(
     conversationId: string,
     input: UpdateConversationParticipantsInput,
+    admit?: () => Promise<void>,
   ): Promise<ConversationMetadata> {
     if (!input || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
       throw new ConversationValidationError("actorIdentityId is required");
@@ -1475,6 +1484,7 @@ export class ConversationService {
       input.participantIds,
     );
     const updatedAt = new Date().toISOString();
+    await admit?.();
     const result = await this.storage.replaceConversationParticipants(
       conversationId,
       participants,

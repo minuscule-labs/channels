@@ -56,7 +56,7 @@ export default defineConfig(({ mode }) => {
   };
   return {
     plugins: [preventEmbedding, react(), tailwindcss()],
-    build: { rollupOptions: { input: { main: fileURLToPath(new URL("./index.html", import.meta.url)), team: fileURLToPath(new URL("./team.html", import.meta.url)) } } },
+    build: { rollupOptions: { input: { hosted: fileURLToPath(new URL("./hosted.html", import.meta.url)), main: fileURLToPath(new URL("./index.html", import.meta.url)), team: fileURLToPath(new URL("./team.html", import.meta.url)) } } },
     server: { allowedHosts: ["minu-channels.localhost"], headers: embeddingHeaders, proxy },
     preview: { headers: embeddingHeaders, proxy },
   };

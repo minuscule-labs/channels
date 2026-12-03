@@ -1,3 +1,4 @@
+import {optionalSessionStorage as sessionStorage} from "../lib/browser-storage";
 import type { MessageSearchResult } from "@minu/channels-core/search";
 import type { EffectiveConversationLifecycle } from "@minu/channels-core/types";
 import { ConversationClientError } from "@minu/channels-core/client";
