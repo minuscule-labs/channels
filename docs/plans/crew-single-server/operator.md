@@ -1,6 +1,6 @@
 # Single-server foreground preview
 
-This guide covers the foreground MC-09 preview. The reviewed UI slice serves the existing Conversation app after Team login, with shared history, search, images, live selected conversations and configured-agent Start/Stop. Its required integration CI remains separate from the accepted backend and genuine native proofs. No installed local service needs to be stopped or migrated.
+This guide covers the foreground MC-09 preview. The reviewed UI slice serves the existing Conversation app after Team login, with shared history, search, images, live selected conversations and configured-agent Start/Stop. Both backend and UI have passed required integration CI; genuine native proofs and remaining external-host/recovery gates are recorded separately. No installed local service needs to be stopped or migrated.
 
 ## State and execution
 

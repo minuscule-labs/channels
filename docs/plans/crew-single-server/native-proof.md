@@ -19,3 +19,15 @@ The installed image contained no credentials. Provider login was made available 
 Preparation incidents were confined to disposable validation: a bind-mounted pnpm store copy failed, so builds used the native container filesystem; an initial root build matched the dependency's generic `/root` literal against the existing privacy guard. The dedicated service-user build passed that guard unchanged. No source/pin change or privacy-check waiver was needed. The package was built for this isolated acceptance only; it was not tagged, published or deployed.
 
 This establishes Linux installed backend/harness/restart behavior. It does not establish the later rich UI source, a public HTTPS reverse proxy, an external pilot host, or consistent backup/restore.
+
+The earlier macOS API probe’s single idle Runtime worker was subsequently retired using its exact stored session/owner mapping; recorded cleanup confirms1/1 offline. Stop agent preserves the idle managed worker, so probe retirement was a separate owner-scoped cleanup action.
+
+## Genuine rich-browser proof
+
+On 3 December2026, UI source `51d7b7100e8075d5c0ab04a130161aa66c18f042` with pinned Runtime `713ad793c811d21df7e98a1eee1db35656065d8d`, Node22.23.0 and CodexCLI0.167.0 passed a genuine browser→hosted service→Codex test on macOS/arm64.
+
+Two actual accounts used the existing Team and Conversation UI. The member started the configured Codex agent and sent one no-tools message, accepted201. The expected result was absent immediately before and at sender-browser closure. The other account then received `CREW_HOSTED_BROWSER_OK` through the live view; reload retained the history. There were no browser page errors. Explicit Stop succeeded. Browser/service exit and owner-scoped cleanup of the one idle probe Runtime worker were confirmed; no unrelated sessions were touched.
+
+Safe result/screenshot: `/private/var/folders/zj/n25yyvfj3bj_1zmclw1lqh340000gn/T/crew-real-browser-proof-5FbMgx/{result.json,genuine-hosted-browser.png}`. The screenshot was visually reviewed. The first probe's noncanonical `/var` temporary path was rejected by the existing Runtime private-directory guard before native allocation or any turn; canonicalizing the disposable path corrected the helper. No product patch or repeated provider turn was required.
+
+Environment inheritance was allowlisted and credentials were not inspected/printed. Temporary account secrets and provider login were kept out of repository/CI artifacts. This is genuine source/rich-browser acceptance, separate from the earlier Linux installed backend and process-restart proof. It does not establish external-host TLS/proxy or backup/restore acceptance.
