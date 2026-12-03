@@ -26,12 +26,12 @@ function MessageThreadLink({ message, thread, unread, onOpen }: {
   const unreadId = useId();
   return <button data-thread-navigation type="button"
     className="mt-2 inline-flex max-w-full items-center gap-2 rounded text-left hover:underline"
+    title={threadDisplayName(thread)}
     onClick={event => onOpen(message, event.currentTarget, thread)}
     aria-label={thread.thread.task ? `Open thread ${threadDisplayName(thread)} for message ${message.sequence}`
       : `Open thread for message ${message.sequence}`}
     aria-describedby={`${unreadId}-count${unread ? ` ${unreadId}` : ""}`}>
     <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-    <span className="min-w-0 break-words text-xs leading-5 text-[var(--accent)]">{threadDisplayName(thread)}</span>
     <span id={`${unreadId}-count`} className="shrink-0 text-xs leading-5 text-[var(--accent)]">{thread.replyCount} {thread.replyCount === 1 ? "reply" : "replies"}</span>
     <ThreadUnreadBadge id={unreadId} count={unread} />
   </button>;

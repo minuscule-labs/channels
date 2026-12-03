@@ -183,6 +183,9 @@ describe("Conversation broadcast labels", () => {
     const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
       threads={[thread]} onOpenThread={() => undefined} onCopy={() => undefined} canStartThread={false} />);
     expect(html).toContain("2 replies");
+    const replyLink = html.match(/<button\b(?=[^>]*aria-label="Open thread)[\s\S]*?<\/button>/)![0];
+    expect(replyLink.replace(/<[^>]*>/g, "")).toBe("2 replies");
+    expect(replyLink).toContain('title="Thread"');
     expect(html).toContain('aria-label="Open thread for message 1"');
     expect(html.match(/aria-label="Open actions for message \d+"/g)).toHaveLength(messages.length);
     expect(html.match(/aria-haspopup="menu"/g)).toHaveLength(messages.length);

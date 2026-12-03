@@ -106,3 +106,9 @@ Only those two browser cases were rerun: both passed in 7.1s with one worker/no 
 ## Plain conversation titles
 
 The user requested removing the decorative leading `#` from the conversation title. The shared conversation header now renders the actual name directly; thread names keep their existing display behavior. Existing browser heading selectors were updated to the plain title. Web typecheck passed, and the existing contextual-search/exact-destination and thread-tab flows passed (two cases, 12.1s, one worker/no retries), covering navigation, parent headers, thread promotion and narrow-pane access. No new test or broad local suite/build was needed for this text-only UI change. Updated required CI remains the integration gate.
+
+## Compact message-level reply links
+
+Before publication, the user requested returning each starting-message link to its reply icon and count, without the long thread title. The visible title span is removed; the thread name remains in the tooltip, delegated-thread accessible label, Threads menu and thread header. Counts, unread badges, per-thread links and navigation are retained. Existing coverage now asserts the link's text contains only the reply count, updates from `1 reply` to `2 replies`, opens the thread and remains available before permanent deletion.
+
+Focused checks passed: `pnpm web:test conversation-timeline` (18 tests), web typecheck, and the existing conversation-thread and deletion browser cases (two passed in 7.0s, one worker/no retries). No broad local suite or extra build was repeated. Controlled screenshots are under `/tmp/crew-compact-reply-ui/`. The already-created 0.0.53 tag remains an unpublished draft; 0.0.54 is prepared to include the refinement, with required PR/main/tag and exact-artifact acceptance gates still applicable.

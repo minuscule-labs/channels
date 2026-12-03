@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.54
+
+Release overview: [Shared work tabs, unified search and compact reply links](docs/releases/v0.0.54.md).
+
+- Restore message-level thread links to an icon and reply count (`1 reply`, `2 replies`), retaining unread badges, accessible thread names and a title tooltip. Thread titles remain available in the Threads menu and header.
+- Include the browser/terminal/thread-tab, pane-layout and unified-search improvements prepared in 0.0.53. That tagged draft was superseded before public release to include this reply-link refinement.
+- Keep database schemas and Runtime pin `713ad793c811d21df7e98a1eee1db35656065d8d` unchanged.
+
 ## 0.0.53
 
 Release overview: [Shared browser and terminal sessions, thread tabs and unified search](docs/releases/v0.0.53.md).
