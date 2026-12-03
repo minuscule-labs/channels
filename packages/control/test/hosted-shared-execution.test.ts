@@ -128,3 +128,20 @@ test("hosted grant route rejects same-account session substitution after its ini
   assert.equal(response.status,401);
   assert.equal(await f.privateStore.sharedExecution.getGrant(f.workspaceId,entry.configId),undefined,"the route must deny before grant CAS, not commit and only reject the response");
 });
+
+test("actual-session stale approved grants remain revocable and cannot reactivate when original configuration returns",async t=>{
+  const f=await fixture(t),entry=(await f.catalog()).agents[0]!,route=`${f.path}/${entry.configId}/grant`;
+  const original=(await f.privateStore.getAgentConfig(entry.configId))!;
+  assert.equal((await f.call(route,{fingerprint:entry.fingerprint,expectedRevision:0,state:"approved",acknowledgeNativeFullAccess:true})).status,200);
+  await f.privateStore.putAgentConfig({...original,personaPrompt:"Changed configured instructions"});
+  const stale=(await f.catalog()).agents[0]!;
+  assert.equal(stale.state,"stale");assert.equal(stale.canApprove,false);assert.equal(stale.canRevoke,true);
+  assert.equal((await f.call(route,{fingerprint:stale.fingerprint,expectedRevision:stale.revision,state:"revoked"})).status,200);
+  assert.equal((await f.privateStore.sharedExecution.getGrant(f.workspaceId,entry.configId))?.state,"revoked");
+  assert.equal((await f.catalog()).agents[0]?.canRevoke,false);
+  await f.privateStore.putAgentConfig(original);
+  const restored=(await f.catalog()).agents[0]!;
+  assert.equal(restored.state,"revoked");assert.equal(restored.canApprove,true);assert.equal(restored.canRevoke,false);
+  await assert.rejects(f.host.startConversationAgent(f.conversation.id,f.agent.id,f.owner.value.session.principal.identityId));
+  assert.equal(f.dispatches(),0);
+});

@@ -9,6 +9,8 @@ export interface SharedAgentAvailability {
   state: "unapproved" | "approved" | "revoked" | "stale";
   nativeAccess: "full-os-user";
   canApprove: boolean;
+  /** Durable approval exists, even when the designated/current profile is stale. */
+  canRevoke: boolean;
 }
 export interface SharedAgentCatalog {
   agents: SharedAgentAvailability[];

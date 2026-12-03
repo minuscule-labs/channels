@@ -141,7 +141,8 @@ export class SharedAgentGrantChange {
     if (!this.intent) return undefined;
     const {configId,input} = this.intent, current = catalog.agents.find(agent=>agent.configId===configId);
     if (current && (input.state!=="approved" || current.canApprove) && current.fingerprint===input.fingerprint && current.revision===input.expectedRevision) return "unchanged";
-    const confirmed = current && current.fingerprint===input.fingerprint && current.revision===input.expectedRevision+1 && current.state===input.state;
+    const confirmed = current && current.fingerprint===input.fingerprint && current.revision===input.expectedRevision+1
+      && (input.state==="revoked" ? !current.canRevoke : current.state==="approved");
     this.intent = undefined;
     return confirmed ? "confirmed" : "changed";
   }

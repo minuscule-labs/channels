@@ -201,7 +201,17 @@ test("shared-agent native consent, member availability and revocation fence real
     expect((await send("Do approved browser work")).status()).toBe(201);
     await expect.poll(async()=> (await(await request.get(`${fixture}/execution-metrics`)).json()).dispatches).toBe(1);
     await shared.screenshot({path:info.outputPath("shared-agent-approved.png")});
-    await shared.getByRole("button",{name:"Revoke sharing",exact:true}).click();await expect(shared.getByText("fake · Revoked",{exact:true})).toBeVisible();
+    expect((await request.post(`${fixture}/drift-shared-agent`)).ok()).toBe(true);
+    await shared.getByRole("button",{name:"Refresh sharing",exact:true}).click();
+    await expect(shared.getByText("fake · Operator update required",{exact:true})).toBeVisible();
+    await expect(shared.getByRole("button",{name:"Share agent",exact:true})).toBeDisabled();
+    await expect(shared.getByRole("button",{name:"Revoke sharing",exact:true})).toBeEnabled();
+    await shared.screenshot({path:info.outputPath("shared-agent-stale-revoke.png")});
+    await shared.getByRole("button",{name:"Revoke sharing",exact:true}).click();
+    await expect(shared.getByRole("button",{name:"Revoke sharing",exact:true})).toHaveCount(0);
+    expect((await request.post(`${fixture}/restore-shared-agent`)).ok()).toBe(true);
+    await shared.getByRole("button",{name:"Refresh sharing",exact:true}).click();
+    await expect(shared.getByText("fake · Revoked",{exact:true})).toBeVisible();
     const denied=await send("Do not execute after revoke");expect(denied.status()).toBe(201);const trigger=(await denied.json()).message;
     await expect.poll(async()=> (await(await request.get(`${fixture}/execution-metrics`)).json()).cursor).toBe(trigger.sequence);
     expect((await(await request.get(`${fixture}/execution-metrics`)).json()).dispatches).toBe(1);

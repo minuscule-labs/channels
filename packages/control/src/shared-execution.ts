@@ -129,7 +129,7 @@ export async function createSharedExecutionPolicy(options: {
         let stale = grant !== undefined && grant.fingerprint !== profile.fingerprint, canApprove = true;
         try { await current(workspaceId, profile.agent.id); } catch { stale = true; canApprove = false; }
         return { configId: profile.agent.id, workspaceId, label: profile.label, adapter: profile.agent.runtimeAdapter!, fingerprint: profile.fingerprint,
-          revision: grant?.revision ?? 0, canApprove, state: stale ? "stale" : grant?.state ?? "unapproved", nativeAccess: "full-os-user" } satisfies SharedAgentAvailability;
+          revision: grant?.revision ?? 0, canApprove, canRevoke: grant?.state === "approved", state: stale ? "stale" : grant?.state ?? "unapproved", nativeAccess: "full-os-user" } satisfies SharedAgentAvailability;
       }));
       await actor(workspaceId, actorIdentityId);
       return result;
