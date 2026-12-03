@@ -5,11 +5,12 @@ import { useRef, useState } from "react";
 import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { threadDisplayName } from "../lib/thread-display-name";
 
-export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, onViewMessage }: {
+export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, onOpenThreadTab, onViewMessage }: {
   threads: ConversationThread[];
   unread: ReadonlyMap<string, { count: number }>;
   selectedThreadId?: string;
   onOpenThread(thread: ConversationThread, trigger: HTMLButtonElement): void;
+  onOpenThreadTab?(thread: ConversationThread): void;
   onViewMessage(message: ConversationMessage): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -56,6 +57,8 @@ export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, on
                   <ThreadUnreadBadge count={unread.get(thread.id)?.count} />
                 </span>
               </button>
+              {onOpenThreadTab ? <button data-thread-navigation type="button" className="mt-1 rounded px-2 py-1 text-xs text-[var(--accent)] hover:bg-[var(--hover)]"
+                aria-label={`Open ${name} in tab`} onClick={() => navigate(() => onOpenThreadTab(thread))}>Open in tab</button> : null}
               {root ? <button data-thread-navigation type="button" className="mt-1 w-full rounded px-2 py-1 text-left text-xs text-[var(--muted)] hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                 aria-label={`View starting message ${root.sequence} for ${name}`}
                 onClick={() => navigate(() => onViewMessage(root))}>
