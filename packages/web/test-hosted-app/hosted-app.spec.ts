@@ -36,11 +36,13 @@ test("real account rich app creates shared work, starts configured agent, stream
     // Main's thread tabs remain useful in hosted mode without opening native surfaces.
     const messages=(await(await page.request.get(`/api/crew/conversations/${conversation.id}/messages`,{headers:headers(owner)})).json()).messages;
     const rootMessage=messages.find((item:{participantId:string})=>item.participantId===member.principal.identityId);
-    expect((await page.request.post(`/api/crew/conversations/${conversation.id}/threads`,{headers:headers(owner),data:{rootMessageId:rootMessage.id}})).status()).toBe(201);
+    expect((await page.request.post(`/api/crew/conversations/${conversation.id}/threads`,{headers:{origin:new URL(conversationUrl).origin,...headers(owner)},data:{rootMessageId:rootMessage.id}})).status()).toBe(201);
     await page.reload();await page.getByRole("button",{name:/^Threads,/}).click();
     await page.getByRole("button",{name:/^Open .* in tab$/}).click();
     const workPane=page.getByLabel("Conversation work pane",{exact:true});
     await expect(workPane.getByRole("tab",{name:/implement the shared plan/})).toBeVisible();
+    await expect(workPane.getByRole("combobox",{name:"Thread reply",exact:true})).toBeVisible();
+    await expect(workPane.getByText("implement the shared plan",{exact:false}).last()).toBeVisible();
     await expect(workPane.getByRole("button",{name:"Add work tab",exact:true})).toHaveCount(0);
     await expect(workPane.getByText("This operation is unavailable in the hosted workspace",{exact:true})).toHaveCount(0);
     await page.screenshot({path:info.outputPath("crew-rich-hosted-conversation.png")});
