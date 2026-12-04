@@ -149,3 +149,28 @@ test("trusted human name projection updates roster events in memory and SQLite w
     stop();
   }
 });
+
+test("acknowledged logout survives rollback of an earlier account transaction", { timeout: 10_000 }, async t => {
+  const f = await setup(t), entered = deferred(), resume = deferred();
+  let released = false, libraryBeforeRelease = false;
+  const library = f.auth.library.bind(f.auth);
+  t.mock.method(f.auth, "library", (...args: Parameters<typeof library>) => {
+    if (!released) libraryBeforeRelease = true;
+    return library(...args);
+  });
+  const prior = f.privateStore.teamAuth.transaction(async () => { entered.release(); await resume.promise; throw new Error("controlled account rollback"); }).catch(() => undefined);
+  let logout: ReturnType<typeof f.auth.signOut> | undefined;
+  try {
+    await entered.promise;
+    logout = f.auth.signOut(f.headers);
+    // If logout can enter before the held write ends, let its real acknowledgement
+    // complete first: the old implementation then resurrected this session on rollback.
+    if (libraryBeforeRelease) await logout;
+  } finally { released = true; resume.release(); await prior; }
+  const result = await logout!;
+  assert.equal(result.value.signedOut, true);
+  assert.ok(result.setCookies.some(value => /Max-Age=0|Expires=Thu, 01 Jan 1970/i.test(value)));
+  assert.equal((await f.auth.status(f.headers)).value.session, null, "an acknowledged logout must remain revoked after the earlier rollback");
+  assert.equal(libraryBeforeRelease, false, "logout waits for the prior private write transaction");
+  await assert.rejects(f.access.saveProfile(f.headers, "After logout"));
+});

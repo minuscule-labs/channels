@@ -33,3 +33,9 @@ Directory: `/private/tmp/channels-crew-account-recovery/packages/web/test-result
 - `crew-rich-hosted-conversation.png`: settled parent/thread UI retained from sync.
 
 Screenshots were visually inspected. [Operator/user instructions](../../crew-account-recovery.md) describe session behavior, uncertain responses and the distinction between service operator and workspace admin. Roles/owner transfer, SMTP and database backup/restore remain separate stages.
+
+## Pre-merge logout durability correction
+
+A controlled Stage C reconnaissance probe exposed a Stage B session defect before account acceptance: BetterAuth logout used the root database outside the private transaction queue. It could acknowledge deletion while another same-connection account transaction was open; rolling that transaction back restored the logged-out session. The new bounded regression reproduced that observable failure on the previous source, then passed after logout was moved into the existing private immediate transaction/queue. Clearing-cookie semantics remain unchanged. Acknowledged logout now remains revoked after the prior transaction rolls back and cannot authorize a later account mutation. An earlier already-admitted operation can finish before logout; no cancellation guarantee is claimed.
+
+Control compile and all nine account cases plus four existing auth cases passed after this correction. The existing membership join/logout fixture was narrowed to hold its intended first admission receipt only, rather than also intercept the newly transactional logout; its authority assertions are retained. Closed HTTP and that exact membership logout boundary also passed (15 affected cases total for this correction). This correction requires fresh exact-head CI; previous-head results do not establish account PR acceptance.

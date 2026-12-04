@@ -18,3 +18,7 @@ The coordinator ran three focused current-backend cases: disabled identity durin
 Visually inspected settled full account-settings card, reset form and reset confirmation. Password fields were blank and no proof was visible. Documentation commands, TTL/session behavior, relative links and whitespace were reviewed.
 
 Required exact-head/current-base CI remains the broad acceptance gate. This is not a new genuine model proof, deployed service, release or database restore acceptance.
+
+## Pre-merge logout follow-up
+
+Stage C investigation identified and reproduced an account-session durability flaw on the prior Stage B head: a logout acknowledged while an unrelated account transaction was open was undone by that transaction's rollback. Before accepting Stage B, the writer serialized BetterAuth logout through the existing private transaction queue and added a controlled failure-before/pass-after regression. It verifies the original cookie remains invalid, the response still clears cookies, and a later account mutation is denied. The intended semantics serialize logout after already-admitted writes; this does not cancel earlier work. Author reran the affected account/auth/HTTP/logout cases. The coordinator independently reran the new regression: passed (158ms). Fresh exact-head CI is required for the corrected head; Stage C remains a separate slice.

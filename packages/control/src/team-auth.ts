@@ -183,7 +183,7 @@ export class TeamAuth {
     return { value: { setupRequired, session }, setCookies: raw.headers.getSetCookie() };
   }
   async signOut(headers: Headers): Promise<TeamAuthResponse<{ signedOut: true }>> {
-    const result = await this.library(this.options.storage).api.signOut({ headers: this.headers(headers.get("cookie") ?? undefined), returnHeaders: true });
+    const result = await this.options.storage.transaction(store => this.library(store).api.signOut({ headers: this.headers(headers.get("cookie") ?? undefined), returnHeaders: true }));
     return { value: { signedOut: true }, setCookies: result.headers.getSetCookie() };
   }
 }
