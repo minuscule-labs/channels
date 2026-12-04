@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route, type Response } from "@playwright/test";
 import type { TeamSession } from "@minu/channels-control/team-access-contracts";
 
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_TEAM_FIXTURE_PORT ?? 59433}`;
@@ -78,6 +78,9 @@ test("owner setup, no-email invite review, account switch, membership removal an
   const revokedContext = await browser.newContext();
   try {
     const teammate = await teammateContext.newPage();
+    // Install before UI timers exist; keep polling out of the controlled removal ordering.
+    await teammate.clock.install();
+    await teammate.clock.pauseAt(Date.now() + 1000);
     await teammate.goto(inviteUrl);
     await expect(teammate).toHaveURL(/\/team\/invite$/);
     await expect(teammate.getByRole("heading", { name: "You’re invited", exact: true })).toBeVisible();
@@ -111,8 +114,27 @@ test("owner setup, no-email invite review, account switch, membership removal an
     await page.getByRole("button", { name: "Remove Teammate", exact: true }).click();
     await page.getByRole("button", { name: "Remove member", exact: true }).click();
     await expect(page.getByRole("button", { name: "Remove Teammate", exact: true })).toHaveCount(0);
-    await focus(teammate);
-    await expect(teammate.getByRole("heading", { name: "No workspace access", exact: true })).toBeVisible();
+    let deniedMemberReads = 0, heldEmptyWorkspaceRead = false;
+    let releaseWorkspace!: () => void;
+    const workspaceGate = new Promise<void>(resolve => { releaseWorkspace = resolve; });
+    const memberDenied = (response: Response) => { if (new URL(response.url()).pathname.endsWith("/members") && response.status() === 403) deniedMemberReads++; };
+    const holdEmptyWorkspace = async (route: Route) => {
+      const response = await route.fetch();
+      if (response.ok() && (await response.json()).workspaces.length === 0) { heldEmptyWorkspaceRead = true; await workspaceGate; }
+      try { await route.fulfill({ response }); }
+      catch (error) { if (!(error instanceof Error) || !error.message.includes("Route is already handled")) throw error; } // superseded workspace requests may be aborted
+    };
+    teammate.on("response", memberDenied);
+    await teammate.route("**/team/api/workspaces", holdEmptyWorkspace);
+    try {
+      await focus(teammate);
+      // Force the child denial to arrive before the authoritative parent result.
+      await expect.poll(() => heldEmptyWorkspaceRead && deniedMemberReads > 0).toBe(true);
+      releaseWorkspace();
+      await expect(teammate.getByRole("heading", { name: "No workspace access", exact: true })).toBeVisible();
+      expect(deniedMemberReads).toBeLessThanOrEqual(2); // native and synthetic focus, no parent/child refresh loop
+      await teammate.screenshot({ path: info.outputPath("crew-removed-member.png") });
+    } finally { releaseWorkspace(); await teammate.unrouteAll({ behavior: "wait" }); teammate.off("response", memberDenied); await teammate.clock.resume(); }
     await teammate.goto(inviteUrl);
     await expect(teammate.getByRole("button", { name: "Open team", exact: true })).toBeVisible();
     await teammate.getByRole("button", { name: "Open team", exact: true }).click();

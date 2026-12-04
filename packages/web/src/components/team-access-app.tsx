@@ -193,6 +193,7 @@ function TeamDashboard({ session, selectedWorkspace, onSelect, onSignOut, signOu
   const client = useMemo(() => scopedTeamAccess(session.principal), [session.principal.serviceId, session.principal.accountId]);
   const [workspaces, setWorkspaces] = useState<TeamWorkspace[]>();
   const [error, setError] = useState(""); const [revision, setRevision] = useState(0);
+  const [profileRevision, setProfileRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController(); let active = true;
     void client.workspaces(controller.signal).then(result => { if (active) { setWorkspaces(result.workspaces); setError(""); } }).catch(reason => {
@@ -211,11 +212,11 @@ function TeamDashboard({ session, selectedWorkspace, onSelect, onSignOut, signOu
   const workspace = workspaces?.find(item => item.id === selectedWorkspace) ?? workspaces?.[0];
   return <section className="w-full max-w-4xl space-y-6"><header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-sm font-medium text-[var(--accent)]">MinuCrew</p><h1 className="mt-1 text-2xl font-semibold">Your team</h1><p className="mt-2 text-sm text-[var(--muted)]">{session.account.displayName} · @{session.account.accountName}</p></div><button className="button-secondary" disabled={signOutBusy} onClick={() => void onSignOut()}>{signOutBusy ? "Signing out…" : "Sign out"}</button></header>
     <a href="/" className="button-primary">Open Conversations</a>
-    <AccountSettings client={client} onUnauthorized={onUnauthorized} onChanged={() => { setRevision(value => value + 1); onAccountChanged(); }} />
+    <AccountSettings client={client} onUnauthorized={onUnauthorized} onChanged={() => { setProfileRevision(value => value + 1); onAccountChanged(); }} />
     {rootError && <ErrorNotice>{rootError}</ErrorNotice>}
     {error ? <div className="space-y-3"><ErrorNotice>{error}</ErrorNotice><button className="button-secondary" onClick={() => setRevision(value => value + 1)}>Retry</button></div> : !workspaces ? <p role="status">Loading workspaces…</p> : workspaces.length === 0 ? <Card><h2 className="font-semibold">No workspace access</h2><p className="mt-2 text-sm text-[var(--muted)]">Open an invitation link to join a workspace.</p></Card> : <>
       {workspaces.length > 1 && <label className="grid max-w-sm gap-1 text-sm">Workspace<select className="settings-input" value={workspace!.id} onChange={event => onSelect(event.target.value)}>{workspaces.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-      {workspace && <WorkspacePanel key={`${workspace.id}:${workspace.role}`} workspace={workspace} client={client} refreshRevision={revision} onUnauthorized={onUnauthorized} onMembershipChanged={() => setRevision(value => value + 1)} />}
+      {workspace && <WorkspacePanel key={`${workspace.id}:${workspace.role}`} workspace={workspace} client={client} refreshRevision={profileRevision} onUnauthorized={onUnauthorized} onMembershipChanged={() => setRevision(value => value + 1)} />}
     </>}
   </section>;
 }
