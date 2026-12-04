@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.56
+
+Release overview: [Codex sleep and resume after MCP tool results](docs/releases/v0.0.56.md).
+
+- Fix Codex sessions becoming uncertain during idle sleep when native persistence wraps or truncates MCP results differently from live notifications. Match native tool identities and ordering, keep other output and user/assistant text exact, and preserve full saved-checkpoint verification before resume.
+- Existing uncertain sessions still require owner-scoped Runtime recovery. Recovery retains old history and may create a fresh session from public Conversation context when the original cannot safely resume; no previous actions are replayed.
+- Keep database schemas unchanged from 0.0.55.
+
 ## 0.0.55
 
 Release overview: [Claude follow-ups, compact replies and orderly browser shutdown](docs/releases/v0.0.55.md).
