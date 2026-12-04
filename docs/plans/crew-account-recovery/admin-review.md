@@ -1,0 +1,13 @@
+# Independent workspace administration review
+
+Reviewed 4 December 2026 on corrected account source `481cccc` plus the Stage C change. No actionable finding remains at this checkpoint.
+
+Checked the narrow Core/public-store operation, private account/session wrapper, closed HTTP paths, role/timestamp expectations and member UI. Only the current owner can change another active human's member/admin role. Explicit transfer promotes the active target and makes the actor an admin atomically, preserving an owner. Existing generic local membership/removal policy is unchanged.
+
+The private transaction holds the original durable session/account and the active target Team binding/user/provisioning across the public write. Public workspace, actor/target identities and membership state are validated in its transaction; the admission callback rechecks private authority and expiry after awaited public reads. A transfer's successful response does not incorrectly require the former owner to retain owner permissions. Workspace authority does not grant global account recovery.
+
+Reviewed original-session substitution, active account/identity/membership denial, stale-role/timestamp rejection, strict request fields/Origin, and rollback if the second transfer write fails. The coordinator independently ran the two focused rollback and final-session/expiry cases; both passed. Author's remaining focused backend and one real-cookie browser evidence is in [admin-summary.md](./admin-summary.md).
+
+Visually inspected the settled members-only transfer confirmation and new-owner view. The confirmation identifies the immutable account name and explains the actor's resulting admin role. Screenshots exclude invitation proofs. Mutation controls remain pending until acknowledgement or authoritative refresh; uncertain grants are not automatically replayed. Notes access-list refresh/identity patterns were read as references, with different role/email semantics explicitly documented.
+
+Documentation command/link/permission descriptions and whitespace were reviewed. Required exact-head/current-base CI remains pending; this is not deployment, release, SMTP or database restore acceptance.

@@ -24,6 +24,37 @@ async function focus(page: Page) {
 
 test.beforeEach(async ({ request }) => { expect((await request.post(`${fixture}/reset`)).ok()).toBe(true); });
 
+test("owner changes member roles and explicitly transfers ownership through real account sessions", async ({ page, browser, request }, info) => {
+  const { setupUrl } = await (await request.get(`${fixture}/setup`)).json();
+  await page.goto(setupUrl); await credentials(page, "owner", true);
+  await page.getByLabel("Workspace name", { exact: true }).fill("Ownership workspace");
+  await page.getByRole("button", { name: "Create team", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+  const invitation = await createLink(page), context = await browser.newContext();
+  try {
+    const member = await context.newPage(); await member.goto(invitation);
+    await member.getByRole("button", { name: "New here? Create account", exact: true }).click();
+    await credentials(member, "teammate", true); await member.getByRole("button", { name: "Create account", exact: true }).click();
+    await member.getByRole("button", { name: "Accept invitation", exact: true }).click();
+    await expect(member.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+    await focus(page);
+    await page.getByRole("button", { name: "Make admin Teammate", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Make member Teammate", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Make member Teammate", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Make admin Teammate", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Transfer ownership to Teammate (@teammate)", exact: true }).click();
+    await expect(page.getByText("Make Teammate (@teammate) an owner of Ownership workspace? You will become an admin and lose owner-only role controls.", { exact: true })).toBeVisible();
+    await page.getByRole("heading", { name: "Ownership workspace", exact: true }).locator("xpath=ancestor::section[1]").screenshot({ path: info.outputPath("crew-ownership-confirmation.png") });
+    await page.getByRole("button", { name: "Confirm ownership transfer", exact: true }).click();
+    await expect(page.getByRole("button", { name: /^Transfer ownership to/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Make (admin|member)/ })).toHaveCount(0);
+    await focus(member);
+    await expect(member.getByRole("button", { name: "Make member Team Owner", exact: true })).toBeVisible();
+    await expect(member.getByRole("button", { name: "Transfer ownership to Team Owner (@owner)", exact: true })).toBeVisible();
+    await member.getByRole("heading", { name: "Ownership workspace", exact: true }).locator("xpath=ancestor::section[1]").screenshot({ path: info.outputPath("crew-new-owner.png") });
+  } finally { await context.close(); }
+});
+
 test("owner setup, no-email invite review, account switch, membership removal and logout use the real access server", async ({ page, browser, request }, info) => {
   const { setupUrl } = await (await request.get(`${fixture}/setup`)).json() as { setupUrl: string };
   const setupToken = new URL(setupUrl).hash;

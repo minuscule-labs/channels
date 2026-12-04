@@ -227,6 +227,8 @@ function WorkspacePanel({ workspace, client, refreshRevision, onUnauthorized, on
   const [freshLink, setFreshLink] = useState<TeamInvitationCreated>();
   const [invitationRole, setInvitationRole] = useState<"admin" | "member">("member");
   const [confirmRemoval, setConfirmRemoval] = useState<string>();
+  const [confirmTransfer, setConfirmTransfer] = useState<string>();
+  const [roleUncertain, setRoleUncertain] = useState(false);
   const [copiedLink, setCopiedLink] = useState(""), [copyError, setCopyError] = useState("");
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [revision, setRevision] = useState(0);
   const alive = useRef(true), mutationBusy = useRef(false);
@@ -243,7 +245,7 @@ function WorkspacePanel({ workspace, client, refreshRevision, onUnauthorized, on
     const controller = new AbortController(); let active = true;
     void client.members(workspace.id, controller.signal).then(async result => {
       if (!active) return;
-      setMembers(result.members); setRole(result.role); setError("");
+      setMembers(result.members); setRole(result.role); setError(""); setRoleUncertain(false); setConfirmTransfer(undefined);
       if (result.role === "owner" || result.role === "admin") {
         const links = await client.invitations(workspace.id, controller.signal);
         if (active) {
@@ -272,6 +274,15 @@ function WorkspacePanel({ workspace, client, refreshRevision, onUnauthorized, on
       if (reason instanceof TeamAccessError && reason.status === 403) { setFreshLink(undefined); setInvitations([]); onMembershipChanged(); }
     } finally { mutationBusy.current = false; if (alive.current) setBusy(""); }
   }
+  async function changeRole(member: TeamMember, transfer: boolean) {
+    if (member.role === "owner" || mutationBusy.current || roleUncertain) return;
+    setRoleUncertain(true);
+    const expected = { expectedRole: member.role, expectedUpdatedAt: member.updatedAt };
+    await mutation("role", () => transfer ? client.transferOwnership(workspace.id, member.identityId, expected)
+      : client.changeRole(workspace.id, member.identityId, { ...expected, role: member.role === "member" ? "admin" : "member" }), () => {
+      setConfirmTransfer(undefined); onMembershipChanged();
+    });
+  }
   async function copyLink() {
     if (!freshLink) return;
     const link = freshLink.invitationUrl;
@@ -280,8 +291,13 @@ function WorkspacePanel({ workspace, client, refreshRevision, onUnauthorized, on
     catch { if (alive.current) setCopyError("Couldn’t copy the link. Select and copy it below."); }
   }
   return <div className="space-y-6"><section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5"><div className="flex items-baseline justify-between gap-4"><h2 className="text-lg font-semibold">{workspace.name}</h2><span className="text-sm text-[var(--muted)]">{roleLabel[role]}</span></div>
-    <h3 className="mt-5 font-medium">Members</h3>{error && <div className="mt-3"><ErrorNotice>{error}</ErrorNotice><button className="button-secondary mt-3" disabled={Boolean(busy)} onClick={() => setRevision(value => value + 1)}>Refresh access</button></div>}
-    {!members ? !error && <p role="status" className="mt-3 text-sm text-[var(--muted)]">Loading members…</p> : <ul className="mt-3 divide-y divide-[var(--border)]">{members.map(member => <li key={member.identityId} className="py-3"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-medium">{member.displayName}{member.isCurrentAccount ? " (you)" : ""}</p><p className="mt-1 text-xs text-[var(--muted)]">{roleLabel[member.role]}{member.status === "disabled" ? " · Removed" : ""}</p></div>{canManage && member.status === "active" && (member.role === "member" || role === "owner" && member.role === "admin") && <button className="button-secondary" disabled={Boolean(busy)} onClick={() => setConfirmRemoval(member.identityId)}>Remove {member.displayName}</button>}</div>
+    <h3 className="mt-5 font-medium">Members</h3>{error && <div className="mt-3"><ErrorNotice>{error}</ErrorNotice>{roleUncertain && <p className="mt-2 text-sm">Role change not confirmed. Refresh access before choosing another action.</p>}<button className="button-secondary mt-3" disabled={Boolean(busy)} onClick={() => setRevision(value => value + 1)}>Refresh access</button></div>}
+    {!members ? !error && <p role="status" className="mt-3 text-sm text-[var(--muted)]">Loading members…</p> : <ul className="mt-3 divide-y divide-[var(--border)]">{members.map(member => <li key={member.identityId} className="py-3"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-medium">{member.displayName}{member.isCurrentAccount ? " (you)" : ""}</p>{member.accountName && <p className="mt-1 text-xs text-[var(--muted)]">@{member.accountName}</p>}<p className="mt-1 text-xs text-[var(--muted)]">{roleLabel[member.role]}{member.status === "disabled" ? " · Removed" : ""}</p></div>{canManage && member.status === "active" && (member.role === "member" || role === "owner" && member.role === "admin") && <button className="button-secondary" disabled={Boolean(busy)} onClick={() => setConfirmRemoval(member.identityId)}>Remove {member.displayName}</button>}</div>
+      {role === "owner" && member.status === "active" && member.role !== "owner" && !member.isCurrentAccount && member.accountName && <div className="mt-2 flex flex-wrap gap-2">
+        <button className="button-secondary" disabled={Boolean(busy) || roleUncertain} onClick={() => void changeRole(member, false)}>{member.role === "member" ? "Make admin" : "Make member"} {member.displayName}</button>
+        <button className="button-secondary" disabled={Boolean(busy) || roleUncertain} onClick={() => setConfirmTransfer(member.identityId)}>Transfer ownership to {member.displayName} (@{member.accountName})</button>
+      </div>}
+      {confirmTransfer === member.identityId && <div className="mt-3 space-y-3 rounded-lg border border-[var(--border)] p-3"><p className="text-sm">Make {member.displayName} (@{member.accountName}) an owner of {workspace.name}? You will become an admin and lose owner-only role controls.</p><div className="flex gap-2"><button className="button-primary" disabled={Boolean(busy) || roleUncertain} onClick={() => void changeRole(member, true)}>Confirm ownership transfer</button><button className="button-secondary" disabled={Boolean(busy)} onClick={() => setConfirmTransfer(undefined)}>Cancel transfer</button></div></div>}
       {confirmRemoval === member.identityId && <div className="mt-3 space-y-3 rounded-lg border border-[var(--border)] p-3"><p className="text-sm">Remove {member.displayName} from {workspace.name}?</p><div className="flex gap-2"><button className="button-secondary text-[var(--danger)]" disabled={Boolean(busy)} onClick={() => void mutation("remove", () => client.removeMember(workspace.id, member.identityId), () => { setConfirmRemoval(undefined); onMembershipChanged(); })}>{busy === "remove" ? "Removing…" : "Remove member"}</button><button className="button-secondary" disabled={Boolean(busy)} onClick={() => setConfirmRemoval(undefined)}>Cancel</button></div></div>}
     </li>)}</ul>}
   </section>

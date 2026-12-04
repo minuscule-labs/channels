@@ -1,9 +1,9 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { ConversationService, TeamJoinError, type AccountWorkspaceAccess, type ResolvedAccountSession } from "@minu/channels-core";
+import { ConversationService, ConversationConflictError, TeamJoinError, type AccountWorkspaceAccess, type ResolvedAccountSession } from "@minu/channels-core";
 import type { TeamInvitationRecord } from "@minu/channels-relay-storage-drizzle";
 import { AccountPrincipalResolver } from "./account-principal.ts";
 import { TeamAuth, TeamAccessError, proofHash, teamHandle, validProof, TEAM_AUTH_PROVIDER } from "./team-auth.ts";
-import type { TeamAcceptResult, TeamInvitation, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamInvitationCreateInput, TeamMemberList, TeamWorkspaceList } from "./team-access-contracts.ts";
+import type { TeamAcceptResult, TeamInvitation, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamInvitationCreateInput, TeamMemberList, TeamWorkspaceList, TeamOwnerTransferInput, TeamRoleChangeInput } from "./team-access-contracts.ts";
 
 export class TeamMembership {
   constructor(readonly auth: TeamAuth) {}
@@ -64,9 +64,44 @@ export class TeamMembership {
     const members = await this.auth.options.publicStorage.listWorkspaceMembers(workspaceId), result = [];
     for (const member of members) {
       const identity = await this.auth.options.publicStorage.getIdentity(member.identityId);
-      if (identity?.type === "human") result.push({ identityId: member.identityId, displayName: identity.displayName ?? "Team member", role: member.accessRole, status: member.status, isCurrentAccount: member.identityId === access.principal.identityId });
+      if (identity?.type === "human") {
+        const binding = await this.auth.options.storage.accounts.existingAccountForIdentity(member.identityId);
+        const user = binding?.providerId === TEAM_AUTH_PROVIDER ? await this.auth.options.storage.user(binding.subject) : undefined;
+        result.push({ identityId: member.identityId, displayName: identity.displayName ?? "Team member", ...(user ? { accountName: user.username } : {}), role: member.accessRole, status: member.status, isCurrentAccount: member.identityId === access.principal.identityId, updatedAt: member.updatedAt });
+      }
     }
     return { members: result, role: access.role };
+  }
+  async changeRole(headers: Headers, workspaceId: string, targetId: string, input: TeamRoleChangeInput | TeamOwnerTransferInput, transfer = false,
+    requestPin?: Pick<ResolvedAccountSession, "sessionId" | "principal">, admit?: () => void): Promise<{ changed: true }> {
+    if (!input || !["member", "admin"].includes(input.expectedRole) || typeof input.expectedUpdatedAt !== "string" || !Number.isFinite(Date.parse(input.expectedUpdatedAt))
+      || (!transfer && (!("role" in input) || !["member", "admin"].includes(input.role)))) throw new TeamAccessError("invalid-input", 400, "Choose a current member/admin role.");
+    const access = await this.auth.resolver.requireWorkspaceAccess({ headers, workspaceId, action: "manage-members" });
+    if (access.role !== "owner" || targetId === access.principal.identityId) throw new TeamAccessError("forbidden", 403, "Only the current owner may change another member’s role.");
+    if (requestPin && (requestPin.sessionId !== access.sessionId || requestPin.principal.accountId !== access.principal.accountId
+      || requestPin.principal.identityId !== access.principal.identityId || requestPin.principal.serviceId !== access.principal.serviceId)) throw new TeamAccessError("unauthorized", 401, "Account changed. Refresh before continuing.");
+    try {
+      await this.auth.options.storage.transaction(async store => {
+        const current = async () => {
+          const fresh = await this.currentIssuer(headers, workspaceId, access, store);
+          if (fresh.role !== "owner") throw new TeamAccessError("forbidden", 403, "Current owner access is required.");
+          const binding = await store.accounts.existingAccountForIdentity(targetId), user = binding && await store.user(binding.subject), provisioning = user && await store.provisioning(user.id);
+          if (!binding || binding.providerId !== TEAM_AUTH_PROVIDER || binding.status !== "active" || !user || provisioning?.identityId !== targetId) throw new TeamAccessError("forbidden", 403, "Target account is unavailable.");
+          // Target lookup may await I/O; expiry/original session are checked at actual admission.
+          const final = await this.currentIssuer(headers, workspaceId, access, store);
+          if (final.role !== "owner") throw new TeamAccessError("forbidden", 403, "Current owner access is required.");
+          admit?.();
+        };
+        await current();
+        await new ConversationService(this.auth.options.publicStorage).changeTeamWorkspaceRole({ workspaceId, actorIdentityId: access.principal.identityId,
+          targetIdentityId: targetId, expectedRole: input.expectedRole, expectedUpdatedAt: input.expectedUpdatedAt,
+          action: transfer ? "transfer" : (input as TeamRoleChangeInput).role }, current);
+      });
+    } catch (error) {
+      if (error instanceof ConversationConflictError) throw new TeamAccessError("conflict", 409, "Workspace access changed. Refresh before continuing.");
+      throw error;
+    }
+    return { changed: true };
   }
   async create(headers: Headers, workspaceId: string, input: TeamInvitationCreateInput, admit?: () => void): Promise<TeamInvitationCreated> {
     const access = await this.auth.resolver.requireWorkspaceAccess({ headers, workspaceId, action: "manage-members" });

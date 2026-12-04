@@ -603,6 +603,13 @@ export class ConversationService {
     return identity;
   }
 
+  /** Trusted Team composition only; no generic Core HTTP role endpoint. */
+  async changeTeamWorkspaceRole(input: import("./storage.ts").TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<void> {
+    if (!["member", "admin", "transfer"].includes(input.action) || !["member", "admin"].includes(input.expectedRole)
+      || !Number.isFinite(Date.parse(input.expectedUpdatedAt))) throw new ConversationValidationError("Invalid Team role change");
+    if (!await this.storage.changeTeamWorkspaceRole(input, beforeCommit)) throw new ConversationConflictError("Workspace role or access changed; refresh before continuing");
+  }
+
   async listIdentities(): Promise<Identity[]> {
     return await this.storage.listIdentities();
   }

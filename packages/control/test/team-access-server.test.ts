@@ -37,7 +37,7 @@ test("closed access server enforces real sessions, expected account scopes and e
   assert.equal(created.status, 200); const invite = await created.json() as { invitationUrl: string };
   const token = new URLSearchParams(new URL(invite.invitationUrl).hash.slice(1)).get("invite")!;
   const register = await call("/team/api/register", { token, accountName: "coworker", password: "coworker secure password123", displayName: "Coworker" }); assert.equal(register.status, 200);
-  const coworker = await register.json() as { session: { principal: { accountId: string; serviceId: string } } };
+  const coworker = await register.json() as { session: { principal: { accountId: string; serviceId: string; identityId: string } } };
   const coworkerCookie = register.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ");
   const bScope = { cookie: coworkerCookie, "x-minu-team-account": coworker.session.principal.accountId, "x-minu-team-service": coworker.session.principal.serviceId };
   // Delayed A-rendered request after the browser cookie switches to B is denied before returning B's data.
@@ -48,6 +48,19 @@ test("closed access server enforces real sessions, expected account scopes and e
   assert.equal((await call("/team/api/invitations/resume-preview", { token }, { ...scoped, cookie: coworkerCookie })).status, 401);
   assert.equal((await call("/team/api/invitations/resume-preview", { token }, bScope)).status, 409);
   assert.equal((await call("/team/api/invitations/accept", { token }, bScope)).status, 200);
+  const roster = await (await call(`/team/api/workspaces/${owner.workspace.id}/members`, undefined, scoped)).json();
+  const target = roster.members.find((member: { identityId: string }) => member.identityId === coworker.session.principal.identityId);
+  const rolePath = `/team/api/workspaces/${owner.workspace.id}/members/${target.identityId}/role`, roleBody = { expectedRole: target.role, expectedUpdatedAt: target.updatedAt, role: "admin" };
+  assert.equal((await call(rolePath, { ...roleBody, actorIdentityId: "foreign" }, scoped)).status, 400);
+  assert.equal((await call(rolePath, { ...roleBody, role: "owner" }, scoped)).status, 400);
+  assert.equal((await call(rolePath, roleBody, { ...scoped, origin: "https://evil.example" })).status, 403);
+  assert.equal((await call(rolePath, roleBody, { ...scoped, cookie: coworkerCookie })).status, 401);
+  assert.equal((await call(rolePath, roleBody, bScope)).status, 403);
+  assert.equal((await call(rolePath, roleBody, scoped)).status, 200);
+  assert.equal((await call(rolePath, roleBody, scoped)).status, 409);
+  assert.equal((await call(`/team/api/workspaces/${owner.workspace.id}/members/${target.identityId}/transfer-ownership`, { expectedRole: "admin", expectedUpdatedAt: target.updatedAt, accountId: "foreign" }, scoped)).status, 400);
+  const changed = (await (await call(`/team/api/workspaces/${owner.workspace.id}/members`, undefined, scoped)).json()).members.find((member: { identityId: string }) => member.identityId === target.identityId);
+  assert.equal((await call(rolePath, { expectedRole: "admin", expectedUpdatedAt: changed.updatedAt, role: "member" }, scoped)).status, 200);
   assert.equal((await call(`/team/api/workspaces/${owner.workspace.id}/invitations`, { requestId: "member-spoof-123", role: "owner" }, bScope)).status, 403);
   assert.equal((await call("/team/api/sign-out", {}, bScope)).status, 200);
   assert.equal((await call("/team/api/workspaces", undefined, bScope)).status, 401);

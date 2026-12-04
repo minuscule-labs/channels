@@ -23,6 +23,7 @@ import type {
   ConversationThread,
   ConversationRosterUpdateResult,
   ConversationStorage,
+  TeamWorkspaceRoleChange,
   Identity,
   IdentityUpdateResult,
   HumanThreadCommitOptions,
@@ -208,6 +209,23 @@ async function admissionWrite<T>(key: string, operation: () => Promise<T>): Prom
 }
 
 export class DrizzleLibSqlConversationStorage implements ConversationStorage, ConversationCursorStore, MessageAdmissionStorage {
+  async changeTeamWorkspaceRole(input: TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<boolean> {
+    if (!["admin", "member", "transfer"].includes(input.action) || !["admin", "member"].includes(input.expectedRole) || !Number.isFinite(Date.parse(input.expectedUpdatedAt))) return false;
+    return this.database.transaction(async tx => {
+      const [workspace] = await tx.select().from(schema.workspaces).where(eq(schema.workspaces.id, input.workspaceId)).limit(1);
+      const members = await tx.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, input.workspaceId), inArray(schema.workspaceMembers.identityId, [input.actorIdentityId, input.targetIdentityId])));
+      const identities = await tx.select().from(schema.identities).where(inArray(schema.identities.id, [input.actorIdentityId, input.targetIdentityId]));
+      const actor = members.find(row => row.identityId === input.actorIdentityId), target = members.find(row => row.identityId === input.targetIdentityId);
+      if (workspace?.status !== "active" || input.actorIdentityId === input.targetIdentityId || actor?.status !== "active" || actor.accessRole !== "owner"
+        || target?.status !== "active" || target.accessRole !== input.expectedRole || target.updatedAt !== input.expectedUpdatedAt
+        || !["admin", "member"].includes(target.accessRole) || identities.length !== 2 || identities.some(row => row.type !== "human" || row.status !== "active")) return false;
+      await beforeCommit?.();
+      const updatedAt = new Date(Math.max(Date.now(), Date.parse(actor.updatedAt) + 1, Date.parse(target.updatedAt) + 1)).toISOString();
+      await tx.update(schema.workspaceMembers).set({ accessRole: input.action === "transfer" ? "owner" : input.action, updatedAt }).where(and(eq(schema.workspaceMembers.workspaceId, input.workspaceId), eq(schema.workspaceMembers.identityId, input.targetIdentityId)));
+      if (input.action === "transfer") await tx.update(schema.workspaceMembers).set({ accessRole: "admin", updatedAt }).where(and(eq(schema.workspaceMembers.workspaceId, input.workspaceId), eq(schema.workspaceMembers.identityId, input.actorIdentityId)));
+      return true;
+    }, { behavior: "immediate" });
+  }
   admitMessages(messages: MessageRevision[]): Promise<boolean> {
     return admissionWrite(this.storageKey, () => this.admitMessagesOnce(messages));
   }
