@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.0.57
+
+Release overview: [Harness history and verification](docs/releases/v0.0.57.md).
+
+- Include the Codex MCP sleep/resume checkpoint repair from the unpublished 0.0.56 candidate. Keep that tag and its assets unchanged.
+- Preserve native Codex dynamic-tool `inputText` in public and resumed history while omitting image payloads.
+- Require Pi to confirm the requested model/provider and reasoning level in native state before readiness; reject ignored or missing selections and clean up the owned process.
+- Add shared tool-history, retry/conflict and live-reconnect contracts across Pi, Codex and Claude, plus future-harness admission rules and a verification guide.
+- Keep database schemas unchanged from 0.0.55. Existing workers require an explicit Runtime restart to adopt the update; uncertain recovery may create a fresh session from public context while retaining old history and avoiding replay.
+
 ## 0.0.56
 
 Release overview: [Codex sleep and resume after MCP tool results](docs/releases/v0.0.56.md).
