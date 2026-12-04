@@ -101,7 +101,7 @@ function ConversationNavigationLink({
         to="/app/workspaces/$workspaceId/conversations/$conversationId"
         params={{ workspaceId, conversationId: conversation.id }}
         onClick={onNavigate}
-        className={`flex min-h-9 items-center gap-2 rounded-md py-1 pl-2.5 pr-10 text-sm transition-colors ${
+        className={`flex min-h-9 items-center gap-2 rounded-md py-1 pl-2.5 pr-10 text-[13px] font-normal transition-colors ${
           active
             ? "bg-[var(--selected)] text-[var(--text)]"
             : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
@@ -109,7 +109,7 @@ function ConversationNavigationLink({
         aria-current={active ? "page" : undefined}
       >
         <Hash className="h-3.5 w-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{conversation.name}</span>
+        <span className={`min-w-0 flex-1 truncate ${unreadState?.count ? "font-medium" : ""}`}>{conversation.name}</span>
         {unreadState?.count ? (
           <span
             className={`min-w-5 rounded-full px-1.5 text-center text-[10px] font-semibold ${unreadState.mentionCount ? "bg-[var(--accent)] text-white" : "bg-[var(--border)] text-[var(--text)]"}`}
@@ -230,7 +230,7 @@ function FolderConversationGroup({ group, workspace, identityId, actorIdentityId
   return (
     <section aria-label={group.folder ? `Folder ${name}` : "Unfiled Conversations"} className="mt-0.5">
       <div className="relative flex items-center gap-0.5 rounded-md hover:bg-[var(--hover)]">
-        <button type="button" className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-2 pr-11 text-sm font-medium text-[var(--text)]" aria-label={group.folder ? `Toggle folder ${name}` : "Toggle Unfiled"} aria-expanded={!collapsed} aria-controls={listId} disabled={!key} onClick={() => { if (key) onFolderCollapseChange(key, !collapsed); }}>
+        <button type="button" className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-2 pr-11 text-[13px] font-medium text-[var(--text)]" aria-label={group.folder ? `Toggle folder ${name}` : "Toggle Unfiled"} aria-expanded={!collapsed} aria-controls={listId} disabled={!key} onClick={() => { if (key) onFolderCollapseChange(key, !collapsed); }}>
           <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-[var(--muted)] transition-transform ${collapsed ? "" : "rotate-90"}`} aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-left">{name}</span>
           {collapsed && aggregate.count > 0 ? <span className={`rounded-full px-1.5 text-[10px] ${aggregate.mentionCount ? "bg-[var(--accent)] text-white" : "bg-[var(--border)] text-[var(--text)]"}`} aria-label={`${aggregate.count} unread messages, ${aggregate.mentionCount} direct mentions`}>{aggregate.count}</span> : null}
@@ -401,7 +401,7 @@ export function NavigationSidebar({
             id="workspace-switcher"
             value={selectedWorkspaceId ?? ""}
             onChange={(event) => onSelectWorkspace(event.target.value)}
-            className="min-w-0 w-full bg-transparent text-sm font-semibold outline-none"
+            className="min-w-0 w-full bg-transparent text-sm font-medium outline-none"
           >
             {workspaces.map((workspace) => (
               <option key={workspace.id} value={workspace.id}>
@@ -430,7 +430,7 @@ export function NavigationSidebar({
           <span>{unreadStatus === "loading" ? "Loading unread counts…" : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable."}</span>
           {unreadStatus !== "loading" && onRetryUnread ? <button type="button" className="ml-2 underline underline-offset-2 disabled:opacity-50" disabled={unreadRefreshing} onClick={onRetryUnread}>Retry unread counts</button> : null}
         </div> : null}
-        {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} className="mb-3 flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-[var(--hover)]" activeProps={{ className: "bg-[var(--hover)] font-semibold" }}>
+        {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} className="mb-3 flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-[var(--hover)]" activeProps={{ className: "bg-[var(--hover)] font-medium" }}>
           <Bell className="h-4 w-4" aria-hidden="true" />Activity
           {activityUnread > 0 ? <span
             className="ml-auto min-w-5 rounded-full bg-[var(--accent)] px-1.5 text-center text-[10px] font-semibold text-white"
@@ -448,7 +448,7 @@ export function NavigationSidebar({
                 <section key={workspace.id}>
                   <div className="mb-1 flex items-center justify-between gap-2 px-2">
                     <div className="min-w-0">
-                      <h2 className="truncate text-sm font-semibold text-[var(--text)]" title="Conversations">
+                      <h2 className="truncate text-sm font-medium text-[var(--text)]" title="Conversations">
                         Conversations
                       </h2>
                     </div>

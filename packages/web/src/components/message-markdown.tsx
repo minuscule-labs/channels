@@ -151,7 +151,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({ body }: { body: s
   }, [languageKey]);
 
   return (
-    <div className="message-markdown break-words text-sm leading-6">
+    <div className="message-markdown break-words text-sm leading-normal font-normal">
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={rehypeHighlight ? [rehypeHighlight] : []}

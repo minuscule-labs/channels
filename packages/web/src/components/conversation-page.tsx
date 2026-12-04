@@ -699,7 +699,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
         <header className="conversation-header pane-header flex shrink-0 items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
           <div className="conversation-heading min-w-0 flex-1">
-            <h1 className="truncate text-[13px] font-semibold" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : metadata.data.name}</h1>
+            <h1 className="truncate text-[13px] font-medium" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : metadata.data.name}</h1>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
           <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
@@ -849,7 +849,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           >
             <div>
             {threadRoot ? <article aria-label="Thread root" className="border-b border-[var(--border)] px-4 py-4 sm:px-6">
-              <strong className="text-sm">{participantLabel(attributionParticipants.find(({ id }) => id === threadRoot.participantId), threadRoot.participantId)}</strong>
+              <strong className="text-sm font-medium">{participantLabel(attributionParticipants.find(({ id }) => id === threadRoot.participantId), threadRoot.participantId)}</strong>
               <div className="mt-2"><MessageMarkdown body={threadRoot.body} /><MessageImages attachments={threadRoot.attachments ?? []} conversationId={threadRoot.conversationId} /></div>
             </article> : null}
             <ConversationTimeline
