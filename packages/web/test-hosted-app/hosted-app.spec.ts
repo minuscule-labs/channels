@@ -19,9 +19,9 @@ test("real account rich app creates shared work, starts configured agent, stream
     await expect(page.getByRole("heading",{name:"Create a Conversation",exact:true})).toBeVisible();await page.getByLabel("Conversation name",{exact:true}).fill("Shared engineering");
     await page.getByText("Builder",{exact:true}).locator("xpath=ancestor::label").getByRole("checkbox").check();await page.getByText("Teammate",{exact:true}).locator("xpath=ancestor::label").getByRole("checkbox").check();
     await expect(page.getByLabel("Working folder",{exact:true})).toHaveCount(0);await page.getByRole("button",{name:"Create Conversation",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"#Shared engineering",exact:true})).toBeVisible();await expect(page.getByLabel("Live updates live",{exact:true})).toBeVisible();
+    await expect(page.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();await expect(page.getByLabel("Live updates live",{exact:true})).toBeVisible();
     const conversationUrl=page.url();const conversations=(await(await page.request.get(`/api/crew/workspaces/${workspace.id}/conversations`,{headers:headers(owner)})).json()).conversations,conversation=conversations.find((item:{name:string})=>item.name==="Shared engineering");
-    await teammate.getByRole("link",{name:"Open Conversations",exact:true}).click();await teammate.goto(conversationUrl);await expect(teammate.getByRole("heading",{name:"#Shared engineering",exact:true})).toBeVisible();
+    await teammate.getByRole("link",{name:"Open Conversations",exact:true}).click();await teammate.goto(conversationUrl);await expect(teammate.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();
     // A regular member starts the configured agent through the existing receipt controls.
     await teammate.getByRole("button",{name:"Open actions for Builder",exact:true}).last().click();await teammate.getByRole("menuitem",{name:"Agent",exact:true}).hover();await expect(teammate.getByRole("menuitem",{name:"Fresh session",exact:true})).toHaveCount(0);await teammate.getByRole("menuitem",{name:"Start agent",exact:true}).click();
     await expect.poll(async()=> (await(await request.get(`${fixture}/metrics`)).json()).starts).toBe(1);
@@ -31,8 +31,18 @@ test("real account rich app creates shared work, starts configured agent, stream
     await expect(teammate.getByText("Hosted browser result 1",{exact:true})).toBeVisible();await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     await expect(page.getByRole("img",{name:"shared.png",exact:true})).toBeVisible();
     await expect.poll(()=>page.getByRole("img",{name:"shared.png",exact:true}).evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
-    await page.reload();await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();await expect(page.getByRole("button",{name:"Show work pane",exact:true})).toHaveCount(0);
+    await page.reload();await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     await expect.poll(()=>page.getByRole("img",{name:"shared.png",exact:true}).evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
+    // Main's thread tabs remain useful in hosted mode without opening native surfaces.
+    const messages=(await(await page.request.get(`/api/crew/conversations/${conversation.id}/messages`,{headers:headers(owner)})).json()).messages;
+    const rootMessage=messages.find((item:{participantId:string})=>item.participantId===member.principal.identityId);
+    expect((await page.request.post(`/api/crew/conversations/${conversation.id}/threads`,{headers:headers(owner),data:{rootMessageId:rootMessage.id}})).status()).toBe(201);
+    await page.reload();await page.getByRole("button",{name:/^Threads,/}).click();
+    await page.getByRole("button",{name:/^Open .* in tab$/}).click();
+    const workPane=page.getByLabel("Conversation work pane",{exact:true});
+    await expect(workPane.getByRole("tab",{name:/implement the shared plan/})).toBeVisible();
+    await expect(workPane.getByRole("button",{name:"Add work tab",exact:true})).toHaveCount(0);
+    await expect(workPane.getByText("This operation is unavailable in the hosted workspace",{exact:true})).toHaveCount(0);
     await page.screenshot({path:info.outputPath("crew-rich-hosted-conversation.png")});
     const stale=await memberContext.newPage();await stale.goto(conversationUrl);await expect(stale.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     await teammate.getByRole("link",{name:/Team & sign out/}).last().click();await teammate.getByRole("button",{name:"Sign out",exact:true}).click();

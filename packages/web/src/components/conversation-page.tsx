@@ -2,12 +2,12 @@ import {hostedPage} from "../lib/hosted-scope";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { ThreadCreationInfo } from "./thread-creation-info";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
-import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
+import type { ConversationMessage, ConversationMetadata, ConversationThread, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, PanelRightOpen, RefreshCw, Search, Users, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { AlertCircle, PanelRightOpen, RefreshCw, Users, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent, type ReactNode } from "react";
 import { conversations, localControl } from "../lib/api";
 import { useLiveConversation } from "../lib/live-conversation";
 import { announceLifecycleChange, snoozeRefetchInterval } from "../lib/conversation-lifecycle";
@@ -20,7 +20,6 @@ import { useInboxQuery } from "../lib/inbox";
 import { ThreadMenu } from "./thread-menu";
 import { threadDisplayName } from "../lib/thread-display-name";
 import { isNearTimelineEnd } from "../lib/timeline";
-import { optionalLocalStorage } from "../lib/browser-storage";
 import { readThreadSelection, threadSelectionStorageKey, writeThreadSelection } from "../lib/thread-selection";
 import { ConversationActivityStrip } from "./conversation-activity-strip";
 import { ConversationComposer } from "./conversation-composer";
@@ -38,24 +37,33 @@ import { mergeMessages } from "../lib/messages";
 import { latestEditablePendingMessage, withDeliveries } from "../lib/steering";
 import { resolvePendingMessageControl, resolveSteeringControl } from "../lib/steering-control";
 import { MessageDeliveryControls, type MessageDeliveryContext } from "./steering-controls";
+import { CompactHeaderActions } from "./compact-header-actions";
+import { ConversationSplit } from "./conversation-split";
+import { conversationSplitKey } from "../lib/conversation-split";
 import { ConversationWorkPane } from "./conversation-work-pane";
+import type { ThreadWorkTab } from "../lib/work-surfaces";
+import { readThreadPins, subscribeThreadPins, threadPinsKey, workPaneVisibilityKey } from "../lib/thread-tab-pins";
+import { optionalLocalStorage } from "../lib/browser-storage";
 
 export function ConversationPage() {
   const { workspaceId, conversationId } = useParams({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
-  const { threadId, threadMessage } = useSearch({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
+  const { threadId, threadMessage, threadTabId } = useSearch({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
   // Route parameters can change without unmounting the page. Keep feedback and
   // in-flight mutation callbacks scoped to the Conversation that created them.
   return <ConversationPageContent key={`${workspaceId}:${conversationId}`} workspaceId={workspaceId} conversationId={conversationId}
-    linkedThreadId={threadId} linkedThreadMessage={threadMessage} />;
+    linkedThreadId={threadId} linkedThreadMessage={threadMessage} linkedThreadTabId={threadTabId} />;
 }
 
-function ConversationPageContent({ workspaceId, conversationId, rootMessage, onCloseThread, linkedThreadId, linkedThreadMessage, targetSequence, readActive = true, onReadInteraction }: {
+function ConversationPageContent({ workspaceId, conversationId, rootMessage, onCloseThread, onOpenAsTab, threadTabActions, linkedThreadId, linkedThreadMessage, linkedThreadTabId, targetSequence, readActive = true, onReadInteraction }: {
   workspaceId: string;
   conversationId: string;
   rootMessage?: ConversationMessage;
   onCloseThread?(): void;
+  onOpenAsTab?(): void;
+  threadTabActions?: ReactNode;
   linkedThreadId?: string | null;
   linkedThreadMessage?: number;
+  linkedThreadTabId?: string;
   targetSequence?: number;
   readActive?: boolean;
   onReadInteraction?(): void;
@@ -66,7 +74,11 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   // Parent and thread sequences are independent. A nested thread only owns its explicit target.
   const viewHash = onCloseThread ? (targetSequence === undefined ? "" : `message-${targetSequence}`) : location.hash;
   const [rosterOpen, setRosterOpen] = useState(false);
-  const [workPaneOpen, setWorkPaneOpen] = useState(false);
+  const [workPaneChoice, setWorkPaneOpen] = useState<boolean>();
+  const [threadTabRequest, setThreadTabRequest] = useState<{ tab: ThreadWorkTab; requestId: string }>();
+  const threadRequestHandled = useCallback((id: string) => setThreadTabRequest(current => current?.requestId === id ? undefined : current), []);
+  const [workThreadId, setWorkThreadId] = useState<string | null>();
+  const setActiveWorkThread = useCallback((id: string | null) => { setWorkThreadId(id); setReadingParentThreadId(undefined); }, []);
   const [taskCloseError,setTaskCloseError]=useState<string>();
   const [taskClosing,setTaskClosing]=useState(false);
   const [copyFeedback,setCopyFeedback]=useState<string>();
@@ -134,19 +146,26 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     && candidate.thread.parentConversationId === conversationId) : undefined;
   const selectedThread = linkedThreadId !== undefined ? linkedThread
     : threadSelection && threadSelection.key === threadSelectionKey ? threadSelection.thread : undefined;
+  const workIdentityId = currentSession.isSuccess ? currentSession.data.identityId : undefined;
+  const workPaneOpen = !selectedThread && !linkedThreadId && (workPaneChoice ?? Boolean(!onCloseThread && workIdentityId
+    && readThreadPins(threadPinsKey(workspaceId, workIdentityId)).some(tab => tab.threadId !== conversationId)
+    && optionalLocalStorage.getItem(workPaneVisibilityKey(workspaceId, workIdentityId)) !== "0"));
   // Opening/restoring a thread defaults to reading it, not its contextual parent.
-  const readingParent = Boolean(selectedThread && readingParentThreadId === selectedThread.id);
-  const readBlocked = !readActive || (!activeThread && Boolean(linkedThreadId || selectedThread) && !readingParent);
+  const visibleThreadId = selectedThread?.id ?? (workPaneOpen ? workThreadId ?? undefined : undefined);
+  const readingParent = Boolean(visibleThreadId && readingParentThreadId === visibleThreadId);
+  const readBlocked = !readActive || (!onCloseThread && ((Boolean(linkedThreadId || selectedThread || visibleThreadId) && !readingParent) || (workPaneOpen && workThreadId === undefined)));
   const activateReadPane = (event: SyntheticEvent<HTMLElement>) => {
     if (!event.isTrusted || !event.currentTarget.contains(event.target as Node)
       || (event.target instanceof Element && event.target.closest("[data-thread-navigation]"))
       || (event.nativeEvent instanceof KeyboardEvent && ["Tab", "Escape", "Shift", "Control", "Alt", "Meta"].includes(event.nativeEvent.key))) return;
     onReadInteraction?.();
-    if (selectedThread) setReadingParentThreadId(selectedThread.id);
+    if (visibleThreadId) setReadingParentThreadId(visibleThreadId);
   };
   const selectThread = (thread?: ConversationThread, identityId = currentSession.data?.identityId) => {
     if (!identityId || activeThread) return;
-    if (thread) setReadingParentThreadId(undefined);
+    // Tools and threads are peer surfaces, never two competing side panels.
+    if (thread && workPaneOpen) { openThreadTab(thread); return; }
+    if (thread) { setReadingParentThreadId(undefined); setWorkPaneOpen(false); }
     const key = threadSelectionStorageKey(workspaceId, conversationId, identityId);
     writeThreadSelection(key, thread?.id);
     if (key === threadSelectionKey) {
@@ -160,6 +179,36 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         replace: true, resetScroll: false });
     }
   };
+  useEffect(() => {
+    if (onCloseThread || !workIdentityId) return;
+    const key = threadPinsKey(workspaceId, workIdentityId);
+    const restore = () => {
+      if (readThreadPins(key).some(tab => tab.threadId !== conversationId)
+        && optionalLocalStorage.getItem(workPaneVisibilityKey(workspaceId, workIdentityId)) !== "0") setWorkPaneOpen(true);
+    };
+    restore(); return subscribeThreadPins(key, restore);
+  }, [workspaceId, conversationId, workIdentityId, onCloseThread]);
+  useEffect(() => { if (selectedThread) setWorkPaneOpen(false); }, [selectedThread?.id]);
+  function showWorkPane(open: boolean) {
+    if (!workIdentityId) return;
+    if (open) { selectThread(); setWorkThreadId(undefined); }
+    setWorkPaneOpen(open);
+    optionalLocalStorage.setItem(workPaneVisibilityKey(workspaceId, workIdentityId), open ? "1" : "0");
+  }
+  function openThreadTab(thread: ConversationMetadata) {
+    if (!workIdentityId || !thread.thread || thread.workspaceId !== workspaceId) return;
+    selectThread(); setWorkThreadId(undefined); setReadingParentThreadId(undefined);
+    setThreadTabRequest({ tab: { kind: "thread", id: `thread:${thread.id}`, threadId: thread.id,
+      parentConversationId: thread.thread.parentConversationId, title: threadDisplayName(thread) }, requestId: crypto.randomUUID() });
+    showWorkPane(true);
+  }
+  useEffect(() => {
+    if (!linkedThreadTabId || !workIdentityId || !threads.isSuccess) return;
+    const target = threads.data.find(thread => thread.id === linkedThreadTabId && thread.thread.parentConversationId === conversationId);
+    if (!target) return;
+    openThreadTab(target);
+    void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId }, search: { threadId: null }, replace: true, resetScroll: false });
+  }, [linkedThreadTabId, workIdentityId, threads.isSuccess, threads.data]);
   useEffect(() => {
     if (!threadSelectionKey || linkedThreadId === undefined || (linkedThreadId && !linkedThread)) return;
     restoredThreadSelectionKey.current = threadSelectionKey;
@@ -503,7 +552,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const taskBusy = Boolean(focusedTask && ["pending","starting","running"].includes(focusedTask.state));
   const lifecycleLabel = lifecycle.data?.state === "snoozed" ? "Snoozed"
     : lifecycle.data?.state === "settled" ? "Archived"
-      : "Active";
+      : undefined;
 
   const timelineReady = !metadata.isLoading && !messages.isLoading && !metadata.error && !messages.error && Boolean(metadata.data);
   const searchLauncher = useSearchLauncher();
@@ -644,35 +693,40 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
 
   return (
     <Dialog.Root open={Boolean(selectedThread)} modal={false} onOpenChange={(open) => { if (!open) selectThread(); }}>
-    <div className="flex min-h-0 min-w-0 flex-1">
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col"
+    <ConversationSplit storageKey={workIdentityId ? conversationSplitKey(workspaceId, workIdentityId) : undefined} enabled={!onCloseThread && Boolean(selectedThread || workPaneOpen)}>
+      <section className="conversation-primary flex min-h-0 min-w-0 flex-1 flex-col"
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : `#${metadata.data.name}`}</h1>
-            <p className="truncate text-[11px] text-[var(--muted)]">Workspace: {workspace.data?.name ?? "Workspace"}</p>
+        <header className="conversation-header pane-header flex shrink-0 items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
+          <div className="conversation-heading min-w-0 flex-1">
+            <h1 className="truncate text-[13px] font-semibold" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : metadata.data.name}</h1>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
+          <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
           {connection === "disconnected" ? (
             <button className="button-secondary" type="button" onClick={retry}>
               <RefreshCw className="h-3.5 w-3.5" /> Retry
             </button>
           ) : null}
-          {lifecycle.data ? <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${settled ? "border-[var(--border)] text-[var(--muted)]" : lifecycle.data.state === "snoozed" ? "border-[var(--accent)]/40 text-[var(--accent)]" : "border-[var(--border)] text-[var(--muted)]"}`}>{lifecycleLabel}</span> : null}
+          {lifecycleLabel ? <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${settled ? "border-[var(--border)] text-[var(--muted)]" : "border-[var(--accent)]/40 text-[var(--accent)]"}`}>{lifecycleLabel}</span> : null}
           {!metadata.data.deletionPending && !activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
             <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
           ) : null}
           {!activeThread ? <ThreadMenu threads={threads.data ?? []} unread={threadUnread} selectedThreadId={selectedThread?.id}
             onOpenThread={(thread, trigger) => { threadTriggerRef.current = trigger; selectThread(thread); }}
+            onOpenThreadTab={openThreadTab}
             onViewMessage={message => { focusMessage(message.sequence); highlightMessage(message.sequence); }} /> : null}
-          {searchHere ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            aria-label="Search this Conversation" aria-keyshortcuts={isMacPlatform() ? "Meta+F" : "Control+F"} title={`Search this Conversation (${isMacPlatform() ? "⌘F" : "Ctrl+F"})`}
-            onClick={event => searchHere(event.currentTarget)}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
-          {!hostedPage() && !activeThread ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            aria-label={workPaneOpen ? "Hide work pane" : "Show work pane"} aria-pressed={workPaneOpen} onClick={() => setWorkPaneOpen(open => !open)}>
+          {(searchHere || onOpenAsTab || (!onCloseThread && metadata.data.thread) || !onCloseThread || threadTabActions) ? <CompactHeaderActions label={activeThread ? "Thread actions" : "Conversation actions"}>
+          {(onOpenAsTab || (!onCloseThread && metadata.data.thread)) ? <button data-thread-navigation type="button" className="button-secondary" onClick={() => {
+            if (onOpenAsTab) onOpenAsTab();
+            else if (metadata.data.thread) void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId: metadata.data.thread.parentConversationId }, search: { threadId: null, threadTabId: conversationId } });
+          }}>Open in tab</button> : null}
+          {!onCloseThread ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            disabled={!workIdentityId} aria-label={workPaneOpen ? "Hide work pane" : "Show work pane"} aria-pressed={workPaneOpen} onClick={() => showWorkPane(!workPaneOpen)}>
             <PanelRightOpen aria-hidden="true" className="h-4 w-4" />
           </button> : null}
+          {threadTabActions}
+          </CompactHeaderActions> : null}
           <Drawer
             open={rosterOpen}
             onOpenChange={setRosterOpen}
@@ -726,6 +780,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             />
           </Drawer>
           {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
+          </div>
         </header>
         {copyFeedback ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">{copyFeedback}</p> : null}
         {connection === "polling" ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">Live updates are unavailable in this browser. Checking periodically; notification sounds are unavailable in this fallback mode.</p> : null}
@@ -750,6 +805,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         {openThread.error ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Dismiss thread error" onDismiss={openThread.reset}>{openThread.error.message}</ErrorNotice> : null}
         {linkedThreadId && threads.isSuccess && !threads.isFetching && !linkedThread ? <ErrorNotice
           className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Close thread" onDismiss={() => selectThread()}>Thread is unavailable.</ErrorNotice> : null}
+        {linkedThreadTabId && threads.isSuccess && !threads.data.some(thread => thread.id === linkedThreadTabId && thread.thread.parentConversationId === conversationId) ? <ErrorNotice
+          className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Close thread tab link" onDismiss={() => { void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId }, search: { threadId: null }, replace: true }); }}>Thread is unavailable.</ErrorNotice> : null}
         {threads.error && !activeThread ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Retry threads" onDismiss={() => { void threads.refetch(); }}>{threads.error.message}</ErrorNotice> : null}
         {inbox.isError && !activeThread && Boolean(threads.data?.length) ? <div role="status" className="flex items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">
           <span>Unread counts unavailable.</span>
@@ -868,7 +925,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           readOnlyReason={taskClosed ? "This thread is closed to replies." : taskBusy ? "The agent is working in this thread. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />
       </section>
-      {!hostedPage() && !activeThread && workPaneOpen ? <ConversationWorkPane key={conversationId} conversationId={conversationId} onClose={() => setWorkPaneOpen(false)} /> : null}
+      {!onCloseThread && workPaneOpen && workIdentityId ? <ConversationWorkPane key={`${conversationId}:${workIdentityId}`} workspaceId={workspaceId} identityId={workIdentityId} conversationId={conversationId}
+        threadToOpen={threadTabRequest} onThreadRequestHandled={threadRequestHandled} onActiveThreadChange={setActiveWorkThread} onClose={() => showWorkPane(false)}
+        onOpenThreadInMain={id => { void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId: id }, search: { threadId: null } }); }}
+        renderThread={(thread, active, close, actions) => <ConversationPageContent key={`${thread.id}:${workIdentityId}`} workspaceId={workspaceId} conversationId={thread.id}
+          rootMessage={thread.thread?.context.find(message => message.id === thread.thread?.rootMessageId)} onCloseThread={close} threadTabActions={actions}
+          readActive={active && readingParentThreadId !== thread.id} onReadInteraction={() => setReadingParentThreadId(undefined)} />} /> : null}
       {!activeThread && !selectedThread && !workPaneOpen ? <div className="hidden lg:block">
         <MemberRoster
           participants={participants}
@@ -915,7 +977,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             : scrollRef.current?.querySelector<HTMLButtonElement>(`button[aria-label="Open actions for message ${root?.sequence}"]`);
           trigger?.focus();
         }}
-        className="fixed inset-0 z-40 flex min-h-0 min-w-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] outline-none md:static md:z-auto md:w-[min(34rem,48vw)] md:shrink-0"
+        className="conversation-thread-pane flex min-h-0 min-w-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] outline-none"
       >
         <Dialog.Title className="sr-only">Thread</Dialog.Title>
         <ConversationPageContent
@@ -927,6 +989,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           onReadInteraction={() => setReadingParentThreadId(undefined)}
           rootMessage={selectedThread.thread.context.find((message) => message.id === selectedThread.thread.rootMessageId)}
           onCloseThread={() => selectThread()}
+          onOpenAsTab={() => openThreadTab(selectedThread)}
         />
       </Dialog.Content> : null}
       {issueDialogParticipant ? <ParticipantDetailsDialog
@@ -955,7 +1018,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           else dismissBulkError();
         }}
       /> : null}
-    </div>
+    </ConversationSplit>
     </Dialog.Root>
   );
 }

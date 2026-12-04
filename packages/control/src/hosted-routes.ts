@@ -85,12 +85,12 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         const id = decodeURIComponent(workspace[1]!), action = request.method === "POST" ? "participate" : "read";
         const guard = await scope.workspace(id, action);
         if (workspace[2] === "messages/search" && request.method === "GET") {
-          queryFields(url, ["q", "conversationId", "participantId", "since", "until", "cursor"]);
+          queryFields(url, ["q", "conversationId", "participantId", "since", "until", "sort", "cursor"]);
           const conversationId = url.searchParams.get("conversationId") ?? undefined;
           const conversationGuard = conversationId ? await scope.conversation(conversationId, "read") : undefined;
           if (conversationGuard && conversationGuard.workspaceId !== id) throw new AccountAccessError("forbidden");
           const value = (name: string) => url.searchParams.get(name) ?? undefined;
-          const result = await service.searchMessages(actor, id, { query: value("q"), conversationId, participantId: value("participantId"), since: value("since"), until: value("until"), cursor: value("cursor") });
+          const result = await service.searchMessages(actor, id, { query: value("q"), conversationId, participantId: value("participantId"), since: value("since"), until: value("until"), sort: value("sort"), cursor: value("cursor") });
           if (conversationGuard) await conversationGuard.check();
           for (const hit of result.items) {
             if (hit.workspaceId !== id || (await scope.conversation(hit.conversationId, "read")).workspaceId !== id

@@ -56,7 +56,7 @@ test("workspace selection failure keeps the current chat and retries the failed 
   await page.getByLabel("Selected Workspace").selectOption(secondary.id);
   await expect(page.getByRole("alert")).toContainText("Workspace lookup unavailable");
   await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(destination)}$`));
-  await expect(page.getByRole("heading", { name: `#${conversations[0].name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${conversations[0].name}`, exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("minu-channels:last-workspace"))).toBe(primary.id);
   await page.unroute(lookup);
   await page.getByRole("alert").getByRole("button", { name: "Retry", exact: true }).click();
@@ -83,7 +83,7 @@ test("navigation works with full optional storage and a malformed remembered-cha
   page.on("pageerror", error => errors.push(error.message));
   const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.goto(launchUrl);
-  await expect(page.getByRole("heading", { name: `#${conversations[0].name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${conversations[0].name}`, exact: true })).toBeVisible();
   await expect(page.getByLabel("Selected Workspace")).toHaveValue(primary.id);
   // Remembering the selection fails; the Workspace still loads without a false lookup error.
   await page.getByLabel("Selected Workspace").selectOption(secondary.id);
@@ -140,7 +140,7 @@ for (const mobile of [false, true]) {
       const creation = page.getByRole("main", { name: "Create a Conversation" });
       await creation.getByLabel("Conversation name", { exact: true }).fill("discard-creation-draft");
       await creation.getByRole("link", { name: "Cancel", exact: true }).click();
-      await expect(page.getByRole("heading", { name: `#${primary.name}`, exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: `${primary.name}`, exact: true })).toBeVisible();
     }
     if (mobile) await page.getByRole("button", { name: "Open navigation" }).click();
     const actions = page.getByRole("button", { name: `Workspace actions for ${workspace.name}`, exact: true });
@@ -149,7 +149,7 @@ for (const mobile of [false, true]) {
     const folderActions = page.getByRole("button", { name: "Folder actions for Unfiled", exact: true });
     const conversationActions = page.getByRole("button", { name: `Conversation actions for ${primary.name}`, exact: true });
     await page.mouse.move(0, 0);
-    for (const action of [actions, quickCreate, folderActions, conversationActions, page.getByRole("button", { name: "Add Workspace", exact: true })]) {
+    for (const action of [actions, quickCreate, folderActions, conversationActions, page.getByRole("button", { name: `Search ${workspace.name}`, exact: true })]) {
       await expect(action).toHaveCSS("width", "36px");
       await expect(action).toHaveCSS("height", "36px");
       await expect(action).toHaveCSS("border-top-width", "0px");
@@ -160,7 +160,7 @@ for (const mobile of [false, true]) {
       const box = (await action.boundingBox())!;
       expect(box.x + box.width).toBeCloseTo(workspaceBox.x + workspaceBox.width, 0);
     }
-    const headingBox = (await page.getByRole("heading", { name: workspace.name, exact: true }).boundingBox())!;
+    const headingBox = (await page.getByRole("heading", { name: "Conversations", exact: true }).boundingBox())!;
     expect(headingBox.y + headingBox.height / 2).toBeCloseTo(workspaceBox.y + workspaceBox.height / 2, 0);
     const quickBox = (await quickCreate.boundingBox())!;
     expect(workspaceBox.x - quickBox.x - quickBox.width).toBeCloseTo(4, 0);
@@ -221,7 +221,7 @@ for (const mobile of [false, true]) {
     }
     await page.getByRole("button", { name: "Back to workspace", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${canonicalBrowserPath(destination)}$`));
-    await expect(page.getByRole("heading", { name: `#${primary.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${primary.name}`, exact: true })).toBeVisible();
     if (mobile) await page.getByRole("button", { name: "Open navigation" }).click();
     await page.getByRole("button", { name: `Conversation actions for ${primary.name}`, exact: true }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();

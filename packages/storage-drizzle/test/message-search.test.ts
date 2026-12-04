@@ -357,6 +357,43 @@ test("search excerpts keep one whole match and whole grapheme clusters at both e
   assert.ok(stacked.includes("NEEDLE") && stacked.length <= 242);
 });
 
+for (const durable of [false, true]) {
+  test(`${durable ? "SQLite" : "memory"} conversation-sorted search pages globally across parents and replies`, async () => {
+    const f = await fixture(durable);
+    try {
+      const zulu = await f.conversation(f.workspace.id, "Zulu"), alpha = await f.conversation(f.workspace.id, "alpha");
+      const duplicate = await f.conversation(f.workspace.id, "Alpha");
+      const privateUse = await f.conversation(f.workspace.id, "\ue000"), emoji = await f.conversation(f.workspace.id, "😀");
+      const foreign = await f.conversation(f.foreignWorkspace.id, "A foreign");
+      const root = await f.post(alpha.id, f.human.id, "thread root");
+      const thread = await f.service.createThread(alpha.id, { actorIdentityId: f.human.id, rootMessageId: root.id });
+      const alphaMessages: ConversationMessage[] = [], zuluMessages: ConversationMessage[] = [];
+      for (let i = 0; i < 55; i++) {
+        zuluMessages.push(await f.post(zulu.id, f.alice.id, `needle z ${i}`));
+        alphaMessages.push(await f.post(alpha.id, f.alice.id, `needle a ${i}`));
+      }
+      alphaMessages.push(await f.post(thread.id, f.alice.id, "needle reply"));
+      const duplicateHit = await f.post(duplicate.id, f.alice.id, "needle duplicate name");
+      const privateHit = await f.post(privateUse.id, f.alice.id, "needle private use");
+      const emojiHit = await f.post(emoji.id, f.alice.id, "needle emoji");
+      await f.post(foreign.id, f.alice.id, "needle must not leak");
+      const search = (cursor?: string) => f.service.searchMessages(f.human.id, f.workspace.id, { query: "needle", sort: "conversation", cursor });
+      const first = await search();
+      assert.equal(first.items.length, 50);
+      assert.ok(first.items.every(item => (item.parentConversationId ?? item.conversationId) === alpha.id));
+      const all = [...first.items];
+      let cursor = first.nextCursor;
+      while (cursor) { const next = await search(cursor); all.push(...next.items); cursor = next.nextCursor; }
+      const newest = (items: ConversationMessage[]) => [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).map(item => item.id);
+      assert.deepEqual(all.map(item => item.id), [...newest(alphaMessages), duplicateHit.id, ...newest(zuluMessages), privateHit.id, emojiHit.id]);
+      assert.equal(new Set(all.map(item => item.id)).size, all.length);
+      await assert.rejects(() => f.service.searchMessages(f.human.id, f.workspace.id, { query: "needle", cursor: first.nextCursor }), /Invalid search cursor/);
+      await assert.rejects(() => f.service.searchMessages(f.human.id, f.workspace.id, { query: "other", sort: "conversation", cursor: first.nextCursor }), /Invalid search cursor/);
+      await assert.rejects(() => f.service.searchMessages(f.human.id, f.workspace.id, { query: "needle", sort: "relevance" }), /Invalid search sort/);
+    } finally { await f.storage.close?.(); if (f.directory) await rm(f.directory, { recursive: true, force: true }); }
+  });
+}
+
 test("message search HTTP route requires an authenticated human member and maps errors", async () => {
   const f = await fixture(false);
   const server = await createConversationHttpServer({ service: f.service });
@@ -386,9 +423,12 @@ test("message search HTTP route requires an authenticated human member and maps 
     assert.deepEqual(filtered.items.map(item => item.id), [message.id]);
     assert.deepEqual((await client.searchMessages(f.workspace.id, { query: "needle", participantId: f.human.id })).items, []);
     assert.deepEqual((await client.searchMessages(f.workspace.id, { query: "needle", until: message.createdAt })).items, []);
-    for (const bad of ["participantId=", "since=soon", `since=${encodeURIComponent(message.createdAt)}&until=${encodeURIComponent(message.createdAt)}`]) {
+    for (const bad of ["sort=bogus", "participantId=", "since=soon", `since=${encodeURIComponent(message.createdAt)}&until=${encodeURIComponent(message.createdAt)}`]) {
       assert.equal((await get(`${base}?q=needle&${bad}`, f.human.id)).status, 400, bad);
     }
+    const zulu = await f.conversation(f.workspace.id, "Zulu"), alpha = await f.conversation(f.workspace.id, "Alpha");
+    await f.post(zulu.id, f.alice.id, "needle zulu"); await f.post(alpha.id, f.alice.id, "needle alpha");
+    assert.deepEqual((await client.searchMessages(f.workspace.id, { query: "needle", sort: "conversation" })).items.map(item => item.conversationName), ["Alpha", "planning", "Zulu"]);
   } finally { await server.close(); }
 });
 

@@ -430,10 +430,10 @@ export class ConversationClient {
   }
 
   async searchMessages(workspaceId: string, options: {
-    query: string; conversationId?: string; participantId?: string; since?: string; until?: string; cursor?: string; signal?: AbortSignal;
+    query: string; conversationId?: string; participantId?: string; since?: string; until?: string; sort?: "newest" | "conversation"; cursor?: string; signal?: AbortSignal;
   }): Promise<MessageSearchPage> {
     const query = new URLSearchParams({ q: options.query });
-    for (const name of ["conversationId", "participantId", "since", "until"] as const) if (options[name]) query.set(name, options[name]);
+    for (const name of ["conversationId", "participantId", "since", "until", "sort"] as const) if (options[name]) query.set(name, options[name]);
     if (options.cursor) query.set("cursor", options.cursor);
     return (await (await this.request(`/workspaces/${encodeURIComponent(workspaceId)}/messages/search?${query}`, { signal: options.signal })).json()) as MessageSearchPage;
   }

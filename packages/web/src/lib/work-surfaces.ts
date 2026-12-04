@@ -1,5 +1,9 @@
 import type { LocalTerminalSession } from "@minu/channels-control/contracts";
 
+export function attachedTerminalCursor(previous: { epoch: string; after: number }, epoch: string) {
+  return { epoch, after: previous.epoch === epoch ? previous.after : 0 };
+}
+
 export function validatePreviewUrl(value: string, crewHostname?: string): { url?: string; error?: string } {
   let parsed: URL;
   try { parsed = new URL(value.trim()); } catch { return { error: "Enter a valid preview URL." }; }
@@ -35,11 +39,15 @@ export function preferredTerminalSession(sessions: readonly LocalTerminalSession
 export const MAX_WORK_TABS = 12;
 export interface TerminalWorkTab { kind: "terminal"; id: string; sessionId: string; title: string }
 export interface PreviewWorkTab { kind: "preview"; id: string; title: string; input: string; url?: string; reload: number }
-export type WorkTab = TerminalWorkTab | PreviewWorkTab;
+export interface BrowserWorkTab { kind: "browser"; id: string; sessionId: string; title: string }
+export interface ThreadWorkTab { kind: "thread"; id: string; threadId: string; parentConversationId: string; title: string }
+export type WorkTab = TerminalWorkTab | PreviewWorkTab | BrowserWorkTab | ThreadWorkTab;
 export interface WorkTabsState { tabs: WorkTab[]; activeId?: string }
 
 export function openWorkTab(state: WorkTabsState, tab: WorkTab): WorkTabsState {
-  const existing = state.tabs.find(item => item.id === tab.id || (item.kind === "terminal" && tab.kind === "terminal" && item.sessionId === tab.sessionId));
+  const existing = state.tabs.find(item => item.id === tab.id
+    || (item.kind === "thread" && tab.kind === "thread" && item.threadId === tab.threadId)
+    || ((item.kind === "terminal" || item.kind === "browser") && tab.kind === item.kind && item.sessionId === tab.sessionId));
   if (existing) return { ...state, activeId: existing.id };
   if (state.tabs.length >= MAX_WORK_TABS) return state;
   return { tabs: [...state.tabs, tab], activeId: tab.id };
@@ -47,6 +55,14 @@ export function openWorkTab(state: WorkTabsState, tab: WorkTab): WorkTabsState {
 
 export function selectWorkTab(state: WorkTabsState, id: string): WorkTabsState {
   return state.tabs.some(tab => tab.id === id) ? { ...state, activeId: id } : state;
+}
+
+export function mergePinnedThreadTabs(state: WorkTabsState, pins: readonly ThreadWorkTab[], conversationId: string): WorkTabsState {
+  const allowed = pins.filter(tab => tab.threadId !== conversationId);
+  const ids = new Set(allowed.map(tab => tab.id));
+  const tabs = [...allowed.map(pin => state.tabs.find(tab => tab.id === pin.id) ?? pin),
+    ...state.tabs.filter(tab => !ids.has(tab.id) && !(tab.kind === "thread" && tab.threadId === conversationId))].slice(0, MAX_WORK_TABS);
+  return { tabs, activeId: tabs.some(tab => tab.id === state.activeId) ? state.activeId : tabs[0]?.id };
 }
 
 /** Closing only removes a frontend attachment; this model never sends Stop. */
@@ -96,8 +112,11 @@ export function restoreWorkTabs(raw: string | null, crewHostname: string): WorkT
       const tab = value as Record<string, unknown>;
       if (typeof tab.id !== "string" || !/^[\w:-]{1,160}$/.test(tab.id) || typeof tab.title !== "string") continue;
       const common = { id: tab.id, title: tab.title.slice(0, 80) };
-      if (tab.kind === "terminal" && typeof tab.sessionId === "string" && /^[\w-]{1,160}$/.test(tab.sessionId)) {
-        state = openWorkTab(state, { ...common, kind: "terminal", sessionId: tab.sessionId });
+      if ((tab.kind === "terminal" || tab.kind === "browser") && typeof tab.sessionId === "string" && /^[\w-]{1,160}$/.test(tab.sessionId)) {
+        state = openWorkTab(state, { ...common, kind: tab.kind, sessionId: tab.sessionId });
+      } else if (tab.kind === "thread") {
+        const thread = decodeThreadWorkTab(tab);
+        if (thread) state = openWorkTab(state, thread);
       } else if (tab.kind === "preview" && typeof tab.input === "string") {
         const url = typeof tab.url === "string" ? validatePreviewUrl(tab.url, crewHostname).url : undefined;
         state = openWorkTab(state, { ...common, kind: "preview", input: tab.input.slice(0, 4_096), url, reload: 0 });
@@ -105,6 +124,15 @@ export function restoreWorkTabs(raw: string | null, crewHostname: string): WorkT
     }
     return typeof parsed.activeId === "string" ? selectWorkTab(state, parsed.activeId) : state;
   } catch { return empty; }
+}
+
+/** Stored references never establish access; the view validates live metadata. */
+export function decodeThreadWorkTab(value: unknown): ThreadWorkTab | undefined {
+  if (!value || typeof value !== "object") return;
+  const tab = value as Record<string, unknown>;
+  if (tab.kind !== "thread" || typeof tab.threadId !== "string" || typeof tab.parentConversationId !== "string"
+    || !/^[\w-]{1,160}$/.test(tab.threadId) || !/^[\w-]{1,160}$/.test(tab.parentConversationId) || tab.threadId === tab.parentConversationId) return;
+  return { kind: "thread", id: `thread:${tab.threadId}`, threadId: tab.threadId, parentConversationId: tab.parentConversationId, title: "Thread" };
 }
 
 /** Publish only the latest list, unless a session event/mutation or unmount invalidated it. */

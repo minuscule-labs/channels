@@ -1,3 +1,5 @@
+import { BrowserSessions } from "./browser-sessions.ts";
+import { AgentWorkSurfaces } from "./agent-work-surfaces.ts";
 import { deleteConversationSessions, retryConversationDeletions } from "./conversation-deletion.ts";
 import { AgentThreadCreates } from "./agent-threads.ts";
 import { ConversationClient } from "@minu/channels-core/client";
@@ -96,7 +98,8 @@ export async function createLocalControlDaemon(
   let server: LocalControlHttpServer | undefined;
   let agentHost: LocalAgentHost | undefined;
   let diagnostics: DiagnosticRecorder | undefined;
-  const terminalSessions = new TerminalSessions();
+  const terminalSessions = new TerminalSessions({ persistenceRoot: join(dirname(databasePath), "work-surfaces", "terminals") });
+  const managedBrowsers = new BrowserSessions(join(dirname(databasePath), "work-surfaces", "browser-profiles"));
   let deletionCleanupTimer: ReturnType<typeof setInterval> | undefined;
   let initialCleanupTimer: ReturnType<typeof setTimeout> | undefined;
   let deletionCleanupTask: Promise<unknown> | undefined;
@@ -151,8 +154,14 @@ export async function createLocalControlDaemon(
       runtimes: options.runtimes ?? {},
       lifecycle: agentHost,
       fenceConversationDeletion(ids) {
-        try { return terminalSessions.fenceConversationDeletion(ids); }
+        let releaseTerminals: (() => void) | undefined;
+        try {
+          releaseTerminals = terminalSessions.fenceConversationDeletion(ids);
+          const releaseBrowsers = managedBrowsers.fenceConversationDeletion(ids);
+          return () => { releaseBrowsers(); releaseTerminals!(); };
+        }
         catch (error) {
+          releaseTerminals?.();
           if (error instanceof TerminalSessionError) throw new LocalConfigurationRequestError(error.message, 409, "unavailable");
           throw error;
         }
@@ -174,14 +183,25 @@ export async function createLocalControlDaemon(
         return true;
       },
     });
+    const resolveSurfaceScope = async (id: string, identity: string) => {
+      const scope = await configuration.resolveConversationResourceScope(id, identity);
+      if (!scope.executionAllowed) throw new TerminalSessionError("Conversation deletion is in progress", 409);
+      return scope;
+    };
     server = await createLocalControlHttpServer({
       service,
       host: options.host,
       port: options.port,
       allowedOrigins: [browserSessions.browserOrigin],
       browserSessions,
+      workSurfaces: { terminals: terminalSessions, browsers: managedBrowsers,
+        resolveDirectory: (id, identity) => configuration.resolveConversationWorkingDirectory(id, identity),
+        resolveScope: resolveSurfaceScope,
+        agents: new AgentWorkSurfaces({ credentials: agentCredentials, conversations: client,
+          resolveScope: resolveSurfaceScope }) },
       terminalSessions,
-      resolveTerminalScope: (conversationId, identityId) => configuration.resolveConversationWorkingDirectory(conversationId, identityId),
+      resolveTerminalScope: (conversationId, identityId) => configuration.resolveConversationResourceScope(conversationId, identityId),
+      resolveTerminalDirectory: (conversationId, identityId) => configuration.resolveConversationWorkingDirectory(conversationId, identityId),
       agentCredentials,
       agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: client,
         async canCreateTarget(principalIdentityId, target) {
@@ -213,6 +233,7 @@ export async function createLocalControlDaemon(
     return {
       deleteConversationData: async ids => {
         terminalSessions.purgeConversations(ids);
+        await managedBrowsers.purgeConversations(ids);
         await deleteConversationSessions(store, options.runtimes ?? {}, ids);
         await store.purgeConversationData(ids);
       },
@@ -228,6 +249,7 @@ export async function createLocalControlDaemon(
         clearTimeout(initialCleanupTimer);
         await deletionCleanupTask;
         try {
+          await managedBrowsers.close();
           await terminalSessions.close();
           await server!.close();
           await agentHost!.close();
@@ -238,6 +260,7 @@ export async function createLocalControlDaemon(
       },
     };
   } catch (error) {
+    await managedBrowsers.close().catch(() => undefined);
     await terminalSessions.close().catch(() => undefined);
     await server?.close().catch(() => undefined);
     await agentHost?.close().catch(() => undefined);

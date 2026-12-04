@@ -255,6 +255,34 @@ export async function createLocalWebServer(
       }
     });
   });
+  server.on("upgrade", (request, socket, head) => {
+    const path = new URL(request.url ?? "/", "http://local").pathname;
+    if (!loopbackRequestHost(request) || !sameRequestOrigin(request) || !request.headers.origin
+      || options.isQuiescing?.() || !options.authenticateBrowser(request.headers.cookie)
+      || !/^\/local\/conversations\/[\w-]+\/(terminals|browsers)\/[\w-]+\/socket$/.test(path)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); return;
+    }
+    // Fixed control listener only. Keep Origin for the control listener's own gate.
+    const target = new URL(options.controlEndpoint);
+    const upstream = proxyRequest({ hostname: target.hostname, port: target.port, path: request.url, method: "GET",
+      headers: { ...request.headers, host: target.host } });
+    upstream.on("upgrade", (response, upstreamSocket, upstreamHead) => {
+      socket.write(`HTTP/1.1 ${response.statusCode} Switching Protocols\r\n`);
+      for (const [name, value] of Object.entries(response.headers)) if (value !== undefined) socket.write(`${name}: ${Array.isArray(value) ? value.join(", ") : value}\r\n`);
+      socket.write("\r\n");
+      if (upstreamHead.length) socket.write(upstreamHead);
+      if (head.length) upstreamSocket.write(head);
+      upstreamSocket.pipe(socket); socket.pipe(upstreamSocket);
+      socket.once("close", () => upstreamSocket.destroy()); upstreamSocket.once("close", () => socket.destroy());
+      upstreamSocket.on("error", () => socket.destroy());
+    });
+    upstream.on("response", response => {
+      const status = [401, 403, 409, 503].includes(response.statusCode ?? 0) ? response.statusCode! : 502;
+      response.resume();
+      socket.end(`HTTP/1.1 ${status} Work surface unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\nContent-Security-Policy: frame-ancestors 'none'\r\nX-Frame-Options: DENY\r\n\r\n`);
+    }); upstream.on("error", () => socket.destroy());
+    socket.once("close", () => upstream.destroy()); upstream.end();
+  });
   server.on("connection", (socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));

@@ -66,7 +66,11 @@ async function fixture(t: test.TestContext, runtime: LocalManagedRuntimePort = {
 test("inspection HTTP: production daemon round trip without cookies/Runtime caller binding and no public side effects", async t => {
   const f = await fixture(t);
   const advertised = await (await fetch(`${f.daemon.endpoint}/local/capabilities`, { headers: { cookie: f.cookie } })).json() as LocalControlCapabilities;
-  assert.deepEqual(advertised.agentApi, { inspectionUrl: f.url });
+  assert.deepEqual(advertised.agentApi, {
+    inspectionUrl: f.url,
+    terminalControlUrl: `${f.daemon.endpoint}/api/agent/v1/work-surfaces/terminal`,
+    browserControlUrl: `${f.daemon.endpoint}/api/agent/v1/work-surfaces/browser`,
+  });
   assert.ok(!f.parent.participants.some(item => item.id === f.principal.id));
   const before = await f.client.getConversation(f.parent.id);
   const response = await f.call();

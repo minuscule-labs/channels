@@ -183,6 +183,9 @@ describe("Conversation broadcast labels", () => {
     const html = renderToStaticMarkup(<ConversationTimeline messages={messages} participants={[human, builder]}
       threads={[thread]} onOpenThread={() => undefined} onCopy={() => undefined} canStartThread={false} />);
     expect(html).toContain("2 replies");
+    const replyLink = html.match(/<button\b(?=[^>]*aria-label="Open thread)[\s\S]*?<\/button>/)![0];
+    expect(replyLink.replace(/<[^>]*>/g, "")).toBe("2 replies");
+    expect(replyLink).toContain('title="Thread"');
     expect(html).toContain('aria-label="Open thread for message 1"');
     expect(html.match(/aria-label="Open actions for message \d+"/g)).toHaveLength(messages.length);
     expect(html.match(/aria-haspopup="menu"/g)).toHaveLength(messages.length);
@@ -241,9 +244,9 @@ describe("Message delivery controls", () => {
   };
   const base: DeliveredMessage = { ...messages[1]!, id: "queued", sequence: 4, to: [builder.id], delivery: pending };
 
-  it("labels Queued immediately left of the actions button and moves author Edit/Cancel into the actions menu", () => {
+  it("labels Queued in message metadata and moves author Edit/Cancel into the actions menu", () => {
     const html = row(base);
-    expect(html).toMatch(/<div data-message-controls="true"[^>]*><div[^>]*><span data-delivery-status="true" class="text-\[11px\] text-\[var\(--muted\)\]" title="Waiting to be delivered">Queued<\/span><\/div><button[^>]*aria-label="Open actions for message 4"/);
+    expect(html).toMatch(/<div data-message-metadata="true"[^>]*>[\s\S]*?<span data-delivery-status="true"[^>]*>Queued<\/span>/);
     // Edit and Cancel live in the menu, so the author always gets its trigger; no inline buttons.
     expect(html).toContain('aria-label="Open actions for message 4"');
     expect(html).not.toContain("Edit queued message");
@@ -263,7 +266,7 @@ describe("Message delivery controls", () => {
       </QueryClientProvider>);
     };
     const html = render(base);
-    expect(html).toMatch(/<div data-message-controls="true"[^>]*><div[^>]*><button type="button" data-delivery-status="true"[^>]*aria-label="Queued: delivery options for message 4"[^>]*aria-haspopup="menu"[^>]*>Queued<svg/);
+    expect(html).toMatch(/<div data-message-metadata="true"[^>]*>[\s\S]*?<button type="button" data-delivery-status="true"[^>]*aria-label="Queued: delivery options for message 4"/);
     expect(html).toContain('aria-label="Open actions for message 4"');
     // The popup and its Steer action render only on open.
     expect(html).not.toContain("Steer");
@@ -275,7 +278,7 @@ describe("Message delivery controls", () => {
     }
   });
 
-  it("keeps Queued beside the actions button on continuation rows, with the ordinary gutter time", () => {
+  it("keeps Queued in metadata on continuation rows, with the ordinary gutter time", () => {
     const first: DeliveredMessage = { ...base, id: "first", sequence: 3, createdAt: "2025-01-01T10:01:00.000Z", delivery: undefined };
     const context: MessageDeliveryContext = { viewerId: viewer, conversationId: "conversation-id", participants: [human, builder], pending: control, projectionReady: true, onMessage() {} };
     const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
@@ -284,8 +287,9 @@ describe("Message delivery controls", () => {
     </QueryClientProvider>);
     const continuation = html.slice(html.indexOf('data-message-sequence="4"'));
     expect(continuation).not.toContain("<strong");
-    expect(continuation).toMatch(/<time class="w-8 shrink-0[^"]*text-transparent[^"]*"[^>]*>[^<]+<\/time>/);
-    expect(continuation).toMatch(/<div data-message-controls="true"[^>]*><div[^>]*><span data-delivery-status="true"[^>]*>Queued<\/span><\/div><button[^>]*aria-label="Open actions for message 4"/);
+    const timeClasses = continuation.match(/<time class="([^"]*)"[^>]*>[^<]+<\/time>/)?.[1].split(/\s+/);
+    expect(timeClasses).toEqual(expect.arrayContaining(["w-8", "shrink-0", "text-transparent"]));
+    expect(continuation).toMatch(/<div data-message-metadata="true"[^>]*><span[^>]*><span data-delivery-status="true"[^>]*>Queued<\/span>/);
   });
 
   it("states the authored-skill limit instead of offering mutations", () => {

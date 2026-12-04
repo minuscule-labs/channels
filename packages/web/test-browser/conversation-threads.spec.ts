@@ -12,11 +12,14 @@ async function expectCloseLayout(panel: Locator) {
   const header = await close.evaluate((element) => {
     const header = element.closest("header")!;
     const box = header.getBoundingClientRect();
-    return { right: box.right - parseFloat(getComputedStyle(header).paddingRight), centerY: box.y + box.height / 2 };
+    return { right: box.right - parseFloat(getComputedStyle(header).paddingRight), top: box.top, bottom: box.bottom };
   });
   expect(closeBox.x).toBeGreaterThanOrEqual(participantsBox.x + participantsBox.width);
   expect(Math.abs(closeBox.x + closeBox.width - header.right)).toBeLessThan(1);
-  expect(Math.abs(closeBox.y + closeBox.height / 2 - header.centerY)).toBeLessThan(1);
+  // Crowded headers can wrap onto a second row; actions remain aligned together.
+  expect(Math.abs(closeBox.y + closeBox.height / 2 - (participantsBox.y + participantsBox.height / 2))).toBeLessThan(1);
+  expect(closeBox.y).toBeGreaterThanOrEqual(header.top);
+  expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(header.bottom);
   expect(Math.abs(icon.x + icon.width / 2 - (closeBox.x + closeBox.width / 2))).toBeLessThan(1);
   expect(Math.abs(icon.y + icon.height / 2 - (closeBox.y + closeBox.height / 2))).toBeLessThan(1);
 }
@@ -86,6 +89,12 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect.poll(() => panel.evaluate(element => element.contains(document.activeElement))).toBe(true);
   await expectCloseLayout(panel);
+  const splitter = page.getByRole("separator", { name: "Resize conversation panes", exact: true });
+  const originalWidth = (await panel.boundingBox())!.width;
+  await splitter.press("ArrowRight");
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(originalWidth - 24);
+  await splitter.press("Enter");
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(originalWidth);
   await page.screenshot({ path: testInfo.outputPath("thread-desktop.png") });
   await expect(panel.getByRole("article", { name: "Thread root" })).toContainText("Root topic for the thread");
   const replyComposer = panel.getByRole("combobox", { name: "Thread reply", exact: true });
@@ -101,7 +110,7 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await expect(panel.getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
   await expect(panel).toBeVisible();
   await expect(mainComposer).toHaveValue("Main draft remains here");
-  await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true })).toHaveText("1 reply");
 
   const { threads } = await (await request.get(`${api}/conversations/${conversation.id}/threads`)).json();
   expect(threads).toHaveLength(1);
@@ -111,7 +120,7 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   } });
   expect(response.ok()).toBe(true);
   await expect(panel.getByText("Agent thread answer", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true })).toHaveText("2 replies");
   await replyComposer.fill("Unsent thread draft");
   await panel.getByRole("button", { name: "Close thread", exact: true }).click();
   await expect(panel).toHaveCount(0);

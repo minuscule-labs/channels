@@ -1,3 +1,5 @@
+import { handleSurfaceHttp, type WorkSurfaceHost } from "./browser-http.ts";
+import { createSurfaceSockets } from "./terminal-websocket.ts";
 import { AGENT_THREAD_CREATE_PATH, type AgentThreadCreates } from "./agent-threads.ts";
 import { handleAgentThreadHttp } from "./agent-threads-http.ts";
 import type {
@@ -1602,7 +1604,9 @@ export interface LocalControlHttpServerOptions {
   agentInspection?: AgentStatusInspection;
   agentMessages?: AgentMessageReads;
   agentThreads?: AgentThreadCreates;
+  workSurfaces?: WorkSurfaceHost;
   terminalSessions?: TerminalSessions;
+  resolveTerminalDirectory?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
   resolveTerminalScope?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
 }
 
@@ -1695,6 +1699,10 @@ export async function createLocalControlHttpServer(
       return;
     }
     const requestPath = new URL(request.url ?? "/", `http://${request.headers.host}`).pathname;
+    if (requestPath.startsWith("/api/agent/v1/work-surfaces/") && options.workSurfaces) {
+      void handleSurfaceHttp(request, response, options.workSurfaces).catch(() => { if (!response.headersSent) json(response, 503, { error: "Work surfaces unavailable" }); });
+      return;
+    }
     if (requestPath === "/api/agent" || requestPath.startsWith("/api/agent/")) {
       if (requestPath === AGENT_THREAD_CREATE_PATH) {
         void handleAgentThreadHttp(request, response, { threads: options.agentThreads, origin });
@@ -1743,6 +1751,7 @@ export async function createLocalControlHttpServer(
       || /^\/local\/workspaces\/[^/]+\/conversations$/.test(requestPath)
       || /^\/local\/workspaces\/[^/]+\/authored-documents$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/working-folders\/preview$/.test(requestPath)
+      || /^\/local\/conversations\/[^/]+\/browsers$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/terminals(?:\/[^/]+\/(?:input|resize|stop))?$/.test(requestPath)
     );
     const isAllowedDelete = request.method === "DELETE" && (
@@ -1783,9 +1792,13 @@ export async function createLocalControlHttpServer(
         return;
       }
       if (browserSession?.renewalCookie) response.setHeader("set-cookie", browserSession.renewalCookie);
+      if (browserSession && options.workSurfaces && await handleSurfaceHttp(request, response, options.workSurfaces, {
+        id: browserSession.identityId,
+        authenticated: () => options.browserSessions?.authenticate(request.headers.cookie)?.identityId === browserSession.identityId,
+      })) return;
       if (browserSession && options.terminalSessions && options.resolveTerminalScope
         && await handleTerminalHttp(request, response, browserSession.identityId, {
-          sessions: options.terminalSessions, resolveScope: options.resolveTerminalScope, origin,
+          sessions: options.terminalSessions, resolveScope: options.resolveTerminalScope, resolveDirectory: options.resolveTerminalDirectory, origin,
           authenticated: () => options.browserSessions?.authenticate(request.headers.cookie)?.identityId === browserSession.identityId,
         })) return;
       if (path === "/local/session" && request.method === "GET") {
@@ -2407,6 +2420,16 @@ export async function createLocalControlHttpServer(
     });
   });
 
+  const surfaceSockets = options.workSurfaces ? createSurfaceSockets(options.workSurfaces) : undefined;
+  server.on("upgrade", (request, socket, head) => {
+    const origin = request.headers.origin;
+    const session = options.browserSessions?.authenticate(request.headers.cookie);
+    if (!surfaceSockets || !session || !isAllowedHost(requestHostname(request)) || typeof origin !== "string" || !allowedOrigins.has(origin)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); return;
+    }
+    void surfaceSockets.upgrade(request, socket, head, { id: session.identityId,
+      authenticated: () => options.browserSessions?.authenticate(request.headers.cookie)?.identityId === session.identityId });
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port ?? DEFAULT_CONTROL_PORT, host, () => {
@@ -2416,10 +2439,12 @@ export async function createLocalControlHttpServer(
   });
   const address = server.address() as AddressInfo;
   if (options.agentInspection) agentApi = { inspectionUrl: `${listenerOrigin(address)}${AGENT_INSPECTION_PATH}` };
+  if (options.workSurfaces?.agents) agentApi = { ...agentApi, terminalControlUrl: `${listenerOrigin(address)}/api/agent/v1/work-surfaces/terminal`, browserControlUrl: `${listenerOrigin(address)}/api/agent/v1/work-surfaces/browser` };
   const endpointHost = host === "::1" ? "[::1]" : host;
   return {
     endpoint: `http://${endpointHost}:${address.port}`,
     close: () => new Promise<void>((resolve, reject) => {
+      surfaceSockets?.close();
       server.close((error) => error ? reject(error) : resolve());
       server.closeIdleConnections();
     }),

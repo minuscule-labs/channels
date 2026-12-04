@@ -4,7 +4,8 @@ const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
 
 test("reading the timeline end after collapsed and expanded failure notices persists without browser read marks", async ({ page, request }) => {
-  await page.setViewportSize({ width: 1280, height: 500 });
+  // Keep the expanded notices tall enough to hide the message even with the compact one-line composer.
+  await page.setViewportSize({ width: 1280, height: 460 });
   const { identities } = await (await request.get(`${api}/identities`)).json();
   const human = identities.find((person: { displayName: string }) => person.displayName === "Workspace Member");
   const other = identities.find((person: { displayName: string }) => person.displayName === "David Kennedy");

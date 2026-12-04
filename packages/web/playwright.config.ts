@@ -6,12 +6,13 @@ const webPort = Number(process.env.MINU_TEST_WEB_PORT ?? 58412);
 const fixturePort = Number(process.env.MINU_TEST_FIXTURE_PORT ?? 58413);
 const gatewayPort = Number(process.env.MINU_TEST_GATEWAY_PORT ?? 58414);
 const serviceToken = "browser-fixture-service-token";
+const managedFixture = process.env.MINU_TEST_MANAGED_SURFACES === "1";
 const skillsFixture = process.env.MINU_TEST_SKILLS_FIXTURE === "1";
 
 export default defineConfig({
   testDir: "./test-browser",
   testMatch: skillsFixture ? "**/skills.spec.ts" : "**/*.spec.ts",
-  testIgnore: skillsFixture ? [] : ["**/skills.spec.ts"],
+  testIgnore: skillsFixture ? [] : ["**/skills.spec.ts", ...(managedFixture ? [] : ["**/managed-work-surfaces.spec.ts"])],
   fullyParallel: false,
   workers: 1,
   timeout: 30_000,

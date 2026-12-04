@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LocalTerminalSessions } from "@minu/channels-control/contracts";
-import { adjacentWorkTab, closeWorkTab, MAX_WORK_TABS, openWorkTab, preferredTerminalSession, previewSandbox, reconcileWorkTabs, restoreWorkTabs, selectWorkTab, SessionListRequests, validatePreviewUrl, workTabTitle, type WorkTabsState, type WorkTab } from "../src/lib/work-surfaces";
+import { attachedTerminalCursor, adjacentWorkTab, closeWorkTab, MAX_WORK_TABS, openWorkTab, preferredTerminalSession, previewSandbox, reconcileWorkTabs, restoreWorkTabs, selectWorkTab, SessionListRequests, validatePreviewUrl, workTabTitle, type WorkTabsState, type WorkTab } from "../src/lib/work-surfaces";
 
 const session = (id: string, state: "running" | "exited" | "stopped", createdAt: string) => ({
   id, state, createdAt, workspaceId: "workspace-1", conversationId: "conversation-1", host: "local" as const,
@@ -217,5 +217,21 @@ describe("session list ordering", () => {
     expect(h.errors).toEqual([]);
     await h.load(Promise.resolve(exitedList));
     expect(h.applied).toEqual([exitedList]);
+  });
+});
+
+
+describe("terminal epoch reconnect", () => {
+  it("reconnects with zero after a new epoch attaches before any output renders", () => {
+    let cursor = { epoch: "before-restart", after: 912 };
+    cursor = attachedTerminalCursor(cursor, "after-restart");
+    // No output callback runs before the socket disconnects. Reattachment uses this pair.
+    const reconnect = new URLSearchParams({ epoch: cursor.epoch, after: String(cursor.after) });
+    expect(reconnect.get("epoch")).toBe("after-restart");
+    expect(reconnect.get("after")).toBe("0");
+    expect(attachedTerminalCursor(cursor, "after-restart")).toEqual(cursor);
+  });
+  it("retains the rendered sequence when reconnecting within the same epoch", () => {
+    expect(attachedTerminalCursor({ epoch: "running", after: 142 }, "running")).toEqual({ epoch: "running", after: 142 });
   });
 });
