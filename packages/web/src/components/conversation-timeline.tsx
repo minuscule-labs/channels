@@ -118,7 +118,7 @@ function MessageRow({
           {!continuation || status ? (
             <div data-message-metadata className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               {!continuation ? <>
-              <strong className="text-sm">{participantLabel(author, message.participantId)}</strong>
+              <strong className="text-sm font-medium">{participantLabel(author, message.participantId)}</strong>
               <time className="text-[11px] text-[var(--muted)]" dateTime={message.createdAt}>{timestamp}</time>
               </> : null}
               {status ? <span className="inline-flex items-center text-[11px]">{status}</span> : null}
