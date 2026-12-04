@@ -1,3 +1,4 @@
+import { AccountSettings, ResetAccount } from "./team-account-settings";
 import { WorkspaceAgentAccess } from "./shared-agent-access";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { TeamCredentials, TeamInvitation, TeamInvitationCreated, TeamInvitationPreview, TeamMember, TeamSession, TeamStatus, TeamWorkspace } from "@minu/channels-control/team-access-contracts";
@@ -13,7 +14,7 @@ function Card({ children }: { children: ReactNode }) {
 }
 function ErrorNotice({ children }: { children: ReactNode }) { return <p role="alert" className="rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/5 px-3 py-2 text-sm text-[var(--danger)]">{children}</p>; }
 
-export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: TeamAccessProof; initialIntent?: "invite" }) {
+export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: TeamAccessProof; initialIntent?: "invite" | "reset" }) {
   const [proof, setProof] = useState(initialProof);
   const [intent, setIntent] = useState(initialIntent);
   const [current, setCurrent] = useState<TeamStatus>();
@@ -115,12 +116,16 @@ export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: 
   let content: ReactNode;
   if (!current) content = <Card><h1 className="text-xl font-semibold">MinuCrew</h1>{error ? <div className="mt-4 space-y-4"><ErrorNotice>{error}</ErrorNotice><button className="button-secondary" onClick={() => void refresh(true)}>Retry</button></div> : <p role="status" className="mt-3 text-[var(--muted)]">Checking your account…</p>}</Card>;
   else if (current.setupRequired) content = <Card>{proof?.kind === "setup" ? <AccountForm mode="setup" busy={Boolean(busy)} error={error} onSubmit={authenticate} /> : <><h1 className="text-xl font-semibold">Set up your team</h1><p className="mt-3 text-[var(--muted)]">Open the setup link provided by the person running MinuCrew to create the first account.</p></>}</Card>;
+  else if (intent === "reset" || proof?.kind === "reset") content = <Card><ResetAccount token={proof?.kind === "reset" ? proof.token : undefined} accountName={current.session?.account.accountName} onReset={() => { setProof(undefined); void refresh(); channel.current?.postMessage("changed"); }} onSignOut={signOut} onComplete={() => {
+    setProof(undefined); setIntent(undefined); window.history.replaceState(null, "", "/team/sign-in");
+    void refresh(true);
+  }} /></Card>;
   else if (proof?.kind === "invite") content = <InvitationGate token={proof.token} session={current.session} busy={Boolean(busy)} error={error} onAuthenticate={authenticate} onSignOut={signOut} onUnauthorized={unauthorized} onAccept={() => current.session ? action("accept", () => scopedTeamAccess(current.session!.principal).accept(proof.token), result => {
     setProof(undefined); setIntent(undefined); setSelectedWorkspace(result.workspace.id); window.history.replaceState(null, "", "/team");
   }) : Promise.resolve(false)} />;
   else if (intent === "invite" && !proof) content = <Card><h1 className="text-xl font-semibold">Invitation unavailable</h1><p className="mt-3 text-sm text-[var(--muted)]">Reopen the complete invitation link shared with you to continue.</p><button className="button-secondary mt-4" onClick={() => { setIntent(undefined); window.history.replaceState(null, "", "/team"); }}>Go to sign in</button></Card>;
   else if (!current.session) content = <Card><AccountForm mode="sign-in" busy={Boolean(busy)} error={error} onSubmit={authenticate} /></Card>;
-  else content = <TeamDashboard key={accountKey(current.session)} session={current.session} selectedWorkspace={selectedWorkspace} onSelect={setSelectedWorkspace} onSignOut={signOut} signOutBusy={Boolean(busy)} rootError={error} onUnauthorized={unauthorized} />;
+  else content = <TeamDashboard key={accountKey(current.session)} session={current.session} selectedWorkspace={selectedWorkspace} onSelect={setSelectedWorkspace} onSignOut={signOut} signOutBusy={Boolean(busy)} rootError={error} onUnauthorized={unauthorized} onAccountChanged={() => { void refresh(); channel.current?.postMessage("changed"); }} />;
 
   return <main className="flex h-full min-h-0 flex-col overflow-auto bg-[var(--bg)]" aria-label="MinuCrew team access"><div className="m-auto flex w-full justify-center p-4 sm:p-8">{content}</div></main>;
 }
@@ -149,6 +154,7 @@ function AccountForm({ mode, busy, error, onSubmit, embedded = false }: {
       {error && <ErrorNotice>{error}</ErrorNotice>}
       <button className="button-primary w-full" type="submit" disabled={busy}>{busy ? "Please wait…" : mode === "setup" ? "Create team" : mode === "register" ? "Create account" : "Sign in"}</button>
     </form>
+    {mode === "sign-in" && <p className="mt-4 text-sm text-[var(--muted)]">Forgot your password? Ask the person running this MinuCrew server for a reset link. Email recovery is not configured.</p>}
   </>;
 }
 
@@ -181,8 +187,8 @@ function InvitationGate({ token, session, busy, error, onAuthenticate, onSignOut
   </Card>;
 }
 
-function TeamDashboard({ session, selectedWorkspace, onSelect, onSignOut, signOutBusy, rootError, onUnauthorized }: {
-  session: TeamSession; selectedWorkspace?: string; onSelect(id: string): void; onSignOut(): Promise<void>; signOutBusy: boolean; rootError: string; onUnauthorized(): void;
+function TeamDashboard({ session, selectedWorkspace, onSelect, onSignOut, signOutBusy, rootError, onUnauthorized, onAccountChanged }: {
+  session: TeamSession; selectedWorkspace?: string; onSelect(id: string): void; onSignOut(): Promise<void>; signOutBusy: boolean; rootError: string; onUnauthorized(): void; onAccountChanged(): void;
 }) {
   const client = useMemo(() => scopedTeamAccess(session.principal), [session.principal.serviceId, session.principal.accountId]);
   const [workspaces, setWorkspaces] = useState<TeamWorkspace[]>();
@@ -205,15 +211,16 @@ function TeamDashboard({ session, selectedWorkspace, onSelect, onSignOut, signOu
   const workspace = workspaces?.find(item => item.id === selectedWorkspace) ?? workspaces?.[0];
   return <section className="w-full max-w-4xl space-y-6"><header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-sm font-medium text-[var(--accent)]">MinuCrew</p><h1 className="mt-1 text-2xl font-semibold">Your team</h1><p className="mt-2 text-sm text-[var(--muted)]">{session.account.displayName} · @{session.account.accountName}</p></div><button className="button-secondary" disabled={signOutBusy} onClick={() => void onSignOut()}>{signOutBusy ? "Signing out…" : "Sign out"}</button></header>
     <a href="/" className="button-primary">Open Conversations</a>
+    <AccountSettings client={client} onUnauthorized={onUnauthorized} onChanged={() => { setRevision(value => value + 1); onAccountChanged(); }} />
     {rootError && <ErrorNotice>{rootError}</ErrorNotice>}
     {error ? <div className="space-y-3"><ErrorNotice>{error}</ErrorNotice><button className="button-secondary" onClick={() => setRevision(value => value + 1)}>Retry</button></div> : !workspaces ? <p role="status">Loading workspaces…</p> : workspaces.length === 0 ? <Card><h2 className="font-semibold">No workspace access</h2><p className="mt-2 text-sm text-[var(--muted)]">Open an invitation link to join a workspace.</p></Card> : <>
       {workspaces.length > 1 && <label className="grid max-w-sm gap-1 text-sm">Workspace<select className="settings-input" value={workspace!.id} onChange={event => onSelect(event.target.value)}>{workspaces.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-      {workspace && <WorkspacePanel key={`${workspace.id}:${workspace.role}`} workspace={workspace} client={client} onUnauthorized={onUnauthorized} onMembershipChanged={() => setRevision(value => value + 1)} />}
+      {workspace && <WorkspacePanel key={`${workspace.id}:${workspace.role}`} workspace={workspace} client={client} refreshRevision={revision} onUnauthorized={onUnauthorized} onMembershipChanged={() => setRevision(value => value + 1)} />}
     </>}
   </section>;
 }
 
-function WorkspacePanel({ workspace, client, onUnauthorized, onMembershipChanged }: { workspace: TeamWorkspace; client: ScopedTeamAccess; onUnauthorized(): void; onMembershipChanged(): void }) {
+function WorkspacePanel({ workspace, client, refreshRevision, onUnauthorized, onMembershipChanged }: { workspace: TeamWorkspace; client: ScopedTeamAccess; refreshRevision: number; onUnauthorized(): void; onMembershipChanged(): void }) {
   const [members, setMembers] = useState<TeamMember[]>();
   const [role, setRole] = useState(workspace.role);
   const [invitations, setInvitations] = useState<TeamInvitation[]>([]);
@@ -251,7 +258,7 @@ function WorkspacePanel({ workspace, client, onUnauthorized, onMembershipChanged
       if (reason instanceof TeamAccessError && reason.status === 403) onMembershipChanged();
     });
     return () => { active = false; controller.abort(); };
-  }, [workspace.id, revision]);
+  }, [workspace.id, revision, refreshRevision]);
 
   async function mutation<T>(name: string, operation: () => Promise<T>, success?: (result: T) => void) {
     if (mutationBusy.current) return;

@@ -116,7 +116,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
     const service=new ConversationService(publicStore,new FilesystemAttachmentContentStore(join(directory,"attachments")));
     internal=await createConversationHttpServer({service,port:0});
     const client=new ConversationClient(internal.endpoint,{serviceToken:internal.serviceToken});
-    const auth=new TeamAuth({storage:privateStore.teamAuth,publicStorage:publicStore,origin:options.origin,secret});
+    const auth=new TeamAuth({storage:privateStore.teamAuth,publicStorage:publicStore,origin:options.origin,secret,projectHumanName:(id,name)=>service.projectHumanDisplayName(id,name)});
     const policy=await createSharedExecutionPolicy({client,bindingStore:privateStore,store:privateStore.sharedExecution,resources:publicStore,profiles:[]});
     host=new LocalAgentHost({client,store:privateStore,runtimes:options.runtimes,executionPolicy:policy,stopStartedSessionsOnClose:false,
       onDiagnostic:event=>emit({category:event.category,outcome:event.outcome,conversationId:event.conversationId}),

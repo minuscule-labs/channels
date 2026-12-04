@@ -51,6 +51,30 @@ test("real account rich app creates shared work, starts configured agent, stream
     await expect(stale.getByRole("heading",{name:"Sign in",exact:true})).toBeVisible();await expect(stale.getByText("Hosted browser result 1",{exact:true})).toHaveCount(0);
     const denied=await teammate.request.get(`/api/crew/conversations/${conversation.id}`,{headers:headers(member)});expect(denied.status()).toBe(401);
     await teammate.goto(conversationUrl);await expect(teammate.getByRole("heading",{name:"Sign in",exact:true})).toBeVisible();await expect(teammate.getByText("Hosted browser result 1",{exact:true})).toHaveCount(0);
+    await page.goto("/team");await page.getByRole("button",{name:"Account settings",exact:true}).click();
+    await page.getByLabel("Display name",{exact:true}).fill("Updated owner");await page.getByRole("button",{name:"Save display name",exact:true}).click();
+    await expect(page.getByText("Display name saved.",{exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Sign out other sessions",exact:true}).click();
+    await expect(page.getByText("Other sessions signed out. This session stays signed in.",{exact:true})).toBeVisible();
+    await expect(page.getByText("Updated owner (you)",{exact:true})).toBeVisible();
+    await page.getByRole("region",{name:"Account settings",exact:true}).screenshot({path:info.outputPath("crew-account-settings.png")});
+    const recovery=await request.post(`${fixture}/recover-owner`);expect(recovery.status()).toBe(200);const reset=await recovery.json();
+    // Issuance alone leaves the existing session valid across the real service restart.
+    expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
+    await page.goto(reset.resetUrl);await expect(page.getByRole("heading",{name:"Reset your password",exact:true})).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+    await page.screenshot({path:info.outputPath("crew-account-reset.png")});
+    await page.getByLabel("New password",{exact:true}).fill("replacement browser owner password");await page.getByRole("button",{name:"Reset password",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Password reset",exact:true})).toBeVisible();
+    expect((await(await page.request.get("/team/api/status")).json()).session).toBeNull();
+    await expect(page.getByRole("button",{name:"Go to sign in",exact:true})).toBeVisible();
+    await page.screenshot({path:info.outputPath("crew-account-reset-complete.png")});
+    await page.getByRole("button",{name:"Go to sign in",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Sign in",exact:true})).toBeVisible();
+    await page.getByLabel("Account name",{exact:true}).fill("owner");await page.getByLabel("Password",{exact:true}).fill("replacement browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
+    expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
+    await page.goto(conversationUrl);await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     expect(errors).toEqual([]);
   }finally{await memberContext.close();}
 });

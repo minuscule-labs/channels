@@ -107,6 +107,8 @@ export interface ConversationStorage extends ConversationCursorStore, MessageAdm
   acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number>;
   createIdentity(identity: Identity): Promise<Identity>;
   updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined>;
+  /** Trusted account projection; never changes status, type or public profile. */
+  updateHumanDisplayName(identityId: string, displayName: string, updatedAt: string): Promise<IdentityUpdateResult | undefined>;
   getIdentity(identityId: string): Promise<Identity | undefined>;
   listIdentities(): Promise<Identity[]>;
   createWorkspace(workspace: Workspace): Promise<Workspace>;
@@ -413,6 +415,12 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     if (this.identities.has(identity.id)) throw new Error(`Identity id already exists: ${identity.id}`);
     this.identities.set(identity.id, { ...identity });
     return { ...identity };
+  }
+
+  async updateHumanDisplayName(identityId: string, displayName: string, updatedAt: string): Promise<IdentityUpdateResult | undefined> {
+    const identity = this.identities.get(identityId);
+    if (!identity || identity.type !== "human" || identity.status !== "active") return undefined;
+    return this.updateIdentity({ ...identity, displayName, updatedAt });
   }
 
   async updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined> {

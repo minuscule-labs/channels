@@ -1,14 +1,14 @@
 import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
-import type { TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamCredentials, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
+import type { TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamCredentials, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
 
 /** Proofs stay in this page's memory, never query parameters or persistent browser storage. */
-export type TeamAccessProof = { kind: "setup" | "invite"; token: string };
+export type TeamAccessProof = { kind: "setup" | "invite" | "reset"; token: string };
 const proofPattern = /^[A-Za-z0-9_-]{32,128}$/;
 
 export function teamAccessProof(url: URL): TeamAccessProof | undefined {
   if (url.search || url.username || url.password) return undefined;
   const path = url.pathname.replace(/\/+$/, "");
-  const kind = path === "/team/setup" ? "setup" : path === "/team/invite" ? "invite" : undefined;
+  const kind = path === "/team/setup" ? "setup" : path === "/team/invite" ? "invite" : path === "/team/reset" ? "reset" : undefined;
   if (!kind) return undefined;
   const values = new URLSearchParams(url.hash.slice(1));
   const token = values.get(kind);
@@ -62,6 +62,7 @@ export async function teamAccessRequest<T>(path: string, options: { method?: "GE
 
 
 export const teamAccessApi = {
+  reset: (token: string, newPassword: string) => teamAccessRequest<{ reset: true }>("account/reset", { method: "POST", body: { token, newPassword } }),
   status: (signal?: AbortSignal) => teamAccessRequest<TeamStatus>("status", { signal }),
   setup: (body: TeamSetupInput) => teamAccessRequest<TeamSetupResult>("setup", { method: "POST", body }),
   register: (body: TeamRegisterInput) => teamAccessRequest<TeamSignInResult>("register", { method: "POST", body }),
@@ -76,6 +77,10 @@ export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "a
   return {
     workspaceAgents: (workspaceId: string, signal?: AbortSignal) => teamAccessRequest<WorkspaceAgentCatalog>(`workspaces/${id(workspaceId)}/workspace-agents`, { signal, headers }, "/api/crew"),
     changeWorkspaceAgent: (workspaceId: string, configId: string, body: WorkspaceAgentAvailabilityInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/workspace-agents/${id(configId)}/availability`, { method:"POST", body, headers }, "/api/crew"),
+    account: (signal?: AbortSignal) => teamAccessRequest<{ account: TeamAccount }>("account", { signal, headers }),
+    saveProfile: (displayName: string) => teamAccessRequest<{ account: TeamAccount }>("account/profile", { method: "POST", body: { displayName }, headers }),
+    changePassword: (currentPassword: string, newPassword: string) => teamAccessRequest<{ signedOut: true }>("account/password", { method: "POST", body: { currentPassword, newPassword }, headers }),
+    signOutOthers: () => teamAccessRequest<{ revoked: true }>("account/sign-out-others", { method: "POST", body: {}, headers }),
     signOut: () => teamAccessRequest<{ signedOut: true }>("sign-out", { method: "POST", body: {}, headers }),
     resumePreview: (token: string, signal?: AbortSignal) => teamAccessRequest<{ invitation: TeamInvitationPreview }>("invitations/resume-preview", { method: "POST", body: { token }, signal, headers }),
     accept: (token: string) => teamAccessRequest<TeamAcceptResult>("invitations/accept", { method: "POST", body: { token }, headers }),

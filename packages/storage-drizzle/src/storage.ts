@@ -8,7 +8,7 @@ import { listInbox, listActivity } from "./inbox.ts";
 import { backfillMessageSearchText, searchMessages } from "./search.ts";
 import { createClient, LibsqlError, type Client } from "@libsql/client";
 import { assertConversationLifecycle, foldSearchText, ConversationMessageIdConflictError, ConversationAttachmentUnavailableError, ConversationFolderConflictError, ConversationThreadUnavailableError, ConversationResponseRetiredError, normalizeConversationFolderName } from "@minu/channels-core";
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, mkdir, lstat } from "node:fs/promises";
 import type {
   Conversation,
   MessageRevision,
@@ -85,6 +85,8 @@ function conversationFolder(row: typeof schema.conversationFolders.$inferSelect)
 export interface DrizzleLibSqlStorageOptions {
   url: string;
   authToken?: string;
+  /** Offline operator use: existing local schema only; no migration or search backfill. */
+  existingOnly?: boolean;
   migrationsFolder?: string;
 }
 
@@ -292,6 +294,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
   ) {}
 
   static async open(options: DrizzleLibSqlStorageOptions): Promise<DrizzleLibSqlConversationStorage> {
+    if (options.existingOnly && (!options.url.startsWith("file:") || !(await lstat(options.url.slice(5))).isFile())) throw new Error("Existing local database required");
     const client = createClient({ url: options.url, authToken: options.authToken });
     if (options.url.startsWith("file:")) {
       await client.execute("PRAGMA journal_mode = WAL");
@@ -299,11 +302,13 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     }
     const database = drizzle(client, { schema });
     try {
+      if (!options.existingOnly) {
       await migrate(database, {
         migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
       });
       // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
       await backfillMessageSearchText(client);
+      } else await database.select().from(schema.identities).limit(0);
       return new DrizzleLibSqlConversationStorage(client, database, options.url);
     } catch (error) {
       client.close();
@@ -316,14 +321,20 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     return { ...identity };
   }
 
-  async updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined> {
+  async updateHumanDisplayName(identityId: string, displayName: string, updatedAt: string): Promise<IdentityUpdateResult | undefined> {
+    return this.writeIdentity({ id: identityId, displayName, updatedAt } as Identity, true);
+  }
+
+  async updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined> { return this.writeIdentity(identity); }
+
+  private async writeIdentity(identity: Identity, humanNameOnly = false): Promise<IdentityUpdateResult | undefined> {
     return await this.database.transaction(async (transaction) => {
-      const [updated] = await transaction.update(schema.identities).set({
+      const [updated] = await transaction.update(schema.identities).set(humanNameOnly ? { displayName: identity.displayName, updatedAt: identity.updatedAt } : {
         displayName: identity.displayName,
         publicProfile: identity.publicProfile,
         status: identity.status,
         updatedAt: identity.updatedAt,
-      }).where(eq(schema.identities.id, identity.id)).returning();
+      }).where(and(eq(schema.identities.id, identity.id), ...(humanNameOnly ? [eq(schema.identities.type, "human"), eq(schema.identities.status, "active")] : []))).returning();
       if (!updated) return undefined;
       const affected = await transaction.select({ conversationId: schema.participants.conversationId })
         .from(schema.participants)

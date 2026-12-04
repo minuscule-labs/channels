@@ -25,6 +25,14 @@ test("closed access server enforces real sessions, expected account scopes and e
   const scoped = { cookie: ownerCookie, "x-minu-team-account": owner.session.principal.accountId, "x-minu-team-service": owner.session.principal.serviceId };
   assert.equal((await call("/team/api/workspaces", undefined, { cookie: ownerCookie })).status, 401);
   assert.equal((await call("/team/api/workspaces", undefined, scoped)).status, 200);
+  assert.equal((await call("/team/api/account", undefined, scoped)).status, 200);
+  assert.equal((await call("/team/api/account/profile", { displayName: "Updated owner", identityId: "foreign" }, scoped)).status, 400);
+  assert.equal((await call("/team/api/account/profile", { displayName: "Updated owner" }, { ...scoped, origin: "https://evil.example" })).status, 403);
+  assert.equal((await call("/team/api/account/profile", { displayName: "Updated owner" }, scoped)).status, 200);
+  assert.equal((await call("/team/api/account/sign-out-others", {}, scoped)).status, 200);
+  assert.equal((await call("/team/api/account/reset", { token: "x".repeat(43), newPassword: "replacement password", accountName: "owner" })).status, 400);
+  assert.equal((await call("/team/api/account/issue-reset", { accountName: "owner" }, scoped)).status, 404);
+  assert.equal((await call("/team/reset")).status, 200);
   const created = await call(`/team/api/workspaces/${owner.workspace.id}/invitations`, { requestId: "browser-intent-123", role: "member" }, scoped);
   assert.equal(created.status, 200); const invite = await created.json() as { invitationUrl: string };
   const token = new URLSearchParams(new URL(invite.invitationUrl).hash.slice(1)).get("invite")!;
@@ -34,6 +42,8 @@ test("closed access server enforces real sessions, expected account scopes and e
   const bScope = { cookie: coworkerCookie, "x-minu-team-account": coworker.session.principal.accountId, "x-minu-team-service": coworker.session.principal.serviceId };
   // Delayed A-rendered request after the browser cookie switches to B is denied before returning B's data.
   assert.equal((await call("/team/api/workspaces", undefined, { ...scoped, cookie: coworkerCookie })).status, 401);
+  assert.equal((await call("/team/api/account", undefined, { ...scoped, cookie: coworkerCookie })).status, 401);
+  assert.equal((await call("/team/api/account/profile", { displayName: "Wrong account" }, { ...scoped, cookie: coworkerCookie })).status, 401);
   assert.equal((await call("/team/api/sign-out", {}, { ...scoped, cookie: coworkerCookie })).status, 401);
   assert.equal((await call("/team/api/invitations/resume-preview", { token }, { ...scoped, cookie: coworkerCookie })).status, 401);
   assert.equal((await call("/team/api/invitations/resume-preview", { token }, bScope)).status, 409);
