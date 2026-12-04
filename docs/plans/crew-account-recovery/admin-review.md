@@ -11,3 +11,5 @@ Reviewed original-session substitution, active account/identity/membership denia
 Visually inspected the settled members-only transfer confirmation and new-owner view. The confirmation identifies the immutable account name and explains the actor's resulting admin role. Screenshots exclude invitation proofs. Mutation controls remain pending until acknowledgement or authoritative refresh; uncertain grants are not automatically replayed. Notes access-list refresh/identity patterns were read as references, with different role/email semantics explicitly documented.
 
 Documentation command/link/permission descriptions and whitespace were reviewed. Required exact-head/current-base CI remains pending; this is not deployment, release, SMTP or database restore acceptance.
+
+The parent account CI fixture repair `ad590ae` was merged as `0278b5b` without a product change in this slice. The coordinator independently passed the one ownership browser case using the selected CI Team ports29432/29433 (one worker,3.0s). Source guards/assertions and default local fixture ports are unchanged. Parent CI and this slice's later exact-head/current-base verification remain required.
