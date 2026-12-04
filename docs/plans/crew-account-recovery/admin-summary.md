@@ -39,3 +39,9 @@ Directory: `/private/tmp/channels-crew-workspace-admin/packages/web/test-results
 - `crew-new-owner.png`: member section only, new owner's controls.
 
 These captures exclude invitation links and credentials and were visually inspected after the final one-worker browser pass (3.1s). Both views are settled and readable; the confirmation names the target account and the new-owner view shows the former owner as admin.
+
+## Combined UI follow-up after parent refresh correction
+
+Parent account fix `8ab80a30679693ff8e680d4a001dfb4b504678ec` was merged into this slice as `44f3d4837fd0d28f278758b3e95a5d674bf251fe`. Source review confirms only acknowledged profile saves increment the profile/member refresh counter. Parent workspace-list reconciliation no longer refires a denied child query; ownership actions retain their own panel mutation revision and parent role-key refresh.
+
+Sequential production web typecheck/build passed (6.73s), then only the ownership browser flow passed on29432/29433 with one worker (3.1s). Promotion/demotion, named explicit transfer, former-owner controls absent and new-owner controls visible assertions remain intact. No application source change, backend/release checks or broad browser repeat was needed. Parent acceptance and this slice's exact-head/current-base CI remain pending.
