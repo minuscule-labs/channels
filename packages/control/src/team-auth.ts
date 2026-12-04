@@ -183,7 +183,15 @@ export class TeamAuth {
     return { value: { setupRequired, session }, setCookies: raw.headers.getSetCookie() };
   }
   async signOut(headers: Headers): Promise<TeamAuthResponse<{ signedOut: true }>> {
-    const result = await this.options.storage.transaction(store => this.library(store).api.signOut({ headers: this.headers(headers.get("cookie") ?? undefined), returnHeaders: true }));
+    const result = await this.options.storage.transaction(async store => {
+      const library = this.library(store), credentials = this.headers(headers.get("cookie") ?? undefined);
+      const verified = await library.api.getSession({ headers: credentials });
+      const result = await library.api.signOut({ headers: credentials, returnHeaders: true });
+      // BetterAuth intentionally catches deletion errors. Its success alone is not
+      // evidence that the signed cookie's durable session was actually revoked.
+      if (verified && await store.session(verified.session.id)) throw new TeamAccessError("unavailable", 503, "Unable to confirm sign-out. Try again.");
+      return result;
+    });
     return { value: { signedOut: true }, setCookies: result.headers.getSetCookie() };
   }
 }

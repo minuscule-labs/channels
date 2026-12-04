@@ -164,7 +164,7 @@ test("acknowledged logout survives rollback of an earlier account transaction", 
     await entered.promise;
     logout = f.auth.signOut(f.headers);
     // If logout can enter before the held write ends, let its real acknowledgement
-    // complete first: the old implementation then resurrected this session on rollback.
+    // complete first: the old implementation left the session valid after rollback.
     if (libraryBeforeRelease) await logout;
   } finally { released = true; resume.release(); await prior; }
   const result = await logout!;
@@ -173,4 +173,19 @@ test("acknowledged logout survives rollback of an earlier account transaction", 
   assert.equal((await f.auth.status(f.headers)).value.session, null, "an acknowledged logout must remain revoked after the earlier rollback");
   assert.equal(libraryBeforeRelease, false, "logout waits for the prior private write transaction");
   await assert.rejects(f.access.saveProfile(f.headers, "After logout"));
+});
+
+test("provider deletion failure cannot acknowledge logout while its durable session remains", async t => {
+  const f = await setup(t), library = f.auth.library.bind(f.auth);
+  const failure = t.mock.method(f.auth, "library", (...args: Parameters<typeof library>) => {
+    const result = library(...args);
+    void result.$context.then(context => { context.internalAdapter.deleteSession = async () => { throw new Error("controlled provider deletion failure"); }; });
+    return result;
+  });
+  await assert.rejects(f.auth.signOut(f.headers), (error: unknown) => Boolean(error && typeof error === "object" && "status" in error && error.status === 503));
+  failure.mock.restore();
+  assert.ok((await f.auth.status(f.headers)).value.session, "failed deletion was not falsely acknowledged as revocation");
+  await f.auth.signOut(f.headers);
+  assert.equal((await f.auth.status(f.headers)).value.session, null);
+  assert.equal((await f.auth.signOut(f.auth.headers("invalid-cookie"))).value.signedOut, true);
 });
