@@ -38,7 +38,7 @@ for (const version of ["v7", "v4", "v4-legacy-channel"] as const) {
     const oldPath = `/app/workspaces/${workspace.id}/channels/${conversation.id}`;
     const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(`${oldPath}?retained=hello%20world#message-1`)}`)).json();
     await page.goto(launchUrl);
-    await expect(page.getByRole("heading", { name: `#${conversation.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${conversation.name}`, exact: true })).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(publicPath);
     expect(new URL(page.url()).searchParams.get("retained")).toBe("hello world");
     expect(new URL(page.url()).hash).toBe("#message-1");
@@ -54,7 +54,7 @@ for (const version of ["v7", "v4", "v4-legacy-channel"] as const) {
       [`minu-channels:last-conversation:${workspace.id}`]: conversation.id,
     });
     await page.reload();
-    await expect(page.getByRole("heading", { name: `#${conversation.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${conversation.name}`, exact: true })).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(publicPath);
     await expect(page.locator(`nav a[href="${publicPath}"]`).first()).toBeVisible();
 
@@ -68,7 +68,7 @@ for (const version of ["v7", "v4", "v4-legacy-channel"] as const) {
     await page.goBack();
     await expect(page.getByRole("main", { name: "Conversation settings" })).toBeVisible();
     await page.goForward();
-    await expect(page.getByRole("heading", { name: `#${conversation.name}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${conversation.name}`, exact: true })).toBeVisible();
     const settings = canonicalBrowserPath(`/app/workspaces/${workspace.id}/settings`);
     await page.goto(settings);
     const navigation = page.getByRole("navigation", { name: "Workspace settings", exact: true });
@@ -79,7 +79,7 @@ for (const version of ["v7", "v4", "v4-legacy-channel"] as const) {
     await expect(page).toHaveURL(new RegExp(`${publicPath}$`));
     const secondary = workspaces.find(({ name }: { name: string }) => name === "Browser Secondary");
     await page.getByLabel("Selected Workspace", { exact: true }).selectOption(secondary.id);
-    await expect(page.getByRole("heading", { name: "#secondary-collaboration", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "secondary-collaboration", exact: true })).toBeVisible();
     expect(new URL(page.url()).pathname).toMatch(/^\/workspaces\/[a-f0-9]{32}\/conversations\/[a-f0-9]{32}$/);
     await page.getByLabel("Selected Workspace", { exact: true }).selectOption(workspace.id);
     await expect(page).toHaveURL(new RegExp(`${publicPath}$`));

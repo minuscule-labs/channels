@@ -212,7 +212,7 @@ export function ConversationComposer({
     const lineHeight = Number.parseFloat(styles.lineHeight) || 20;
     const verticalPadding = Number.parseFloat(styles.paddingTop) + Number.parseFloat(styles.paddingBottom);
     const maxHeight = Math.max(lineHeight + verticalPadding, Math.min(lineHeight * 16 + verticalPadding, window.innerHeight * 0.4));
-    const minHeight = Math.min(lineHeight * 2 + verticalPadding, maxHeight);
+    const minHeight = Math.min(lineHeight + verticalPadding, maxHeight);
     textarea.style.height = "auto";
     const height = Math.max(minHeight, Math.min(textarea.scrollHeight, maxHeight));
     textarea.style.height = `${height}px`;
@@ -679,7 +679,7 @@ export function ConversationComposer({
               }
             }}
             style={{ textIndent: skill && authorReady ? skillChipWidth + 8 : 0 }}
-            rows={2}
+            rows={1}
             aria-label={thread ? "Thread reply" : "Conversation message"}
             aria-autocomplete="list"
             aria-controls={showSkillPicker ? skillListId : suggestions.length ? mentionListId : undefined}
@@ -697,10 +697,10 @@ export function ConversationComposer({
             readOnly={mutation.isPending || skillMutation.isPending || steeringBusy}
             aria-busy={mutation.isPending || skillMutation.isPending || steeringBusy}
             aria-keyshortcuts={steeringReadiness.offered ? "Meta+Shift+Enter Control+Shift+Enter" : undefined}
-            className="block w-full resize-none overflow-y-hidden bg-transparent px-3 py-2.5 text-sm leading-5 outline-none placeholder:text-[var(--muted)]"
+            className="block w-full resize-none overflow-y-hidden bg-transparent px-3 py-2 text-sm leading-5 outline-none placeholder:text-[var(--muted)]"
           />
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 px-2.5 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-2.5 py-1.5">
             <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden aria-label="Choose images"
               onChange={(event) => { imageDraft.add(Array.from(event.target.files ?? [])); event.target.value = ""; }} disabled={!canAttach} />
             <button type="button" className="button-secondary" aria-label="Attach images" title="Attach images" disabled={!canAttach}

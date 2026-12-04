@@ -1438,6 +1438,15 @@ export class LocalAgentHostConfiguration {
     };
   }
 
+  /** Resource authority is independent of whether a source directory still exists. */
+  async resolveConversationResourceScope(conversationId: string, actorIdentityId: string): Promise<{ workspaceId: string; conversationId: string; executionAllowed: boolean }> {
+    const conversation = await this.authorizeConversation(conversationId, actorIdentityId);
+    if (!conversation.participants.some(participant => participant.id === actorIdentityId && participant.status === "active")) {
+      throw new LocalConfigurationRequestError("Active Conversation participation is required", 403, "forbidden");
+    }
+    return { workspaceId: conversation.workspaceId, conversationId: conversation.id, executionAllowed: !conversation.deletionPending };
+  }
+
   async resolveConversationWorkingDirectory(
     conversationId: string,
     actorIdentityId: string,

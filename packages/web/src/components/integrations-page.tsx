@@ -44,6 +44,8 @@ function ConnectionDetails() {
         "{\"conversationId\":\"<permitted Conversation or thread ID>\"}",
       ].join("\n")}</pre>
       {!inspectionUrl ? <p className="mt-3 text-xs text-[var(--muted)]">Use the loopback control origin from your launch URL (normally http://127.0.0.1:47411), not this page’s address.</p> : null}
+      <p className="mt-3 text-xs text-[var(--muted)]">Terminal and managed-browser control require separate explicit permissions. They grant private output/site access and host actions.</p>
+      <pre className="minu-scroll mt-2 overflow-x-auto text-xs" aria-label="Work surface API example">{`POST ${capabilities.data?.agentApi?.browserControlUrl ?? "$CONTROL_ORIGIN/api/agent/v1/work-surfaces/browser"}\nAuthorization: Bearer <API key>\nContent-Type: application/json\n\n{"conversationId":"<permitted ID>","operation":"list"}`}</pre>
     </div>
   </section>;
 }
@@ -64,7 +66,7 @@ function ApiKeysSection({ workspaceId }: { workspaceId: string }) {
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 id="api-keys-heading" className="text-lg font-semibold">API keys</h2>
-          <p className="mt-1 text-sm text-[var(--muted)]">Keys for scripts and agents with explicit Conversation status or message access.</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">Keys for scripts and agents with explicit Conversation and work-surface access.</p>
         </div>
         {!denied ? <ApiKeyAccessDialog workspaceId={workspaceId} open={createOpen} onOpenChange={setCreateOpen}
           trigger={<button type="button" className="button-primary self-start sm:self-auto">Create key</button>} /> : null}

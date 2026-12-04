@@ -57,6 +57,10 @@ export function IntegrationAccessForm({ draft, onChange, catalog, currentExpires
 
     <div className="mt-4 rounded-md border border-[var(--border)] p-3">
       <p className="text-sm font-medium">Permissions</p>
+      <label className="mt-3 flex items-center gap-1.5 text-xs"><input type="checkbox" checked={!!draft.terminalControl} onChange={event => update({ terminalControl: event.target.checked })} />Control terminals</label>
+      <p className="mt-2 text-xs text-[var(--muted)]">Read private terminal output and execute commands on your host in selected Conversations. Off by default.</p>
+      <label className="mt-3 flex items-center gap-1.5 text-xs"><input type="checkbox" checked={!!draft.browserControl} onChange={event => update({ browserControl: event.target.checked })} />Control managed browser</label>
+      <p className="mt-2 text-xs text-[var(--muted)]">View and control sites, including signed-in sessions in the shared managed profile. Off by default. You can take control immediately.</p>
       <label className="mt-3 flex items-center gap-1.5 text-xs text-[var(--muted)]">
         <input type="checkbox" checked={draft.inspect} onChange={event => update({ inspect: event.target.checked })} />
         Inspect status

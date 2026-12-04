@@ -47,10 +47,10 @@ test("script-disabled installed layout keeps CLI and control usable without nati
   }));
   // Same external dependency boundary as the release CLI; this does not build
   // Runtime adapters or produce/install a real release artifact.
-  const external = ["@libsql/client", "@libsql/client/*", "drizzle-orm", "drizzle-orm/*", "@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/*", "node-pty", "node-pty/*", "zod", "zod/*"];
+  const external = ["@libsql/client", "@libsql/client/*", "drizzle-orm", "drizzle-orm/*", "@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/*", "node-pty", "node-pty/*", "ws", "playwright-core", "playwright-core/*", "zod", "zod/*"];
   const common = { bundle: true, platform: "node" as const, format: "esm" as const, target: "node22", external, logLevel: "silent" as const };
   await build({ ...common, entryPoints: [resolve("packages/control/dist/src/local-cli.js")], outfile: join(bin, "minu-channels.js") });
-  await build({ ...common, stdin: { contents: `export { TerminalSessions } from "./terminal-sessions.js"; export { createLocalControlHttpServer, LocalControlService, LocalControlBrowserSessions } from "./server.js";`, resolveDir: resolve("packages/control/dist/src") }, outfile: join(fixture, "dist", "terminal-host.js") });
+  await build({ ...common, stdin: { contents: `export { BrowserSessions } from "./browser-sessions.js"; export { TerminalSessions } from "./terminal-sessions.js"; export { createLocalControlHttpServer, LocalControlService, LocalControlBrowserSessions } from "./server.js";`, resolveDir: resolve("packages/control/dist/src") }, outfile: join(fixture, "dist", "terminal-host.js") });
   const artifact = join(root, "layout-fixture.tgz");
   await execute("tar", ["-czf", artifact, "-C", root, "package"]);
   const prefix = join(root, "prefix");
@@ -60,7 +60,7 @@ test("script-disabled installed layout keeps CLI and control usable without nati
   await assert.rejects(readFile(join(installed, "install-script-ran")), { code: "ENOENT" });
   // Reuse only this checkout's already-installed unrelated external dependencies.
   // node-pty itself must resolve from the newly installed incomplete fixture.
-  for (const name of ["@libsql/client", "drizzle-orm", "@modelcontextprotocol/sdk", "zod"]) {
+  for (const name of ["@libsql/client", "drizzle-orm", "@modelcontextprotocol/sdk", "ws", "zod"]) {
     const target = join(installed, "node_modules", name);
     await mkdir(dirname(target), { recursive: true });
     await symlink(await packageRoot(name), target, "dir");
@@ -69,10 +69,11 @@ test("script-disabled installed layout keeps CLI and control usable without nati
   await writeFile(probe, `
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { TerminalSessions, createLocalControlHttpServer, LocalControlService, LocalControlBrowserSessions } from "./dist/terminal-host.js";
+import { BrowserSessions, TerminalSessions, createLocalControlHttpServer, LocalControlService, LocalControlBrowserSessions } from "./dist/terminal-host.js";
 const require = createRequire(import.meta.url);
 assert.throws(() => require("node-pty"));
 const terminals = new TerminalSessions();
+assert.equal(new BrowserSessions("/nonexistent/browser-fixture").support().state, "unavailable");
 assert.deepEqual(terminals.list({identityId:"human",workspaceId:"workspace",conversationId:"conversation"}), []);
 assert.equal(terminals.support().state, "unavailable");
 assert.throws(() => terminals.create({identityId:"human",workspaceId:"workspace",conversationId:"conversation"},process.cwd(),{cols:80,rows:24}), {status:409});

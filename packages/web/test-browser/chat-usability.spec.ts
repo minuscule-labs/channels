@@ -63,11 +63,11 @@ test("opens cold and cached Conversations at the end, including when metadata ar
   await expectAtEnd(timeline);
   await timeline.evaluate((element) => { element.scrollTop = 0; });
   await page.getByRole("link", { name: /^alternate-collaboration/ }).first().click();
-  await expect(page.getByRole("heading", { name: "#alternate-collaboration" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "alternate-collaboration" })).toBeVisible();
   await expectAtEnd(timeline);
   await timeline.evaluate((element) => { element.scrollTop = 0; });
   await page.getByRole("link", { name: /^browser-collaboration/ }).first().click();
-  await expect(page.getByRole("heading", { name: "#browser-collaboration" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "browser-collaboration" })).toBeVisible();
   await expectAtEnd(timeline);
 
   await peer(request, "Latest while anchored");

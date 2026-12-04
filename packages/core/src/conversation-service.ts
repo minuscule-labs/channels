@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { activityBoundary, type ActivityView } from "./inbox.ts";
-import { MESSAGE_SEARCH_LIMITS, normalizeSearchFilters, normalizeSearchTerms, projectSearchHit, searchCursor, searchCursorBoundary, searchFingerprint, type MessageSearchPage } from "./search.ts";
+import { MESSAGE_SEARCH_LIMITS, normalizeSearchFilters, normalizeSearchTerms, projectSearchHit, searchCursor, searchCursorBoundary, searchFingerprint, type MessageSearchPage, type MessageSearchBoundary } from "./search.ts";
 import {
   InMemoryAttachmentContentStore,
   type AttachmentContentStore,
@@ -283,7 +283,7 @@ export class ConversationService {
 
   /** Read-only product search for an active human Workspace member. Never changes lifecycle, read state or delivery. */
   async searchMessages(identityId: string, workspaceId: string, input: {
-    query?: unknown; conversationId?: string; participantId?: unknown; since?: unknown; until?: unknown; cursor?: string;
+    query?: unknown; conversationId?: string; participantId?: unknown; since?: unknown; until?: unknown; sort?: unknown; cursor?: string;
   }): Promise<MessageSearchPage> {
     await this.assertInboxHuman(identityId);
     let terms: string[];
@@ -301,15 +301,15 @@ export class ConversationService {
     }
     const scope = { ...(conversationId === undefined ? {} : { conversationId }), ...filters };
     const fingerprint = searchFingerprint(workspaceId, scope, terms);
-    let before: { createdAt: string; id: string } | undefined;
-    try { before = searchCursorBoundary(input.cursor, fingerprint); }
+    let before: MessageSearchBoundary | undefined;
+    try { before = searchCursorBoundary(input.cursor, fingerprint, filters.sort); }
     catch { throw new ConversationValidationError("Invalid search cursor"); }
     const size = MESSAGE_SEARCH_LIMITS.pageSize;
     const hits = await this.storage.searchMessages({ workspaceId, ...scope, terms,
       ...(before ? { before } : {}), limit: size + 1 });
     const now = Date.now();
     const items = hits.slice(0, size).map(hit => projectSearchHit(hit, terms, now));
-    return { items, ...(hits.length > size ? { nextCursor: searchCursor(fingerprint, items.at(-1)!) } : {}) };
+    return { items, ...(hits.length > size ? { nextCursor: searchCursor(fingerprint, items.at(-1)!, filters.sort) } : {}) };
   }
 
   /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */

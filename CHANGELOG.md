@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+## 0.0.57
+
+Release overview: [Harness history and verification](docs/releases/v0.0.57.md).
+
+- Include the Codex MCP sleep/resume checkpoint repair from the unpublished 0.0.56 candidate. Keep that tag and its assets unchanged.
+- Preserve native Codex dynamic-tool `inputText` in public and resumed history while omitting image payloads.
+- Require Pi to confirm the requested model/provider and reasoning level in native state before readiness; reject ignored or missing selections and clean up the owned process.
+- Add shared tool-history, retry/conflict and live-reconnect contracts across Pi, Codex and Claude, plus future-harness admission rules and a verification guide.
+- Keep database schemas unchanged from 0.0.55. Existing workers require an explicit Runtime restart to adopt the update; uncertain recovery may create a fresh session from public context while retaining old history and avoiding replay.
+
+## 0.0.56
+
+Release overview: [Codex sleep and resume after MCP tool results](docs/releases/v0.0.56.md).
+
+- Fix Codex sessions becoming uncertain during idle sleep when native persistence wraps or truncates MCP results differently from live notifications. Match native tool identities and ordering, keep other output and user/assistant text exact, and preserve full saved-checkpoint verification before resume.
+- Existing uncertain sessions still require owner-scoped Runtime recovery. Recovery retains old history and may create a fresh session from public Conversation context when the original cannot safely resume; no previous actions are replayed.
+- Keep database schemas unchanged from 0.0.55.
+
+## 0.0.55
+
+Release overview: [Claude follow-ups, compact replies and orderly browser shutdown](docs/releases/v0.0.55.md).
+
+- Include the Claude working-directory follow-up/resume fix and compact reply links from the unpublished 0.0.54 candidate, plus the shared work-tab, layout and search changes prepared for 0.0.53.
+- Keep Crew in control of SIGINT/SIGTERM shutdown after managed Chromium is launched, so browser cleanup cannot exit the host before its terminal, database and installation cleanup completes.
+- Preserve Runtime pin `25bfec20eec1a27b512925b2ace5de674936a4a5` and unchanged database schemas from 0.0.52. The 0.0.53 and 0.0.54 tags/assets remain unchanged as unpublished, superseded candidates.
+
+## 0.0.54
+
+Release overview: [Shared work tabs, compact replies and Claude follow-up turns](docs/releases/v0.0.54.md).
+
+- Fix Claude Code agents failing on the next turn after changing their working directory, such as entering `notes/` during a UI task. Retain the original session/workspace binding while accepting native directory changes.
+- Accept those directory changes in native transcripts so clean stop/resume can reopen the same session. Preserve session identity, permission, engine, model, transcript-chain and completion checks.
+- Pin Runtime `25bfec20eec1a27b512925b2ace5de674936a4a5` with the fix. Database schemas are unchanged from 0.0.53. Already-failed uncertain sessions still require explicit New session with context; the update does not replay failed work.
+- Restore message-level thread links to an icon and reply count (`1 reply`, `2 replies`), retaining unread badges, accessible thread names and a title tooltip. Thread titles remain available in the Threads menu and header.
+- Include the browser/terminal/thread-tab, pane-layout and unified-search improvements prepared in 0.0.53. That tagged draft was superseded before public release to include this reply-link refinement.
+
+## 0.0.53
+
+Release overview: [Shared browser and terminal sessions, thread tabs and unified search](docs/releases/v0.0.53.md).
+
+- Add managed Chromium tabs with private owner/Workspace/Conversation profiles, streamed pages and shared human/agent interaction. Retain App preview separately. Missing browser support reports unavailable without blocking ordinary app use.
+- Add bidirectional terminal streaming, bounded replay/backpressure and explicit human/agent input ownership. Optional private tmux sessions preserve running terminals across Crew control-host recreation; closing a tab detaches and explicit Stop ends its owned session.
+- Make threads peers of browser, terminal and preview tabs. Add browser-local thread pins, preserve drafts/scroll across tab switches and retain independent parent/thread read ownership.
+- Add pointer/keyboard pane resizing, usable pane minima and narrow overlays. Align header heights, simplify titles/action menus and delivery metadata, and shrink the empty composer while retaining draft growth.
+- Unify conversation-title and message search in one modal. Add title-only/message-only matching and advanced conversation sorting/grouping across all result pages, with existing scope/author/date filters and Back/refresh state.
+- Move Add Workspace to Account settings and label the sidebar section Conversations. Display plain conversation titles without a decorative hash prefix.
+- Keep database schemas and Runtime pin `713ad793c811d21df7e98a1eee1db35656065d8d` unchanged from 0.0.52. Chromium and tmux are separately provisioned optional host capabilities; no browser binary is bundled or downloaded by startup/update.
+
 ## 0.0.52
 
 Release overview: [Discoverable threads and message-based delegation](docs/releases/v0.0.52.md).

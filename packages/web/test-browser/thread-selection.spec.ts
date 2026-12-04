@@ -41,7 +41,7 @@ async function setup(request: APIRequestContext, page: Page) {
     async navigate(channel: ConversationMetadata) {
       await page.locator(`a[href="${path(channel)}"]:visible`).first().click();
       await expect(page).toHaveURL(new RegExp(`${encodeBrowserId(channel.id, "conversation")}$`));
-      await expect(page.getByRole("heading", { name: `#${channel.name}`, exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: `${channel.name}`, exact: true })).toBeVisible();
     },
     async open(channel: ConversationMetadata) {
       await page.getByRole("button", { name: "Open actions for message 1", exact: true }).click();

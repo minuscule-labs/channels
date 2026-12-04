@@ -47,12 +47,13 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
   // The author's Queued status opens a delivery popup with one explicit action.
   const deliveryStatus = queuedRow.getByRole("button", { name: `Queued: delivery options for message ${queued.sequence}`, exact: true });
   await expect(deliveryStatus).toHaveText("Queued");
-  // Delivery state sits immediately left of the row's actions button, vertically aligned with it.
-  const [statusBox, actionsBox] = [await deliveryStatus.boundingBox(), await queuedActions.boundingBox()];
-  const gap = actionsBox!.x - (statusBox!.x + statusBox!.width);
-  expect(gap).toBeGreaterThanOrEqual(0);
-  expect(gap).toBeLessThanOrEqual(8);
-  expect(Math.abs(statusBox!.y + statusBox!.height / 2 - (actionsBox!.y + actionsBox!.height / 2))).toBeLessThanOrEqual(2);
+  // Delivery state shares metadata instead of reserving a separate text column.
+  const metadataBox = (await queuedRow.locator("[data-message-metadata]").boundingBox())!;
+  const statusBox = (await deliveryStatus.boundingBox())!;
+  expect(statusBox.x).toBeGreaterThanOrEqual(metadataBox.x);
+  expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(metadataBox.x + metadataBox.width);
+  expect(statusBox.y).toBeGreaterThanOrEqual(metadataBox.y);
+  expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(metadataBox.y + metadataBox.height);
   await deliveryStatus.click();
   const steerQueued = page.getByRole("menuitem", { name: "Steer @builder", exact: true });
   await expect(steerQueued).toBeEnabled();

@@ -1,85 +1,176 @@
-import type { ConversationMetadata, Workspace } from "@minu/channels-core/types";
+import type { ConversationLifecycleState, ConversationMetadata, Workspace } from "@minu/channels-core/types";
+import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { Search, X } from "lucide-react";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
-import { MESSAGE_SEARCH_LIMITS, messageSearchRoute, newSearchRun, searchFilterState, type MessageSearchRouteState, type SearchLauncher } from "../lib/search";
+import { ArrowUpRight, Search, X } from "lucide-react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { conversations as conversationApi } from "../lib/api";
+import { isMacPlatform, MESSAGE_SEARCH_LIMITS, messageSearchRoute, newSearchRun, searchFilterState, type MessageSearchRouteState, type SearchLauncher, searchTitleMatches } from "../lib/search";
+import { ConversationSearchResults } from "./conversation-search-results";
+import { SearchResultLink } from "./search-result-link";
 
-/** Persistent app-bar search: the only message-search query editor. Edits a draft; Enter submits to the results route. */
+/** Workspace search lives in a modal; only the advanced results route reserves an editor row. */
 export const SearchTopBar = forwardRef<SearchLauncher, {
   workspace: Workspace;
   conversations: readonly ConversationMetadata[];
   navigation?: ReactNode;
-  /** Last non-search location, used when Escape leaves the results view. */
+  lifecycle?: ReadonlyMap<string, ConversationLifecycleState>;
   returnHref?: string;
-}>(function SearchTopBar({ workspace, conversations, navigation, returnHref }, ref) {
+}>(function SearchTopBar({ workspace, conversations, navigation, returnHref, lifecycle }, ref) {
   const navigate = useNavigate();
   const router = useRouter();
   const location = useRouterState({ select: state => ({ pathname: state.location.pathname, search: state.location.search as Record<string, unknown> }) });
   const onResults = location.pathname === `/app/workspaces/${workspace.id}/search`;
   const route: MessageSearchRouteState = onResults ? messageSearchRoute(location.search) : {};
+  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(route.q ?? "");
+  const [type, setType] = useState<"messages" | "titles" | undefined>(route.type);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [scope, setScope] = useState<string | undefined>(route.in);
+  const [submitted, setSubmitted] = useState<{ workspaceId: string; query: string; scope?: string; run: string }>();
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const navigating = useRef(false);
+  const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     if (!onResults) return;
-    setDraft(route.q ?? "");
-    setScope(route.in);
-  }, [onResults, route.q, route.in]);
-  // A Workspace switch never carries the previous Workspace's query or scope.
+    setDraft(route.q ?? ""); setScope(route.in); setType(route.type);
+  }, [onResults, route.q, route.in, route.type]);
   const workspaceRef = useRef(workspace.id);
   useEffect(() => {
     if (workspaceRef.current === workspace.id) return;
     workspaceRef.current = workspace.id;
-    if (!onResults) { setDraft(""); setScope(undefined); }
+    setOpen(false); setSubmitted(undefined);
+    if (!onResults) { setDraft(""); setScope(undefined); setType(undefined); }
   }, [workspace.id, onResults]);
-  useImperativeHandle(ref, () => ({
-    open(options) {
-      returnFocus.current = options?.returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      setScope(options?.conversationId);
-      requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.select(); });
-    },
-  }), []);
+  // Back, sidebar navigation and result links cannot leave a modal over another route.
+  useEffect(() => { setOpen(false); }, [location.pathname]);
+  const launch = useCallback((options?: { conversationId?: string; returnFocus?: HTMLElement | null }) => {
+    returnFocus.current = options?.returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    navigating.current = false;
+    if (onResults) { requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.select(); }); return; }
+    setScope(options?.conversationId); setType(options?.conversationId ? "messages" : undefined);
+    setSubmitted(undefined);
+    setOpen(true);
+  }, [onResults]);
+  useImperativeHandle(ref, () => ({ open: launch }), [launch]);
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(isMacPlatform() ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k"
+        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      event.preventDefault(); launch();
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [launch]);
+  const quickSearch = () => {
+    clearTimeout(debounce.current);
+    setSubmitted({ workspaceId: workspace.id, query: draft.trim(), scope, run: crypto.randomUUID() });
+  };
+  useEffect(() => {
+    if (!open) return;
+    debounce.current = setTimeout(quickSearch, 200);
+    return () => clearTimeout(debounce.current);
+  }, [open, draft, scope, workspace.id]);
+  const current = submitted?.workspaceId === workspace.id && submitted.query === draft.trim() && submitted.scope === scope;
+  const results = useQuery({
+    queryKey: ["message-search-quick", workspace.id, submitted?.scope, submitted?.query, submitted?.run],
+    enabled: open && type !== "titles" && current && Boolean(submitted?.query), retry: false, refetchOnWindowFocus: false,
+    queryFn: ({ signal }) => conversationApi.searchMessages(workspace.id, { query: submitted!.query, conversationId: submitted?.scope, signal }),
+  });
+  const titleMatches = searchTitleMatches(conversations, draft, { type, in: scope }, lifecycle, 8);
+  const openResult = () => { navigating.current = true; setOpen(false); };
   const scopeName = scope ? conversations.find(conversation => conversation.id === scope)?.name : undefined;
   const label = scope ? `Search in #${scopeName ?? "Conversation"}` : `Search ${workspace.name}`;
-  const submit = () => {
-    const q = draft.trim();
-    if (!q) return;
-    // A new query from the results view keeps the applied From/When filters; In follows the chip. Elsewhere it starts unfiltered.
-    // Each submission is a new history entry with a new run, so re-submitting identical text and filters fetches fresh results.
-    const { in: _scope, ...kept } = searchFilterState(route);
-    void navigate({ to: "/app/workspaces/$workspaceId/search", params: { workspaceId: workspace.id }, search: { q, ...kept, ...(scope ? { in: scope } : {}) },
-      state: newSearchRun() });
+  const advanced = () => {
+    clearTimeout(debounce.current);
+    navigating.current = true; setOpen(false);
+    const { in: _scope, type: _type, ...kept } = searchFilterState(route);
+    void navigate({ to: "/app/workspaces/$workspaceId/search", params: { workspaceId: workspace.id },
+      search: { ...(draft.trim() ? { q: draft.trim() } : {}), ...kept, ...(scope ? { in: scope } : {}), ...(type ? { type } : {}) }, state: newSearchRun() });
   };
-  return <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-muted)] px-3">
-    {navigation}
-    <form role="search" aria-label="Message search" className="mx-auto flex h-8 w-full min-w-0 max-w-2xl items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 text-sm focus-within:border-[var(--accent)]"
-      onSubmit={event => { event.preventDefault(); submit(); }}>
-      <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-      {scope ? <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 rounded bg-[var(--selected)] py-0.5 pl-1.5 pr-0.5 text-xs" data-search-scope={scope}>
-        <span className="truncate">in #{scopeName ?? "Conversation"}</span>
-        <button type="button" className="inline-flex h-4 w-4 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-          aria-label="Remove Conversation scope" onClick={() => { setScope(undefined); inputRef.current?.focus(); }}><X aria-hidden="true" className="h-3 w-3" /></button>
-      </span> : null}
-      <input ref={inputRef} type="text" enterKeyHint="search" aria-label={label} placeholder={scope ? "Search messages and replies" : `Search ${workspace.name}`}
-        className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--muted)]" autoComplete="off" spellCheck={false}
-        maxLength={MESSAGE_SEARCH_LIMITS.queryChars} value={draft} onChange={event => setDraft(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === "Backspace" && !draft && scope) { event.preventDefault(); setScope(undefined); return; }
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          if (onResults) {
-            if (draft !== (route.q ?? "") || scope !== route.in) { setDraft(route.q ?? ""); setScope(route.in); return; }
-            if (returnHref) router.history.push(returnHref);
-            inputRef.current?.blur();
-            return;
-          }
-          setDraft("");
-          setScope(undefined);
-          const target = returnFocus.current;
-          returnFocus.current = null;
-          if (target?.isConnected) target.focus(); else inputRef.current?.blur();
-        }} />
-    </form>
-  </header>;
+  const editor = <form role="search" aria-label="Workspace search" className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 text-sm focus-within:border-[var(--accent)]"
+    onSubmit={event => { event.preventDefault(); if (open) quickSearch(); else if (draft.trim()) advanced(); }}>
+    <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+    {scope ? <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 rounded bg-[var(--selected)] py-0.5 pl-1.5 pr-0.5 text-xs" data-search-scope={scope}>
+      <span className="truncate">in #{scopeName ?? "Conversation"}</span>
+      <button type="button" className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        aria-label="Remove Conversation scope" onClick={() => { setScope(undefined); inputRef.current?.focus(); }}><X aria-hidden="true" className="h-3 w-3" /></button>
+    </span> : null}
+    <input ref={inputRef} type="text" enterKeyHint="search" aria-label={label} placeholder={type === "titles" ? "Search conversation titles" : type === "messages" ? "Search messages and replies" : "Search titles, messages and replies"}
+      className="h-9 min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--muted)]" autoComplete="off" spellCheck={false}
+      maxLength={MESSAGE_SEARCH_LIMITS.queryChars} value={draft} onChange={event => setDraft(event.target.value)}
+      onKeyDown={event => {
+        if (event.key === "Backspace" && !draft && scope) { event.preventDefault(); setScope(undefined); return; }
+        if (event.key !== "Escape" || open) return;
+        event.preventDefault();
+        if (draft !== (route.q ?? "") || scope !== route.in || type !== route.type) { setDraft(route.q ?? ""); setScope(route.in); setType(route.type); return; }
+        if (returnHref) router.history.push(returnHref);
+        inputRef.current?.blur();
+      }} />
+  </form>;
+  return <>
+    {onResults ? <header className="pane-header flex items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-muted)] px-3">
+      {navigation}<div className="mx-auto w-full min-w-0 max-w-2xl">{editor}</div>
+    </header> : <header className="pane-header flex items-center justify-between border-b border-[var(--border)] px-3 md:hidden">
+      {navigation}<button type="button" className="header-icon-button" data-workspace-search="launcher" aria-label={`Search ${workspace.name}`} onClick={event => launch({ returnFocus: event.currentTarget })}><Search aria-hidden="true" className="h-4 w-4" /></button>
+    </header>}
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[70] bg-black/40" />
+        <Dialog.Content ref={dialogRef} onKeyDown={event => {
+          if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+          const links = [...(dialogRef.current?.querySelectorAll<HTMLAnchorElement>("[data-search-conversation], [data-search-result]") ?? [])];
+          if (!links.length) return;
+          const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+          if (event.target === inputRef.current && event.key === "ArrowDown") { event.preventDefault(); links[0]?.focus(); }
+          else if (index >= 0) { event.preventDefault(); links[(index + (event.key === "ArrowDown" ? 1 : links.length - 1)) % links.length]?.focus(); }
+        }} aria-describedby={undefined} className="fixed left-1/2 top-[min(12vh,6rem)] z-[70] flex max-h-[80dvh] w-[min(42rem,calc(100vw-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel)] shadow-2xl outline-none"
+          onOpenAutoFocus={event => { event.preventDefault(); inputRef.current?.focus(); inputRef.current?.select(); }}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            if (navigating.current) { navigating.current = false; return; }
+            const target = returnFocus.current;
+            if (target?.isConnected && target.getClientRects().length) target.focus();
+            else [...document.querySelectorAll<HTMLElement>('[data-workspace-search]')].find(element => element.getClientRects().length)?.focus();
+          }}>
+          <div className="pane-header flex items-center justify-between px-4">
+            <Dialog.Title className="text-sm font-semibold">Search {workspace.name}</Dialog.Title>
+            <Dialog.Close className="icon-button inline-flex" aria-label="Close search"><X className="h-4 w-4" /></Dialog.Close>
+          </div>
+          <div className="px-3 pb-3">{editor}</div>
+          <div className="flex items-center gap-2 px-4 pb-3 text-xs">
+            <label className="flex items-center gap-2 text-[var(--muted)]">Match
+              <select aria-label="Search content" className="rounded border border-[var(--border)] bg-[var(--panel)] px-2 py-1 text-[var(--text)]" value={type ?? "all"}
+                onChange={event => setType(event.target.value === "all" ? undefined : event.target.value as "messages" | "titles")}>
+                <option value="all">Everything</option><option value="messages">Messages</option><option value="titles">Conversation titles</option>
+              </select>
+            </label>
+          </div>
+          <div className="minu-scroll min-h-0 overflow-y-auto border-t border-[var(--border)] px-2 py-2">
+            {!draft.trim() ? <p className="px-3 py-5 text-sm text-[var(--muted)]">Find conversation titles, messages and thread replies. Use advanced search for filters and grouping.</p> : <>
+              {titleMatches.length || type === "titles" ? <section aria-label="Matching conversation titles">
+                <h2 className="px-3 py-2 text-xs font-semibold text-[var(--muted)]">Conversations</h2>
+                {titleMatches.length ? <ConversationSearchResults matches={titleMatches} query={draft} onOpen={openResult} />
+                  : <p role="status" className="px-3 py-3 text-sm text-[var(--muted)]">No conversation titles match “{draft.trim()}”.</p>}
+              </section> : null}
+              {type !== "titles" ? <section aria-label="Matching messages">
+                <h2 className="px-3 py-2 text-xs font-semibold text-[var(--muted)]">Messages</h2>
+                {!current || results.isPending ? <p role="status" className="px-3 py-3 text-sm text-[var(--muted)]">Searching…</p>
+                  : results.isError ? <div role="alert" className="px-3 py-3 text-sm">Search failed. Your query is unchanged.<button type="button" className="button-secondary ml-2" onClick={() => void results.refetch()}>Retry</button></div>
+                    : !results.data?.items.length ? <p role="status" className="px-3 py-3 text-sm text-[var(--muted)]">No messages match “{draft.trim()}”.</p>
+                      : <ol aria-label="Quick search results" className="divide-y divide-[var(--border)]">{results.data.items.slice(0, 8).map(item => <li key={item.id}>
+                        <SearchResultLink item={item} query={submitted!.query} onOpen={openResult} />
+                      </li>)}</ol>}
+              </section> : null}
+            </>}
+          </div>
+          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-4 py-3">
+            <span className="text-xs text-[var(--muted)]">↓ results · Esc to close</span>
+            <button type="button" className="button-secondary" onClick={advanced}>Advanced search <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" /></button>
+          </footer>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  </>;
 });

@@ -8,6 +8,19 @@ import { deferred, hostedFixture, png } from "./hosted-http-fixture.ts";
 
 const json = async <T = any>(response: Response): Promise<T> => { assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`); return response.json() as Promise<T>; };
 
+test("hosted search preserves current conversation sorting and rejects unsupported sort input", async t => {
+  const f = await hostedFixture(t), workspaceId = f.owner.value.workspace.id;
+  for (const name of ["Zulu group", "Alpha group"]) {
+    const conversation = await f.service.createConversation({ workspaceId, name, actorIdentityId: f.ownerId, participantIds: [f.ownerId, f.coworkerId] });
+    await f.service.createMessage(conversation.id, { participantId: f.ownerId, body: "groupedsortcontract", to: [] }, randomUUID());
+  }
+  const path = `/api/crew/workspaces/${workspaceId}/messages/search?q=groupedsortcontract`;
+  const grouped = await json(await f.call(`${path}&sort=conversation`, undefined, f.coworkerHeaders));
+  assert.deepEqual(grouped.items.map((item: { conversationName: string }) => item.conversationName), ["Alpha group", "Zulu group"]);
+  assert.equal((await f.call(`${path}&sort=unsupported`)).status, 400);
+  assert.equal((await f.call(`${path}&sort=newest&sort=conversation`)).status, 400);
+});
+
 test("hosted routes compose real sessions, server authors, idempotency, search, threads and image access", async t => {
   const f = await hostedFixture(t), workspace = f.owner.value.workspace.id;
   assert.equal((await f.call("/team/setup")).status, 200);

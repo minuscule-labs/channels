@@ -1,5 +1,7 @@
 # Search v1 plan
 
+**Current follow-up (December 3, 2026):** The thread-tabs/UI work on PR158 supersedes the placement decisions below. A single workspace Search icon and Cmd/Ctrl+K open the shared modal; Cmd/Ctrl+F scopes it to the parent Conversation. The separate sidebar finder and conversation-header magnifier are removed. Match can be Everything, Messages or Conversation titles, with the same authorized metadata, literal-term matching and safe highlighting for titles. Advanced search retains In/From/When and adds Conversation A–Z sorting and grouping, backed by globally ordered server pagination. See [the current plan](../thread-tabs/plan.md) and [focused verification](../thread-tabs/verification.md). The original v1 milestones and decisions below are historical.
+
 Slack-style Search for MinuChannels. The work is on branch `feat/search` in the
 `worktrees/channels/search` worktree, based on `origin/main`
 `7190dd3adbc576ae1932dbe031fcb4e2cf1b141d`, which already includes the thread

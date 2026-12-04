@@ -71,7 +71,7 @@ for (const mobile of [false, true]) {
       const released = new Promise<void>(resolve => { handled = resolve; });
       await page.route(threadList, async route => { await gate; await route.fallback(); handled(); });
       await row.getByRole("link").click();
-      await expect(page.getByRole("heading", { name: `#${name}`, exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: `${name}`, exact: true })).toBeVisible();
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       expect(await count(conversation.id)).toBe(unread); // even the short, fully visible parent cannot acknowledge while loading
       expect(parentReads).toEqual([]);
@@ -88,7 +88,7 @@ for (const mobile of [false, true]) {
       if (mobile) {
         const box = await panel.boundingBox();
         expect(box!.x).toBe(0); expect(box!.width).toBe(390);
-      } else await expect(page.getByRole("heading", { name: `#${name}`, exact: true })).toBeVisible();
+      } else await expect(page.getByRole("heading", { name: `${name}`, exact: true })).toBeVisible();
       await expect.poll(() => count(thread.id)).toBe(0);
       expect(await count(conversation.id)).toBe(unread);
       await post(conversation.id, "Parent update must remain unread");

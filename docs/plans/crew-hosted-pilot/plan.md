@@ -1,5 +1,9 @@
 # First hosted MinuCrew pilot: integration workflow
 
+## Current continuation — 4 December 2026
+
+The owner approved synchronizing with released v0.0.57, then account settings, workspace administration and account/access recovery before database backup/restore. See [the continuation checklist](../crew-account-recovery/plan.md). Optional operator-configured SMTP and verified recovery addresses are now permitted as a later access-recovery slice. This supersedes earlier blanket no-email scope statements below for this continuation; account-name/password and copied invitations continue to work without SMTP. Operator-assisted no-email reset comes first. No mail delivery, deployment or release is authorized merely by documenting the optional flow. The shared integration history and existing review/CI gates remain in force.
+
 Approved by the owner on 2 December 2026: use a dedicated feature integration branch and durable worktree, with scoped reviewed task PRs and one milestone PR to main. This changes delivery organization, not application behavior or merge/release requirements.
 
 ## Migration checklist
