@@ -22,3 +22,9 @@ SST uses supported dynamic imports inside its config functions. Actual raw user 
 The existing Linux verification job now installs/checks/tests the isolated infrastructure package without AWS credentials; all existing required gate names are preserved. No full workspace, web, browser or release suites were run locally. Required CI, actual account/AMI selection, AWS diff/apply, SSM/volume/reboot acceptance and later application/multiplayer/restore proofs remain outstanding.
 
 The task is uncommitted at author handoff. No original checkout, checkpoint worktree, AWS account, live service, source branch history or deployment was changed.
+
+## First required-CI correction
+
+After initial handoff, root committed/opened the scoped PR. Required CI run `47536614939` for first source `a5a5fd7` failed both verification jobs at `Verify release guards`. Root reproduced `scripts/release-ci.test.mjs:132`: its existing pinned-Runtime workflow assertion requires the Channels and Runtime lockfiles to remain adjacent in the cache dependency list. The infrastructure lockfile had been inserted between them.
+
+The minimal correction moves the infrastructure lockfile after that established pair. The existing test assertion was preserved. The exact failing Runtime-preparation case passed, then all 30 cases in `scripts/release-ci.test.mjs` passed; broadening to that one file was justified by the shared CI configuration contract. Ruby/Psych duplicate-key and Runtime/infra working-directory validation also passed. No infrastructure/application tests were repeated for this cache-order-only delta. A fix-forward commit and successful exact-source required CI remain root workflow steps; the original failed run is not acceptance evidence.

@@ -49,8 +49,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             channels/pnpm-lock.yaml
-            channels/infra/crew-ec2/pnpm-lock.yaml
             runtime/pnpm-lock.yaml
+            channels/infra/crew-ec2/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: runtime
       - name: Verify Crew EC2 foundations without AWS

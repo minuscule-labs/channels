@@ -22,6 +22,15 @@ Status: implemented locally for root review; no infrastructure provisioned. Appr
 - [x] Add a focused link in `docs/plans/crew-single-server/operator.md` to the foundation instructions without claiming the host/application is deployed.
 - [ ] Complete root source acceptance, exact-source required CI and integration merge through the normal scoped PR workflow.
 
+## First CI correction
+
+The first source `a5a5fd7` reached required CI run `47536614939`; both verification jobs failed at the existing release guards. Root reproduced the pinned-Runtime guard failure in `scripts/release-ci.test.mjs:132`: the new infrastructure lockfile had been inserted between the established Channels/Runtime cache entries.
+
+- [x] Move the infrastructure lockfile after the original adjacent Channels/Runtime entries. Keep the existing assertion unchanged.
+- [x] Rerun the exact failing Runtime-preparation case, then the affected existing `scripts/release-ci.test.mjs` file for this shared CI contract risk: one focused case and all 30 file cases passed.
+- [x] Parse YAML with duplicate-key rejection and assert Runtime/infra step working directories: passed.
+- [ ] Obtain successful required CI for the fix-forward source before integration. No infrastructure/application rerun is needed for this cache-order-only correction.
+
 ## Acceptance boundary
 
 Local type checks, mocked AWS tests and rendered templates establish a reviewable foundation only. Real AWS diff, resource creation, volume identity/mount/reboot acceptance, application login, agents, multiplayer and restore proofs require the separately selected deployment target and authorization. Stop before commit/push for root review.
