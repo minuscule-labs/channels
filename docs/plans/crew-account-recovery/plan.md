@@ -11,7 +11,7 @@ Approved by the owner on 4 December2026: sync the hosted feature with latest mai
 
 ## Current delivery status
 
-A is accepted in pilot18ca335 (PR169). B is reviewed sourcec562be6 in required CI47451350442 (PR170). C is implemented and independently reviewed, draftPR171 stacked on B until its acceptance. Checkmarks below denote completed implementation/focused checks; the separate acceptance gates remain unchecked until required CI passes. Optional SMTP/D is outside this A–C continuation. Database recovery is the following stage.
+A is accepted in pilot18ca335 (PR169). B is accepted in pilot9e14d40 (PR170): sourcec562be6 passed all seven required checks in CI47451350442, attempt1, against base18ca335. C is implemented and independently reviewed; PR171 now targets accepted pilot9e14d40 after a content-identical ancestry merge54e1e2c. C required CI/acceptance remains pending at this source freeze; its final receipt is recorded in MC-29/Notes. Checkmarks below denote completed implementation/focused checks; the separate C acceptance gate remains unchecked until required CI passes. Optional SMTP/D is outside this A–C continuation. Database recovery is the following stage.
 
 ## B. Account and operator recovery (first feature slice)
 
@@ -20,7 +20,7 @@ A is accepted in pilot18ca335 (PR169). B is reviewed sourcec562be6 in required C
 - [x] Implement one reset-completion operation with short-lived single-use hashed proof, atomic password replacement/token consumption/session invalidation, normal sign-in afterwards. GET/preview never consumes proof; no token in logs/query/persistent browser storage. Issuing/requesting a reset alone does not invalidate access; suspected-compromise revocation stays explicit.
 - [x] Provide an offline installation-operator CLI to identify the exact account and issue a reset link under the existing private data-dir lock/OS-owner guard. Recover the sole owner without restoring a database. Preserve roles/membership and do not re-enable disabled accounts. Workspace admins do not gain global account recovery authority. Reuse durable transactions and existing source identity; avoid a durable job system.
 - [x] Add user-facing reset and no-email help/contact flows using existing Team/account UI patterns. First slice works without SMTP. Explain operator versus workspace-admin authority in concise UI/operator documentation.
-- [ ] Focused auth/store/HTTP cases and one real-cookie operator-reset browser path: existing identity/membership retained, reset single-use/expired denial, old sessions invalidated, disabled account not resurrected, caller/account substitution denied. Typecheck/build affected code; one worker. Coordinator review, required scoped CI and Notes acceptance before merge.
+- [x] Focused auth/store/HTTP cases and one real-cookie operator-reset browser path: existing identity/membership retained, reset single-use/expired denial, old sessions invalidated, disabled account not resurrected, caller/account substitution denied. Typecheck/build affected code; one worker. Coordinator review, required scoped CI and Notes acceptance before merge.
 
 
 ### Stage B concrete implementation inventory — 4 December 2026
