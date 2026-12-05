@@ -42,3 +42,10 @@ Control compile and all nine account cases plus four existing auth cases passed 
 
 
 Installed BetterAuth explicitly catches session-deletion failures, so the final correction also verifies the signed cookie's provider session inside the transaction and requires its durable row to be absent after library logout. A remaining row produces unavailable/503 and no confirmed logout or clearing-cookie response. The injected actual-provider delete failure case passes, as does invalid-cookie clearing. Control compile plus ten account and four existing auth cases passed after this postcondition; the affected HTTP and membership logout boundaries are checked separately. This is still awaiting fresh exact-head CI.
+
+
+## Existing browser sound-test readiness correction
+
+CI `47449208857` later failed an unchanged main-browser sound-unlock assertion, before isolated Team verification. Current account source and accepted18ca335 share identical AppShell/sound/mock/test/main-entry/fixture source. Exact local cases passed on current8ab80a3 and accepted-equivalent39ddc77. A private controlled app-module gate on both sources proved the race: DOMContentLoaded, saved local preference and zero init-mock counters can precede app readiness, so an early genuine Shift has no handler; after the loaded Workspace agents view, Shift resumes once and preference/all stays unchanged. Safe results are in `/private/tmp/crew-sound-ready-vcv0gduz/{current,base}.json`.
+
+The test now waits for that authenticated loaded view before enabled and muted gestures. All original audio, context, notification, preference and no-toggle assertions/timeouts remain. The exact corrected case passed6.3s with one worker. No application sound change, sleep, timeout increase, product test hook or broad repeat was added. Coordinator reviewed the minimal three-line test delta; fresh exact-head CI remains required.
