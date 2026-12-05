@@ -1,0 +1,106 @@
+{
+  "base": "20b86614d1e2f459b55ad8d98ff2491c93aa1df2",
+  "fingerprint": "54fd01942e9c68b84f68b368ff316c6ea16d49fed85c4f0014bf41222f11fedf",
+  "files": [
+    {
+      "path": "packages/control/src/agent-host.ts",
+      "sha256": "ff785a16c0b61cec40062fdc3d58ca0fccd5f1b24407a5d6043577e47495a48b"
+    },
+    {
+      "path": "packages/control/src/agent-session-inspection.ts",
+      "sha256": "25d29b5126d80cfa58d81f3472a6fc8e544d4a5f561472e43186a1fd0d75975f"
+    },
+    {
+      "path": "packages/control/src/contracts.ts",
+      "sha256": "da5f608284561dd0838604d47ede6146aa2483a9d80114f97706b246baceaf5d"
+    },
+    {
+      "path": "packages/control/src/native-conversation-tools.ts",
+      "sha256": "72eb2599549c97214e84f2cd74045c5367d2e30f6dda5d2493b6ddeee2ab8820"
+    },
+    {
+      "path": "packages/control/src/native-thread-tools.ts",
+      "sha256": "8b4c49bf1a15a27e8b76dbc314d16800089af080e54d2f29cddc3a591c5a30ff"
+    },
+    {
+      "path": "packages/control/test/native-conversation-tools.test.ts",
+      "sha256": "d675b262b9d8ac26227f7e5ece51c384bfc75a13e6610cf178ca0f8a00fc2af8"
+    },
+    {
+      "path": "packages/control/test/native-thread-harnesses.test.ts",
+      "sha256": "9995ce692f8590bcd1ebb0f4cae4f0caf71e5436300f4e62d7153c9caffb914f"
+    },
+    {
+      "path": "packages/control/test/native-thread-tasks.test.ts",
+      "sha256": "a9cb5579f0929aa3867f94266ab664a6a327b957d715abc427017324439033ee"
+    },
+    {
+      "path": "packages/control/test/native-thread-tools.test.ts",
+      "sha256": "620881a2d5b548a706acfd0ed486b3de445e73856432239002892d10437f8145"
+    },
+    {
+      "path": "packages/core/src/agent-context.ts",
+      "sha256": "dcb9da4c6a72a4719327f985780ae367e8b31fd192153946741ab38f918a56f4"
+    },
+    {
+      "path": "packages/core/src/client.ts",
+      "sha256": "22c9039fe9eb04e7ef33ea584440d616fb5d5f30a6fd3d305805040eac31fa3d"
+    },
+    {
+      "path": "packages/core/src/conversation-service.ts",
+      "sha256": "da825cf0060bfcfc3c6784e9bfba365e4ad6b08753028b53ee9f315bb33ec08b"
+    },
+    {
+      "path": "packages/core/src/http-server.ts",
+      "sha256": "316f1ed1dacde212dd02a458fa6eb79a50fc6e53eb9d69193fe761b615c3ec39"
+    },
+    {
+      "path": "packages/core/src/index.ts",
+      "sha256": "710f38bbdccf687ca0840315941702d85d1c5c356387973115db18e093970179"
+    },
+    {
+      "path": "packages/core/src/search.ts",
+      "sha256": "47d4e5a79d84683002034c2ca011d3523d87e5c83f3022506d74ab043a4cb4aa"
+    },
+    {
+      "path": "packages/core/src/storage.ts",
+      "sha256": "aa1f247ad05c4ee2f10728fad0db7be11c6fbd8431696f4aa72087b7d4d196ff"
+    },
+    {
+      "path": "packages/core/test/agent-context.test.ts",
+      "sha256": "18a9ab51d841cf476986674758d33dc6ff95b18c5a459b676f2b9222f46490cf"
+    },
+    {
+      "path": "packages/relay/src/relay.ts",
+      "sha256": "03d57fcc287404ea3b2da1d0c0b1c1dc8886cdf4fcabdde141c962a1d6b4bcb6"
+    },
+    {
+      "path": "packages/relay/test/relay.test.ts",
+      "sha256": "b583c149cf77230706d50cc1a282b1ee2c15c5de0eb97ec08686b09b0d064771"
+    },
+    {
+      "path": "packages/storage-drizzle/src/agent-context.ts",
+      "sha256": "190a262ac70db727f4351779bd70b00c6763f2f47dd641ac369c1625e1df95a8"
+    },
+    {
+      "path": "packages/storage-drizzle/src/search.ts",
+      "sha256": "116debf947c6d81cbb658ce6a861ca4385d8cfd45dbeb5196076f28d6b181dfe"
+    },
+    {
+      "path": "packages/storage-drizzle/src/storage.ts",
+      "sha256": "0216163ca57142472b80a68e21487e0c6c5a1b0c510b1c4fcaa539cee4a49706"
+    },
+    {
+      "path": "packages/storage-drizzle/test/agent-context.test.ts",
+      "sha256": "9a428a566220bd87694ef5fa920f34b415409f104e2896bb5e93bcf45de645ab"
+    },
+    {
+      "path": "runtime-source.json",
+      "sha256": "c1dbcc17ef0300bace618aec650866b8575539aa216ce307d7d66d7fe17ce1ae"
+    },
+    {
+      "path": "scripts/smoke-native-agent-tools.mjs",
+      "sha256": "cb8bd48910081ef63fe9180217816646a76c285a6a030ffdb95902f6b3c7967f"
+    }
+  ]
+}

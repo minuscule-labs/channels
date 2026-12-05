@@ -27,6 +27,8 @@ export interface MessageSearchPage { items: MessageSearchResult[]; nextCursor?: 
 
 /** Storage-level hit before projection. */
 export interface MessageSearchHit {
+  /** Private exact native context read-set revision; never projected by human search. */
+  deliveryRevision?: number;
   id: string;
   conversationId: string;
   workspaceId: string;
@@ -58,6 +60,8 @@ export interface MessageSearchFilters {
   until?: string;
 }
 export interface MessageSearchQuery extends MessageSearchFilters {
+  /** Trusted internal agent read scope. Author filtering remains participantId. */
+  nativeAgentIdentityId?: string;
   workspaceId: string;
   /** Normalized with normalizeSearchTerms. */
   terms: string[];

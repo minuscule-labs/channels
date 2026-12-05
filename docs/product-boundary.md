@@ -44,6 +44,14 @@ Local roots are host configuration rather than secrets, but should not be reflec
 
 ## Canonical work flow
 
+Owned native agents can discover Conversations, search persisted history, read
+messages, list threads and inspect safe availability using
+[agent-scoped native tools](native-agent-tools.md). Authority comes from the
+current agent/Workspace membership, parent participation and active Runtime
+binding/turn. Internal service authentication is transport authority, never a
+model-selected principal. Native read access does not grant human administration,
+external API-key capabilities or agent execution authority.
+
 ```text
 UI ⇄ Conversations Server ⇄ Agent Host / Relay ⇄ Runtime sessions
 ```

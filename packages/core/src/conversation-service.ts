@@ -1,3 +1,4 @@
+import { readAgentContext, AgentContextInputError, AgentContextUnavailableError, type AgentContextInput } from "./agent-context.ts";
 import { createHash } from "node:crypto";
 import { activityBoundary, type ActivityView } from "./inbox.ts";
 import { MESSAGE_SEARCH_LIMITS, normalizeSearchFilters, normalizeSearchTerms, projectSearchHit, searchCursor, searchCursorBoundary, searchFingerprint, type MessageSearchPage, type MessageSearchBoundary } from "./search.ts";
@@ -256,6 +257,28 @@ export function resolveMessageTargets(conversation: Pick<Conversation, "particip
 }
 
 export class ConversationService {
+  /** Only the authenticated agent host selects this identity; model input never does. */
+  async readAgentContext(workspaceId: string, agentIdentityId: string, input: AgentContextInput, options: { signal?: AbortSignal } = {}) {
+    try { return await readAgentContext(this.storage, workspaceId, agentIdentityId, input, options); }
+    catch (error) {
+      if (error instanceof AgentContextInputError) throw new ConversationValidationError(error.message);
+      if (error instanceof AgentContextUnavailableError) throw new ConversationConflictError(error.message);
+      throw error;
+    }
+  }
+
+  /** Final cross-boundary content-release authority; IDs are derived by the trusted host. */
+  async authorizeAgentContext(workspaceId: string, agentIdentityId: string, conversationIds: string[], options: { signal?: AbortSignal } = {}): Promise<void> {
+    const id = /^[A-Za-z0-9_-]{1,200}$/;
+    if (typeof workspaceId !== "string" || !id.test(workspaceId) || typeof agentIdentityId !== "string" || !id.test(agentIdentityId)
+      || !Array.isArray(conversationIds) || conversationIds.length > 41 || conversationIds.some(value => typeof value !== "string" || !id.test(value))
+      || new Set(conversationIds).size !== conversationIds.length) throw new ConversationValidationError("Invalid native context authorization");
+    options.signal?.throwIfAborted();
+    const admitted = await this.storage.admitAgentContext({ workspaceId, agentIdentityId, conversationIds, messages: [] });
+    options.signal?.throwIfAborted();
+    if (!admitted) throw new ConversationNotFoundError("Native context unavailable");
+  }
+
   private readonly listeners = new Map<string, Set<EventListener>>();
   private readonly inboxListeners = new Map<string, Set<() => void>>();
 

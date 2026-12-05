@@ -1,3 +1,4 @@
+import type { AgentContextInput } from "./agent-context.ts";
 import { timingSafeEqual, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -74,7 +75,7 @@ async function readAttachmentBytes(request: IncomingMessage): Promise<Uint8Array
   return Buffer.concat(chunks);
 }
 
-async function readJson(request: IncomingMessage): Promise<unknown> {
+async function readJson(request: IncomingMessage, maxBytes = MAX_REQUEST_BYTES): Promise<unknown> {
   if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
     throw new ConversationValidationError("Content-Type must be application/json");
   }
@@ -83,7 +84,7 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > MAX_REQUEST_BYTES) throw new ConversationValidationError("request exceeds 1 MiB");
+    if (size > maxBytes) throw new ConversationValidationError("request exceeds byte limit");
     chunks.push(buffer);
   }
   try {
@@ -93,8 +94,8 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-async function readJsonObject(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const input = await readJson(request);
+async function readJsonObject(request: IncomingMessage, maxBytes = MAX_REQUEST_BYTES): Promise<Record<string, unknown>> {
+  const input = await readJson(request, maxBytes);
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new ConversationValidationError("request body must be a JSON object");
   }
@@ -223,6 +224,44 @@ export async function createConversationHttpServer(
       }
       const actor = authenticatedActor(request);
       const url = new URL(request.url ?? "/", "http://conversations.local");
+
+      const nativeContextAuthorizationMatch = url.pathname.match(/^\/internal\/workspaces\/([^/]+)\/agent-context-authorize$/);
+      if (nativeContextAuthorizationMatch && request.method === "POST") {
+        response.setHeader("cache-control", "private, no-store");
+        if (actor) { json(response, 403, { error: "Internal agent host only" }); return; }
+        const envelope = await readJsonObject(request, 12 * 1024);
+        if (Object.keys(envelope).some(key => !["agentIdentityId", "conversationIds"].includes(key))
+          || typeof envelope.agentIdentityId !== "string") throw new ConversationValidationError("Invalid native context authorization");
+        const cancellation = new AbortController();
+        const abort = () => cancellation.abort();
+        request.once("aborted", abort); response.once("close", abort);
+        if (request.aborted || response.destroyed) abort();
+        try {
+          await service.authorizeAgentContext(nativeContextAuthorizationMatch[1]!, envelope.agentIdentityId, envelope.conversationIds as string[], { signal: cancellation.signal });
+          if (!cancellation.signal.aborted && !response.destroyed) json(response, 200, { authorized: true });
+        } finally { request.off("aborted", abort); response.off("close", abort); }
+        return;
+      }
+
+      const nativeContextMatch = url.pathname.match(/^\/internal\/workspaces\/([^/]+)\/agent-context$/);
+      if (nativeContextMatch && request.method === "POST") {
+        response.setHeader("cache-control", "private, no-store");
+        if (actor) { json(response, 403, { error: "Internal agent host only" }); return; }
+        const envelope = await readJsonObject(request, 4096);
+        if (Object.keys(envelope).some(key => !["agentIdentityId", "input"].includes(key))
+          || typeof envelope.agentIdentityId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(envelope.agentIdentityId)) {
+          throw new ConversationValidationError("Invalid native context envelope");
+        }
+        const cancellation = new AbortController();
+        const abort = () => cancellation.abort();
+        request.once("aborted", abort); response.once("close", abort);
+        if (request.aborted || response.destroyed) abort();
+        try {
+          const result = await service.readAgentContext(nativeContextMatch[1]!, envelope.agentIdentityId, envelope.input as AgentContextInput, { signal: cancellation.signal });
+          if (!cancellation.signal.aborted && !response.destroyed) json(response, 200, result);
+        } finally { request.off("aborted", abort); response.off("close", abort); }
+        return;
+      }
 
       const deliveryMatch = url.pathname.match(/^\/conversations\/([^/]+)\/delivery$/);
       if (deliveryMatch && request.method === "POST") {

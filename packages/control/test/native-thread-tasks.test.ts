@@ -49,7 +49,7 @@ async function fixture(options: { untitled?: boolean; output?: string } = {}) {
     async startTurn(id,turnId,input) {
       assert.equal(turns.has(turnId),false,"No repeated execution");
       const turn:RuntimePortTurn={id:turnId,input,status:"running",createdAt:now,updatedAt:now}; turns.set(turnId,turn); sessions.get(id)!.status="working";
-      if(starts[Number(id.split("-")[1])-1].hostTools) {
+      if(starts[Number(id.split("-")[1])-1].hostTools?.some(tool => tool.name === "channels_delegate_task")) {
         void (async()=>{
           const target=targets.get(id)!;
           const response=await fetch(target.origin+"/invoke",{method:"POST",headers:{authorization:`Bearer ${target.token}`,"content-type":"application/json"},
@@ -89,7 +89,7 @@ test("native main turn delegates child with normal thread context, publishes one
     const children=(await f.client.listThreads(f.parent.id)).filter(t=>t.thread.task);
     assert.equal(children.length,1); assert.ok(children[0].thread.context.some(message=>message.id===root.id));
     assert.equal(children[0].thread.task?.state,"completed"); assert.ok(children[0].thread.task?.reportMessageId);
-    assert.equal(f.starts.length,2); assert.equal(f.starts[1].hostTools,undefined);
+    assert.equal(f.starts.length,2); assert.equal(f.starts[1].hostTools?.length,5); assert.ok(f.starts[1].hostTools?.every(tool=>tool.replayPolicy === "revalidate"));
     assert.equal(f.starts[0].hostTools?.[0].timeoutMs,0,"Control owns the native task deadline");
     const childTurn=[...f.turns.values()].find(t=>t.id.startsWith("focused-task:"))!;
     assert.match(f.starts[1].appendSystemPrompt??"",/PUBLIC_PARENT_CONTEXT_SENTINEL/);
@@ -149,7 +149,7 @@ test("restored legacy parent sessions keep their identity but require explicit r
     await until(()=>f.parentResults.length === 2);
     assert.equal((f.parentResults[1] as {state:string}).state,"completed");
     assert.equal((await f.client.listThreads(f.parent.id)).length,1);
-    assert.equal(f.starts.filter(config => config.hostTools?.length).length,2,"only explicit replacement creates another parent with delegation tools");
+    assert.equal(f.starts.filter(config => config.hostTools?.some(tool=>tool.name === "channels_delegate_task")).length,2,"only explicit replacement creates another parent with delegation tools");
     assert.equal((await f.store.listConversationBindings((await f.client.listThreads(f.parent.id))[0]!.id)).length,1);
     await until(()=>restored!.agentWorkSnapshot(f.parent.id, f.agent.id)?.activeTurns === 0);
     assert.deepEqual(f.errors,[]);
@@ -379,7 +379,7 @@ test("an adapter with a mandatory native call limit starts normally without the 
     await f.client.setAgentTaskPolicy(f.parent.id, f.owner.id, "allowed");
     await f.host.startConversationAgent(f.parent.id, f.agent.id, f.owner.id);
     assert.equal(f.starts.length, 1);
-    assert.equal(f.starts[0].hostTools, undefined);
+    assert.equal(f.starts[0].hostTools?.length, 5); assert.ok(f.starts[0].hostTools?.every(tool=>tool.name !== "channels_delegate_task"));
     const binding = (await f.store.listConversationBindings(f.parent.id))[0];
     assert.equal(f.targets.has(binding.runtimeSessionId), false);
   } finally { await f.close(); }
@@ -395,6 +395,6 @@ test("a harness with a documented native maximum receives the tool and callback 
     await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "Delegate a check", to: [f.agent.id] });
     await until(async () => (await f.client.listMessages(f.parent.id)).some(message => message.body === "Main continued after child result"));
     assert.equal((await f.client.listThreads(f.parent.id)).filter(thread => thread.thread.task).length, 1);
-    assert.equal(f.starts[1].hostTools, undefined);
+    assert.equal(f.starts[1].hostTools?.length, 5);
   } finally { await f.close(); }
 });

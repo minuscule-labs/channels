@@ -630,6 +630,8 @@ export interface LocalAgentSessionInspection {
   availability: "available" | "unbound" | "unavailable" | "changed" | "conflict" | "legacy";
   recorded?: {
     delegation?: "current" | "requires_new_session";
+    /** Recorded catalogue generation, not proof that a tool ran or current content access. */
+    nativeTools?: "current" | "requires_new_session";
     bindingState: "connected" | "sleeping" | "waking" | "offline" | "replacing" | "stopping" | "paused" | "disabled";
     origin: "started" | "resumed" | "forked" | "restored" | "attached" | "migrated" | "unknown";
     adapter?: string;

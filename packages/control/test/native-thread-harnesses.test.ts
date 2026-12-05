@@ -91,7 +91,7 @@ for (const adapter of ["codex", "claude-code"] as const) test(`${adapter}: genui
   assert.equal((await client.listMessages(parent.id)).filter(message => message.id === task.reportMessageId).length, 1);
   assert.equal((await store.listConversationBindings(parent.id))[0]!.runtimeSessionId, original.runtimeSessionId);
   assert.equal(starts.length, 2); assert.notEqual(starts[0]!.id, starts[1]!.id);
-  assert.deepEqual(starts[0]!.toolNames, ["channels_delegate_task"]); assert.deepEqual(starts[1]!.toolNames, []);
+  assert.equal(starts[0]!.toolNames.length, 6); assert.equal(starts[0]!.toolNames[0], "channels_delegate_task"); assert.equal(starts[1]!.toolNames.length, 5); assert.ok(!starts[1]!.toolNames.includes("channels_delegate_task"));
   assert.equal(await readFile(join(root, "check.test.cjs"), "utf8"), check);
   assert.equal(errors.length, 0, errors.map(error => error.message).join("; "));
   t.diagnostic(JSON.stringify({ adapter, parentRuntimeSessionId: original.runtimeSessionId, childRuntimeSessionId: starts[1]!.id,

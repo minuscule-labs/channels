@@ -44,7 +44,9 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LocalConfigurationRequestError } from "./configuration.ts";
-import type { LocalControlRuntimePort } from "./server.ts";
+import { LocalControlService, type LocalControlRuntimePort } from "./server.ts";
+import { AgentStatusInspection } from "./agent-inspection-status.ts";
+import { NATIVE_CONVERSATION_TOOLS, nativeConversationInput, type NativeHostToolDefinition, type NativeHostCall } from "./native-conversation-tools.ts";
 import { LOCAL_CONTROL_PROTOCOL_VERSION } from "./contracts.ts";
 import type {
   LocalAgentRuntimeOptions,
@@ -58,7 +60,7 @@ import { beginLifecycleObservation, type LifecycleDiagnostics } from "./lifecycl
 import type { RecordedOperation } from "./diagnostics-recorder.ts";
 import { authorizeDiagnosticAccess } from "./agent-diagnostic-reads.ts";
 import { taskTitle, taskSeed, taskTerminal, threadResultPreview, type ThreadExecutionReceipt, type ConversationThread } from "@minu/channels-core";
-import { NATIVE_TASK_TOOL_VERSION, createNativeThreadTools, nativeTaskToolOptions, type NativeTaskCall } from "./native-thread-tools.ts";
+import { NATIVE_TASK_TOOL_VERSION, createNativeThreadTools, nativeTaskToolOptions, nativeTaskCall, type NativeTaskCall } from "./native-thread-tools.ts";
 
 export interface ManagedRuntimeStartConfig {
   cwd: string;
@@ -68,7 +70,7 @@ export interface ManagedRuntimeStartConfig {
   model?: { provider: string; id: string };
   reasoningLevel?: LocalReasoningLevel;
   skillIds?: string[];
-  hostTools?: Array<{ name: string; description: string; inputSchema: Record<string, unknown>; timeoutMs?: number }>;
+  hostTools?: NativeHostToolDefinition[];
 }
 
 export interface ManagedRuntimeSession {
@@ -92,6 +94,11 @@ export interface LocalManagedRuntimePort extends LocalControlRuntimePort, Partia
     defaultReasoningLevel?: LocalAgentRuntimeOptions["defaultReasoningLevel"];
   }>;
   stop?(sessionId: string): Promise<void>;
+}
+
+/** Native read tools are independent of focused-task eligibility and native wait limits. */
+function nativeToolOptions(runtime: LocalManagedRuntimePort, delegation: boolean): { hostTools: NativeHostToolDefinition[] } {
+  return { hostTools: [...(delegation ? nativeTaskToolOptions(runtime).hostTools ?? [] : []), ...NATIVE_CONVERSATION_TOOLS] };
 }
 
 interface BulkLifecycleTarget {
@@ -366,7 +373,7 @@ export class LocalAgentHost {
   private readonly conversationAdmissionFences = new Map<string, number>();
   private readonly startingBindings = new Set<string>();
   private nativeTools?: ReturnType<typeof createNativeThreadTools>;
-  private readonly nativeScopes = new Map<string, { operationId: string; trigger: ConversationMessage }>();
+  private readonly nativeScopes = new Map<string, { operationId: string; trigger: ConversationMessage; verifyFocused?: () => Promise<void>; leaseExpiresAt?: string }>();
   private readonly focusedRuns = new Map<string, Promise<ThreadExecutionReceipt>>();
   private readonly recoveryBackoffMs: readonly number[];
   private readonly startedSessions = new Map<string, {
@@ -960,7 +967,7 @@ export class LocalAgentHost {
               : {}),
             ...(agentConfig.reasoningLevel ? { reasoningLevel: agentConfig.reasoningLevel } : {}),
             ...(agentConfig.skillIds !== undefined ? { skillIds: [...agentConfig.skillIds] } : {}),
-            ...(!conversation.thread && runtime.configureHostTools && runtime.startManaged ? nativeTaskToolOptions(runtime) : {}),
+            ...(runtime.configureHostTools && runtime.startManaged ? nativeToolOptions(runtime, !conversation.thread) : {}),
           }, runtimeOwnerId);
           session = started.session;
           sessionOwnerId = started.runtimeOwnerId;
@@ -975,7 +982,7 @@ export class LocalAgentHost {
             conversationSequenceAtActivation: conversationSequence,
             contextMode,
             authoredContext: authored.snapshot,
-            nativeTaskToolVersion: !conversation.thread && sessionOwnerId && runtime.configureHostTools && nativeTaskToolOptions(runtime).hostTools?.length ? NATIVE_TASK_TOOL_VERSION : undefined,
+            nativeTaskToolVersion: sessionOwnerId && runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
             origin: "started",
           });
           bindingId = binding.id;
@@ -1158,7 +1165,7 @@ export class LocalAgentHost {
           ...(context.agentConfig.skillIds !== undefined
             ? { skillIds: [...context.agentConfig.skillIds] }
             : {}),
-          ...(!context.conversation.thread && runtime.configureHostTools && runtime.startManaged ? nativeTaskToolOptions(runtime) : {}),
+          ...(runtime.configureHostTools && runtime.startManaged ? nativeToolOptions(runtime, !context.conversation.thread) : {}),
         }, runtimeOwnerId);
         session = started.session;
         sessionOwnerId = started.runtimeOwnerId;
@@ -1172,7 +1179,7 @@ export class LocalAgentHost {
           conversationSequenceAtActivation: conversationSequence,
           contextMode,
           authoredContext: authored.snapshot,
-          nativeTaskToolVersion: !context.conversation.thread && sessionOwnerId && runtime.configureHostTools && nativeTaskToolOptions(runtime).hostTools?.length ? NATIVE_TASK_TOOL_VERSION : undefined,
+          nativeTaskToolVersion: sessionOwnerId && runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
           origin: "started",
         });
         committed = true;
@@ -1760,7 +1767,7 @@ export class LocalAgentHost {
           ? { model: { provider: context.agentConfig.modelProvider, id: context.agentConfig.modelId } } : {}),
         ...(context.agentConfig.reasoningLevel ? { reasoningLevel: context.agentConfig.reasoningLevel } : {}),
         ...(context.agentConfig.skillIds !== undefined ? { skillIds: [...context.agentConfig.skillIds] } : {}),
-        ...(!context.conversation.thread && context.runtime.configureHostTools ? nativeTaskToolOptions(context.runtime) : {}),
+        ...(context.runtime.configureHostTools ? nativeToolOptions(context.runtime, !context.conversation.thread) : {}),
       }, ownerId);
       session = started.session;
       observation?.event("launch_requested", "confirmed");
@@ -1771,7 +1778,7 @@ export class LocalAgentHost {
         runtimeOwnerId: started.runtimeOwnerId, conversationSequenceAtActivation: sequence,
         contextMode: activation.contextMode, authoredContext: authored.snapshot,
         origin: "started", recoveryLeaseOwner: previous.leaseOwner,
-        nativeTaskToolVersion: !context.conversation.thread && context.runtime.configureHostTools && nativeTaskToolOptions(context.runtime).hostTools?.length ? NATIVE_TASK_TOOL_VERSION : undefined,
+        nativeTaskToolVersion: context.runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
       });
       committed = true;
       observation?.correlate({ targetBinding: { id: replaced.id, generation: replaced.generation } });
@@ -1972,29 +1979,90 @@ export class LocalAgentHost {
     });
   }
 
-  private async nativeTaskAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
+  private async nativeBindingAuthority(record: ConversationAgentBindingRecord, operationId: string) {
     const scope = this.nativeScopes.get(`${record.id}:${record.generation}`);
     const current = await this.options.store.getBinding(record.id);
     if (this.closed || this.quiescing || !scope || scope.operationId !== operationId
-      || operationId !== `conversation:${record.conversationId}:${record.agentIdentityId}:${scope.trigger.id}`
+      || (!scope.verifyFocused && operationId !== `conversation:${record.conversationId}:${record.agentIdentityId}:${scope.trigger.id}`)
       || !current || current.state !== "connected" || current.generation !== record.generation
-      || current.runtimeSessionId !== record.runtimeSessionId || current.runtimeOwnerId !== record.runtimeOwnerId
-      || current.leaseOwner !== this.leaseOwner || !current.leaseExpiresAt || current.leaseExpiresAt <= this.now().toISOString()) throw new Error("Native task scope unavailable");
-    await this.assertConversationAdmission(record.conversationId);
-    const [parent, identity, members, configuration, workspace] = await Promise.all([
-      this.options.client.getConversation(record.conversationId), this.options.client.getIdentity(record.agentIdentityId),
-      this.options.client.listWorkspaceMembers(record.workspaceId),
-      conversationAgentConfiguration(this.options.store, record.workspaceId, record.conversationId, record.agentIdentityId),
+      || current.workspaceId !== record.workspaceId || current.conversationId !== record.conversationId || current.agentIdentityId !== record.agentIdentityId
+      || current.runtimeAdapter !== record.runtimeAdapter || current.runtimeSessionId !== record.runtimeSessionId || current.runtimeOwnerId !== record.runtimeOwnerId
+      || current.leaseOwner !== this.leaseOwner || !current.leaseExpiresAt || current.leaseExpiresAt <= this.now().toISOString()
+      || this.nativeScopes.get(`${record.id}:${record.generation}`) !== scope) throw new Error("Native tool scope unavailable");
+    scope.leaseExpiresAt = current.leaseExpiresAt;
+    return scope;
+  }
+
+  private async nativeReadAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
+    const scope = await this.nativeBindingAuthority(record, operationId);
+    await scope.verifyFocused?.();
+    await this.assertConversationAdmission(record.conversationId, { allowRunningTask: Boolean(scope.verifyFocused) });
+    const conversation = await this.options.client.getConversation(record.conversationId);
+    const parent = conversation.thread ? await this.options.client.getConversation(conversation.thread.parentConversationId) : conversation;
+    const [identity, members, configuration, workspace] = await Promise.all([
+      this.options.client.getIdentity(record.agentIdentityId), this.options.client.listWorkspaceMembers(record.workspaceId),
+      conversationAgentConfiguration(this.options.store, record.workspaceId, parent.id, record.agentIdentityId),
       this.options.client.getWorkspace(record.workspaceId),
     ]);
-    if (workspace.status !== "active" || parent.thread || parent.agentTaskPolicy !== "allowed" || identity.type !== "agent" || identity.status !== "active"
-      || configuration?.status !== "active" || !members.some(m => m.identityId === identity.id && m.status === "active")
-      || !parent.participants.some(p => p.id === identity.id && p.status === "active")) throw new Error("Native task permission unavailable");
-    // The caller may have stopped while the resource reads were in flight.
-    const latest = await this.options.store.getBinding(record.id);
-    if (!latest || latest.state !== "connected" || latest.generation !== record.generation || latest.runtimeSessionId !== record.runtimeSessionId
-      || this.nativeScopes.get(`${record.id}:${record.generation}`)?.operationId !== operationId) throw new Error("Native task scope changed");
+    if (workspace.status !== "active" || conversation.workspaceId !== record.workspaceId || parent.workspaceId !== record.workspaceId
+      || identity.type !== "agent" || identity.status !== "active" || configuration?.status !== "active"
+      || configuration.runtimeAdapter !== record.runtimeAdapter
+      || !members.some(m => m.identityId === identity.id && m.status === "active")
+      || !parent.participants.some(p => p.id === identity.id && p.status === "active")) throw new Error("Native read permission unavailable");
+    if (await this.nativeBindingAuthority(record, operationId) !== scope) throw new Error("Native turn changed during authorization");
     return scope.trigger;
+  }
+
+  private async nativeTaskAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
+    const trigger = await this.nativeReadAuthority(record, operationId);
+    const parent = await this.options.client.getConversation(record.conversationId);
+    if (parent.thread || parent.agentTaskPolicy !== "allowed") throw new Error("Native task permission unavailable");
+    await this.nativeBindingAuthority(record, operationId);
+    return trigger;
+  }
+
+  private async invokeNativeTool(record: ConversationAgentBindingRecord, call: NativeHostCall, signal: AbortSignal) {
+    if (call.toolName === "channels_delegate_task") return this.invokeNativeTask(record, nativeTaskCall(call), signal);
+    signal.throwIfAborted();
+    const input = nativeConversationInput(call);
+    const admittedScope = await this.nativeBindingAuthority(record, call.operationId);
+    await this.nativeReadAuthority(record, call.operationId);
+    let value: unknown;
+    if (input.operation === "inspect") {
+      // Reuse the product status projector and bounded probe pool, with native actor authorization.
+      const client = this.options.client;
+      const inspector = new AgentStatusInspection({ bindings: this.options.store,
+        status: new LocalControlService({ conversations: client, bindings: this.options.store, runtimes: this.options.runtimes, lifecycle: this }),
+        authorization: { inspect: async (_secret, _input, read, release, options) => {
+          await client.readAgentContext(record.workspaceId, record.agentIdentityId, input, { signal: options?.signal });
+          const conversation = await client.getConversation(input.conversationId!);
+          const snapshot = await read({ conversationId: conversation.id, workspaceId: conversation.workspaceId, conversation });
+          await this.nativeReadAuthority(record, call.operationId);
+          await client.readAgentContext(record.workspaceId, record.agentIdentityId, input, { signal: options?.signal });
+          options?.signal?.throwIfAborted();
+          release(snapshot);
+        } },
+      });
+      await inspector.inspect("native", { conversationId: input.conversationId }, snapshot => { value = snapshot; }, { signal });
+    } else {
+      value = await this.options.client.readAgentContext(record.workspaceId, record.agentIdentityId, input, { signal });
+    }
+    await this.nativeReadAuthority(record, call.operationId);
+    signal.throwIfAborted();
+    if (await this.nativeBindingAuthority(record, call.operationId) !== admittedScope) throw new Error("Native turn changed during read");
+    if (Buffer.byteLength(JSON.stringify(value), "utf8") > 48 * 1024) throw new Error("Native context response exceeds byte limit");
+    const targets = new Set([record.conversationId]);
+    if (input.conversationId) targets.add(input.conversationId);
+    const result = value as { messages?: Array<{ conversationId: string }>; conversations?: Array<{ id: string }>; threads?: Array<{ id: string }> };
+    for (const message of result.messages ?? []) targets.add(message.conversationId);
+    for (const conversation of [...(result.conversations ?? []), ...(result.threads ?? [])]) targets.add(conversation.id);
+    // The source result may have been held while private caller checks awaited.
+    // Reauthorize its complete bounded target set at the last source release boundary.
+    await this.options.client.authorizeAgentContext(record.workspaceId, record.agentIdentityId, [...targets], { signal });
+    signal.throwIfAborted();
+    if (this.closed || this.quiescing || this.nativeScopes.get(`${record.id}:${record.generation}`) !== admittedScope
+      || !admittedScope.leaseExpiresAt || admittedScope.leaseExpiresAt <= this.now().toISOString()) throw new Error("Native turn retired before release");
+    return value;
   }
 
   private async invokeNativeTask(record: ConversationAgentBindingRecord, call: NativeTaskCall, signal: AbortSignal) {
@@ -2107,6 +2175,9 @@ export class LocalAgentHost {
       { actorIdentityId:task.creatorIdentityId,expectedStates:["pending"],state:"starting" });
     let binding: ConversationAgentBindingRecord | undefined, runtime: LocalManagedRuntimePort | undefined;
     let resultBody: string, completed = false, launchUncertain = false, stopUnconfirmed = false;
+    let focusedNativeKey: string | undefined;
+    let focusedNativeBridge: Awaited<ReturnType<typeof createNativeThreadTools>> | undefined;
+    let nativeLease = false;
     const parentId = child.thread.parentConversationId;
     try {
       const records = await this.options.store.listConversationBindings(child.id);
@@ -2133,12 +2204,14 @@ export class LocalAgentHost {
           ...(agentConfig.modelProvider && agentConfig.modelId ? { model:{provider:agentConfig.modelProvider,id:agentConfig.modelId} } : {}),
           ...(agentConfig.reasoningLevel ? {reasoningLevel:agentConfig.reasoningLevel} : {}),
           ...(agentConfig.skillIds !== undefined ? {skillIds:[...agentConfig.skillIds]} : {}),
+          ...(runtime.configureHostTools ? nativeToolOptions(runtime, false) : {}),
         },ownerId);
         if (started.ownerId !== ownerId) throw new Error("Task owner mismatch");
         try {
           await guard();
           binding = await this.directory.bindAgent({ conversationId:child.id,agentIdentityId:task.agentIdentityId,runtimeAdapter:agentConfig.runtimeAdapter,
-            runtimeSessionId:started.id,runtimeOwnerId:ownerId,conversationSequenceAtActivation:0,contextMode:"with_context",origin:"started",authoredContext:authored.snapshot });
+            runtimeSessionId:started.id,runtimeOwnerId:ownerId,conversationSequenceAtActivation:0,contextMode:"with_context",origin:"started",authoredContext:authored.snapshot,
+            nativeTaskToolVersion: runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined });
           await this.options.store.setCursor(child.id,task.agentIdentityId,0);
           launchUncertain = false;
         } catch (error) { await runtime.forceStopManaged(started.id,ownerId); launchUncertain = false; throw error; }
@@ -2151,14 +2224,38 @@ export class LocalAgentHost {
       if (!binding?.runtimeOwnerId || !runtime?.startTurn || !runtime.turn) throw new Error("Task worker unavailable");
       const owned = binding, worker = runtime;
       const turnId = `focused-task:${child.id}:${task.inputMessageId}`;
+      const leaseMs = this.options.bindingLeaseDurationMs ?? 30_000;
       const current = async () => {
         if (this.closed || this.quiescing) throw new Error("Task host unavailable");
         await guard(); await this.assertConversationAdmission(parentId);
         const fresh = await this.options.store.getBinding(owned.id);
         if (!fresh || fresh.generation !== owned.generation || fresh.state !== "connected" || fresh.runtimeSessionId !== owned.runtimeSessionId
           || fresh.runtimeOwnerId !== owned.runtimeOwnerId) throw new Error("Task binding changed");
+        if (nativeLease) {
+          const now = this.now();
+          if (fresh.leaseOwner !== this.leaseOwner || !fresh.leaseExpiresAt || fresh.leaseExpiresAt <= now.toISOString()) throw new Error("Task lease changed");
+          if (Date.parse(fresh.leaseExpiresAt) - now.getTime() < leaseMs / 2
+            && !await this.options.store.renewBindingLease(owned.id, owned.generation, this.leaseOwner, now.toISOString(), new Date(now.getTime()+leaseMs).toISOString())) throw new Error("Task lease lost");
+        }
       };
       await current();
+      if (worker.configureHostTools) {
+        const now = this.now();
+        const leased = await this.options.store.acquireBindingLease(owned.id, this.leaseOwner, now.toISOString(), new Date(now.getTime()+leaseMs).toISOString(), { generation: owned.generation, state: "connected" });
+        if (!leased) throw new Error("Task lease unavailable");
+        nativeLease = true;
+        focusedNativeKey = `${owned.id}:${owned.generation}`;
+        focusedNativeBridge = await (this.nativeTools ??= createNativeThreadTools());
+        const activation = (await this.options.store.getSessionInspectionRecords(child.workspaceId, child.id, task.agentIdentityId)).activation;
+        const currentContract = activation?.bindingId === owned.id && activation.bindingGeneration === owned.generation
+          && activation.managedSessionId === owned.runtimeSessionId && activation.runtimeOwnerId === owned.runtimeOwnerId
+          && activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION;
+        const target = focusedNativeBridge.register(focusedNativeKey, (call, signal) => this.invokeNativeTool(owned, call, signal), !currentContract);
+        const trigger = child.thread.context.find(message => message.id === task.inputMessageId);
+        if (!trigger) throw new Error("Task root unavailable");
+        this.nativeScopes.set(focusedNativeKey, { operationId: turnId, trigger, verifyFocused: current });
+        await worker.configureHostTools(owned.runtimeSessionId, owned.runtimeOwnerId!, target);
+      }
       // Pin the workspace's normal turn budget for this execution, just as Relay does.
       const timeoutMs = (await this.workspaceTimeoutPolicy(child.workspaceId))?.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
       let turn = await this.withTimeout(worker.turn!(owned.runtimeSessionId,turnId),5000,"Task observation timed out");
@@ -2208,6 +2305,9 @@ export class LocalAgentHost {
         }).catch(() => { stopUnconfirmed = true; });
       }
       resultBody = "The delegated work could not produce a confirmed result. Inspect the child execution/session state before further work. No automatic second execution was started.";
+    } finally {
+      if (focusedNativeKey) { this.nativeScopes.delete(focusedNativeKey); focusedNativeBridge?.revoke(focusedNativeKey); }
+      if (nativeLease && binding) await this.options.store.releaseBindingLease(binding.id, binding.generation, this.leaseOwner);
     }
     const state = launchUncertain ? "starting" : stopUnconfirmed ? "running" : completed ? "completed" : "blocked";
     const retained = await this.options.client.transitionFocusedTask(child.id,{ actorIdentityId:task.creatorIdentityId,
@@ -3118,7 +3218,7 @@ export class LocalAgentHost {
       const recoveryRecord = await this.options.store.getBinding(bindingId);
       if (!recoveryRecord) throw new Error("Agent binding disappeared during attachment");
       const nativeRuntime = this.options.runtimes[recoveryRecord.runtimeAdapter];
-      if (!conversation.thread && recoveryRecord.runtimeOwnerId && nativeRuntime?.configureHostTools && nativeTaskToolOptions(nativeRuntime).hostTools?.length) {
+      if (recoveryRecord.runtimeOwnerId && nativeRuntime?.configureHostTools) {
         const { activation } = await this.options.store.getSessionInspectionRecords(conversation.workspaceId, conversationId, recoveryRecord.agentIdentityId);
         const currentContract = activation?.bindingId === recoveryRecord.id && activation.bindingGeneration === recoveryRecord.generation
           && activation.managedSessionId === recoveryRecord.runtimeSessionId && activation.runtimeOwnerId === recoveryRecord.runtimeOwnerId
@@ -3130,7 +3230,7 @@ export class LocalAgentHost {
             if (this.closed || this.quiescing) return;
             const tools = await (this.nativeTools ??= createNativeThreadTools());
             nativeBridge = tools;
-            const target = tools.register(nativeKey, (call, signal) => this.invokeNativeTask(recoveryRecord, call, signal), !currentContract);
+            const target = tools.register(nativeKey, (call, signal) => this.invokeNativeTool(recoveryRecord, call, signal), !currentContract);
             await nativeRuntime.configureHostTools!(recoveryRecord.runtimeSessionId, recoveryRecord.runtimeOwnerId!, target);
             if (this.closed || this.quiescing) { tools.revoke(nativeKey); return; }
             this.nativeScopes.set(nativeKey, { trigger, operationId });

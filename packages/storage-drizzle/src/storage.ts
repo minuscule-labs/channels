@@ -1,3 +1,5 @@
+import { listAgentConversations, listAgentMessages, listAgentParticipants, admitAgentContext } from "./agent-context.ts";
+import type { AgentConversationQuery, AgentMessageQuery, AgentContextAdmission } from "@minu/channels-core";
 import { mutableDeliveryActor } from "./delivery-authority.ts";
 import { createIntent, readIntent, claimIntent, settleIntent } from "./steering.ts";
 import type { SteeringIntent, SteeringSubmission } from "@minu/channels-core";
@@ -205,6 +207,21 @@ async function admissionWrite<T>(key: string, operation: () => Promise<T>): Prom
 }
 
 export class DrizzleLibSqlConversationStorage implements ConversationStorage, ConversationCursorStore, MessageAdmissionStorage {
+  listAgentConversations(query: AgentConversationQuery) { return listAgentConversations(this.client, query); }
+  listAgentMessages(query: AgentMessageQuery) { return listAgentMessages(this.client, query); }
+  listAgentParticipants(query: Pick<AgentMessageQuery, "workspaceId" | "agentIdentityId" | "conversationId" | "limit">) { return listAgentParticipants(this.client, query); }
+  admitAgentContext(admission: AgentContextAdmission): Promise<boolean> {
+    return admissionWrite(this.storageKey, async () => {
+      const transaction = await this.client.transaction("write");
+      try {
+        const admitted = await admitAgentContext(transaction, admission);
+        if (admitted) await transaction.commit(); else await transaction.rollback();
+        return admitted;
+      } catch (error) { await transaction.rollback().catch(() => undefined); throw error; }
+      finally { transaction.close(); }
+    });
+  }
+
   admitMessages(messages: MessageRevision[]): Promise<boolean> {
     return admissionWrite(this.storageKey, () => this.admitMessagesOnce(messages));
   }
