@@ -1,3 +1,6 @@
+import {useImageContent} from "../lib/image-content";
+import {hostedPage} from "../lib/hosted-scope";
+import {optionalLocalStorage as localStorage} from "../lib/browser-storage";
 import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
 import { agentProfileLabel } from "../lib/agent-profile";
 import type { ConversationMessage, Participant } from "@minu/channels-core/types";
@@ -17,7 +20,7 @@ import {
   submissionMatchesDraft,
   type MessageSubmission,
 } from "../lib/composer";
-import { imageContentUrl, useImageDraft } from "../lib/image-draft";
+import { useImageDraft } from "../lib/image-draft";
 import { mergeMessages } from "../lib/messages";
 import { queryKeys } from "../lib/query-keys";
 import { messageRecipients, readRecipient, readRecipientOverride, recipientStorageKey, writeRecipient, writeRecipientOverride } from "../lib/recipient-selection";
@@ -29,6 +32,11 @@ import { isMacPlatform } from "../lib/search";
 import { attemptUnresolved, composerEnterAction, composerSteering, opensPendingEdit, parseSteeringAttempt, steerShortcutLabel, steeringBlockMessage, workingTarget, type AgentActivityState, type SteeringAttempt } from "../lib/steering";
 import { lookupSteering, performSteering, type SteeringControl } from "../lib/steering-control";
 import { lookupFeedback, receiptFeedback, SendSplitControl, SteeringFeedbackNotice, steeringFeedback, useSteeringEligibility, type SteeringFeedback } from "./steering-controls";
+
+function DraftImagePreview({conversationId,id,preview,filename}:{conversationId:string;id?:string;preview?:string;filename:string}){
+  const {src:content}=useImageContent(conversationId,id);
+  return preview||content ? <img src={preview??content} alt={filename} className="h-20 w-20 rounded border border-[var(--border)] object-cover" /> : <span className="text-xs">{filename}</span>;
+}
 
 interface MentionSuggestion {
   id: string;
@@ -128,7 +136,7 @@ export function ConversationComposer({
     ?? (skill && skillRequest?.publication?.status !== "observed" && skillRequest?.input.arguments === body ? skillRequest.input.to : undefined));
   const [replyTo, setReplyTo] = useState<string | undefined>(() => initialFailure?.input.replyTo);
   const selectedRecipient = storedRecipient ?? defaultRecipientId ?? "";
-  const skillCommand = skill ? undefined : skillsCommand(body);
+  const skillCommand = hostedPage() || skill ? undefined : skillsCommand(body);
   const skillMode = Boolean(skill || skillCommand);
   const recipients = messageRecipients(body, participants, selectedRecipient, manualTargets);
   const targets = recipients.targets;
@@ -136,7 +144,7 @@ export function ConversationComposer({
   skillDraft.current = { actor: activeAuthorId, body, skill, targets };
   const catalog = useQuery({ queryKey: ["skill-catalog", workspaceId, conversationId, activeAuthorId],
     queryFn: () => localControl.getConversationAuthoredSkillCatalog(conversationId),
-    enabled: authorReady && (pickerOpen || Boolean(skill)), retry: false, gcTime: 0, refetchInterval: 5_000 });
+    enabled: !hostedPage() && authorReady && (pickerOpen || Boolean(skill)), retry: false, gcTime: 0, refetchInterval: 5_000 });
   const capabilities = useQuery({ queryKey: queryKeys.localCapabilities(), queryFn: () => localControl.capabilities(), enabled: authorReady, retry: false });
   const currentCatalog = catalog.isError ? undefined : catalog.data;
   const skillEntries = useMemo(() => skillPickerEntries(currentCatalog, skillCommand?.query ?? ""), [currentCatalog, skillCommand?.query]);
@@ -571,9 +579,7 @@ export function ConversationComposer({
         >
           {imageDraft.images.length ? <ul aria-label="Message images" className="flex flex-wrap gap-2 px-3 pt-3">
             {imageDraft.images.map((image) => <li key={image.key} className="relative w-28 rounded border border-[var(--border)] p-1">
-              {image.preview || image.attachment ? <img
-                src={image.preview ?? imageContentUrl(conversationId, image.attachment!.id)}
-                alt={image.filename} className="h-16 w-full rounded object-contain" /> : null}
+              <DraftImagePreview conversationId={conversationId} id={image.attachment?.id} preview={image.preview} filename={image.filename} />
               <span className="block truncate text-[10px]" title={image.filename}>{image.filename}</span>
               {!image.attachment && !image.error ? <LoaderCircle role="status" aria-label={`Uploading ${image.filename}`} className="h-4 w-4 animate-spin" /> : null}
               {image.error ? <span role="alert" className="text-xs text-[var(--danger)]">{image.error}</span> : null}

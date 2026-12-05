@@ -1,3 +1,5 @@
+import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "@minu/channels-relay-storage-drizzle";
+import { createSharedExecutionPolicy } from "../src/shared-execution.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
@@ -17,7 +19,7 @@ async function until(check: () => boolean | Promise<boolean>) {
   const deadline = Date.now()+7000;
   while (!await check()) { assert.ok(Date.now()<deadline,"native condition timed out"); await new Promise(resolve=>setTimeout(resolve,10)); }
 }
-async function fixture(options: { untitled?: boolean; output?: string } = {}) {
+async function fixture(options: { untitled?: boolean; output?: string; sharedExecution?: boolean; childLookup?: { entered(): void; promise: Promise<void> } } = {}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(),"channels-native-task-")));
   const server = await createConversationHttpServer({port:0}); const client = new ConversationClient(server.endpoint,{serviceToken:server.serviceToken});
   const store = new InMemoryRelayBindingStore();
@@ -32,6 +34,7 @@ async function fixture(options: { untitled?: boolean; output?: string } = {}) {
   const starts: ManagedRuntimeStartConfig[] = [], turns = new Map<string,RuntimePortTurn>();
   const sessions = new Map<string,{ownerId:string;status:"idle"|"working"|"offline";messages:RuntimePortMessage[]}>();
   const targets = new Map<string,{origin:string;token:string}>(); const parentResults: unknown[] = [], errors: Error[] = [];
+  let childReads = 0;
   let holdChild = false, holdParent = false, selectedRootMessageId: string | undefined;
   const runtime: LocalManagedRuntimePort = {
     async start(config) { return this.startManaged!(config,"legacy"); },
@@ -45,7 +48,7 @@ async function fixture(options: { untitled?: boolean; output?: string } = {}) {
     async forceStopManaged(id,ownerId) { assert.equal(sessions.get(id)?.ownerId,ownerId); sessions.get(id)!.status="offline"; },
     async suspend(id,ownerId) { assert.equal(sessions.get(id)?.ownerId,ownerId);assert.equal(sessions.get(id)!.status,"idle");sessions.get(id)!.status="offline"; },
     async interrupt(id) { sessions.get(id)!.status="idle"; for(const turn of turns.values())if(turn.status==="running"&&turn.id.includes(parent.id))turn.status="interrupted"; },
-    async turn(_id,turnId) { return turns.get(turnId); },
+    async turn(_id,turnId) { if(turnId.startsWith("focused-task:")) childReads++; if (turnId.startsWith("focused-task:") && options.childLookup) { options.childLookup.entered(); await options.childLookup.promise; } return turns.get(turnId); },
     async startTurn(id,turnId,input) {
       assert.equal(turns.has(turnId),false,"No repeated execution");
       const turn:RuntimePortTurn={id:turnId,input,status:"running",createdAt:now,updatedAt:now}; turns.set(turnId,turn); sessions.get(id)!.status="working";
@@ -65,9 +68,12 @@ async function fixture(options: { untitled?: boolean; output?: string } = {}) {
       return turn;
     },
   };
-  const host = new LocalAgentHost({client,store,runtimes:{fake:runtime},onError:error=>errors.push(error)});
-  return {client,store,owner,agent,parent,host,runtime,starts,turns,sessions,targets,parentResults,errors,setRootMessageId(value:string){selectedRootMessageId=value;},setHoldChild(value:boolean){holdChild=value;},setHoldParent(value:boolean){holdParent=value;},
-    async close(){await host.close();await server.close();await rm(directory,{recursive:true,force:true});}};
+  const privateStore = options.sharedExecution ? await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(join(directory,"private.db")) }) : undefined;
+  const executionPolicy = privateStore ? await createSharedExecutionPolicy({ client, bindingStore: store, store: privateStore.sharedExecution,
+    profiles: [{ workspace: (await store.getWorkspaceConfig(workspace.id))!, agent: (await store.getAgentConfig("agent-config"))!, cwd: directory, label: "Shared native builder" }] }) : undefined;
+  const host = new LocalAgentHost({client,store,runtimes:{fake:runtime},executionPolicy,onError:error=>errors.push(error)});
+  return {client,store,owner,agent,parent,host,runtime,starts,turns,sessions,targets,parentResults,errors,executionPolicy,childReads:()=>childReads,setRootMessageId(value:string){selectedRootMessageId=value;},setHoldChild(value:boolean){holdChild=value;},setHoldParent(value:boolean){holdParent=value;},
+    async close(){await host.close();await privateStore?.close();await server.close();await rm(directory,{recursive:true,force:true});}};
 }
 
 test("native main turn delegates child with normal thread context, publishes one result and continues the original session",{timeout:15000},async()=>{
@@ -227,10 +233,18 @@ test("policy revocation while child runs retains an unreported result and does n
     await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Run task",to:[f.agent.id]});
     await until(()=>[...f.turns.keys()].some(id=>id.startsWith("focused-task:")));
     await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"approval_required");
+    const childTurn=[...f.turns.values()].find(turn=>turn.id.startsWith("focused-task:"))!,observations=f.childReads();
+    await until(()=>f.childReads()>observations);
+    assert.equal(childTurn.status,"running","revocation does not cancel already admitted work during observation");
+    assert.equal((await f.client.listThreads(f.parent.id))[0].thread.task?.resultMessageId,undefined);
+    // Complete the admitted worker explicitly; full policy checks still fence reporting/continuation.
+    childTurn.status="completed";childTurn.response={role:"assistant",content:resultBody};f.sessions.get("session-2")!.status="idle";
     await until(async()=>Boolean((await f.client.listThreads(f.parent.id))[0]?.thread.task?.resultMessageId));
-    const task=(await f.client.listThreads(f.parent.id))[0].thread.task!;
-    assert.equal(task.state,"blocked");assert.equal(task.reportMessageId,undefined);
-    assert.equal(f.starts.length,2);assert.equal(f.sessions.get("session-2")?.status,"offline");
+    const child=(await f.client.listThreads(f.parent.id))[0],task=child.thread.task!;
+    assert.equal(task.state,"completed");assert.equal(task.reportMessageId,undefined);
+    assert.equal((await f.client.listMessages(child.id))[0]?.body,resultBody);
+    assert.equal(f.starts.length,2);assert.equal(f.sessions.get("session-2")?.status,"idle");
+    await until(()=>f.parentResults.length===1);
     assert.equal((await f.client.listMessages(f.parent.id)).some(m=>m.body.includes("View thread")||m.body==="Main continued after child result"),false);
   } finally {await f.close();}
 });
@@ -397,4 +411,51 @@ test("a harness with a documented native maximum receives the tool and callback 
     assert.equal((await f.client.listThreads(f.parent.id)).filter(thread => thread.thread.task).length, 1);
     assert.equal(f.starts[1].hostTools, undefined);
   } finally { await f.close(); }
+});
+
+for (const revoked of [false,true]) test(`shared execution native child ${revoked ? "denies disabled final admission" : "runs default configured profile"}`, {timeout:15000}, async () => {
+  let release!: () => void, entered = false;
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({sharedExecution:true,...(revoked ? {childLookup:{entered(){entered=true;},promise}} : {})});
+  try {
+    await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"allowed");
+    await f.host.startConversationAgent(f.parent.id,f.agent.id,f.owner.id);
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Perform a delegated shared check",to:[f.agent.id]});
+    if (revoked) {
+      await until(()=>entered);
+      const entry = (await f.executionPolicy!.catalog(f.parent.workspaceId,f.owner.id))[0]!;
+      await f.executionPolicy!.changeAvailability({workspaceId:f.parent.workspaceId,configId:entry.configId,actorIdentityId:f.owner.id,
+        expectedRevision:entry.revision,enabled:false});
+      release();
+      await until(async()=> (await f.client.listThreads(f.parent.id)).some(thread=>thread.thread.task?.state==="blocked"));
+      assert.equal([...f.turns.keys()].filter(id=>id.startsWith("focused-task:")).length,0);
+    } else {
+      await until(()=>f.parentResults.length===1);
+      assert.equal((f.parentResults[0] as {state:string}).state,"completed");
+      assert.equal([...f.turns.keys()].filter(id=>id.startsWith("focused-task:")).length,1);
+    }
+    assert.equal(f.starts.length,2);
+  } finally {release();await f.close();}
+});
+
+test("workspace native child progress uses ownership fencing without repeated full policy reads",{timeout:15000},async()=>{
+  const f=await fixture({sharedExecution:true});f.setHoldChild(true);
+  let checks=0;const original=f.executionPolicy!.authorizeBinding.bind(f.executionPolicy!);
+  f.executionPolicy!.authorizeBinding=async(...args)=>{checks++;await original(...args);};
+  try{
+    await f.client.setAgentTaskPolicy(f.parent.id,f.owner.id,"allowed");await f.host.startConversationAgent(f.parent.id,f.agent.id,f.owner.id);
+    await f.client.postMessage(f.parent.id,{participantId:f.owner.id,body:"Observe child progress",to:[f.agent.id]});
+    await until(()=>f.childReads()>=2);const before=f.childReads(),admissions=checks;
+    await until(()=>f.childReads()>=before+3);assert.equal(checks,admissions,"progress observations do not repeat full membership/config/root admission");
+    const entry=(await f.executionPolicy!.catalog(f.parent.workspaceId,f.owner.id))[0]!;
+    await f.executionPolicy!.changeAvailability({workspaceId:f.parent.workspaceId,configId:entry.configId,actorIdentityId:f.owner.id,expectedRevision:entry.revision,enabled:false});
+    const childTurn=[...f.turns.values()].find(turn=>turn.id.startsWith("focused-task:"))!;
+    childTurn.status="completed";childTurn.response={role:"assistant",content:resultBody};f.sessions.get("session-2")!.status="idle";
+    await until(async()=>Boolean((await f.client.listThreads(f.parent.id))[0]?.thread.task?.resultMessageId));
+    const child=(await f.client.listThreads(f.parent.id))[0]!;
+    assert.equal(child.thread.task?.state,"completed");assert.equal((await f.client.listMessages(child.id))[0]?.body,resultBody,"accepted child result remains available");
+    assert.equal(child.thread.task?.reportMessageId,undefined);await until(()=>f.parentResults.length===1);
+    assert.equal((await f.client.listMessages(f.parent.id)).some(message=>message.body==="Main continued after child result"),false);
+    await f.host.stopConversationAgent(f.parent.id,f.agent.id,f.owner.id);
+  }finally{await f.close();}
 });

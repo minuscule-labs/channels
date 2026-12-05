@@ -57,7 +57,7 @@
       "createdAt": "2026-12-01T14:58:47.853Z",
       "updatedAt": "2026-12-01T14:58:47.853Z",
       "code": "MC-01",
-      "status": "In Review",
+      "status": "Done",
       "deps": []
     },
     {
@@ -83,7 +83,7 @@
       "createdAt": "2026-12-01T14:58:50.619Z",
       "updatedAt": "2026-12-01T14:58:50.619Z",
       "code": "MC-03",
-      "status": "In Review",
+      "status": "Done",
       "deps": []
     },
     {
@@ -109,7 +109,7 @@
       "createdAt": "2026-12-01T14:58:53.350Z",
       "updatedAt": "2026-12-01T14:58:53.350Z",
       "code": "MC-05",
-      "status": "Backlog",
+      "status": "Done",
       "deps": []
     },
     {
@@ -121,7 +121,7 @@
       "createdAt": "2026-12-01T14:58:54.581Z",
       "updatedAt": "2026-12-01T14:58:54.581Z",
       "code": "MC-06",
-      "status": "Backlog",
+      "status": "Done",
       "deps": [
         "MC-05"
       ]
@@ -135,7 +135,7 @@
       "createdAt": "2026-12-01T14:58:56.365Z",
       "updatedAt": "2026-12-01T14:58:56.365Z",
       "code": "MC-07",
-      "status": "Backlog",
+      "status": "Done",
       "deps": [
         "MC-05",
         "MC-06"
@@ -452,8 +452,8 @@
       ]
     }
   ],
-  "worktree": "/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/minucrew-hosted",
-  "branch": "codex/minucrew-hosted",
+  "worktree": "/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/crew-hosted-pilot",
+  "branch": "codex/crew-hosted-pilot",
   "workspaceId": "workspace_01a2321f546175bb9396eacb41c39ab5",
   "conversationId": "conversation_01a2321f54717088a454b08f1f339636",
   "ownerIdentityId": "d1c39842-5f5d-444a-8fd6-4a2052a7915c",
@@ -478,5 +478,82 @@
       "id": "identity_056a0e9d11e24423aac27653ff9f7ed9",
       "adapter": "pi"
     }
-  ]
+  ],
+  "historicalSetup": {
+    "worktree": "/Users/davidkennedy/Workspaces/minuscule-labs/worktrees/channels/minucrew-hosted",
+    "branch": "codex/minucrew-hosted",
+    "note": "Original naming/engineering setup preserved; existing native sessions are not retargeted."
+  },
+  "delivery": {
+    "milestone": "first-hosted-pilot",
+    "baseBranch": "main",
+    "baseline": "5a94041a8a5b9b691ccad356c0021b9b2fa5b143",
+    "milestonePullRequest": 152,
+    "workflow": "docs/plans/crew-hosted-pilot/plan.md",
+    "pullRequests": [
+      {
+        "number": 148,
+        "head": "dce144c621924268348525130b47cfa2e280a9ff",
+        "base": "codex/crew-hosted-pilot",
+        "state": "merged",
+        "mergeCommit": "2920450143201ed2648f99e23a4b0375a5d276d7",
+        "ciRun": 46898035853
+      },
+      {
+        "number": 150,
+        "head": "3750fe2e152977b6325d9ba1e737bcf82ab8db0b",
+        "base": "codex/crew-hosted-pilot",
+        "state": "merged",
+        "dependsOn": 148,
+        "mergeCommit": "78d2e3fe742bc38988a80b56c39e8b2a312fba13",
+        "ciRun": 46901192212
+      },
+      {
+        "number": 153,
+        "base": "codex/crew-hosted-pilot",
+        "head": "8a1e10e5f460e82e8294f55b91fbe6c5e9e07db7",
+        "state": "merged",
+        "task": "MC-07",
+        "scope": "request/resource policy only; complete ingress pending",
+        "mergeCommit": "aa110ff3e5289f6b127b580101a2c989b5b288f3",
+        "ciRun": 46904286322
+      },
+      {
+        "number": 154,
+        "base": "codex/crew-hosted-pilot",
+        "implementationCommit": "1d201cae08a0f9d5c360e4583063f453612ddb03",
+        "state": "merged",
+        "task": "MC-07",
+        "scope": "closed hosted collaboration HTTP/SSE",
+        "head": "3674bfb621e0d1c60573a767ec3fdee4ca36caad",
+        "mergeCommit": "9fdffd37e5a883e4d5b2994ce4c6d0a6ba780290",
+        "ciRun": 46950226359,
+        "ciAttempt": 2
+      }
+    ],
+    "milestoneUrl": "https://github.com/minuscule-labs/channels/pull/152",
+    "activeTask": {
+      "code": "MC-07",
+      "branch": "codex/crew-hosted-http",
+      "worktree": "/private/tmp/channels-crew-hosted-http",
+      "scope": "Closed actual-session HTTP/SSE factory and admission/output authorization; execution/deployment separate",
+      "implementationCommit": "1d201cae08a0f9d5c360e4583063f453612ddb03",
+      "pullRequest": 154,
+      "state": "accepted",
+      "plan": "docs/plans/crew-hosted-ingress/http-plan.md",
+      "mergeCommit": "9fdffd37e5a883e4d5b2994ce4c6d0a6ba780290",
+      "head": "3674bfb621e0d1c60573a767ec3fdee4ca36caad"
+    },
+    "acceptedApplicationHead": "9fdffd37e5a883e4d5b2994ce4c6d0a6ba780290",
+    "nextTask": {
+      "code": "MC-08",
+      "state": "Backlog",
+      "scope": "Trusted shared-agent execution grants; then MC-09 hosted service/genuine-agent composition",
+      "noteId": "note_01a2321db617708f8870535d66bbc82f"
+    }
+  },
+  "runtimeCoordination": {
+    "status": "historical-bindings-preserved",
+    "note": "Top-level workspaceId, conversationId, ownerIdentityId and agents identify the original engineering workspace. They are not proof that native sessions use the new integration worktree. Start fresh task sessions in assigned task worktrees; no runtime workspace or live CWD was changed by this workflow migration."
+  }
 }

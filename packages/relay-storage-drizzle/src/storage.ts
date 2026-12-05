@@ -1,3 +1,7 @@
+import { lstat } from "node:fs/promises";
+import { workspaceConfig, agentConfig } from "./configuration-records.ts";
+import { SharedExecutionStorage } from "./shared-execution.ts";
+import { TeamAuthStorage } from "./team-auth-storage.ts";
 import { createClient, type Client, type ResultSet } from "@libsql/client";
 import { randomUUID } from "node:crypto";
 import type {
@@ -41,12 +45,14 @@ import type { SQLiteTransaction } from "drizzle-orm/sqlite-core";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "./schema.ts";
+import { AccountPrincipalStorage } from "./account-principals.ts";
 import { AgentCredentialStorage } from "./agent-credentials.ts";
 
 export interface DrizzleLibSqlRelayStorageOptions {
   /** Private Relay state is local-only and must use a file: libSQL URL. */
   url: string;
   migrationsFolder?: string;
+  existingOnly?: boolean;
 }
 
 export function defaultRelayMigrationsFolder(): string {
@@ -61,46 +67,6 @@ export function localRelayLibSqlUrl(path: string): string {
   return path.startsWith("file:") ? path : `file:${resolve(path)}`;
 }
 
-function workspaceConfig(row: typeof schema.localWorkspaceConfigs.$inferSelect): LocalWorkspaceConfig {
-  let runtimeModelPolicies: Record<string, RuntimeModelRef[]> | undefined;
-  if (row.runtimeModelPolicies) {
-    const parsed: unknown = JSON.parse(row.runtimeModelPolicies);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("Stored Runtime model policies are invalid");
-    }
-    runtimeModelPolicies = parsed as Record<string, RuntimeModelRef[]>;
-  }
-  return {
-    ...row,
-    notesFolderId: row.notesFolderId ?? undefined,
-    idleSleepTimeoutMs: row.idleSleepTimeoutMs ?? undefined,
-    turnTimeoutMs: row.turnTimeoutMs ?? undefined,
-    runtimeModelPolicies,
-  };
-}
-
-function agentConfig(row: typeof schema.workspaceAgentConfigs.$inferSelect): WorkspaceAgentConfig {
-  const parsedSkillIds: unknown = row.skillIds ? JSON.parse(row.skillIds) : undefined;
-  if (parsedSkillIds !== undefined && (!Array.isArray(parsedSkillIds)
-    || parsedSkillIds.some((id) => typeof id !== "string"))) {
-    throw new Error("Stored agent skill ids are invalid");
-  }
-  return {
-    ...row,
-    personaRef: row.personaRef ?? undefined,
-    personaPrompt: row.personaPrompt ?? undefined,
-    runtimeAdapter: row.runtimeAdapter ?? undefined,
-    modelProvider: row.modelProvider ?? undefined,
-    modelId: row.modelId ?? undefined,
-    reasoningLevel: row.reasoningLevel ?? undefined,
-    skillIds: parsedSkillIds as string[] | undefined,
-    accountSkills: row.accountSkills ?? undefined,
-    workspaceSkillIds: row.workspaceSkillIds ?? undefined,
-    handoffSummaryTokens: row.handoffSummaryTokens ?? undefined,
-    recentContextTokens: row.recentContextTokens ?? undefined,
-    recentContextMessages: row.recentContextMessages ?? undefined,
-  };
-}
 
 function binding(row: typeof schema.conversationAgentBindings.$inferSelect): ConversationAgentBindingRecord {
   const { conversationId, ...binding } = row;
@@ -407,12 +373,18 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     return (await this.getConversationCreationSetup(setup.workspaceId, setup.conversationId))!;
   }
 
+  readonly sharedExecution: SharedExecutionStorage;
+  readonly teamAuth: TeamAuthStorage;
+  readonly accountPrincipals: AccountPrincipalStorage;
   readonly agentCredentials: AgentCredentialStorage;
 
   private constructor(
     private readonly client: Client,
     private readonly database: LibSQLDatabase<typeof schema>,
   ) {
+    this.sharedExecution = new SharedExecutionStorage(database);
+    this.teamAuth = new TeamAuthStorage(database);
+    this.accountPrincipals = new AccountPrincipalStorage(database);
     this.agentCredentials = new AgentCredentialStorage(database);
   }
 
@@ -420,15 +392,19 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     if (!options.url.startsWith("file:")) {
       throw new Error("Private Relay storage requires a local file: URL");
     }
+    if (options.existingOnly && !(await lstat(options.url.slice(5))).isFile()) throw new Error("Existing private database required");
     const client = createClient({ url: options.url });
     await client.execute("PRAGMA journal_mode = WAL");
     await client.execute("PRAGMA busy_timeout = 5000");
     await client.execute("PRAGMA foreign_keys = ON");
     const database = drizzle(client, { schema });
-    await migrate(database, {
+    try {
+    if (!options.existingOnly) await migrate(database, {
       migrationsFolder: options.migrationsFolder ?? defaultRelayMigrationsFolder(),
     });
+    else await database.select().from(schema.teamAuthVerifications).limit(0);
     return new DrizzleLibSqlRelayStorage(client, database);
+    } catch (error) { client.close(); throw error; }
   }
 
   async getAuthoredInvocationMessageLink(invocationId: string): Promise<AuthoredInvocationMessageLink | undefined> {

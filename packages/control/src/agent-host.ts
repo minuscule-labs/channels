@@ -1,3 +1,4 @@
+import { SharedExecutionDeniedError, type SharedExecutionPolicy, type SharedExecutionAdmission } from "./shared-execution.ts";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES, validateImageBytes } from "@minu/channels-core/image-validation";
 import { ConversationClient } from "@minu/channels-core/client";
 import type { ConversationMessage, ConversationMetadata, Participant } from "@minu/channels-core";
@@ -176,6 +177,8 @@ interface ConversationRunner {
 }
 
 export interface LocalAgentHostOptions {
+  /** Server composition only. Absence preserves standalone local execution. */
+  executionPolicy?: SharedExecutionPolicy;
   client: ConversationClient;
   store: RelayBindingStore;
   runtimes: Readonly<Record<string, LocalManagedRuntimePort>>;
@@ -826,7 +829,8 @@ export class LocalAgentHost {
         ]);
         const actorMembership = members.find(({ identityId }) => identityId === actorIdentityId);
         if (actor.type !== "human" || actor.status !== "active" || actorMembership?.status !== "active"
-          || (actorMembership.accessRole !== "owner" && actorMembership.accessRole !== "admin")) {
+          || (!this.options.executionPolicy && actorMembership.accessRole !== "owner" && actorMembership.accessRole !== "admin")
+          || (this.options.executionPolicy && !conversation.participants.some(item=>item.id===actorIdentityId && item.status!=="disabled"))) {
           throw new LocalConfigurationRequestError("Workspace owner or admin required", 403, "forbidden");
         }
         const agentMembership = members.find(({ identityId }) => identityId === agentIdentityId);
@@ -876,7 +880,7 @@ export class LocalAgentHost {
           mutationStarted = true;
           observation = this.observeLifecycle(conversation.workspaceId, conversationId, agentIdentityId, "resume", existingBindings[0], undefined, diagnostic);
           observation?.event("resume_requested", "started");
-          const result = await this.attachBinding(conversationId, existingBindings[0].id, true);
+          const result = await this.attachBinding(conversationId, existingBindings[0].id, true, undefined, actorIdentityId);
           if (result !== "attached") {
             observation?.event("resume_requested", "failed", { reasonCode: resumeFailureReason(result) });
             throw new LocalConfigurationRequestError(
@@ -948,7 +952,7 @@ export class LocalAgentHost {
           observation?.event("activation_boundary", "confirmed");
           observation?.event("launch_requested", "started");
           mutationStarted = true;
-          const started = await startRuntimeSession(runtime, {
+          const started = await this.startConfiguredRuntime(conversationId, actorIdentityId, workspaceConfig, agentConfig, runtime, {
             cwd: launch.cwd,
             appendSystemPrompt: this.appendWorkingFolderGuidance(
               agentConfig.personaPrompt, launch.workingFolderGuidance, undefined,
@@ -981,7 +985,7 @@ export class LocalAgentHost {
           bindingId = binding.id;
           observation?.correlate({ targetBinding: { id: binding.id, generation: binding.generation } });
           observation?.event("binding_committed", "confirmed");
-          if (await this.attachBinding(conversationId, binding.id) !== "attached") {
+          if (await this.attachBinding(conversationId, binding.id, false, undefined, actorIdentityId) !== "attached") {
             throw new Error("Agent binding could not be attached to the Conversation Relay");
           }
           observation?.event("route_attached", "confirmed");
@@ -1140,7 +1144,7 @@ export class LocalAgentHost {
         const conversationSequence = messages.at(-1)?.sequence ?? 0;
         observation?.event("activation_boundary", "confirmed");
         observation?.event("launch_requested", "started");
-        const started = await startRuntimeSession(runtime, {
+        const started = await this.startConfiguredRuntime(conversationId, actorIdentityId, context.workspaceConfig, context.agentConfig, runtime, {
           cwd: context.cwd,
           appendSystemPrompt: this.appendWorkingFolderGuidance(
             context.agentConfig.personaPrompt,
@@ -1192,7 +1196,7 @@ export class LocalAgentHost {
           observation?.event("route_detached", "unknown", { reasonCode: "uncertain" });
           this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
         });
-        if (await this.attachBinding(conversationId, replaced.id) !== "attached") {
+        if (await this.attachBinding(conversationId, replaced.id, false, undefined, actorIdentityId) !== "attached") {
           throw new LocalConfigurationRequestError(
             "Replacement Runtime could not be attached; its binding requires reconciliation",
             409,
@@ -1320,9 +1324,9 @@ export class LocalAgentHost {
         observation = this.observeLifecycle(workspaceId, conversationId, agentIdentityId, "reconnect", binding);
         mutationStarted = true;
         if (binding.state === "offline" && binding.runtimeOwnerId) {
-          await this.resumeManagedBinding(binding, observation);
+          await this.resumeManagedBinding(binding, observation, actorIdentityId);
         }
-        const result = await this.attachBinding(conversationId, binding.id);
+        const result = await this.attachBinding(conversationId, binding.id, false, undefined, actorIdentityId);
         if (result !== "attached") {
           observation?.event("resume_requested", "failed", { reasonCode: resumeFailureReason(result) });
           throw new LocalConfigurationRequestError(
@@ -1614,7 +1618,7 @@ export class LocalAgentHost {
           await this.baseContext(conversationId, agentIdentityId, actorIdentityId);
           await this.assertConversationAdmission(conversationId);
           observation?.event("resume_requested", "started");
-          const result = await this.resumeRecoverySession(target, runtime);
+          const result = await this.resumeRecoverySession(target, runtime, actorIdentityId);
           await assertRecovery();
           if (result !== "attached") {
             observation?.event("resume_requested", "failed", { reasonCode: resumeFailureReason(result) });
@@ -1633,7 +1637,7 @@ export class LocalAgentHost {
             const prepared = await this.options.store.completeBindingRecovery(
               target.id, target.generation, recoveryLeaseOwner, sequence, "replacing", this.now().toISOString(),
             );
-            if (!prepared || await this.attachBinding(conversationId, target.id, false, target) !== "attached") {
+            if (!prepared || await this.attachBinding(conversationId, target.id, false, target, actorIdentityId) !== "attached") {
               throw new LocalConfigurationRequestError("Recovered Runtime requires reconciliation", 409, "unavailable");
             }
           }
@@ -1671,7 +1675,7 @@ export class LocalAgentHost {
     });
   }
 
-  private async resumeRecoverySession(binding: ConversationAgentBindingRecord, runtime: LocalManagedRuntimePort): Promise<AttachmentResult> {
+  private async resumeRecoverySession(binding: ConversationAgentBindingRecord, runtime: LocalManagedRuntimePort, actorIdentityId: string): Promise<AttachmentResult> {
     const [config, workspace, inspection] = await Promise.all([
       this.options.store.getAgentConfig(binding.workspaceAgentConfigId),
       this.options.store.getWorkspaceConfig(binding.workspaceId),
@@ -1690,6 +1694,7 @@ export class LocalAgentHost {
     if (session.state === "unavailable") return session.unavailableReason ?? "runtime_uncertain";
     if (!runtime.resume) return "runtime_unavailable";
     try {
+      await this.authorizeSharedBinding(binding, actorIdentityId);
       const resumed = await this.withTimeout(resumeManagedRuntimeSession(runtime, binding.runtimeSessionId, binding.runtimeOwnerId!, { allowStopped: true }),
         this.options.managedSessionWakeTimeoutMs ?? 30_000, "Managed Runtime resume timed out");
       if (resumed.id !== binding.runtimeSessionId || resumed.ownerId !== binding.runtimeOwnerId) return "runtime_uncertain";
@@ -1749,7 +1754,7 @@ export class LocalAgentHost {
     try {
       observation?.event("launch_requested", "started");
       const ownerId = await this.options.store.getOrCreateRuntimeOwnerId();
-      const started = await startRuntimeSession(context.runtime, {
+      const started = await this.startConfiguredRuntime(conversationId, actorIdentityId, context.workspaceConfig, context.agentConfig, context.runtime, {
         cwd: context.cwd,
         appendSystemPrompt: this.appendWorkingFolderGuidance(
           context.agentConfig.personaPrompt, context.workingFolderGuidance, handoff,
@@ -1786,7 +1791,7 @@ export class LocalAgentHost {
         runtimeOwnerId: started.runtimeOwnerId, generation: replaced.generation,
       });
       // The store committed the no-replay boundary atomically with this generation.
-      const result = await this.attachBinding(conversationId, replaced.id);
+      const result = await this.attachBinding(conversationId, replaced.id, false, undefined, actorIdentityId);
       if (result !== "attached") {
         this.handleAttachmentResult(replaced, result, "binding_restore");
         throw new LocalConfigurationRequestError("Recovery replacement requires reconciliation", 409, "unavailable");
@@ -1817,7 +1822,7 @@ export class LocalAgentHost {
       let observation: RecordedOperation | undefined;
       try {
         if (this.closed || this.quiescing) throw new LocalConfigurationRequestError("Agent host is unavailable", 409, "unavailable");
-        const context = await this.baseContext(conversationId, agentIdentityId, actorIdentityId);
+        const context = await this.baseContext(conversationId, agentIdentityId, actorIdentityId, true);
         workspaceId = context.conversation.workspaceId;
         const matches = context.bindings.filter((binding) => binding.agentIdentityId === agentIdentityId);
         if (matches.length !== 1) {
@@ -1972,7 +1977,7 @@ export class LocalAgentHost {
     });
   }
 
-  private async nativeTaskAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
+  private async nativeTaskScope(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
     const scope = this.nativeScopes.get(`${record.id}:${record.generation}`);
     const current = await this.options.store.getBinding(record.id);
     if (this.closed || this.quiescing || !scope || scope.operationId !== operationId
@@ -1980,6 +1985,11 @@ export class LocalAgentHost {
       || !current || current.state !== "connected" || current.generation !== record.generation
       || current.runtimeSessionId !== record.runtimeSessionId || current.runtimeOwnerId !== record.runtimeOwnerId
       || current.leaseOwner !== this.leaseOwner || !current.leaseExpiresAt || current.leaseExpiresAt <= this.now().toISOString()) throw new Error("Native task scope unavailable");
+    return scope.trigger;
+  }
+
+  private async nativeTaskAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
+    const trigger = await this.nativeTaskScope(record, operationId);
     await this.assertConversationAdmission(record.conversationId);
     const [parent, identity, members, configuration, workspace] = await Promise.all([
       this.options.client.getConversation(record.conversationId), this.options.client.getIdentity(record.agentIdentityId),
@@ -1994,17 +2004,20 @@ export class LocalAgentHost {
     const latest = await this.options.store.getBinding(record.id);
     if (!latest || latest.state !== "connected" || latest.generation !== record.generation || latest.runtimeSessionId !== record.runtimeSessionId
       || this.nativeScopes.get(`${record.id}:${record.generation}`)?.operationId !== operationId) throw new Error("Native task scope changed");
-    return scope.trigger;
+    await this.authorizeSharedBinding(latest, record.agentIdentityId);
+    await this.nativeTaskScope(record,operationId);
+    return trigger;
   }
 
   private async invokeNativeTask(record: ConversationAgentBindingRecord, call: NativeTaskCall, signal: AbortSignal) {
-    const guard = async () => { signal.throwIfAborted(); await this.nativeTaskAuthority(record, call.operationId); };
+    const guard = async () => { signal.throwIfAborted(); await this.nativeTaskAuthority(record, call.operationId); signal.throwIfAborted(); };
     const trigger = await this.nativeTaskAuthority(record, call.operationId); signal.throwIfAborted();
     const admitted = await this.exclusive("focused-task-admission",async () => {
       await guard(); if (this.focusedRuns.size >= 4) throw new Error("Focused task capacity reached");
       const child = await this.options.client.createFocusedTask(record.conversationId, { actorIdentityId: record.agentIdentityId,
         agentIdentityId: record.agentIdentityId, rootMessageId: call.rootMessageId ?? trigger.id, requestId: call.requestId, ...(call.title === undefined ? {} : { title: call.title }) });
-      return { completion:this.runFocusedTask(child,guard) };
+      const progress = async () => { signal.throwIfAborted(); await this.nativeTaskScope(record,call.operationId); signal.throwIfAborted(); };
+      return { completion:this.runFocusedTask(child,guard,signal,progress) };
     });
     const result = await admitted.completion;
     await guard(); return { ...result, delivery: result.reportMessageId ? "reported" : "retained",
@@ -2031,6 +2044,8 @@ export class LocalAgentHost {
         if (this.closed || this.quiescing) throw new Error("Task host unavailable");
         await this.baseContext(conversationId,input.agentIdentityId,actorIdentityId);
         if (this.closed || this.quiescing) throw new Error("Task host unavailable");
+      },undefined,async()=>{
+        if(this.closed || this.quiescing || this.conversationAdmissionFences.has(conversationId)) throw new Error("Task host unavailable");
       })
         .catch(() => this.options.onError?.(new Error("Focused task retained an uncertain execution state")));
       return child;
@@ -2078,15 +2093,15 @@ export class LocalAgentHost {
     } finally { releaseAdmission(); }
   }
 
-  private runFocusedTask(child: ConversationThread, guard: () => Promise<void>) {
+  private runFocusedTask(child: ConversationThread, guard: () => Promise<void>, signal?: AbortSignal, progress: () => Promise<void> = guard) {
     const existing = this.focusedRuns.get(child.id); if (existing) return existing;
     if (this.focusedRuns.size >= 4) return Promise.reject(new Error("Task capacity reached; retry original task"));
-    const run = this.executeFocusedTask(child,guard); this.focusedRuns.set(child.id,run);
+    const run = this.executeFocusedTask(child,guard,signal,progress); this.focusedRuns.set(child.id,run);
     void run.finally(() => { if (this.focusedRuns.get(child.id) === run) this.focusedRuns.delete(child.id); }).catch(() => {});
     return run;
   }
 
-  private async executeFocusedTask(child: ConversationThread, guard: () => Promise<void>): Promise<ThreadExecutionReceipt> {
+  private async executeFocusedTask(child: ConversationThread, guard: () => Promise<void>, signal?: AbortSignal, progress: () => Promise<void> = guard): Promise<ThreadExecutionReceipt> {
     let task = (await this.options.client.getConversation(child.id)).thread!.task!;
     const receipt = async (): Promise<ThreadExecutionReceipt> => {
       const message = task.resultMessageId ? (await this.options.client.listMessages(child.id)).find(message => message.id === task.resultMessageId) : undefined;
@@ -2127,14 +2142,15 @@ export class LocalAgentHost {
         const ownerId = await this.options.store.getOrCreateRuntimeOwnerId();
         await guard();
         launchUncertain = true;
-        const started = await runtime.startManaged({ cwd:launch.cwd,
+        const admitted = await this.startConfiguredRuntime(child.id, task.creatorIdentityId, workspaceConfig, agentConfig, runtime, { cwd:launch.cwd,
           appendSystemPrompt:this.appendWorkingFolderGuidance(agentConfig.personaPrompt,launch.workingFolderGuidance,
             undefined,child.thread,authored.guidance),
           ...(agentConfig.modelProvider && agentConfig.modelId ? { model:{provider:agentConfig.modelProvider,id:agentConfig.modelId} } : {}),
           ...(agentConfig.reasoningLevel ? {reasoningLevel:agentConfig.reasoningLevel} : {}),
           ...(agentConfig.skillIds !== undefined ? {skillIds:[...agentConfig.skillIds]} : {}),
-        },ownerId);
-        if (started.ownerId !== ownerId) throw new Error("Task owner mismatch");
+        },ownerId,signal);
+        const started = admitted.session;
+        if (admitted.runtimeOwnerId !== ownerId) throw new Error("Task owner mismatch");
         try {
           await guard();
           binding = await this.directory.bindAgent({ conversationId:child.id,agentIdentityId:task.agentIdentityId,runtimeAdapter:agentConfig.runtimeAdapter,
@@ -2151,12 +2167,15 @@ export class LocalAgentHost {
       if (!binding?.runtimeOwnerId || !runtime?.startTurn || !runtime.turn) throw new Error("Task worker unavailable");
       const owned = binding, worker = runtime;
       const turnId = `focused-task:${child.id}:${task.inputMessageId}`;
-      const current = async () => {
-        if (this.closed || this.quiescing) throw new Error("Task host unavailable");
-        await guard(); await this.assertConversationAdmission(parentId);
+      const current = async (full = true) => {
+        if (this.closed || this.quiescing || signal?.aborted || this.conversationAdmissionFences.has(child.id)
+          || this.conversationAdmissionFences.has(parentId)) throw new Error("Task host unavailable");
+        if (full) { await guard(); await this.assertConversationAdmission(parentId); }
+        else await progress();
         const fresh = await this.options.store.getBinding(owned.id);
         if (!fresh || fresh.generation !== owned.generation || fresh.state !== "connected" || fresh.runtimeSessionId !== owned.runtimeSessionId
-          || fresh.runtimeOwnerId !== owned.runtimeOwnerId) throw new Error("Task binding changed");
+          || fresh.runtimeOwnerId !== owned.runtimeOwnerId || fresh.leaseOwner !== owned.leaseOwner
+          || (fresh.leaseOwner && (!fresh.leaseExpiresAt || fresh.leaseExpiresAt<=this.now().toISOString()))) throw new Error("Task binding changed");
       };
       await current();
       // Pin the workspace's normal turn budget for this execution, just as Relay does.
@@ -2181,16 +2200,19 @@ export class LocalAgentHost {
           }
         }
         await current();
+        await this.authorizeSharedBinding(owned, task.creatorIdentityId);
+        if (this.closed || this.quiescing || signal?.aborted) throw new Error("Task admission canceled");
         turn = await this.withTimeout(worker.startTurn!(owned.runtimeSessionId,turnId,taskSeed(root),images.length ? images : undefined),10000,"Task dispatch uncertain");
       }
       const deadline = timeoutMs === 0 ? Infinity : performance.now()+timeoutMs;
       while (turn.status === "running") {
-        await current(); if (performance.now() >= deadline) throw new Error("Task time budget elapsed");
+        await current(false); if (performance.now() >= deadline) throw new Error("Task time budget elapsed");
         await new Promise(resolve => setTimeout(resolve,250));
         const observed = await this.withTimeout(worker.turn!(owned.runtimeSessionId,turnId),5000,"Task observation timed out");
         if (!observed) throw new Error("Task turn unavailable"); turn = observed;
       }
       if (turn.status !== "completed" || !turn.response?.content) throw new Error("Task did not complete");
+      await current(false);
       // Preserve ordinary final text as the canonical result message; no JSON form is required.
       if (!turn.response.content.trim() || Buffer.byteLength(turn.response.content) > 64 * 1024 || turn.response.content.includes("\0")) throw new Error("Thread result exceeds message bounds");
       resultBody = turn.response.content;
@@ -2514,6 +2536,7 @@ export class LocalAgentHost {
     conversationId: string,
     agentIdentityId: string,
     actorIdentityId: string,
+    participantUse = false,
   ) {
     const conversation = await this.options.client.getConversation(conversationId).catch(() => {
       throw new LocalConfigurationRequestError("Conversation is unavailable", 404, "unavailable");
@@ -2527,7 +2550,8 @@ export class LocalAgentHost {
     ]);
     const actorMembership = members.find(({ identityId }) => identityId === actorIdentityId);
     if (actor.type !== "human" || actor.status !== "active" || actorMembership?.status !== "active"
-      || (actorMembership.accessRole !== "owner" && actorMembership.accessRole !== "admin")) {
+      || (!(participantUse && this.options.executionPolicy) && actorMembership.accessRole !== "owner" && actorMembership.accessRole !== "admin")
+      || (participantUse && this.options.executionPolicy && !conversation.participants.some(item=>item.id===actorIdentityId && item.status!=="disabled"))) {
       throw new LocalConfigurationRequestError("Workspace owner or admin required", 403, "forbidden");
     }
     const agentMembership = members.find(({ identityId }) => identityId === agentIdentityId);
@@ -2637,6 +2661,56 @@ export class LocalAgentHost {
     ].filter((value): value is string => Boolean(value)).join("\n\n") || undefined;
   }
 
+  /** Exact in-process composition check for the closed hosted lifecycle adapter. */
+  assertExecutionComposition(policy: SharedExecutionPolicy): void {
+    if(this.options.executionPolicy!==policy || this.options.client!==policy.client || this.options.store!==policy.bindingStore)throw new Error("Hosted Host composition mismatch");
+  }
+
+  private async authorizeSharedBinding(binding: ConversationAgentBindingRecord | undefined, actorIdentityId?: string): Promise<void> {
+    const policy = this.options.executionPolicy;
+    if (!policy) return;
+    if (!binding || policy.client !== this.options.client || policy.bindingStore !== this.options.store) throw new SharedExecutionDeniedError();
+    await this.withTimeout(policy.authorizeBinding(binding, actorIdentityId), 5_000, "Shared execution authorization timed out");
+    if (this.closed || this.quiescing) throw new SharedExecutionDeniedError();
+  }
+
+  private async startConfiguredRuntime(
+    conversationId: string, actorIdentityId: string, workspace: LocalWorkspaceConfig,
+    agent: WorkspaceAgentConfig, runtime: Parameters<typeof startRuntimeSession>[0],
+    config: ManagedRuntimeStartConfig, ownerId: string, signal?: AbortSignal,
+  ): Promise<Awaited<ReturnType<typeof startRuntimeSession>>> {
+    const policy = this.options.executionPolicy;
+    let admission: SharedExecutionAdmission | undefined;
+    if (policy) {
+      if (policy.client !== this.options.client || policy.bindingStore !== this.options.store
+        || !runtime.startManaged || !agent.runtimeAdapter || this.options.runtimes[agent.runtimeAdapter] !== runtime) throw new SharedExecutionDeniedError();
+      if (config.systemPrompt !== undefined || JSON.stringify(config.model) !== JSON.stringify(agent.modelProvider && agent.modelId ? { provider: agent.modelProvider, id: agent.modelId } : undefined)
+        || config.reasoningLevel !== agent.reasoningLevel || JSON.stringify(config.skillIds) !== JSON.stringify(agent.skillIds)) throw new SharedExecutionDeniedError();
+      admission = await this.withTimeout(policy.authorizeLaunch({ conversationId, actorIdentityId, workspace, agent, cwd: config.cwd }), 5_000, "Shared execution authorization timed out");
+      if (this.closed || this.quiescing) throw new SharedExecutionDeniedError();
+    }
+    signal?.throwIfAborted();
+    const started = await startRuntimeSession(runtime, config, ownerId);
+    if (policy) {
+      try {
+        if (!started.runtimeOwnerId || !admission) throw new SharedExecutionDeniedError();
+        await policy.rememberSession({ runtimeAdapter: agent.runtimeAdapter!, sessionId: started.session.id,
+          ownerId: started.runtimeOwnerId, workspaceId: workspace.workspaceId, configId: agent.id,
+          conversationId, fingerprint:admission.fingerprint,assignmentFingerprint:admission.assignmentFingerprint });
+        // Registration can await storage after native launch. Recheck before the
+        // caller creates/replaces a durable binding; failure cleans up this worker.
+        if ((await this.withTimeout(policy.authorizeLaunch({ conversationId, actorIdentityId, workspace, agent, cwd: config.cwd }),
+          5_000, "Shared execution authorization timed out")).fingerprint !== admission.fingerprint) throw new SharedExecutionDeniedError();
+        signal?.throwIfAborted();
+        if (this.closed || this.quiescing) throw new SharedExecutionDeniedError();
+      } catch (error) {
+        await this.stopRuntimeBestEffort(runtime, started.session.id, started.runtimeOwnerId);
+        throw error;
+      }
+    }
+    return started;
+  }
+
   private async createHandoffBrief(
     runtime: AgentRuntimePort & LocalManagedRuntimePort & Required<Pick<LocalManagedRuntimePort, "start">>,
     cwd: string,
@@ -2644,6 +2718,7 @@ export class LocalAgentHost {
     conversationId: string,
     agentConfig: WorkspaceAgentConfig,
   ): Promise<string | undefined> {
+    if (this.options.executionPolicy) return undefined;
     const limit = agentConfig.handoffSummaryTokens ?? 4_000;
     if (limit === 0) return undefined;
     const source = publicConversationHandoffSource(
@@ -2816,7 +2891,7 @@ export class LocalAgentHost {
     observation?.event("runtime_verified", "confirmed");
   }
 
-  private async resumeManagedBinding(binding: ConversationAgentBindingRecord, observation?: DiagnosticObservation): Promise<boolean> {
+  private async resumeManagedBinding(binding: ConversationAgentBindingRecord, observation?: DiagnosticObservation, actorIdentityId?: string): Promise<boolean> {
     if (binding.runtimeOwnerId === undefined) return false;
     if (!binding.runtimeOwnerId.trim()) throw new Error("Stored Runtime owner scope is invalid");
     const runtime = this.options.runtimes[binding.runtimeAdapter];
@@ -2830,6 +2905,7 @@ export class LocalAgentHost {
     observation?.event("session_verified", "confirmed");
     observation?.event("resume_requested", "started");
     try {
+      await this.authorizeSharedBinding(binding, actorIdentityId);
       const resumed = await this.withTimeout(
         resumeManagedRuntimeSession(runtime, binding.runtimeSessionId, binding.runtimeOwnerId),
         30_000,
@@ -3069,6 +3145,7 @@ export class LocalAgentHost {
     bindingId: string,
     resumePaused = false,
     expectedBinding?: Pick<ConversationAgentBindingRecord, "id" | "generation" | "runtimeSessionId" | "runtimeOwnerId">,
+    actorIdentityId?: string,
   ): Promise<AttachmentResult> {
     const conversation = await this.options.client.getConversation(conversationId);
     if (conversation.thread?.task && (!taskTerminal(conversation.thread.task) || conversation.thread.task.closedAt)) return "lease_unavailable";
@@ -3098,7 +3175,10 @@ export class LocalAgentHost {
     let ownsStartup = false;
     let attached = false;
     try {
+      await this.authorizeSharedBinding(await this.options.store.getBinding(bindingId), actorIdentityId);
       restored = await restoreConversationBindings({
+        actorIdentityId,
+        authorizeExecution: this.options.executionPolicy ? (record, actor) => this.authorizeSharedBinding(record, actor) : undefined,
         client: this.options.client,
         store: this.options.store,
         conversationId,

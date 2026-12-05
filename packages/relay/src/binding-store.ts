@@ -1470,6 +1470,10 @@ export type RestoreBindingOutcome =
   | "session_resume_failed";
 
 export interface RestoreConversationBindingsOptions {
+  /** Explicit initiating actor for this restore only; future wakes use current triggers. */
+  actorIdentityId?: string;
+  /** Hosted admission before native reconnect/resume and final turn dispatch. */
+  authorizeExecution?(binding: ConversationAgentBindingRecord, actorIdentityId?: string): Promise<void>;
   /** Recovery must not attach a replacement generation that appeared after its stop fence. */
   expectedBinding?: Pick<ConversationAgentBindingRecord, "id" | "generation" | "runtimeSessionId" | "runtimeOwnerId">;
   client: ConversationClient;
@@ -1808,6 +1812,7 @@ export async function restoreConversationBindings(
       }
       if (managedSessionState === "active" && runtime.connectManaged) {
         try {
+          await options.authorizeExecution?.(leased, options.actorIdentityId);
           const connected = await withRuntimeTimeout(
             runtime.connectManaged(leased.runtimeSessionId, leased.runtimeOwnerId),
             statusTimeoutMs,
@@ -1828,6 +1833,7 @@ export async function restoreConversationBindings(
         }
         let resumed: { id: string; ownerId: string };
         try {
+          await options.authorizeExecution?.(leased, options.actorIdentityId);
           resumed = await withRuntimeTimeout(
             resumeManagedRuntimeSession(runtime, leased.runtimeSessionId, leased.runtimeOwnerId, { allowStopped: true }),
             resumeTimeoutMs,
@@ -1855,6 +1861,7 @@ export async function restoreConversationBindings(
         try {
           // Resume is idempotent and serialized by Runtime. Calling it for an already-
           // active worker also waits out any interrupted suspend/resume transition.
+          await options.authorizeExecution?.(leased, options.actorIdentityId);
           resumed = await withRuntimeTimeout(
             resumeManagedRuntimeSession(runtime, leased.runtimeSessionId, leased.runtimeOwnerId),
             resumeTimeoutMs,
@@ -1978,6 +1985,7 @@ export async function restoreConversationBindings(
     outcomes.set(connected.id, "attached");
     records.push(connected);
     bindings.push({
+      authorizeExecution: options.authorizeExecution ? actor => options.authorizeExecution!(connected, actor) : undefined,
       participantId: connected.agentIdentityId,
       sessionId: connected.runtimeSessionId,
       runtime,
@@ -2003,7 +2011,7 @@ export async function restoreConversationBindings(
           new Date(checkedAt.getTime() + leaseDurationMs).toISOString(),
         );
       },
-      ensureAwake: connected.runtimeOwnerId ? async () => {
+      ensureAwake: connected.runtimeOwnerId ? async actorIdentityId => {
         const latest = await options.store.getBinding(connected.id);
         if (!latest || latest.generation !== connected.generation
           || latest.runtimeSessionId !== connected.runtimeSessionId
@@ -2054,6 +2062,7 @@ export async function restoreConversationBindings(
           if (!runtime.resume) throw new Error("Managed Runtime resume is unavailable");
           // Runtime serializes idempotent resume with suspend. This is required even
           // when inventory says active because a timed-out suspend may still be settling.
+          await options.authorizeExecution?.(latest, actorIdentityId);
           const resumed = await withRuntimeTimeout(
             resumeManagedRuntimeSession(runtime, latest.runtimeSessionId, ownerId),
             resumeTimeoutMs,

@@ -1,3 +1,4 @@
+import { TeamJoinError, teamJoinFingerprint, validateTeamJoin, type TeamJoinRequest, type TeamJoinResult } from "./team-membership.ts";
 import { compareSearchHits, afterSearchBoundary } from "./search.ts";
 import type { SteeringIntent, SteeringStorage, SteeringIntentResult } from "./steering-storage.ts";
 import type { SteeringSubmission } from "./message-delivery.ts";
@@ -98,7 +99,13 @@ export interface ConversationRosterUpdateResult {
   removedParticipantIds: string[];
 }
 
+export interface TeamWorkspaceRoleChange {
+  workspaceId: string; actorIdentityId: string; targetIdentityId: string;
+  expectedRole: "member" | "admin"; expectedUpdatedAt: string;
+  action: "member" | "admin" | "transfer";
+}
 export interface ConversationStorage extends ConversationCursorStore, MessageAdmissionStorage, SteeringStorage {
+  changeTeamWorkspaceRole(input: TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<boolean>;
   listInbox(identityId: string): Promise<ConversationUnreadSummary[]>;
   listActivity(identityId: string, before?: string, workspaceId?: string, view?: ActivityView): Promise<ActivityPage>;
   /** Read-only. Persisted message rows only (never thread context snapshots), newest first by (createdAt, id). */
@@ -106,6 +113,8 @@ export interface ConversationStorage extends ConversationCursorStore, MessageAdm
   acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number>;
   createIdentity(identity: Identity): Promise<Identity>;
   updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined>;
+  /** Trusted account projection; never changes status, type or public profile. */
+  updateHumanDisplayName(identityId: string, displayName: string, updatedAt: string): Promise<IdentityUpdateResult | undefined>;
   getIdentity(identityId: string): Promise<Identity | undefined>;
   listIdentities(): Promise<Identity[]>;
   createWorkspace(workspace: Workspace): Promise<Workspace>;
@@ -117,6 +126,7 @@ export interface ConversationStorage extends ConversationCursorStore, MessageAdm
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined>;
   getWorkspaceMember(workspaceId: string, identityId: string): Promise<WorkspaceMember | undefined>;
   listWorkspaceMembers(workspaceId: string): Promise<WorkspaceMember[]>;
@@ -204,6 +214,20 @@ function copyConversation(conversation: Conversation): Conversation {
 }
 
 export class InMemoryConversationStorage implements ConversationStorage, ConversationCursorStore {
+  async changeTeamWorkspaceRole(input: TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<boolean> {
+    if (!["admin", "member", "transfer"].includes(input.action) || !["admin", "member"].includes(input.expectedRole) || !Number.isFinite(Date.parse(input.expectedUpdatedAt))) return false;
+    await beforeCommit?.();
+    const actor = this.workspaceMembers.get(`${input.workspaceId}:${input.actorIdentityId}`), target = this.workspaceMembers.get(`${input.workspaceId}:${input.targetIdentityId}`);
+    if (this.workspaces.get(input.workspaceId)?.status !== "active" || input.actorIdentityId === input.targetIdentityId
+      || actor?.status !== "active" || actor.accessRole !== "owner" || target?.status !== "active"
+      || target.accessRole !== input.expectedRole || target.updatedAt !== input.expectedUpdatedAt
+      || !["admin", "member"].includes(target.accessRole)
+      || [input.actorIdentityId, input.targetIdentityId].some(id => this.identities.get(id)?.type !== "human" || this.identities.get(id)?.status !== "active")) return false;
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(actor.updatedAt) + 1, Date.parse(target.updatedAt) + 1)).toISOString();
+    this.workspaceMembers.set(`${input.workspaceId}:${target.identityId}`, { ...target, accessRole: input.action === "transfer" ? "owner" : input.action, updatedAt });
+    if (input.action === "transfer") this.workspaceMembers.set(`${input.workspaceId}:${actor.identityId}`, { ...actor, accessRole: "admin", updatedAt });
+    return true;
+  }
   private mutableDeliveryActor(conversationId: string, actorId: string): boolean {
     const child = this.conversations.get(conversationId);
     const parent = child?.thread ? this.conversations.get(child.thread.parentConversationId) : child;
@@ -413,6 +437,12 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return { ...identity };
   }
 
+  async updateHumanDisplayName(identityId: string, displayName: string, updatedAt: string): Promise<IdentityUpdateResult | undefined> {
+    const identity = this.identities.get(identityId);
+    if (!identity || identity.type !== "human" || identity.status !== "active") return undefined;
+    return this.updateIdentity({ ...identity, displayName, updatedAt });
+  }
+
   async updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined> {
     if (!this.identities.has(identity.id)) return undefined;
     this.identities.set(identity.id, { ...identity });
@@ -458,6 +488,25 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return [...this.workspaces.values()].map((workspace) => ({ ...workspace }));
   }
 
+  private readonly teamJoinReceipts = new Map<string, string>();
+
+  async commitTeamJoin(request: TeamJoinRequest): Promise<TeamJoinResult> {
+    const fingerprint = teamJoinFingerprint(request), key = `${request.member.workspaceId}:${request.member.identityId}`;
+    const previous = this.teamJoinReceipts.get(request.id), existing = this.workspaceMembers.get(key);
+    if (previous !== undefined) {
+      if (previous !== fingerprint) throw new TeamJoinError("conflict");
+      return existing?.status === "active" ? { state: "already-joined", member: { ...existing } } : { state: "removed" };
+    }
+    validateTeamJoin(request, { identity: this.identities.get(request.member.identityId), workspace: this.workspaces.get(request.member.workspaceId),
+      issuer: request.issuerIdentityId ? this.identities.get(request.issuerIdentityId) : undefined,
+      issuerMember: request.issuerIdentityId ? this.workspaceMembers.get(`${request.member.workspaceId}:${request.issuerIdentityId}`) : undefined, member: existing });
+    if (!existing && [...this.workspaceMembers.values()].some(other => other.workspaceId === request.member.workspaceId && other.mentionHandle.toLowerCase() === request.member.mentionHandle.toLowerCase())) throw new TeamJoinError("conflict");
+    if (request.bootstrapWorkspace) this.workspaces.set(request.bootstrapWorkspace.id, { ...request.bootstrapWorkspace });
+    if (!existing) this.workspaceMembers.set(key, { ...request.member });
+    this.teamJoinReceipts.set(request.id, fingerprint);
+    return { state: existing ? "already-joined" : "joined", member: { ...(existing ?? request.member) } };
+  }
+
   async addWorkspaceMember(member: WorkspaceMember): Promise<WorkspaceMember> {
     this.workspaceMembers.set(`${member.workspaceId}:${member.identityId}`, { ...member });
     return { ...member };
@@ -467,9 +516,16 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     const key = `${member.workspaceId}:${member.identityId}`;
     const current = this.workspaceMembers.get(key);
+    if (teamActorIdentityId !== undefined) {
+      const actor = this.workspaceMembers.get(`${member.workspaceId}:${teamActorIdentityId}`), identity = this.identities.get(teamActorIdentityId);
+      if (this.workspaces.get(member.workspaceId)?.status !== "active" || identity?.type !== "human" || identity.status !== "active" || actor?.status !== "active"
+        || !["owner", "admin"].includes(actor.accessRole) || current?.accessRole === "owner" || (actor.accessRole === "admin" && current?.accessRole !== "member")
+        || member.status !== "disabled" || member.accessRole !== current?.accessRole) throw new TeamJoinError("forbidden");
+    }
     if (current?.updatedAt !== expectedUpdatedAt) return undefined;
     if (current.status === "active" && current.accessRole === "owner"
       && (member.status !== "active" || member.accessRole !== "owner")

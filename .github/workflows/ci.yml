@@ -119,6 +119,34 @@ jobs:
         env:
           MINU_TEST_SKILLS_FIXTURE: "1"
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/skills-results.json
+      - name: Verify no-email team access with its isolated production fixture
+        if: matrix.shard == 1
+        run: |
+          pnpm web:build
+          pnpm --filter @minu/channels-web exec playwright test --config team-access.playwright.config.ts --workers=1 --reporter=line,json
+        env:
+          # Keep later-started listeners outside Linux's default automatic client-port range.
+          MINU_TEST_TEAM_PORT: "29432"
+          MINU_TEST_TEAM_FIXTURE_PORT: "29433"
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/team-results.json
+      - name: Verify hosted conversations with its isolated production fixture
+        if: matrix.shard == 2
+        run: |
+          pnpm web:build
+          pnpm --filter @minu/channels-web exec playwright test --config hosted-app.playwright.config.ts --workers=1 --reporter=line,json
+        env:
+          MINU_TEST_HOSTED_PORT: "29542"
+          MINU_TEST_HOSTED_FIXTURE_PORT: "29543"
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/hosted-app-results.json
+      - name: Inspect fixture sockets after browser failure
+        if: ${{ failure() }}
+        run: |
+          if test -r /proc/sys/net/ipv4/ip_local_port_range; then
+            cat /proc/sys/net/ipv4/ip_local_port_range
+          fi
+          if command -v ss >/dev/null 2>&1; then
+            ss -tanp '( sport = :29432 or sport = :29433 or sport = :29542 or sport = :29543 or sport = :59432 or sport = :59433 or sport = :59542 or sport = :59543 )' || true
+          fi
       - name: Upload browser timings and results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

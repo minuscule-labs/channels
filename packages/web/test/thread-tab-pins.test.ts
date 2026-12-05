@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { changeThreadPin, decodeThreadPins, MAX_PINNED_THREADS, readThreadPins, threadPinsKey, writeThreadPin } from "../src/lib/thread-tab-pins";
+import { describe, expect, it, vi } from "vitest";
+import { changeThreadPin, decodeThreadPins, MAX_PINNED_THREADS, readThreadPins, subscribeThreadPins, threadPinsKey, writeThreadPin } from "../src/lib/thread-tab-pins";
+import * as hostedScope from "../src/lib/hosted-scope";
 import { closeWorkTab, mergePinnedThreadTabs, openWorkTab, restoreWorkTabs, type ThreadWorkTab, type WorkTabsState } from "../src/lib/work-surfaces";
 import { conversationThreadSearch } from "../src/lib/thread-selection";
 
@@ -52,6 +53,21 @@ describe("workspace/user pin preferences", () => {
     expect(readThreadPins(threadPinsKey("other", "owner"))).toEqual([]);
     expect(readThreadPins(threadPinsKey("workspace", "other"))).toEqual([]);
     writeThreadPin(key, thread("memory"), false);
+  });
+  it("accepts sibling-tab storage events only for the current authority namespace", () => {
+    const target = new EventTarget(), key = threadPinsKey("hosted-workspace", "hosted-human");
+    vi.stubGlobal("window", target);
+    const scope = vi.spyOn(hostedScope, "privateStorageKey").mockImplementation(key => `current-authority:${key}`);
+    const updates: ThreadWorkTab[][] = [], unsubscribe = subscribeThreadPins(key, pins => updates.push(pins));
+    const publish = (key: string | null, newValue: string | null) => target.dispatchEvent(Object.assign(new Event("storage"), { key, newValue }));
+    try {
+      const value = JSON.stringify([thread("shared")]);
+      publish(`other-authority:${key}`, value); publish(key, value);
+      expect(updates).toEqual([]);
+      publish(`current-authority:${key}`, value);
+      expect(updates.at(-1)?.map(pin => pin.threadId)).toEqual(["shared"]);
+      publish(null, null); expect(updates.at(-1)).toEqual([]);
+    } finally { unsubscribe(); scope.mockRestore(); vi.unstubAllGlobals(); }
   });
 });
 

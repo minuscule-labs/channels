@@ -253,3 +253,8 @@ export const conversationAttachments = sqliteTable(
     ),
   ],
 );
+
+export const teamJoinReceipts = sqliteTable("team_join_receipts", {
+  id: text("id").primaryKey(),
+  request: text("request").notNull(),
+});

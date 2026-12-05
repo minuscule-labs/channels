@@ -1,3 +1,4 @@
+import {privateStorageKey} from "./hosted-scope";
 import type { EffectiveConversationLifecycle } from "@minu/channels-core/types";
 
 const MAX_SNOOZE_CHECK_MS = 24 * 60 * 60_000;
@@ -9,7 +10,7 @@ export function snoozeRefetchInterval(lifecycle: EffectiveConversationLifecycle 
 }
 
 function lifecycleChannel(identityId: string): BroadcastChannel | undefined {
-  return typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(`minu-channels:lifecycle:${identityId}`);
+  return typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(privateStorageKey(`minu-channels:lifecycle:${identityId}`));
 }
 
 /** Notify only after a successful mutation; peers refetch rather than trust shared state. */

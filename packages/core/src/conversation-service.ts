@@ -312,7 +312,8 @@ export class ConversationService {
     return { items, ...(hits.length > size ? { nextCursor: searchCursor(fingerprint, items.at(-1)!, filters.sort) } : {}) };
   }
 
-  async acknowledgeRead(conversationId: string, identityId: string, sequence: number): Promise<number> {
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
+  async acknowledgeRead(conversationId: string, identityId: string, sequence: number, admit?: () => Promise<void>): Promise<number> {
     await this.assertInboxHuman(identityId);
     const conversation = await this.getConversationMetadata(conversationId);
     const member = await this.storage.getWorkspaceMember(conversation.workspaceId, identityId);
@@ -323,6 +324,7 @@ export class ConversationService {
     if (sequence > 0 && (await this.storage.listMessages(conversationId, { afterSequence: sequence - 1, limit: 1 }))?.[0]?.sequence !== sequence) {
       throw new ConversationValidationError("Read sequence must identify a persisted message");
     }
+    await admit?.();
     const readSequence = await this.storage.acknowledgeRead(conversationId, identityId, sequence);
     for (const listener of this.inboxListeners.get(identityId) ?? []) listener();
     return readSequence;
@@ -387,16 +389,18 @@ export class ConversationService {
       ?? (storage instanceof InMemoryConversationStorage ? new InMemoryAttachmentContentStore() : undefined);
   }
 
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
   async uploadAttachment(
     conversationId: string,
     participantId: string,
     filename: string,
     claimedMimeType: string,
     bytes: Uint8Array,
+    admit?: () => Promise<void>,
   ): Promise<MessageAttachment> {
     return this.withConversationMessageAdmission(conversationId, () => this.serializeConversation(
       conversationId,
-      () => this.uploadAttachmentOnce(conversationId, participantId, filename, claimedMimeType, bytes),
+      async () => { await admit?.(); return this.uploadAttachmentOnce(conversationId, participantId, filename, claimedMimeType, bytes, admit); },
     ));
   }
 
@@ -406,6 +410,7 @@ export class ConversationService {
     filename: string,
     claimedMimeType: string,
     bytes: Uint8Array,
+    admit?: () => Promise<void>,
   ): Promise<MessageAttachment> {
     if (!this.attachmentContentStore) throw new ConversationAttachmentStorageError("Image storage is not configured");
     const conversation = await this.storage.getConversation(conversationId);
@@ -439,10 +444,17 @@ export class ConversationService {
       status: "staged",
       createdAt: new Date().toISOString(),
     };
+    await admit?.();
     try {
       await this.attachmentContentStore.put(id, bytes);
     } catch {
       throw new ConversationAttachmentStorageError("Image content could not be stored");
+    }
+    try {
+      await admit?.();
+    } catch (error) {
+      await this.attachmentContentStore.delete(id).catch(() => undefined);
+      throw error;
     }
     try {
       await this.storage.stageAttachment(attachment);
@@ -571,10 +583,31 @@ export class ConversationService {
     return result.identity;
   }
 
+  /** Trusted account projection only; never exposed through the identity mutation HTTP endpoint. */
+  async projectHumanDisplayName(identityId: string, displayName: string): Promise<void> {
+    const identity = await this.storage.getIdentity(identityId);
+    if (!identity || identity.type !== "human" || identity.status !== "active") throw new ConversationValidationError("Human account is unavailable");
+    if (identity.displayName === displayName) return;
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(identity.updatedAt) + 1)).toISOString();
+    const result = await this.storage.updateHumanDisplayName(identityId, displayName, updatedAt);
+    if (!result) throw new ConversationValidationError("Human account is unavailable");
+    for (const roster of result.rosters) for (const listener of this.listeners.get(roster.conversationId) ?? []) listener({
+      id: createResourceId("event"), type: "roster.updated", conversationId: roster.conversationId,
+      rosterRevision: roster.rosterRevision, createdAt: updatedAt,
+    });
+  }
+
   async getIdentity(identityId: string): Promise<Identity> {
     const identity = await this.storage.getIdentity(identityId);
     if (!identity) throw new ConversationNotFoundError(`Identity not found: ${identityId}`);
     return identity;
+  }
+
+  /** Trusted Team composition only; no generic Core HTTP role endpoint. */
+  async changeTeamWorkspaceRole(input: import("./storage.ts").TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<void> {
+    if (!["member", "admin", "transfer"].includes(input.action) || !["member", "admin"].includes(input.expectedRole)
+      || !Number.isFinite(Date.parse(input.expectedUpdatedAt))) throw new ConversationValidationError("Invalid Team role change");
+    if (!await this.storage.changeTeamWorkspaceRole(input, beforeCommit)) throw new ConversationConflictError("Workspace role or access changed; refresh before continuing");
   }
 
   async listIdentities(): Promise<Identity[]> {
@@ -694,11 +727,15 @@ export class ConversationService {
     return await this.storage.listWorkspaceMembers(workspaceId);
   }
 
+  /** Trusted admission guards are repeatable; the final check precedes the membership storage mutation. */
   async updateWorkspaceMember(
     workspaceId: string,
     identityId: string,
     input: UpdateWorkspaceMemberInput,
+    teamPolicy = false,
+    admit?: () => Promise<void>,
   ): Promise<WorkspaceMember> {
+    await admit?.();
     const workspace = await this.getWorkspace(workspaceId);
     if (workspace.status !== "active") throw new ConversationValidationError("Workspace is archived");
     if (!input || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
@@ -788,6 +825,7 @@ export class ConversationService {
     };
     let result: WorkspaceMemberUpdateResult | undefined;
     try {
+      await admit?.();
       result = await this.storage.updateWorkspaceMember(member, {
         id: identity.id,
         handle: member.mentionHandle,
@@ -796,7 +834,7 @@ export class ConversationService {
         role: member.roleLabel,
         profile: member.profileOverride ?? identity.publicProfile,
         status: member.status,
-      }, target.updatedAt);
+      }, target.updatedAt, teamPolicy ? input.actorIdentityId : undefined);
     } catch (error) {
       if (error instanceof Error && error.message.includes("retain an active owner")) {
         throw new ConversationValidationError("A Workspace must retain an active owner");
@@ -832,8 +870,10 @@ export class ConversationService {
     }));
   }
 
-  async createThread(conversationId: string, input: CreateThreadInput): Promise<ConversationThread> {
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
+  async createThread(conversationId: string, input: CreateThreadInput, admit?: () => Promise<void>): Promise<ConversationThread> {
     return this.withConversationMessageAdmission(conversationId, () => this.serializeConversation(conversationId, async () => {
+      await admit?.();
       const parent = await this.getConversation(conversationId);
       if (parent.thread) throw new ConversationValidationError("Nested threads are not supported");
       await this.assertConversationMutable(conversationId);
@@ -850,6 +890,7 @@ export class ConversationService {
       const context = threadContext(parent, root.id);
       if (input.administratorAdmission && (typeof input.administratorAdmission.workspaceId !== "string"
         || typeof input.administratorAdmission.expiresAt !== "string")) throw new ConversationValidationError("Invalid thread admission");
+      await admit?.();
       const committed = await this.storage.commitHumanThread({
         id: createResourceId("conversation"),
         workspaceId: parent.workspaceId,
@@ -1014,16 +1055,18 @@ export class ConversationService {
   async updateConversationLifecycle(
     conversationId: string,
     input: UpdateConversationLifecycleInput,
+    admit?: () => Promise<void>,
   ): Promise<EffectiveConversationLifecycle> {
     return await this.serializeConversation(
       conversationId,
-      () => this.updateConversationLifecycleOnce(conversationId, input),
+      () => this.updateConversationLifecycleOnce(conversationId, input, admit),
     );
   }
 
   private async updateConversationLifecycleOnce(
     conversationId: string,
     input: UpdateConversationLifecycleInput,
+    admit?: () => Promise<void>,
   ): Promise<EffectiveConversationLifecycle> {
     const conversation = await this.getConversationMetadata(conversationId);
     if (conversation.thread) throw new ConversationValidationError("Threads inherit the parent Conversation lifecycle");
@@ -1075,6 +1118,7 @@ export class ConversationService {
         updatedAt: now,
       };
     }
+    await admit?.();
     const saved = await this.storage.putConversationLifecycle(lifecycle);
     const event: ConversationEvent = {
       id: createResourceId("event"),
@@ -1156,13 +1200,14 @@ export class ConversationService {
     return await this.storage.listWorkspaceConversationFolders(workspaceId);
   }
 
-  async createWorkspaceFolder(workspaceId: string, input: CreateConversationFolderInput): Promise<ConversationFolder> {
+  async createWorkspaceFolder(workspaceId: string, input: CreateConversationFolderInput, admit?: () => Promise<void>): Promise<ConversationFolder> {
     const name = folderMutationName(input);
     const workspace = await this.getWorkspace(workspaceId);
     if (workspace.status !== "active") throw new ConversationValidationError("Workspace is archived");
     await this.assertWorkspaceAdministrator(workspaceId, input.actorIdentityId);
     const timestamp = new Date().toISOString();
     try {
+      await admit?.();
       return await this.storage.createConversationFolder({
         id: createResourceId("folder"), workspaceId, name, createdAt: timestamp, updatedAt: timestamp,
       });
@@ -1172,13 +1217,14 @@ export class ConversationService {
     }
   }
 
-  async updateWorkspaceFolder(workspaceId: string, folderId: string, input: UpdateConversationFolderInput): Promise<ConversationFolder> {
+  async updateWorkspaceFolder(workspaceId: string, folderId: string, input: UpdateConversationFolderInput, admit?: () => Promise<void>): Promise<ConversationFolder> {
     const name = folderMutationName(input);
     const workspace = await this.getWorkspace(workspaceId);
     if (workspace.status !== "active") throw new ConversationValidationError("Workspace is archived");
     await this.assertWorkspaceAdministrator(workspaceId, input.actorIdentityId);
     await this.resolveWorkspaceFolder(workspaceId, folderId);
     try {
+      await admit?.();
       const updated = await this.storage.updateConversationFolderName(folderId, name, new Date().toISOString());
       if (!updated) throw new ConversationNotFoundError(`Folder not found: ${folderId}`);
       return updated;
@@ -1188,7 +1234,7 @@ export class ConversationService {
     }
   }
 
-  async assignConversationFolder(conversationId: string, input: AssignConversationFolderInput): Promise<ConversationMetadata> {
+  async assignConversationFolder(conversationId: string, input: AssignConversationFolderInput, admit?: () => Promise<void>): Promise<ConversationMetadata> {
     return await this.serializeConversation(conversationId, async () => {
       if (!input || typeof input !== "object" || Array.isArray(input)
         || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
@@ -1206,6 +1252,7 @@ export class ConversationService {
       if (conversation.thread) throw new ConversationValidationError("Threads inherit parent Conversation organization");
       if (folderId !== null) await this.resolveWorkspaceFolder(conversation.workspaceId, folderId);
       if ((conversation.folderId ?? null) === folderId) return conversation;
+      await admit?.();
       const updated = await this.storage.assignConversationFolder(conversationId, folderId);
       if (!updated) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
       this.notifyConversationUpdated(conversationId);
@@ -1213,7 +1260,8 @@ export class ConversationService {
     });
   }
 
-  async createConversation(input: CreateConversationInput): Promise<Conversation> {
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
+  async createConversation(input: CreateConversationInput, admit?: () => Promise<void>): Promise<Conversation> {
     if (!input || typeof input !== "object" || Array.isArray(input)
       || (input.participantIds === undefined && input.participants === undefined)) {
       throw new ConversationValidationError("participantIds must be an array");
@@ -1263,6 +1311,7 @@ export class ConversationService {
       if (input.workspaceId && input.workspaceId !== LEGACY_WORKSPACE_ID) {
         throw new ConversationValidationError("legacy participants cannot be used with an explicit Workspace");
       }
+      await admit?.();
       const legacy = input.participants!.map(validateParticipant);
       // Legacy participant ids become mention handles, bypassing addWorkspaceMember.
       for (const participant of legacy) assertUnreservedMentionHandle(participant.id);
@@ -1320,6 +1369,7 @@ export class ConversationService {
     if (input.id !== undefined && (await this.storage.getConversationDeletionReceipt(input.id) || await this.storage.getConversationMetadata(input.id))) {
       throw new ConversationConflictError(`Conversation id already exists: ${input.id}`);
     }
+    await admit?.();
     return await this.storage.createConversation({
       id: conversationId,
       workspaceId: workspaceId!,
@@ -1379,14 +1429,14 @@ export class ConversationService {
     for (const listeners of this.inboxListeners.values()) for (const listener of listeners) listener();
   }
 
-  async updateConversation(conversationId: string, input: UpdateConversationInput): Promise<ConversationMetadata> {
+  async updateConversation(conversationId: string, input: UpdateConversationInput, admit?: () => Promise<void>): Promise<ConversationMetadata> {
     return await this.serializeConversation(
       conversationId,
-      () => this.updateConversationOnce(conversationId, input),
+      () => this.updateConversationOnce(conversationId, input, admit),
     );
   }
 
-  private async updateConversationOnce(conversationId: string, input: UpdateConversationInput): Promise<ConversationMetadata> {
+  private async updateConversationOnce(conversationId: string, input: UpdateConversationInput, admit?: () => Promise<void>): Promise<ConversationMetadata> {
     if (!input || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
       throw new ConversationValidationError("actorIdentityId is required");
     }
@@ -1403,6 +1453,7 @@ export class ConversationService {
     await this.assertConversationMutable(conversationId);
     await this.assertWorkspaceAdministrator(conversation.workspaceId, input.actorIdentityId);
     if (conversation.thread) throw new ConversationValidationError("Threads inherit parent Conversation administration");
+    await admit?.();
     const updated = await this.storage.updateConversationName(conversationId, name);
     if (!updated) throw new ConversationNotFoundError(`Conversation not found: ${conversationId}`);
     const event: ConversationEvent = {
@@ -1418,16 +1469,18 @@ export class ConversationService {
   async updateConversationParticipants(
     conversationId: string,
     input: UpdateConversationParticipantsInput,
+    admit?: () => Promise<void>,
   ): Promise<ConversationMetadata> {
     return await this.serializeConversation(
       conversationId,
-      () => this.updateConversationParticipantsOnce(conversationId, input),
+      () => this.updateConversationParticipantsOnce(conversationId, input, admit),
     );
   }
 
   private async updateConversationParticipantsOnce(
     conversationId: string,
     input: UpdateConversationParticipantsInput,
+    admit?: () => Promise<void>,
   ): Promise<ConversationMetadata> {
     if (!input || typeof input.actorIdentityId !== "string" || !input.actorIdentityId.trim()) {
       throw new ConversationValidationError("actorIdentityId is required");
@@ -1452,6 +1505,7 @@ export class ConversationService {
       input.participantIds,
     );
     const updatedAt = new Date().toISOString();
+    await admit?.();
     const result = await this.storage.replaceConversationParticipants(
       conversationId,
       participants,
@@ -1574,14 +1628,16 @@ export class ConversationService {
     }
   }
 
+  /** Trusted admission is a repeatable guard: queue-entry checks are provisional; the final pre-write check admits the effect. */
   async createMessage(
     conversationId: string,
     input: CreateMessageInput,
     idempotencyKey?: string,
+    admit?: () => Promise<void>,
   ): Promise<ConversationMessage> {
     return this.withConversationMessageAdmission(conversationId, () => this.serializeConversation(
       conversationId,
-      () => this.createMessageOnce(conversationId, input, idempotencyKey),
+      () => this.createMessageOnce(conversationId, input, idempotencyKey, admit),
     ));
   }
 
@@ -1589,7 +1645,9 @@ export class ConversationService {
     conversationId: string,
     input: CreateMessageInput,
     idempotencyKey?: string,
+    admit?: () => Promise<void>,
   ): Promise<ConversationMessage> {
+    await admit?.();
     const validatedKey = validateIdempotencyKey(idempotencyKey);
     if (input?.id !== undefined && (!isResourceId(input.id, "message") || validatedKey === undefined)) {
       throw new ConversationValidationError("A caller-stable message ID requires a valid message ID and idempotency key");
@@ -1659,6 +1717,7 @@ export class ConversationService {
     };
     let result: MessageCommitResult;
     try {
+      await admit?.();
       result = validatedKey === undefined
         ? { message: await this.storage.appendMessage(pendingMessage, attachmentIds), outcome: "created" as const }
         : await this.storage.commitMessage(

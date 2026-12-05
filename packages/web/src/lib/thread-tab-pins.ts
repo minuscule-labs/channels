@@ -1,4 +1,5 @@
 import { optionalLocalStorage } from "./browser-storage";
+import { privateStorageKey } from "./hosted-scope";
 import { decodeThreadWorkTab, type ThreadWorkTab } from "./work-surfaces";
 
 export const MAX_PINNED_THREADS = 8;
@@ -43,7 +44,7 @@ export function writeThreadPin(key: string, tab: ThreadWorkTab, pinned: boolean)
 export function subscribeThreadPins(key: string, changed: (pins: ThreadWorkTab[]) => void): () => void {
   const local = (event: Event) => { if ((event as CustomEvent<{ key: string }>).detail?.key === key) changed(readThreadPins(key)); };
   const remote = (event: StorageEvent) => {
-    if (event.key !== key && event.key !== null) return;
+    if (event.key !== privateStorageKey(key) && event.key !== null) return;
     memory.set(key, decodeThreadPins(event.key === null ? null : event.newValue));
     changed(readThreadPins(key));
   };

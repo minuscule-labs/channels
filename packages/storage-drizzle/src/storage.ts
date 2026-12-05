@@ -1,3 +1,4 @@
+import { TeamJoinError, teamJoinFingerprint, validateTeamJoin, type TeamJoinRequest, type TeamJoinResult } from "@minu/channels-core";
 import { mutableDeliveryActor } from "./delivery-authority.ts";
 import { createIntent, readIntent, claimIntent, settleIntent } from "./steering.ts";
 import type { SteeringIntent, SteeringSubmission } from "@minu/channels-core";
@@ -7,7 +8,7 @@ import { listInbox, listActivity } from "./inbox.ts";
 import { backfillMessageSearchText, searchMessages } from "./search.ts";
 import { createClient, LibsqlError, type Client } from "@libsql/client";
 import { assertConversationLifecycle, foldSearchText, ConversationMessageIdConflictError, ConversationAttachmentUnavailableError, ConversationFolderConflictError, ConversationThreadUnavailableError, ConversationResponseRetiredError, normalizeConversationFolderName } from "@minu/channels-core";
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, mkdir, lstat } from "node:fs/promises";
 import type {
   Conversation,
   MessageRevision,
@@ -22,6 +23,7 @@ import type {
   ConversationThread,
   ConversationRosterUpdateResult,
   ConversationStorage,
+  TeamWorkspaceRoleChange,
   Identity,
   IdentityUpdateResult,
   HumanThreadCommitOptions,
@@ -84,6 +86,8 @@ function conversationFolder(row: typeof schema.conversationFolders.$inferSelect)
 export interface DrizzleLibSqlStorageOptions {
   url: string;
   authToken?: string;
+  /** Offline operator use: existing local schema only; no migration or search backfill. */
+  existingOnly?: boolean;
   migrationsFolder?: string;
 }
 
@@ -205,6 +209,23 @@ async function admissionWrite<T>(key: string, operation: () => Promise<T>): Prom
 }
 
 export class DrizzleLibSqlConversationStorage implements ConversationStorage, ConversationCursorStore, MessageAdmissionStorage {
+  async changeTeamWorkspaceRole(input: TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<boolean> {
+    if (!["admin", "member", "transfer"].includes(input.action) || !["admin", "member"].includes(input.expectedRole) || !Number.isFinite(Date.parse(input.expectedUpdatedAt))) return false;
+    return this.database.transaction(async tx => {
+      const [workspace] = await tx.select().from(schema.workspaces).where(eq(schema.workspaces.id, input.workspaceId)).limit(1);
+      const members = await tx.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, input.workspaceId), inArray(schema.workspaceMembers.identityId, [input.actorIdentityId, input.targetIdentityId])));
+      const identities = await tx.select().from(schema.identities).where(inArray(schema.identities.id, [input.actorIdentityId, input.targetIdentityId]));
+      const actor = members.find(row => row.identityId === input.actorIdentityId), target = members.find(row => row.identityId === input.targetIdentityId);
+      if (workspace?.status !== "active" || input.actorIdentityId === input.targetIdentityId || actor?.status !== "active" || actor.accessRole !== "owner"
+        || target?.status !== "active" || target.accessRole !== input.expectedRole || target.updatedAt !== input.expectedUpdatedAt
+        || !["admin", "member"].includes(target.accessRole) || identities.length !== 2 || identities.some(row => row.type !== "human" || row.status !== "active")) return false;
+      await beforeCommit?.();
+      const updatedAt = new Date(Math.max(Date.now(), Date.parse(actor.updatedAt) + 1, Date.parse(target.updatedAt) + 1)).toISOString();
+      await tx.update(schema.workspaceMembers).set({ accessRole: input.action === "transfer" ? "owner" : input.action, updatedAt }).where(and(eq(schema.workspaceMembers.workspaceId, input.workspaceId), eq(schema.workspaceMembers.identityId, input.targetIdentityId)));
+      if (input.action === "transfer") await tx.update(schema.workspaceMembers).set({ accessRole: "admin", updatedAt }).where(and(eq(schema.workspaceMembers.workspaceId, input.workspaceId), eq(schema.workspaceMembers.identityId, input.actorIdentityId)));
+      return true;
+    }, { behavior: "immediate" });
+  }
   admitMessages(messages: MessageRevision[]): Promise<boolean> {
     return admissionWrite(this.storageKey, () => this.admitMessagesOnce(messages));
   }
@@ -291,6 +312,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
   ) {}
 
   static async open(options: DrizzleLibSqlStorageOptions): Promise<DrizzleLibSqlConversationStorage> {
+    if (options.existingOnly && (!options.url.startsWith("file:") || !(await lstat(options.url.slice(5))).isFile())) throw new Error("Existing local database required");
     const client = createClient({ url: options.url, authToken: options.authToken });
     if (options.url.startsWith("file:")) {
       await client.execute("PRAGMA journal_mode = WAL");
@@ -298,11 +320,13 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     }
     const database = drizzle(client, { schema });
     try {
+      if (!options.existingOnly) {
       await migrate(database, {
         migrationsFolder: options.migrationsFolder ?? defaultConversationMigrationsFolder(),
       });
       // Completes before the storage is usable, so search never serves upgrade rows with ASCII-only folding.
       await backfillMessageSearchText(client);
+      } else await database.select().from(schema.identities).limit(0);
       return new DrizzleLibSqlConversationStorage(client, database, options.url);
     } catch (error) {
       client.close();
@@ -315,14 +339,20 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     return { ...identity };
   }
 
-  async updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined> {
+  async updateHumanDisplayName(identityId: string, displayName: string, updatedAt: string): Promise<IdentityUpdateResult | undefined> {
+    return this.writeIdentity({ id: identityId, displayName, updatedAt } as Identity, true);
+  }
+
+  async updateIdentity(identity: Identity): Promise<IdentityUpdateResult | undefined> { return this.writeIdentity(identity); }
+
+  private async writeIdentity(identity: Identity, humanNameOnly = false): Promise<IdentityUpdateResult | undefined> {
     return await this.database.transaction(async (transaction) => {
-      const [updated] = await transaction.update(schema.identities).set({
+      const [updated] = await transaction.update(schema.identities).set(humanNameOnly ? { displayName: identity.displayName, updatedAt: identity.updatedAt } : {
         displayName: identity.displayName,
         publicProfile: identity.publicProfile,
         status: identity.status,
         updatedAt: identity.updatedAt,
-      }).where(eq(schema.identities.id, identity.id)).returning();
+      }).where(and(eq(schema.identities.id, identity.id), ...(humanNameOnly ? [eq(schema.identities.type, "human"), eq(schema.identities.status, "active")] : []))).returning();
       if (!updated) return undefined;
       const affected = await transaction.select({ conversationId: schema.participants.conversationId })
         .from(schema.participants)
@@ -410,11 +440,12 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     const key = `${this.storageKey}:${member.workspaceId}`;
     const prior = pendingWorkspaceMemberUpdates.get(key) ?? Promise.resolve();
     const operation = prior.catch(() => undefined).then(
-      () => this.updateWorkspaceMemberOnce(member, participant, expectedUpdatedAt),
+      () => this.updateWorkspaceMemberOnce(member, participant, expectedUpdatedAt, teamActorIdentityId),
     );
     pendingWorkspaceMemberUpdates.set(key, operation);
     try {
@@ -430,8 +461,18 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     return await this.database.transaction(async (transaction) => {
+      if (teamActorIdentityId !== undefined) {
+        const [actor] = await transaction.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, member.workspaceId), eq(schema.workspaceMembers.identityId, teamActorIdentityId))).limit(1);
+        const [identity] = await transaction.select().from(schema.identities).where(eq(schema.identities.id, teamActorIdentityId)).limit(1);
+        const [workspace] = await transaction.select().from(schema.workspaces).where(eq(schema.workspaces.id, member.workspaceId)).limit(1);
+        const [target] = await transaction.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, member.workspaceId), eq(schema.workspaceMembers.identityId, member.identityId))).limit(1);
+        if (workspace?.status !== "active" || identity?.type !== "human" || identity.status !== "active" || actor?.status !== "active"
+          || !["owner", "admin"].includes(actor.accessRole) || target?.accessRole === "owner" || (actor.accessRole === "admin" && target?.accessRole !== "member")
+          || member.status !== "disabled" || member.accessRole !== target?.accessRole) throw new TeamJoinError("forbidden");
+      }
       const updated = await transaction.update(schema.workspaceMembers).set({
         mentionHandle: member.mentionHandle,
         accessRole: member.accessRole,
@@ -491,6 +532,33 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         rosters.push({ conversationId, rosterRevision: revisions[0]!.rosterRevision });
       }
       return { member: { ...member }, rosters };
+    }, { behavior: "immediate" });
+  }
+
+  async commitTeamJoin(request: TeamJoinRequest): Promise<TeamJoinResult> {
+    return this.database.transaction(async transaction => {
+      const fingerprint = teamJoinFingerprint(request);
+      const [receipt] = await transaction.select().from(schema.teamJoinReceipts).where(eq(schema.teamJoinReceipts.id, request.id)).limit(1);
+      const [existing] = await transaction.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, request.member.workspaceId), eq(schema.workspaceMembers.identityId, request.member.identityId))).limit(1);
+      const current = existing ? { ...existing, roleLabel: existing.roleLabel ?? undefined, profileOverride: existing.profileOverride ?? undefined } : undefined;
+      if (receipt) {
+        if (receipt.request !== fingerprint) throw new TeamJoinError("conflict");
+        return current?.status === "active" ? { state: "already-joined", member: current } : { state: "removed" };
+      }
+      const [identity] = await transaction.select().from(schema.identities).where(eq(schema.identities.id, request.member.identityId)).limit(1);
+      const [workspace] = await transaction.select().from(schema.workspaces).where(eq(schema.workspaces.id, request.member.workspaceId)).limit(1);
+      const [issuer] = request.issuerIdentityId ? await transaction.select().from(schema.identities).where(eq(schema.identities.id, request.issuerIdentityId)).limit(1) : [];
+      const [issuerMember] = request.issuerIdentityId ? await transaction.select().from(schema.workspaceMembers).where(and(eq(schema.workspaceMembers.workspaceId, request.member.workspaceId), eq(schema.workspaceMembers.identityId, request.issuerIdentityId))).limit(1) : [];
+      validateTeamJoin(request, {
+        identity: identity ? { ...identity, displayName: identity.displayName ?? undefined, publicProfile: identity.publicProfile ?? undefined } : undefined,
+        workspace: workspace ? { ...workspace, description: workspace.description ?? undefined } : undefined,
+        issuer: issuer ? { ...issuer, displayName: issuer.displayName ?? undefined, publicProfile: issuer.publicProfile ?? undefined } : undefined,
+        issuerMember: issuerMember ? { ...issuerMember, roleLabel: issuerMember.roleLabel ?? undefined, profileOverride: issuerMember.profileOverride ?? undefined } : undefined, member: current,
+      });
+      if (request.bootstrapWorkspace) await transaction.insert(schema.workspaces).values(request.bootstrapWorkspace);
+      if (!existing) await transaction.insert(schema.workspaceMembers).values(request.member);
+      await transaction.insert(schema.teamJoinReceipts).values({ id: request.id, request: fingerprint });
+      return { state: existing ? "already-joined" : "joined", member: current ?? request.member };
     }, { behavior: "immediate" });
   }
 

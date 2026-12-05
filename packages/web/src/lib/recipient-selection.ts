@@ -1,3 +1,4 @@
+import {optionalLocalStorage as localStorage} from "./browser-storage";
 import type { Participant } from "@minu/channels-core/types";
 import { hasChannelMentionCollision, mentionHandles } from "@minu/channels-core/mentions";
 import { structuredTargets } from "./messages";

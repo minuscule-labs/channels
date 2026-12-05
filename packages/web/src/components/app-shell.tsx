@@ -1,3 +1,4 @@
+import {hostedPage} from "../lib/hosted-scope";
 import type { ConversationMessage, ConversationMetadata, EffectiveConversationLifecycle } from "@minu/channels-core/types";
 import { useMutation, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
@@ -66,12 +67,14 @@ export function AppShell() {
     queryFn: () => conversations.listWorkspaceConversations(selectedWorkspace!.id),
     enabled: Boolean(selectedWorkspace),
     staleTime: 5_000,
+    refetchInterval:hostedPage()?30_000:undefined,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
   });
   const workspaceFolders = useQuery({
     queryKey: selectedWorkspace ? queryKeys.workspaceFolders(selectedWorkspace.id) : ["workspace", "none", "folders"],
     queryFn: () => conversations.listWorkspaceFolders(selectedWorkspace!.id),
+    refetchInterval:hostedPage()?30_000:undefined,
     enabled: Boolean(selectedWorkspace),
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
@@ -165,7 +168,7 @@ export function AppShell() {
         // A bounded background refresh must retain history already loaded by the open chat.
         return mergeMessages(queryClient.getQueryData<ConversationMessage[]>(queryKeys.conversationMessages(conversation.id)), incoming);
       },
-      enabled: Boolean(currentSession.data?.identityId),
+      enabled: !hostedPage() && Boolean(currentSession.data?.identityId),
       staleTime: Infinity,
     })),
   });
@@ -320,6 +323,7 @@ export function AppShell() {
   const suspendedConversationIds = JSON.stringify([...conversationLifecycles].filter(([, state]) => state !== "active").map(([id]) => id).sort());
   useEffect(() => {
     const identityId = currentSession.data?.identityId;
+    if(hostedPage())return;
     const backgroundConversationIds = JSON.parse(backgroundConversationIdsKey) as string[];
     const suspendedIds = JSON.parse(suspendedConversationIds) as string[];
     if (!identityId || backgroundConversationIds.length === 0) return;
@@ -438,6 +442,9 @@ export function AppShell() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname, selectedWorkspaceId]);
 
+  if(hostedPage() && (/^\/app\/account\//.test(pathname)||/^\/app\/workspaces\/[^/]+\/(agents|settings)(?:\/|$)/.test(pathname)||/\/participants\/[^/]+\/diagnostics$/.test(pathname))){
+    return <main className="grid min-h-screen place-items-center p-6"><div className="empty-state"><h1>Manage your hosted workspace</h1><p>Workspace agents and team access are managed in Team. Native configuration is controlled by the server operator.</p><a href="/team" className="button-primary">Open Team</a><a href="/" className="button-secondary">Back to Conversations</a></div></main>;
+  }
   if (workspaces.isLoading) {
     return <div className="grid min-h-screen place-items-center text-sm text-[var(--muted)]">Loading MinuCrew…</div>;
   }
@@ -459,9 +466,9 @@ export function AppShell() {
       <div className="grid min-h-screen place-items-center bg-[var(--bg)] p-6">
         <div className="empty-state max-w-lg text-center">
           <h1 className="text-lg font-semibold">Welcome to MinuCrew</h1>
-          <p>Choose a local source folder to create your first Workspace.</p>
+          {hostedPage() ? <p>No workspace access. <a href="/team" className="underline">Open Team</a> to check your account or invitation.</p> : <p>Choose a local source folder to create your first Workspace.</p>}
         </div>
-        <WorkspaceCreateDialog onboarding />
+        {!hostedPage() ? <WorkspaceCreateDialog onboarding /> : null}
       </div>
     );
   }
