@@ -202,3 +202,17 @@ test("native tool schemas exclude authority selectors and reject unknown tools/e
   assert.throws(() => nativeHostCall({ ...value, toolName: "__proto__" }));
   assert.throws(() => nativeConversationInput(nativeHostCall({ ...value, arguments: { ...value.arguments, operation: "inspect" } })));
 });
+
+test("a read-capable harness without a supported delegation wait cannot admit a forged task call", { timeout: 15000 }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  Object.defineProperty(f.runtime, "hostToolCapabilities", { value: { unboundedWait: false } });
+  await f.client.setAgentTaskPolicy(f.parent.id, f.owner.id, "allowed");
+  let writes = 0;
+  f.client.createFocusedTask = async () => { writes++; throw new Error("Unsupported task must not reach source admission"); };
+  const current = await f.begin();
+  assert.equal(f.starts[0].hostTools?.length, 5);
+  assert.equal((await f.invoke(current.sessionId, current.turn.id, "channels_read_messages", { conversationId: f.other.id })).status, 200);
+  assert.equal((await f.invoke(current.sessionId, current.turn.id, "channels_delegate_task", { requestId: "forged-unsupported-task-0001" })).status, 503);
+  assert.equal(writes, 0, "read callback authority does not restore unsupported delegation");
+  f.complete(current.turn.id);
+});

@@ -136,9 +136,9 @@ and source metadata only; raw native diagnostics/authentication are not included
 Runs used Channels base20b8661 plus then-current source and Runtime7cb8581; the
 recorded Channels pin still showed c94c0e9 while the script deliberately selected
 the reviewed new Runtime via MINU_RUNTIME_ROOT. Final pin d5a2e10 names identical
-Runtime code plus docs. The only later product-code delta was the separately
-verified task/read pool correction; no paid model flow was repeated for that
-admission-only change. Main-session model evidence does not substitute for the
+Runtime code plus docs. Later product-code deltas were the separately verified
+task/read pool correction and delegation-eligibility guard; the unchanged valid
+main-read model flows were not repeated for those admission-only corrections. Main-session model evidence does not substitute for the
 deterministic ordinary-thread/focused-task, revocation or old-session checks.
 
 ## Remaining evidence boundaries
@@ -151,3 +151,19 @@ model calls were verified for all three adapters on this host; real-model
 thread/focused callers, cross-platform acceptance and installed old-session
 adoption are not claimed. Source-level thread/focused/adoption paths are covered
 by the explicit control tests above.
+
+## Final eligibility delta and CI
+
+Runtime exact-target CI47467381627 passed both Linux/macOS verification at
+d5a2e10. Channels1af899e CI had Linux verification green while other jobs
+continued; those results are not substituted for corrected-head CI. Root added
+one dispatch eligibility guard and one regression after that target. Affected
+control compilation passed; native main-read plus unsupported-delegation cases
+passed2/2 with an explicit name filter. The new case confirms read success while
+unsupported delegation rejects before any source write, even when task policy is
+Allowed. Existing native context/delegation coverage now comprises36 unique
+cases including this addition. Independent narrow static review passed with no
+additional findings: eligibility-review.md. All other source data/authorization/
+adapter code is unchanged; no extra paid model runs or broad local suite was
+needed. Current final inventory is source-inventory.json. Required Channels CI
+runs on the new head; installed/release acceptance remains separate.

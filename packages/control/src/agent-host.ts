@@ -2022,7 +2022,11 @@ export class LocalAgentHost {
   }
 
   private async invokeNativeTool(record: ConversationAgentBindingRecord, call: NativeHostCall, signal: AbortSignal) {
-    if (call.toolName === "channels_delegate_task") return this.invokeNativeTask(record, nativeTaskCall(call), signal);
+    if (call.toolName === "channels_delegate_task") {
+      const runtime = this.options.runtimes[record.runtimeAdapter];
+      if (!runtime || !nativeTaskToolOptions(runtime).hostTools?.length) throw new Error("Native delegation unavailable for this harness");
+      return this.invokeNativeTask(record, nativeTaskCall(call), signal);
+    }
     signal.throwIfAborted();
     const input = nativeConversationInput(call);
     const admittedScope = await this.nativeBindingAuthority(record, call.operationId);

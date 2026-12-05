@@ -1,10 +1,10 @@
 {
   "base": "20b86614d1e2f459b55ad8d98ff2491c93aa1df2",
-  "fingerprint": "54fd01942e9c68b84f68b368ff316c6ea16d49fed85c4f0014bf41222f11fedf",
+  "fingerprint": "24bb67e2273dc1071e4b32b4838f28f593b0bc1b6fb46c5ccce458016e1051ee",
   "files": [
     {
       "path": "packages/control/src/agent-host.ts",
-      "sha256": "ff785a16c0b61cec40062fdc3d58ca0fccd5f1b24407a5d6043577e47495a48b"
+      "sha256": "c6adb8eec700b24d407d43a3c51c6a1109662699e7fa8f068ccdcbb3f5be8c6a"
     },
     {
       "path": "packages/control/src/agent-session-inspection.ts",
@@ -24,7 +24,7 @@
     },
     {
       "path": "packages/control/test/native-conversation-tools.test.ts",
-      "sha256": "d675b262b9d8ac26227f7e5ece51c384bfc75a13e6610cf178ca0f8a00fc2af8"
+      "sha256": "e9d3886ba633f392464503258a995b7b825cbc8076d7d22bb10a3fc32978360a"
     },
     {
       "path": "packages/control/test/native-thread-harnesses.test.ts",

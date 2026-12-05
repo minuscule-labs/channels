@@ -17,8 +17,9 @@ production agents were not repurposed to bypass their restrictions.
 - Runtime code commit `7cb85814cc3a2c1e7ed21fc6b40fdc6474996f27`; final pin
   `d5a2e10df0670e89622b033f2cfe48711bddd569` adds documentation only.
 - Final 25-file non-documentation inventory is [source-inventory.json](source-inventory.json),
-  SHA-256 `54fd01942e9c68b84f68b368ff316c6ea16d49fed85c4f0014bf41222f11fedf`.
-  The independent Channels review covered the same 24 code/test/script files;
+  SHA-256 `24bb67e2273dc1071e4b32b4838f28f593b0bc1b6fb46c5ccce458016e1051ee` (including the final two-file delegation-eligibility correction).
+  The initial independent Channels review covered the 24 code/test/script files,
+  with the final two-file correction reviewed separately below;
   the final runtime-source.json pin is the extra inventory entry.
 
 Primary Channels and Runtime dirty checkouts were preserved. Dependencies were
@@ -78,3 +79,16 @@ installed service, live worker, production permission, merge, tag or release was
 changed. Old sessions preserve their saved tool declarations; explicit **New
 session with context** adopts the catalogue after deployment. Required combined
 CI, merge/release and installed-product adoption remain normal separate gates.
+
+## Final delegation-eligibility correction
+
+After the initial committed target1af899e, root identified an eligibility regression:
+read callbacks now exist even for a harness intentionally lacking a supported
+delegation wait. The native dispatcher now verifies task-tool eligibility before
+any focused-task source admission. A regression uses an Allowed parent policy,
+a successful native read, a rejected forged task request and a zero source-write
+count. Affected control compile and two focused cases passed; independent narrow
+static review passed in eligibility-review.md. Existing supported-harness model
+and other exact unchanged authority evidence remain applicable. Required Channels
+CI runs again on the corrected commit. Runtime source is unchanged and its
+Linux/macOS CI run47467381627 passed.
