@@ -4,7 +4,9 @@ export interface TeamAccount { accountName: string; displayName: string }
 export interface TeamPrincipal { kind: "account"; serviceId: string; accountId: string; identityId: string }
 export interface TeamSession { principal: TeamPrincipal; account: TeamAccount; expiresAt: string }
 export interface TeamWorkspace { id: string; name: string; role: TeamRole }
-export interface TeamMember { identityId: string; displayName: string; role: TeamRole; status: "active" | "disabled"; isCurrentAccount: boolean }
+export interface TeamMember { identityId: string; displayName: string; accountName?: string; role: TeamRole; status: "active" | "disabled"; isCurrentAccount: boolean; updatedAt: string }
+export interface TeamRoleChangeInput { expectedRole: "member" | "admin"; expectedUpdatedAt: string; role: "member" | "admin" }
+export interface TeamOwnerTransferInput { expectedRole: "member" | "admin"; expectedUpdatedAt: string }
 export interface TeamInvitation { id: string; role: "admin" | "member"; expiresAt: string; createdAt: string; status: "available" | "joining" | "accepted" | "revoked" | "expired" }
 export interface TeamInvitationPreview { workspace: { id: string; name: string }; role: "admin" | "member"; expiresAt: string; status: "available" | "joining" | "accepted" }
 export interface TeamStatus { setupRequired: boolean; session: TeamSession | null }

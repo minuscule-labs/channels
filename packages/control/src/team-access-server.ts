@@ -8,7 +8,7 @@ import { requestHeaders, requestTarget, securityHeaders } from "./hosted-http.ts
 import { TeamAuth, TeamAccessError, type TeamAuthResponse } from "./team-auth.ts";
 import { TeamMembership } from "./team-membership.ts";
 import { TeamAccountAccess } from "./team-account.ts";
-import type { TeamCredentials, TeamRegisterInput, TeamSetupInput, TeamInvitationCreateInput } from "./team-access-contracts.ts";
+import type { TeamCredentials, TeamRegisterInput, TeamSetupInput, TeamInvitationCreateInput, TeamRoleChangeInput, TeamOwnerTransferInput } from "./team-access-contracts.ts";
 
 export interface TeamAccessServerOptions { auth: TeamAuth; membership: TeamMembership; origin: string; webDirectory: string; host?: "127.0.0.1" | "::1"; port?: number; afterSetup?(): Promise<void> }
 export interface TeamAccessServer { endpoint: string; close(): Promise<void> }
@@ -102,6 +102,12 @@ export function createTeamAccessHandler(options: TeamAccessServerOptions): (requ
         const revoke = /^\/team\/api\/workspaces\/([^/]+)\/invitations\/([^/]+)\/revoke$/.exec(path);
         if (revoke) { fields(body, []); const result = await options.membership.revoke(headers, decodeURIComponent(revoke[1]!), decodeURIComponent(revoke[2]!), admit); await pinned!.check(); send(response, result); return; }
         const remove = /^\/team\/api\/workspaces\/([^/]+)\/members\/([^/]+)\/remove$/.exec(path);
+        const roleChange = /^\/team\/api\/workspaces\/([^/]+)\/members\/([^/]+)\/(role|transfer-ownership)$/.exec(path);
+        if (roleChange) {
+          const transfer = roleChange[3] === "transfer-ownership"; fields(body, transfer ? ["expectedRole", "expectedUpdatedAt"] : ["expectedRole", "expectedUpdatedAt", "role"]);
+          const result = await options.membership.changeRole(headers, decodeURIComponent(roleChange[1]!), decodeURIComponent(roleChange[2]!), body as unknown as TeamRoleChangeInput | TeamOwnerTransferInput, transfer, pinned!, admit);
+          await pinned!.check(); send(response, result); return;
+        }
         if (remove) { fields(body, []); const result = await options.membership.remove(headers, decodeURIComponent(remove[1]!), decodeURIComponent(remove[2]!), admit); await pinned!.check(); send(response, result); return; }
         throw new TeamAccessError("not-found", 404, "Unknown access route.");
       }

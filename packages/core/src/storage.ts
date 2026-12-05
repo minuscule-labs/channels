@@ -99,7 +99,13 @@ export interface ConversationRosterUpdateResult {
   removedParticipantIds: string[];
 }
 
+export interface TeamWorkspaceRoleChange {
+  workspaceId: string; actorIdentityId: string; targetIdentityId: string;
+  expectedRole: "member" | "admin"; expectedUpdatedAt: string;
+  action: "member" | "admin" | "transfer";
+}
 export interface ConversationStorage extends ConversationCursorStore, MessageAdmissionStorage, SteeringStorage {
+  changeTeamWorkspaceRole(input: TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<boolean>;
   listInbox(identityId: string): Promise<ConversationUnreadSummary[]>;
   listActivity(identityId: string, before?: string, workspaceId?: string, view?: ActivityView): Promise<ActivityPage>;
   /** Read-only. Persisted message rows only (never thread context snapshots), newest first by (createdAt, id). */
@@ -208,6 +214,20 @@ function copyConversation(conversation: Conversation): Conversation {
 }
 
 export class InMemoryConversationStorage implements ConversationStorage, ConversationCursorStore {
+  async changeTeamWorkspaceRole(input: TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<boolean> {
+    if (!["admin", "member", "transfer"].includes(input.action) || !["admin", "member"].includes(input.expectedRole) || !Number.isFinite(Date.parse(input.expectedUpdatedAt))) return false;
+    await beforeCommit?.();
+    const actor = this.workspaceMembers.get(`${input.workspaceId}:${input.actorIdentityId}`), target = this.workspaceMembers.get(`${input.workspaceId}:${input.targetIdentityId}`);
+    if (this.workspaces.get(input.workspaceId)?.status !== "active" || input.actorIdentityId === input.targetIdentityId
+      || actor?.status !== "active" || actor.accessRole !== "owner" || target?.status !== "active"
+      || target.accessRole !== input.expectedRole || target.updatedAt !== input.expectedUpdatedAt
+      || !["admin", "member"].includes(target.accessRole)
+      || [input.actorIdentityId, input.targetIdentityId].some(id => this.identities.get(id)?.type !== "human" || this.identities.get(id)?.status !== "active")) return false;
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(actor.updatedAt) + 1, Date.parse(target.updatedAt) + 1)).toISOString();
+    this.workspaceMembers.set(`${input.workspaceId}:${target.identityId}`, { ...target, accessRole: input.action === "transfer" ? "owner" : input.action, updatedAt });
+    if (input.action === "transfer") this.workspaceMembers.set(`${input.workspaceId}:${actor.identityId}`, { ...actor, accessRole: "admin", updatedAt });
+    return true;
+  }
   private mutableDeliveryActor(conversationId: string, actorId: string): boolean {
     const child = this.conversations.get(conversationId);
     const parent = child?.thread ? this.conversations.get(child.thread.parentConversationId) : child;

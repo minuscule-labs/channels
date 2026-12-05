@@ -49,6 +49,7 @@ export {
   type ConversationAttachmentRecord,
   type ConversationAttachmentStatus,
   type ConversationStorage,
+  type TeamWorkspaceRoleChange,
   type ConversationRosterUpdateResult,
   type IdentityUpdateResult,
   type MessageCommitResult,

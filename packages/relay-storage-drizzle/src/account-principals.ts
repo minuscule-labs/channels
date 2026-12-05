@@ -41,6 +41,11 @@ export class AccountPrincipalStorage implements AccountPrincipalStoragePort {
     return row;
   }
 
+  async existingAccountForIdentity(identityId: string): Promise<AccountBinding | undefined> {
+    identifier(identityId);
+    return (await this.database.select().from(schema.accountPrincipals).where(eq(schema.accountPrincipals.identityId, identityId)).limit(1))[0];
+  }
+
   async bindAccount(input: { providerId: string; subject: string; identityId: string }): Promise<AccountBinding> {
     identifier(input.providerId); identifier(input.subject); identifier(input.identityId);
     const timestamp = new Date().toISOString();

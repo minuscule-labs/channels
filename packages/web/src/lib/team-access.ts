@@ -1,5 +1,5 @@
 import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
-import type { TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamCredentials, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
+import type { TeamRoleChangeInput, TeamOwnerTransferInput, TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamCredentials, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
 
 /** Proofs stay in this page's memory, never query parameters or persistent browser storage. */
 export type TeamAccessProof = { kind: "setup" | "invite" | "reset"; token: string };
@@ -89,6 +89,8 @@ export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "a
     invitations: (workspaceId: string, signal?: AbortSignal) => teamAccessRequest<TeamInvitationList>(`workspaces/${id(workspaceId)}/invitations`, { signal, headers }),
     createInvitation: (workspaceId: string, body: TeamInvitationCreateInput) => teamAccessRequest<TeamInvitationCreated>(`workspaces/${id(workspaceId)}/invitations`, { method: "POST", body, headers }),
     revokeInvitation: (workspaceId: string, invitationId: string) => teamAccessRequest<{ revoked: true }>(`workspaces/${id(workspaceId)}/invitations/${id(invitationId)}/revoke`, { method: "POST", body: {}, headers }),
+    changeRole: (workspaceId: string, identityId: string, body: TeamRoleChangeInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/role`, { method: "POST", body, headers }),
+    transferOwnership: (workspaceId: string, identityId: string, body: TeamOwnerTransferInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/transfer-ownership`, { method: "POST", body, headers }),
     removeMember: (workspaceId: string, identityId: string) => teamAccessRequest<{ removed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/remove`, { method: "POST", body: {}, headers }),
   };
 }

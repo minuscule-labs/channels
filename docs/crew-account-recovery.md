@@ -23,3 +23,19 @@ The offline command takes the same data-directory lock as the hosted process, re
 Reset completion uses one private database transaction for credential replacement, proof consumption and session revocation. Password login verification and session creation use that same write boundary, so an old-password login cannot create a surviving session after a reset. Public display names live in a separate database: the private account display name is canonical, and an authenticated profile refresh repairs an interrupted projection without restoring disabled identity status.
 
 If a reset link is used while this browser is signed into a different account, that other account is not signed out automatically. The confirmation offers continuing as the current account or explicitly signing out to use another account.
+
+## Workspace roles and ownership
+
+In the Team member list, a current owner can switch another active teammate between **Member** and **Admin**. The teammate must have an existing active MinuCrew account in that workspace. Account names appear beside display names so people with the same display name can be distinguished.
+
+**Transfer ownership** is a separate action. Its confirmation names the teammate and their account name, and explains that you will become an admin. Confirming promotes that teammate to owner and changes your role to admin together in one database transaction. There is no intermediate state without an owner. Other existing owners keep their roles. Former owners immediately lose owner-only role controls.
+
+| Role | Workspace administration |
+| --- | --- |
+| Owner | Manage member/admin roles, invite admins or members, remove allowed teammates, explicitly transfer their ownership. |
+| Admin | Invite and remove ordinary members using the existing Team controls; cannot change access roles or transfer ownership. |
+| Member | Use their granted workspace access; no membership administration. |
+
+Workspace roles do not authorize global password resets. Offline account recovery remains an installation-operator task.
+
+Role actions check the current original session, active account, workspace and membership at admission. Stale member snapshots are rejected. If a response is interrupted, the action might have committed: choose **Refresh access** and inspect the current roles before choosing another action. Role controls remain disabled until a successful authoritative refresh, and the app does not automatically repeat a grant. Work admitted before logout can finish; a completed logout prevents later role changes.
