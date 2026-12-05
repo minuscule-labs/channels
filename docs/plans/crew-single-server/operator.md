@@ -40,6 +40,8 @@ Browser closure does not own the foreground service process. Keep the process ru
 
 Start and Stop use existing process-local request-ID receipts. Retries within the same process reconcile the original action. After service restart a missing receipt means unknown, not permission to blindly repeat a launch. Refresh actual agent state and decide explicitly. Disabled availability blocks new use; Stop remains available for an existing agent. Normal idle session ownership is preserved and revalidated when restored.
 
+For the manual stopped-service capture, validated new-directory restore, account recovery and explicit fresh-agent procedure, see [data backup and restore](../../crew-data-recovery.md).
+
 Routine restart is not a consistent backup/restore proof. MC-10 must establish backup, restore and uncertain native-execution recovery before go-live, using the owner's additional requirements. Keep this preview on disposable state until those gates and genuine target acceptance pass.
 
 

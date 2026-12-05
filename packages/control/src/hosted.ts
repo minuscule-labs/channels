@@ -1,3 +1,4 @@
+import { assertHostedRestoreComplete } from "./hosted-state.ts";
 import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -68,7 +69,9 @@ export async function createHostedProductApp(options:HostedProductOptions){
   if(options.port!==undefined && (!Number.isSafeInteger(options.port)||options.port<0||options.port>65535))throw new Error("Invalid hosted port");
   if(!(await stat(join(options.webDirectory,"team.html"))).isFile())throw new Error("Built Team assets are required");
   if(!options.dataDirectory.trim())throw new Error("A dedicated hosted data directory is required");
-  const directory=resolve(options.dataDirectory),root=await realpath(options.workspaceRoot);
+  const directory=resolve(options.dataDirectory);
+  await assertHostedRestoreComplete(directory);
+  const root=await realpath(options.workspaceRoot);
   if(!(await stat(root)).isDirectory())throw new Error("Hosted workspace root must be a directory");
   const specs=options.agents.map(specification);
   if(new Set(specs.map(item=>item.key)).size!==specs.length || specs.some(item=>!options.runtimes[item.adapter]))throw new Error("Hosted agents require unique keys and installed Runtime adapters");
@@ -87,6 +90,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
     if(failed)throw new Error("Hosted resource cleanup incomplete");
   };
   try{
+    await assertHostedRestoreComplete(directory);
     const profilePath=join(directory,"hosted-profile.json"),publicPath=join(directory,"channels.db"),privatePath=join(directory,"relay.db"),secretPath=join(directory,"hosted-auth.key");
     if(await exists(join(directory,"local-profile.json")) || await exists(join(directory,"preview.json")))throw new Error("Hosted mode requires a dedicated directory, not local or preview data");
     let profile:HostedProfile;

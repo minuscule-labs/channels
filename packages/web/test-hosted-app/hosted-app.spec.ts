@@ -75,6 +75,27 @@ test("real account rich app creates shared work, starts configured agent, stream
     await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
     expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
     await page.goto(conversationUrl);await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
+    // A stopped-writer backup restored to a new directory keeps rich history, but revokes old access.
+    const restored=await request.post(`${fixture}/restore-owner`);expect(restored.status()).toBe(200);const restoredAccess=await restored.json();expect(restoredAccess.noNativeRestore).toBe(true);
+    expect((await(await page.request.get("/team/api/status")).json()).session).toBeNull();
+    await page.goto(restoredAccess.resetUrl);await expect(page.getByRole("heading",{name:"Reset your password",exact:true})).toBeVisible();expect(new URL(page.url()).hash).toBe("");
+    await page.getByLabel("New password",{exact:true}).fill("restored browser owner password");await page.getByRole("button",{name:"Reset password",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Password reset",exact:true})).toBeVisible();await page.getByRole("button",{name:"Go to sign in",exact:true}).click();
+    await page.getByLabel("Account name",{exact:true}).fill("owner");await page.getByLabel("Password",{exact:true}).fill("restored browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
+    await page.goto(conversationUrl);await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
+    await expect.poll(()=>page.getByRole("img",{name:"shared.png",exact:true}).evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
+    const restoredCatalogPath=`/api/crew/workspaces/${workspace.id}/workspace-agents`,restoredCatalog=(await(await page.request.get(restoredCatalogPath,{headers:headers(owner)})).json()).agents;
+    expect(restoredCatalog[0].state).toBe("disabled");expect((await(await request.get(`${fixture}/metrics`)).json()).starts).toBe(1);
+    await page.screenshot({path:info.outputPath("crew-restored-conversation.png")});
+    // Explicit availability plus the normal UI Start creates a fresh session; historical work stays historical.
+    expect((await page.request.post(`${restoredCatalogPath}/${restoredCatalog[0].configId}/availability`,{headers:{origin:new URL(conversationUrl).origin,...headers(owner)},data:{expectedRevision:restoredCatalog[0].revision,enabled:true}})).status()).toBe(200);
+    await page.reload();await expect(page.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Open actions for Builder",exact:true}).last().click();await page.getByRole("menuitem",{name:"Agent",exact:true}).hover();await page.getByRole("menuitem",{name:"Start agent",exact:true}).click();
+    await expect.poll(async()=> (await(await request.get(`${fixture}/metrics`)).json()).starts).toBe(2);
+    expect((await(await request.get(`${fixture}/metrics`)).json()).dispatches).toBe(1);
+    const freshComposer=page.getByRole("combobox",{name:"Conversation message",exact:true}).last();await freshComposer.fill("@agent_builder continue with fresh restored work");await freshComposer.press("Enter");
+    await expect(page.getByText("Hosted browser result 2",{exact:true})).toBeVisible();
     expect(errors).toEqual([]);
   }finally{await memberContext.close();}
 });
