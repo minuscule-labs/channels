@@ -152,6 +152,9 @@ export class LocalAgentSessionInspections {
             ...(time(activation.activatedAt) ? { activatedAt: activation.activatedAt } : {}),
           };
           const runtime = this.options.runtimes[binding.runtimeAdapter];
+          if (managed && typeof runtime?.configureHostTools === "function") {
+            result.recorded.nativeTools = activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION ? "current" : "requires_new_session";
+          }
           if (!conversation.thread && managed && typeof runtime?.configureHostTools === "function" && nativeTaskToolOptions(runtime).hostTools?.length) {
             result.recorded.delegation = activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION ? "current" : "requires_new_session";
           }

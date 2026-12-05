@@ -197,6 +197,17 @@ The generic external API/MCP capability catalogue remains unchanged. Focused
 delegation is not an automatic upgrade to existing API keys. Hosted work remains
 a separate design. See [verification](verification/native-thread-workflow.md).
 
+## Native history tools
+
+New main, ordinary-thread and focused-task sessions receive
+[permission-scoped native Conversation reads](native-agent-tools.md). Main
+sessions retain delegation separately. Focused execution configures callbacks for
+its actual task operation under a renewable owned binding lease and revokes that
+capability when execution settles. Four waiting delegation callbacks leave four
+separately bounded read slots available for children. Saved public background is
+still only the initial snapshot; further history must be explicitly queried under
+current agent permissions. Old sessions require explicit catalogue adoption.
+
 ## Follow-up: task state clarity
 
 Revisit how task outcome, worker execution and result delivery are presented.

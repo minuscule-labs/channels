@@ -1,3 +1,4 @@
+import { agentNameMatches, type AgentConversationQuery, type AgentConversationRecord, type AgentMessageQuery, type AgentMessageRecord, type AgentPublicParticipant, type AgentContextAdmission } from "./agent-context.ts";
 import { compareSearchHits, afterSearchBoundary } from "./search.ts";
 import type { SteeringIntent, SteeringStorage, SteeringIntentResult } from "./steering-storage.ts";
 import type { SteeringSubmission } from "./message-delivery.ts";
@@ -99,6 +100,12 @@ export interface ConversationRosterUpdateResult {
 }
 
 export interface ConversationStorage extends ConversationCursorStore, MessageAdmissionStorage, SteeringStorage {
+  /** Native identity/resource predicates are applied before ordering and LIMIT. */
+  listAgentConversations(query: AgentConversationQuery): Promise<AgentConversationRecord[]>;
+  listAgentMessages(query: AgentMessageQuery): Promise<AgentMessageRecord[]>;
+  listAgentParticipants(query: Pick<AgentMessageQuery, "workspaceId" | "agentIdentityId" | "conversationId" | "limit">): Promise<AgentPublicParticipant[]>;
+  /** Atomically authorize the complete release and seal its exact persisted read set. */
+  admitAgentContext(admission: AgentContextAdmission): Promise<boolean>;
   listInbox(identityId: string): Promise<ConversationUnreadSummary[]>;
   listActivity(identityId: string, before?: string, workspaceId?: string, view?: ActivityView): Promise<ActivityPage>;
   /** Read-only. Persisted message rows only (never thread context snapshots), newest first by (createdAt, id). */
@@ -204,6 +211,71 @@ function copyConversation(conversation: Conversation): Conversation {
 }
 
 export class InMemoryConversationStorage implements ConversationStorage, ConversationCursorStore {
+  private nativeActor(workspaceId: string, agentIdentityId: string): boolean {
+    const actor = this.identities.get(agentIdentityId);
+    return this.workspaces.get(workspaceId)?.status === "active" && actor?.type === "agent" && actor.status === "active"
+      && this.workspaceMembers.get(`${workspaceId}:${agentIdentityId}`)?.status === "active";
+  }
+
+  private nativeConversation(workspaceId: string, agentIdentityId: string, conversationId: string): Conversation | undefined {
+    const conversation = this.conversations.get(conversationId);
+    const parent = conversation?.thread ? this.conversations.get(conversation.thread.parentConversationId) : conversation;
+    if (!this.nativeActor(workspaceId, agentIdentityId) || !conversation || !parent || parent.thread
+      || conversation.workspaceId !== workspaceId || parent.workspaceId !== workspaceId || conversation.deletionPending || parent.deletionPending
+      || !parent.participants.some(participant => participant.id === agentIdentityId && participant.type === "agent" && participant.status !== "disabled")) return undefined;
+    return conversation;
+  }
+
+  async listAgentConversations(query: AgentConversationQuery): Promise<AgentConversationRecord[]> {
+    const records: AgentConversationRecord[] = [];
+    for (const conversation of this.conversations.values()) {
+      if (query.conversationId !== undefined ? conversation.id !== query.conversationId
+        : query.parentConversationId !== undefined ? conversation.thread?.parentConversationId !== query.parentConversationId : Boolean(conversation.thread)) continue;
+      if (query.afterId !== undefined && conversation.id <= query.afterId) continue;
+      if (query.query !== undefined && !agentNameMatches(conversation.name, query.query)) continue;
+      if (!this.nativeConversation(query.workspaceId, query.agentIdentityId, conversation.id)) continue;
+      const parent = conversation.thread ? this.conversations.get(conversation.thread.parentConversationId)! : conversation;
+      const lifecycle = this.lifecycles.get(parent.id);
+      const root = conversation.thread ? parent.messages.find(message => message.id === conversation.thread!.rootMessageId) : undefined;
+      records.push({ id: conversation.id, workspaceId: conversation.workspaceId, name: conversation.name, createdAt: conversation.createdAt,
+        ...(conversation.thread ? { parentConversationId: parent.id, rootMessageId: conversation.thread.rootMessageId } : {}),
+        ...(root ? { rootSequence: root.sequence } : {}),
+        ...(lifecycle ? { lifecycleState: lifecycle.state, ...(lifecycle.snoozedUntil ? { snoozedUntil: lifecycle.snoozedUntil } : {}) } : {}),
+        ...(conversation.thread?.task ? { taskState: conversation.thread.task.state, ...(conversation.thread.task.closedAt ? { closedAt: conversation.thread.task.closedAt } : {}) } : {}) });
+      records.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+      if (records.length > query.limit) records.pop();
+    }
+    return records.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0).slice(0, query.limit);
+  }
+
+  async listAgentMessages(query: AgentMessageQuery): Promise<AgentMessageRecord[]> {
+    const conversation = this.nativeConversation(query.workspaceId, query.agentIdentityId, query.conversationId);
+    if (!conversation) return [];
+    const rows = conversation.messages.filter(message => message.delivery?.state !== "canceled" && message.delivery?.kind !== "steering"
+      && (query.beforeSequence === undefined || message.sequence < query.beforeSequence)
+      && (query.afterSequence === undefined || message.sequence > query.afterSequence));
+    const page = query.beforeSequence === undefined ? rows.slice(0, query.limit) : rows.slice(-query.limit);
+    return page.map(message => ({ id: message.id, conversationId: message.conversationId, sequence: message.sequence,
+      participantId: message.participantId, body: message.body, to: [...message.to], createdAt: message.createdAt,
+      ...(message.replyTo ? { replyTo: message.replyTo } : {}), attachmentIds: (message.attachments ?? []).map(attachment => attachment.id),
+      revision: message.delivery?.revision ?? 1 }));
+  }
+
+  async listAgentParticipants(query: Pick<AgentMessageQuery, "workspaceId" | "agentIdentityId" | "conversationId" | "limit">): Promise<AgentPublicParticipant[]> {
+    const conversation = this.nativeConversation(query.workspaceId, query.agentIdentityId, query.conversationId);
+    if (!conversation) return [];
+    const parent = conversation.thread ? this.conversations.get(conversation.thread.parentConversationId)! : conversation;
+    return parent.participants.slice(0, query.limit).map(participant => ({ id: participant.id, handle: participant.handle, type: participant.type,
+      ...(participant.displayName === undefined ? {} : { displayName: participant.displayName }), status: participant.status ?? "active" }));
+  }
+
+  async admitAgentContext(admission: AgentContextAdmission): Promise<boolean> {
+    if (!this.nativeActor(admission.workspaceId, admission.agentIdentityId)
+      || admission.conversationIds.some(id => !this.nativeConversation(admission.workspaceId, admission.agentIdentityId, id))
+      || admission.messages.some(message => !this.nativeConversation(admission.workspaceId, admission.agentIdentityId, message.conversationId))) return false;
+    return this.admitMessagesNow(admission.messages);
+  }
+
   private mutableDeliveryActor(conversationId: string, actorId: string): boolean {
     const child = this.conversations.get(conversationId);
     const parent = child?.thread ? this.conversations.get(child.thread.parentConversationId) : child;
@@ -376,16 +448,18 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return { items: page, ...(remaining.length > 50 ? { nextCursor: activityCursor(page.at(-1)!) } : {}) };
   }
 
-  async searchMessages({ workspaceId, conversationId, terms, before, limit, sort, ...filters }: MessageSearchQuery): Promise<MessageSearchHit[]> {
+  async searchMessages({ workspaceId, conversationId, terms, before, limit, sort, nativeAgentIdentityId, ...filters }: MessageSearchQuery): Promise<MessageSearchHit[]> {
     const hits: MessageSearchHit[] = [];
     for (const conversation of this.conversations.values()) {
       const parentId = conversation.thread?.parentConversationId ?? conversation.id;
       if (conversation.workspaceId !== workspaceId || (conversationId !== undefined && parentId !== conversationId)) continue;
+      if (nativeAgentIdentityId !== undefined && !this.nativeConversation(workspaceId, nativeAgentIdentityId, conversation.id)) continue;
       const parent = this.conversations.get(parentId);
       const root = conversation.thread ? parent?.messages.find(message => message.id === conversation.thread!.rootMessageId)
         ?? conversation.thread.context.find(message => message.id === conversation.thread!.rootMessageId) : undefined;
       const lifecycle = this.lifecycles.get(parentId);
       for (const message of conversation.messages) {
+        if (nativeAgentIdentityId !== undefined && (message.delivery?.state === "canceled" || message.delivery?.kind === "steering")) continue;
         if (!messageMatchesFilters(message, filters) || !messageMatchesTerms(message.body, terms)) continue;
         hits.push({ id: message.id, conversationId: conversation.id, workspaceId,
           ...(conversation.thread ? { parentConversationId: parentId } : {}),
@@ -393,7 +467,13 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
           sequence: message.sequence, participantId: message.participantId,
           authorName: this.identities.get(message.participantId)?.displayName ?? message.participantId,
           createdAt: message.createdAt, body: message.body, conversationName: parent?.name ?? conversation.name,
+          ...(nativeAgentIdentityId === undefined ? {} : { deliveryRevision: message.delivery?.revision ?? 1 }),
           ...(lifecycle ? { lifecycleState: lifecycle.state, ...(lifecycle.snoozedUntil ? { snoozedUntil: lifecycle.snoozedUntil } : {}) } : {}) });
+        if (nativeAgentIdentityId !== undefined) {
+          if (before && !afterSearchBoundary(hits.at(-1)!, before, sort)) hits.pop();
+          hits.sort((left, right) => compareSearchHits(left, right, sort));
+          if (hits.length > limit) hits.pop();
+        }
       }
     }
     // Binary string order, matching SQLite and the cursor boundary.

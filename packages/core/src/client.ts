@@ -1,3 +1,4 @@
+import type { AgentContextInput, AgentContextResult } from "./agent-context.ts";
 import type {
   AssignConversationFolderInput,
   CreateConversationFolderInput,
@@ -75,6 +76,22 @@ function retryAfterMilliseconds(value: string | null, now = Date.now()): number 
 }
 
 export class ConversationClient {
+  async readAgentContext(workspaceId: string, agentIdentityId: string, input: AgentContextInput, options: { signal?: AbortSignal } = {}): Promise<AgentContextResult> {
+    const response = await this.request(`/internal/workspaces/${encodeURIComponent(workspaceId)}/agent-context`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agentIdentityId, input }), signal: options.signal,
+    });
+    return await response.json() as AgentContextResult;
+  }
+
+  async authorizeAgentContext(workspaceId: string, agentIdentityId: string, conversationIds: string[], options: { signal?: AbortSignal } = {}): Promise<void> {
+    const response = await this.request(`/internal/workspaces/${encodeURIComponent(workspaceId)}/agent-context-authorize`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agentIdentityId, conversationIds }), signal: options.signal,
+    });
+    const result: unknown = await response.json();
+    if (!result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).length !== 1
+      || (result as { authorized?: unknown }).authorized !== true) throw new ConversationClientError("Native context authorization unavailable", 503);
+  }
+
   constructor(readonly endpoint: string, private readonly options: ConversationClientOptions = {}) {}
 
   async createIdentity(input: CreateIdentityInput): Promise<Identity> {
