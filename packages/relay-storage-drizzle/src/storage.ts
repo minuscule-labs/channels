@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import { workspaceConfig, agentConfig } from "./configuration-records.ts";
 import { SharedExecutionStorage } from "./shared-execution.ts";
 import { TeamAuthStorage } from "./team-auth-storage.ts";
@@ -51,6 +52,7 @@ export interface DrizzleLibSqlRelayStorageOptions {
   /** Private Relay state is local-only and must use a file: libSQL URL. */
   url: string;
   migrationsFolder?: string;
+  existingOnly?: boolean;
 }
 
 export function defaultRelayMigrationsFolder(): string {
@@ -390,15 +392,19 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     if (!options.url.startsWith("file:")) {
       throw new Error("Private Relay storage requires a local file: URL");
     }
+    if (options.existingOnly && !(await lstat(options.url.slice(5))).isFile()) throw new Error("Existing private database required");
     const client = createClient({ url: options.url });
     await client.execute("PRAGMA journal_mode = WAL");
     await client.execute("PRAGMA busy_timeout = 5000");
     await client.execute("PRAGMA foreign_keys = ON");
     const database = drizzle(client, { schema });
-    await migrate(database, {
+    try {
+    if (!options.existingOnly) await migrate(database, {
       migrationsFolder: options.migrationsFolder ?? defaultRelayMigrationsFolder(),
     });
+    else await database.select().from(schema.teamAuthVerifications).limit(0);
     return new DrizzleLibSqlRelayStorage(client, database);
+    } catch (error) { client.close(); throw error; }
   }
 
   async getAuthoredInvocationMessageLink(invocationId: string): Promise<AuthoredInvocationMessageLink | undefined> {

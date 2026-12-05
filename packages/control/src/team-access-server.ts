@@ -7,6 +7,7 @@ import { HostedAuthorization, type HostedRequestAuthorization } from "./hosted-a
 import { requestHeaders, requestTarget, securityHeaders } from "./hosted-http.ts";
 import { TeamAuth, TeamAccessError, type TeamAuthResponse } from "./team-auth.ts";
 import { TeamMembership } from "./team-membership.ts";
+import { TeamAccountAccess } from "./team-account.ts";
 import type { TeamCredentials, TeamRegisterInput, TeamSetupInput, TeamInvitationCreateInput } from "./team-access-contracts.ts";
 
 export interface TeamAccessServerOptions { auth: TeamAuth; membership: TeamMembership; origin: string; webDirectory: string; host?: "127.0.0.1" | "::1"; port?: number; afterSetup?(): Promise<void> }
@@ -39,6 +40,7 @@ export function createTeamAccessHandler(options: TeamAccessServerOptions): (requ
   const approved = new URL(options.origin), directory = resolve(options.webDirectory);
   let attempts = 0, resetAt = 0;
   const policy = new HostedAuthorization({ resolver: options.auth.resolver, resources: options.auth.options.publicStorage });
+  const accounts = new TeamAccountAccess(options.auth);
   return async (request, response) => {
     securityHeaders(response);
     try {
@@ -50,12 +52,13 @@ export function createTeamAccessHandler(options: TeamAccessServerOptions): (requ
       const wrapped = <T>(result: TeamAuthResponse<T>) => send(response, result.value, 200, result.setCookies);
       if (path.startsWith("/team/api/")) {
         const publicRoute = (request.method === "GET" && path === "/team/api/status")
-          || (request.method === "POST" && ["/team/api/setup", "/team/api/register", "/team/api/sign-in", "/team/api/invitations/preview"].includes(path));
+          || (request.method === "POST" && ["/team/api/setup", "/team/api/register", "/team/api/sign-in", "/team/api/invitations/preview", "/team/api/account/reset"].includes(path));
         if (!publicRoute) {
           pinned = await policy.authenticate(requestHeaders(request));
         }
         if (request.method === "GET") {
           if (path === "/team/api/status") { wrapped(await options.auth.status(headers)); return; }
+          if (path === "/team/api/account") { const result = await accounts.profile(headers, pinned!); await pinned!.check(); send(response, result); return; }
           if (path === "/team/api/workspaces") {
             const result = await options.membership.workspaces(headers), workspaces = [];
             for (const item of result.workspaces) {
@@ -76,12 +79,16 @@ export function createTeamAccessHandler(options: TeamAccessServerOptions): (requ
         }
         if (request.method !== "POST") throw new TeamAccessError("invalid-input", 405, "Method not allowed.");
         if (request.headers.origin !== options.origin || request.headers["sec-fetch-site"] === "cross-site") throw new TeamAccessError("forbidden", 403, "Forbidden origin.");
-        if (["/team/api/sign-in", "/team/api/register", "/team/api/setup", "/team/api/invitations/preview"].includes(path)) {
+        if (["/team/api/sign-in", "/team/api/register", "/team/api/setup", "/team/api/invitations/preview", "/team/api/account/reset", "/team/api/account/password"].includes(path)) {
           if (Date.now() >= resetAt) { attempts = 0; resetAt = Date.now() + 60_000; }
           if (++attempts > 20) { response.setHeader("retry-after", String(Math.max(1, Math.ceil((resetAt - Date.now()) / 1000)))); throw new TeamAccessError("rate-limited", 429, "Too many attempts. Try again shortly."); }
         }
         const body = await jsonBody(request);
         await pinned?.check();
+        if (path === "/team/api/account/profile") { fields(body, ["displayName"]); const result = await accounts.saveProfile(headers, body.displayName as string, pinned!, admit); await pinned!.check(); send(response, result); return; }
+        if (path === "/team/api/account/password") { fields(body, ["currentPassword", "newPassword"]); send(response, await accounts.changePassword(headers, body.currentPassword as string, body.newPassword as string, pinned!, admit)); return; }
+        if (path === "/team/api/account/sign-out-others") { fields(body, []); const result = await accounts.signOutOthers(headers, pinned!, admit); await pinned!.check(); send(response, result); return; }
+        if (path === "/team/api/account/reset") { fields(body, ["token", "newPassword"]); send(response, await accounts.reset(body.token as string, body.newPassword as string, admit)); return; }
         if (path === "/team/api/setup") { fields(body, ["proof", "accountName", "password", "displayName", "workspaceName"]); const result = await options.auth.setup(body as unknown as TeamSetupInput); await options.afterSetup?.(); wrapped(result); return; }
         if (path === "/team/api/register") { fields(body, ["token", "accountName", "password", "displayName"]); wrapped(await options.auth.register(body as unknown as TeamRegisterInput)); return; }
         if (path === "/team/api/sign-in") { fields(body, ["accountName", "password"]); wrapped(await options.auth.signIn(body as unknown as TeamCredentials)); return; }
@@ -100,7 +107,7 @@ export function createTeamAccessHandler(options: TeamAccessServerOptions): (requ
       }
       if (request.method !== "GET" && request.method !== "HEAD") throw new TeamAccessError("not-found", 404, "Unknown access route.");
       let file: string, type: string;
-      if (["/team", "/team/", "/team/setup", "/team/setup/", "/team/invite", "/team/invite/", "/team/sign-in", "/team/sign-in/"].includes(path)) { file = resolve(directory, "team.html"); type = "text/html; charset=utf-8"; }
+      if (["/team", "/team/", "/team/setup", "/team/setup/", "/team/invite", "/team/invite/", "/team/sign-in", "/team/sign-in/", "/team/reset", "/team/reset/"].includes(path)) { file = resolve(directory, "team.html"); type = "text/html; charset=utf-8"; }
       else if (path.startsWith("/assets/")) {
         file = resolve(directory, decodeURIComponent(path.slice(1))); type = types[extname(file)]!;
         if (!type || !file.startsWith(`${resolve(directory, "assets")}${sep}`)) throw new TeamAccessError("not-found", 404, "Asset unavailable.");

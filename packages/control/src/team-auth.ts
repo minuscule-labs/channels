@@ -34,7 +34,7 @@ export class TeamAuth {
   readonly resolver: AccountPrincipalResolver;
   readonly origin: string;
   readonly now: () => number;
-  constructor(readonly options: { storage: TeamAuthStorage; publicStorage: TeamPublicStorage; origin: string; secret: string; now?: () => number }) {
+  constructor(readonly options: { storage: TeamAuthStorage; publicStorage: TeamPublicStorage; origin: string; secret: string; now?: () => number; projectHumanName?(identityId: string, name: string): Promise<void> }) {
     const url = new URL(options.origin);
     if (url.origin !== options.origin || url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) || Buffer.byteLength(options.secret) < 32) {
       throw new Error("Team authentication requires an approved HTTPS origin (or a loopback fixture) and private stable secret");
@@ -156,7 +156,8 @@ export class TeamAuth {
   async signIn(input: TeamCredentials): Promise<TeamAuthResponse<TeamSignInResult>> {
     const credentials = validateTeamCredentials(input);
     try {
-      const login = await this.library(this.options.storage).api.signInUsername({ body: { username: credentials.accountName, password: credentials.password }, headers: this.headers(), returnHeaders: true });
+      // Credential verification and session insertion serialize with password replacement/revocation.
+      const login = await this.options.storage.transaction(store => this.library(store).api.signInUsername({ body: { username: credentials.accountName, password: credentials.password }, headers: this.headers(), returnHeaders: true }));
       await this.ensureHuman(login.response.user.id);
       const cookies = login.headers.getSetCookie(), cookie = cookies.map(value => value.split(";", 1)[0]).join("; ");
       const session = await this.requireSession(this.headers(cookie));
@@ -182,7 +183,15 @@ export class TeamAuth {
     return { value: { setupRequired, session }, setCookies: raw.headers.getSetCookie() };
   }
   async signOut(headers: Headers): Promise<TeamAuthResponse<{ signedOut: true }>> {
-    const result = await this.library(this.options.storage).api.signOut({ headers: this.headers(headers.get("cookie") ?? undefined), returnHeaders: true });
+    const result = await this.options.storage.transaction(async store => {
+      const library = this.library(store), credentials = this.headers(headers.get("cookie") ?? undefined);
+      const verified = await library.api.getSession({ headers: credentials });
+      const result = await library.api.signOut({ headers: credentials, returnHeaders: true });
+      // BetterAuth intentionally catches deletion errors. Its success alone is not
+      // evidence that the signed cookie's durable session was actually revoked.
+      if (verified && await store.session(verified.session.id)) throw new TeamAccessError("unavailable", 503, "Unable to confirm sign-out. Try again.");
+      return result;
+    });
     return { value: { signedOut: true }, setCookies: result.headers.getSetCookie() };
   }
 }

@@ -583,6 +583,20 @@ export class ConversationService {
     return result.identity;
   }
 
+  /** Trusted account projection only; never exposed through the identity mutation HTTP endpoint. */
+  async projectHumanDisplayName(identityId: string, displayName: string): Promise<void> {
+    const identity = await this.storage.getIdentity(identityId);
+    if (!identity || identity.type !== "human" || identity.status !== "active") throw new ConversationValidationError("Human account is unavailable");
+    if (identity.displayName === displayName) return;
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(identity.updatedAt) + 1)).toISOString();
+    const result = await this.storage.updateHumanDisplayName(identityId, displayName, updatedAt);
+    if (!result) throw new ConversationValidationError("Human account is unavailable");
+    for (const roster of result.rosters) for (const listener of this.listeners.get(roster.conversationId) ?? []) listener({
+      id: createResourceId("event"), type: "roster.updated", conversationId: roster.conversationId,
+      rosterRevision: roster.rosterRevision, createdAt: updatedAt,
+    });
+  }
+
   async getIdentity(identityId: string): Promise<Identity> {
     const identity = await this.storage.getIdentity(identityId);
     if (!identity) throw new ConversationNotFoundError(`Identity not found: ${identityId}`);

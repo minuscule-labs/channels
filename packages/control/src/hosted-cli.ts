@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Command, InvalidArgumentError } from "commander";
 import { createHostedProductApp, hostedStartupFailure } from "./hosted.ts";
 import { loadLocalRuntimes } from "./local-runtimes.ts";
+import { recoverHostedAccount } from "./hosted-account-recovery.ts";
 
 const port=(value:string)=>{const number=Number(value);if(!Number.isSafeInteger(number)||number<1||number>65535)throw new InvalidArgumentError("must be between 1 and 65535");return number;};
 const collect=(value:string,values:string[])=>[...values,value];
@@ -12,6 +13,16 @@ const directory=dirname(fileURLToPath(import.meta.url));
 const packaged=(...parts:string[])=>resolve(directory,"..",...parts);
 const migrations=(kind:string)=>existsSync(packaged("assets","migrations",kind))?packaged("assets","migrations",kind):undefined;
 async function main(){
+  if(process.argv[2]==="recover-account"){
+    const recovery=new Command().name("minu-crew-hosted recover-account").description("Issue an offline reset link for an existing account; stop hosted service first")
+      .requiredOption("--data-dir <path>","existing dedicated hosted state directory")
+      .requiredOption("--account <name>","exact existing account name");
+    recovery.parse(process.argv.slice(3),{from:"user"});
+    const options=recovery.opts<{dataDir:string;account:string}>();
+    try{const result=await recoverHostedAccount(options.dataDir,options.account);process.stdout.write(`Password reset link (expires ${result.expiresAt}): ${result.resetUrl}\n`);}
+    catch{process.stderr.write("Account recovery failed. Stop the hosted service and verify the existing private hosted state, service OS user and exact active account name. No account was re-enabled.\n");process.exitCode=1;}
+    return;
+  }
   const command=new Command().name("minu-crew-hosted").description("Run a foreground same-server MinuCrew preview behind the approved origin")
     .requiredOption("--data-dir <path>","dedicated hosted state directory; never the installed local profile")
     .requiredOption("--origin <url>","approved public HTTPS origin (HTTP loopback for disposable preview)")
@@ -22,6 +33,7 @@ async function main(){
     .option("--runtime-module <path>","operator Pi Runtime module override")
     .option("--codex-runtime-module <path>","operator Codex Runtime module override")
     .option("--claude-code-runtime-module <path>","operator Claude Code Runtime module override");
+  command.addHelpText("after", "\nOffline recovery: minu-crew-hosted recover-account --data-dir <existing> --account <exact-name>\nStop the hosted service first; run as its OS user. No Runtime or agent is started.\n");
   command.parse(process.argv);
   const options=command.opts<{dataDir:string;origin:string;cwd:string;port:number;webDir?:string;agent:string[];runtimeModule?:string;codexRuntimeModule?:string;claudeCodeRuntimeModule?:string}>();
   const agents=(options.agent.length?options.agent:["builder=codex"]).map(value=>{

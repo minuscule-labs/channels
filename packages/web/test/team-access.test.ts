@@ -7,7 +7,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("team access proofs", () => {
   it("captures setup/invitation fragments and removes all fragment/query material before rendering", () => {
-    for (const kind of ["setup", "invite"] as const) {
+    for (const kind of ["setup", "invite", "reset"] as const) {
       const replaceState = vi.fn();
       expect(consumeTeamAccessProof({ href: `https://crew.test/team/${kind}#${kind}=${token}`, pathname: `/team/${kind}` }, { replaceState })).toEqual({ kind, token });
       expect(replaceState).toHaveBeenCalledWith(null, "", `/team/${kind}`);

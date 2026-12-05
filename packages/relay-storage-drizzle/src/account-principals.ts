@@ -17,6 +17,11 @@ function identifier(value: string): void {
 export class AccountPrincipalStorage implements AccountPrincipalStoragePort {
   constructor(private readonly database: LibSQLDatabase<typeof schema> | SQLiteTransaction<"async", ResultSet, typeof schema, ExtractTablesWithRelations<typeof schema>>) {}
 
+  async existingServiceIdentity(): Promise<ServiceIdentity | undefined> {
+    const [row] = await this.database.select().from(schema.serviceIdentity).where(eq(schema.serviceIdentity.singleton, "authority")).limit(1);
+    return row ? { serviceId: row.serviceId, createdAt: row.createdAt } : undefined;
+  }
+
   async getServiceIdentity(): Promise<ServiceIdentity> {
     const table = schema.serviceIdentity;
     const [existing] = await this.database.select().from(table).where(eq(table.singleton, "authority")).limit(1);

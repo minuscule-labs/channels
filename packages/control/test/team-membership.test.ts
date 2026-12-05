@@ -186,7 +186,13 @@ test("logout during member removal and invitation admission prevents unadmitted 
       pending = f.membership.accept(aliceHeaders, proof); logout = aliceHeaders;
     } else {
       const transaction = f.privateStore.teamAuth.transaction.bind(f.privateStore.teamAuth); type Store = typeof f.privateStore.teamAuth;
-      t.mock.method(f.privateStore.teamAuth, "transaction", async <T>(callback: (store: Store) => Promise<T>) => { const value = await transaction(callback); entered.release(); await resume.promise; return value; });
+      let heldAdmission = false;
+      t.mock.method(f.privateStore.teamAuth, "transaction", async <T>(callback: (store: Store) => Promise<T>) => {
+        const value = await transaction(callback);
+        // Hold the intended join receipt, not a later unrelated logout transaction.
+        if (!heldAdmission) { heldAdmission = true; entered.release(); await resume.promise; }
+        return value;
+      });
       pending = f.membership.accept(aliceHeaders, proof); logout = aliceHeaders;
     }
     await entered.promise; await f.auth.signOut(logout); resume.release();
