@@ -49,9 +49,22 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             channels/pnpm-lock.yaml
+            channels/infra/crew-ec2/pnpm-lock.yaml
             runtime/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: runtime
+      - name: Verify Crew EC2 foundations without AWS
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        working-directory: channels/infra/crew-ec2
+        env:
+          CREW_CONFIG: config.example.json
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm platform:install
+          pnpm check
+          pnpm check:shell
+          pnpm test
+          pnpm preview:local
       - run: pnpm install --frozen-lockfile
       - name: Build pinned Runtime
         run: pnpm check

@@ -1,0 +1,8 @@
+{
+  "accountId": "000000000000",
+  "region": "us-east-1",
+  "availabilityZone": "us-east-1a",
+  "amiId": "ami-00000000000000000",
+  "instanceType": "t3a.xlarge",
+  "dataVolumeGiB": 100
+}
