@@ -45,6 +45,6 @@ test("readiness preserves retained ownership by refusing mismatches and symlink 
   assert.notEqual(result.status, 0);
 });
 test("boot device waiting is bounded and read-only", () => {
-  const result = spawnSync("bash", ["-c", 'source "$1"; attempts=0; sleep(){ :; }; crew_readiness_is_block(){ attempts=$((attempts+1)); [[ $attempts -ge 2 ]]; }; crew_wait_for_device vol-0123456789abcdef0 /not-a-disk 3; [[ $attempts == 2 ]]; crew_readiness_is_block(){ return 1; }; if crew_wait_for_device vol-0123456789abcdef0 /not-a-disk 3; then exit 1; fi', "fixture", script], { encoding: "utf8" });
+  const result = spawnSync("bash", ["-c", 'source "$1"; probeCount=0; sleep(){ :; }; crew_readiness_is_block(){ probeCount=$((probeCount+1)); [[ $probeCount -ge 2 ]]; }; crew_wait_for_device vol-0123456789abcdef0 /not-a-disk 3; [[ $probeCount == 2 ]]; probeCount=0; crew_readiness_is_block(){ probeCount=$((probeCount+1)); return 1; }; if crew_wait_for_device vol-0123456789abcdef0 /not-a-disk 3; then exit 1; fi; [[ $probeCount == 3 ]]', "fixture", script], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
 });

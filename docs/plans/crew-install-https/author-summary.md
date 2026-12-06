@@ -21,3 +21,9 @@ Raw setup/harness output is root-private locally, with bounded logrotate retenti
 Installation/publication tests use real disposable Git archives and filesystem operations with explicit fake build, root-authority and hardware boundaries. They do not prove a genuine full dependency build, live service installation or model turn. Actual CLI/all-adapter check commands are implemented but were not run against a new real EC2 installation. Existing broad application/Runtime verification remains required CI; no broad local application/browser/release suite was repeated.
 
 Host provisioning, hostname/harness choices, DNS/certificates, first-owner cookies/invites/SSE, real harness work, reboot, browser closure and off-server restore remain target gates. The AWS account/profile `dpklabs` and region `us-east-1` are selected; this source slice does not provision them. Root owns the scoped PR/CI/integration workflow; no source Git mutations, AWS changes or live service/provider actions were performed by the writer.
+
+## First required-CI fixture correction
+
+PR #175 source `ff9ff6d` failed Linux verification only at the new bounded boot-wait test. The writer reproduced the exact exit-status mismatch in cached `node:22` Linux with read-only source, no network and no host disks. The mock's global `attempts` counter collided with the production helper's dynamically scoped local `attempts` timeout limit; the probe mutated the local limit while the asserted global remained unchanged.
+
+Only the fixture counter changed to `probeCount`. The test still checks successful availability after two probes and refused exhaustion, now also asserting exactly three failed probes. The exact case passed on macOS (~3.2 ms) and Linux (~2.4 ms). No product guard/timeout or unrelated source changed and no broad checks were repeated. Fix-forward required CI remains root's acceptance step; the first failed source is not accepted.

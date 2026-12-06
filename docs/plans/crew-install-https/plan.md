@@ -45,3 +45,11 @@ If inspection requires changing this file inventory, update this checklist befor
 - [ ] Publish a scoped PR into `codex/crew-hosted-pilot`; focused local checks while draft, required CI after ready. Merge only with exact-source/current-target required evidence; milestone #152 remains draft. No release/tag/main merge.
 - [ ] Update MC-31 and delivery map with implemented source versus pending target acceptance. MC-30 retains its provisioning/host gates; do not mark either Done from source checks alone.
 - [ ] Later target gate, not claimed by source work: approved EC2/data mount, DNS/HTTPS certificate, real-cookie owner/invite/login/SSE, one intended installed harness turn, reboot/service ownership and browser-closure behavior.
+
+## First required-CI fixture correction
+
+PR #175's first source `ff9ff6d` failed the Linux verification job in the new bounded boot-wait test (`install-data.test.mjs`). A cached disposable `node:22` Linux container reproduced its exit-status assertion failure with read-only source and no network/host disks. The fixture's `attempts` counter collided with the helper's dynamically scoped local timeout limit; the production helper itself did not need changing.
+
+- [x] Rename only the fixture counter to `probeCount`; retain success and exhaustion behavior, asserting success after two probes and exhaustion after exactly three.
+- [x] Run only the exact affected case on macOS and the same Linux container: both passed. No broader infrastructure/application checks were repeated for this test-only change.
+- [ ] Require successful exact-source CI on the fix-forward commit before integration; the original failed run is not acceptance evidence.

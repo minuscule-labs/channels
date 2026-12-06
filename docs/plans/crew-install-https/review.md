@@ -16,6 +16,7 @@ Root reviewed incremental source while the writer implemented the authorized fil
 | Source Node minimum differed from package minimum | Enforce Node 22.17.1+ within Node 22 using numeric minor/patch comparison. |
 | Shell `umask 077` masks requested public code/config modes | Explicitly finalize only newly created publication directory/file modes; refuse incompatible existing directory permissions. Actual umask077 success fixture asserts traversal/config/helper/Caddy/log modes and passed independently after the correction. Existing unrelated system directories are not chmodded. |
 | Source packaging needs safe publication ownership | Builder owns only its work/home/store under a root-owned staging parent. Publication is copied into a separate root-controlled tree, symlink containment checked, and code finalized read-only before selection. |
+| First required CI exposed a Bash fixture counter collision | PR #175 source `ff9ff6d` failed Linux at the bounded boot-wait case. An actual cached Linux reproduction confirmed the mock `attempts` counter resolved to the helper's dynamically scoped local timeout limit. Renamed only the fixture counter to `probeCount`; success-after-two and refusal-after-exactly-three probes passed in the single affected case on macOS and Linux. The production helper was unchanged; fresh exact-source CI remains required. |
 
 ## Independent local acceptance and limits
 
