@@ -1,0 +1,12 @@
+{
+    log {
+        exclude http.log.error
+    }
+}
+@@ORIGIN_HOST@@ {
+    # No access log: setup/invitation URLs and headers remain private.
+    reverse_proxy 127.0.0.1:47415 {
+        header_up Host {host}
+        flush_interval -1
+    }
+}

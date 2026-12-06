@@ -63,8 +63,20 @@ jobs:
           pnpm platform:install
           pnpm check
           pnpm check:shell
+          pnpm check:install
           pnpm test
           pnpm preview:local
+      - name: Verify Crew Linux units and HTTPS proxy configuration
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        working-directory: channels/infra/crew-ec2
+        run: |
+          sudo apt-get update
+          fixture_tools=$(mktemp -d)
+          pushd "$fixture_tools"
+          apt-get download caddy
+          popd
+          dpkg-deb -x "$fixture_tools/"*.deb "$fixture_tools/extracted"
+          CREW_TEST_LINUX_CONFIG=1 CREW_CADDY_PATH="$fixture_tools/extracted/usr/bin/caddy" node --test test/install-linux.test.mjs
       - run: pnpm install --frozen-lockfile
       - name: Build pinned Runtime
         run: pnpm check
