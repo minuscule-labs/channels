@@ -1,4 +1,5 @@
 .sst/
 config.local.json
 rendered/
+install-rendered/
 .check/

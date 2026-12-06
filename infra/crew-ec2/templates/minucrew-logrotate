@@ -1,0 +1,9 @@
+/var/log/minucrew/private.log {
+    daily
+    maxsize 10M
+    rotate 3
+    missingok
+    notifempty
+    copytruncate
+    su root root
+}

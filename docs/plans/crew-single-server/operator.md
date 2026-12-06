@@ -2,6 +2,8 @@
 
 For the focused SST/EC2 infrastructure foundation, see [MC30 operator setup](../crew-ec2-foundation/operator.md). It prepares the host/storage only; application installation, HTTPS and target acceptance remain separate gates.
 
+The [MC31 installation guide](../crew-install-https/operator.md) adds exact source builds, guarded boot mounting, systemd and HTTPS configuration. Source validation does not replace the pending approved-host acceptance.
+
 This guide covers the foreground MC-09 preview. The reviewed UI slice serves the existing Conversation app after Team login, with shared history, search, images, live selected conversations and configured-agent Start/Stop. Both backend and UI have passed required integration CI; genuine native proofs and remaining external-host/recovery gates are recorded separately. No installed local service needs to be stopped or migrated.
 
 ## State and execution

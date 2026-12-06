@@ -2,6 +2,8 @@
 
 This slice prepares infrastructure for Crew alone. It installs no Crew/Runtime build, harness, web server, application service, email or log collector. TCP 80/443 are reserved for later HTTPS setup but have no application listener. MC31 adds installation/HTTPS; MC32 adds operations; MC33 proves deployed multiplayer. [Delivery map](https://notes.minusculelabs.com/notes/note_01a246aa1d4a756da90e95899424ec33).
 
+The subsequent [MC31 installation guide](../crew-install-https/operator.md) adds explicit exact-source installation and guarded existing-volume mounting on boot. This does not change MC30's historical no-automount/no-application boundary or establish actual-host acceptance.
+
 ## Review locally without AWS
 
 Use Node 22.17.1 or newer and pnpm 8.15.5. Infrastructure dependencies are isolated from the application workspace. From `infra/crew-ec2`:
