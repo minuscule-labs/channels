@@ -78,6 +78,14 @@ jobs:
           dpkg-deb -x "$fixture_tools/"*.deb "$fixture_tools/extracted"
           CREW_TEST_LINUX_CONFIG=1 CREW_CADDY_PATH="$fixture_tools/extracted/usr/bin/caddy" node --test test/install-linux.test.mjs
       - run: pnpm install --frozen-lockfile
+      - name: Verify local Crew Docker preview on Linux
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: |
+          node --test docker/test/packaging.test.mjs
+          node docker/prepare.mjs --runtime-repo ../runtime
+          docker compose config --quiet
+          docker build --tag minucrew-preview:local .
+          node docker/test/smoke.mjs
       - name: Build pinned Runtime
         run: pnpm check
         working-directory: runtime

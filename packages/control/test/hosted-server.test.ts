@@ -3,10 +3,22 @@ import test from "node:test";
 import { request } from "node:http";
 import { randomUUID } from "node:crypto";
 import { ConversationService } from "@minu/channels-core";
-import { createHostedServer } from "../src/hosted-server.ts";
+import { createHostedServer, hostedBindAddress } from "../src/hosted-server.ts";
 import { deferred, hostedFixture, png } from "./hosted-http-fixture.ts";
 
 const json = async <T = any>(response: Response): Promise<T> => { assert.ok(response.ok, `${response.status}: ${await response.clone().text()}`); return response.json() as Promise<T>; };
+
+test("explicit network binding preserves closed hosted ingress and loopback default",async t=>{
+  assert.equal(hostedBindAddress(),"127.0.0.1");assert.throws(()=>hostedBindAddress("localhost"));assert.throws(()=>hostedBindAddress("::"));
+  const f=await hostedFixture(t);
+  const server=await createHostedServer({auth:f.auth,membership:f.membership,origin:f.origin,service:f.service,webDirectory:f.webDirectory,host:"0.0.0.0"});t.after(()=>server.close());
+  const headers={host:new URL(f.origin).host};
+  const call=(path:string,method="GET",extra:Record<string,string>={})=>new Promise<number>((resolve,reject)=>{const call=request(server.endpoint+path,{method,headers:{...headers,...extra}},response=>{response.resume();resolve(response.statusCode!);});call.once("error",reject);call.end(method==="POST"?"{}":undefined);});
+  assert.equal(await call("/api/crew/workspaces"),401);
+  assert.equal(await call("/workspaces"),404);
+  assert.equal(await call("/team/api/sign-in","POST",{origin:"https://foreign.invalid","content-type":"application/json"}),403);
+  assert.equal(await call("/team/api/status","GET",{host:"foreign.invalid"}),403);
+});
 
 test("hosted search preserves current conversation sorting and rejects unsupported sort input", async t => {
   const f = await hostedFixture(t), workspaceId = f.owner.value.workspace.id;
@@ -70,7 +82,7 @@ test("closed hosted ingress denies scope spoofing, foreign resources and privile
   hostile.end(); assert.equal(await deniedHost, 403);
   assert.equal((await f.call(`/api/crew/workspaces/${foreign.id}/conversations`, { participants: [], name: "legacy" })).status, 403);
   await assert.rejects(createHostedServer({ ...f, origin: f.origin, service: new ConversationService(), webDirectory: f.webDirectory }), /composition mismatch/);
-  await assert.rejects(createHostedServer({ ...f, origin: f.origin, service: f.service, webDirectory: f.webDirectory, host: "0.0.0.0" as never }), /composition mismatch/);
+  await assert.rejects(createHostedServer({ ...f, origin: f.origin, service: f.service, webDirectory: f.webDirectory, host: "localhost" as never }), /Hosted host/);
 });
 
 test("authority loss during request-body I/O and queued message admission prevents persistence", async t => {

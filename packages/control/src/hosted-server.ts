@@ -12,7 +12,13 @@ import { createHostedRoutes } from "./hosted-routes.ts";
 import { requestTarget, securityHeaders, sendError } from "./hosted-http.ts";
 import { createTeamAccessHandler, type TeamAccessServerOptions } from "./team-access-server.ts";
 
-export interface HostedServerOptions extends TeamAccessServerOptions {
+export type HostedBindAddress = "127.0.0.1" | "::1" | "0.0.0.0";
+export function hostedBindAddress(value: unknown = "127.0.0.1"): HostedBindAddress {
+  if (value !== "127.0.0.1" && value !== "::1" && value !== "0.0.0.0") throw new RangeError("Hosted host must be 127.0.0.1, ::1 or explicit 0.0.0.0");
+  return value;
+}
+export interface HostedServerOptions extends Omit<TeamAccessServerOptions, "host"> {
+  host?: HostedBindAddress;
   service: ConversationService;
   sharedExecution?: HostedSharedExecution;
   agentActions?: HostedAgentActions;
@@ -20,10 +26,11 @@ export interface HostedServerOptions extends TeamAccessServerOptions {
   maxQueuedEvents?: number;
   maxQueuedBytes?: number;
 }
-/** Explicit loopback application ingress behind the approved HTTPS origin; no internal/local proxy. */
+/** Explicit authenticated application ingress; no internal/local proxy. Defaults to loopback. */
 export async function createHostedServer(options: HostedServerOptions) {
+  const bind = hostedBindAddress(options.host);
   if (options.auth.options.publicStorage !== options.service.storage || options.membership.auth !== options.auth
-    || options.auth.origin !== options.origin || !["127.0.0.1", "::1"].includes(options.host ?? "127.0.0.1")) throw new Error("Hosted composition mismatch");
+    || options.auth.origin !== options.origin) throw new Error("Hosted composition mismatch");
   if (options.sharedExecution) {
     if (!(options.sharedExecution instanceof HostedSharedExecution)) throw new Error("Hosted execution composition mismatch");
     options.sharedExecution.assertComposition(options.auth,options.service.storage);
@@ -55,7 +62,7 @@ export async function createHostedServer(options: HostedServerOptions) {
   });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
   await new Promise<void>((resolve, reject) => {
-    server.once("error", reject); server.listen(options.port ?? 0, options.host ?? "127.0.0.1", () => { server.off("error", reject); resolve(); });
+    server.once("error", reject); server.listen(options.port ?? 0, bind, () => { server.off("error", reject); resolve(); });
   });
   const address = server.address() as AddressInfo;
   return {

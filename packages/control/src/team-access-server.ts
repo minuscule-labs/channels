@@ -11,6 +11,7 @@ import { TeamAccountAccess } from "./team-account.ts";
 import type { TeamCredentials, TeamRegisterInput, TeamSetupInput, TeamInvitationCreateInput, TeamRoleChangeInput, TeamOwnerTransferInput } from "./team-access-contracts.ts";
 
 export interface TeamAccessServerOptions { auth: TeamAuth; membership: TeamMembership; origin: string; webDirectory: string; host?: "127.0.0.1" | "::1"; port?: number; afterSetup?(): Promise<void> }
+export type TeamAccessHandlerOptions = Omit<TeamAccessServerOptions, "host" | "port">;
 export interface TeamAccessServer { endpoint: string; close(): Promise<void> }
 const types: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2" };
 function send(response: ServerResponse, value: unknown, status = 200, cookies: string[] = []) {
@@ -35,7 +36,7 @@ function fields(input: Record<string, unknown>, allowed: string[]): void {
   if (Object.keys(input).some(key => !allowed.includes(key))) throw new TeamAccessError("invalid-input", 400, "Unexpected request field.");
 }
 /** Closed access-only composition: no control/collaboration proxy, local credentials or provider handler. */
-export function createTeamAccessHandler(options: TeamAccessServerOptions): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
+export function createTeamAccessHandler(options: TeamAccessHandlerOptions): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   if (options.auth.origin !== options.origin || options.membership.auth !== options.auth) throw new Error("Team access composition mismatch");
   const approved = new URL(options.origin), directory = resolve(options.webDirectory);
   let attempts = 0, resetAt = 0;
