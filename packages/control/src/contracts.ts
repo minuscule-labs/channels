@@ -522,6 +522,13 @@ export interface LocalConversationAgentsResponse {
   agents: LocalConversationAgent[];
 }
 
+/** Active turns projected onto sidebar parents; no Runtime/session details. */
+export interface LocalWorkspaceActivity {
+  protocolVersion: typeof LOCAL_CONTROL_PROTOCOL_VERSION;
+  workspaceId: string;
+  workingConversationIds: string[];
+}
+
 /** Minimal issue notice safe to show in a shared Conversation timeline. */
 export interface LocalTurnFailureNotice {
   participant: {

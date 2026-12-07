@@ -1196,14 +1196,17 @@ test("Cancel handler return and idle status do not complete cancellation before 
   let stopping: Promise<void> | undefined;
   try {
     await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    assert.deepEqual(f.host.activeConversationIds(), []);
     const binding = (await f.store.listConversationBindings(f.conversation.id))[0]!;
     f.runtime.sendGate = gate(); f.runtime.interruptGate = gate();
     const trigger = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, body: "@builder hold this turn" });
     await until(async () => await f.runtime.status(binding.runtimeSessionId) === "working");
+    assert.deepEqual(f.host.activeConversationIds(), [f.conversation.id]);
     await f.host.cancelCurrentConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
     const cancel = collector.operations.find(({ action }) => action === "cancel_current")!;
     assert.equal(cancel.outcome, "pending"); assert.equal(cancel.requestDisposition, "handler_returned");
     assert.equal(await f.runtime.status(binding.runtimeSessionId), "idle");
+    assert.deepEqual(f.host.activeConversationIds(), [f.conversation.id], "Cancellation stays active until acknowledged");
     assert.deepEqual(cancel.correlations.sourceBinding, { id: binding.id, generation: binding.generation });
     assert.deepEqual(cancel.correlations.trigger, { messageId: trigger.id, sequence: trigger.sequence });
     await f.host.cancelCurrentConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
@@ -1214,6 +1217,7 @@ test("Cancel handler return and idle status do not complete cancellation before 
     await until(() => collector.operations.some(({ action, events }) => action === "stop" && events.some(([stage, result]) => stage === "delivery_fenced" && result === "confirmed")));
     assert.equal(cancel.outcome, "pending"); assert.equal(f.runtime.interrupts, 1);
     f.runtime.interruptGate.release(); await stopping;
+    assert.deepEqual(f.host.activeConversationIds(), []);
     assert.equal(cancel.outcome, "succeeded");
     assert.equal(collector.operations.find(({ action }) => action === "stop")?.outcome, "succeeded");
     assert.equal(f.runtime.interrupts, 1);

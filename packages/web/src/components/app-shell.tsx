@@ -91,6 +91,17 @@ export function AppShell() {
     retry: false,
     staleTime: 60_000,
   });
+  const workspaceActivity = useQuery({
+    queryKey: queryKeys.workspaceActivity(selectedWorkspaceId ?? "", currentSession.data?.identityId),
+    queryFn: ({ signal }) => localControl.workspaceActivity(selectedWorkspaceId!, signal),
+    enabled: Boolean(selectedWorkspaceId && currentSession.data?.identityId),
+    retry: false,
+    refetchInterval: 5_000,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const workingConversations = useMemo(() => new Set(workspaceActivity.isError ? [] : workspaceActivity.data?.workingConversationIds ?? []),
+    [workspaceActivity.data, workspaceActivity.isError]);
   useEffect(() => {
     const identityId = currentSession.data?.identityId;
     if (!identityId) return;
@@ -209,7 +220,8 @@ export function AppShell() {
     loading: selectedConversations.isLoading,
     lifecycle: conversationLifecycles,
     unread,
-  }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread, inbox.data]);
+    workingConversations,
+  }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread, inbox.data, workingConversations]);
 
   const workspaceSelectionGeneration = useRef(0);
   const [workspaceSelectionError, setWorkspaceSelectionError] = useState<{
