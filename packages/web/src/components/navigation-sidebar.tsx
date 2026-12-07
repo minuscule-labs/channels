@@ -83,6 +83,7 @@ function ConversationNavigationLink({
 }) {
   const active = conversation.id === activeConversationId;
   const unreadState = unread?.get(conversation.id);
+  const workingDescriptionId = useId();
   const [customSnoozeUntil, setCustomSnoozeUntil] = useState(() => datetimeLocalValue(snoozeAt(60)));
   const [menuOpen, setMenuOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
@@ -109,10 +110,11 @@ function ConversationNavigationLink({
             : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
         }`}
         aria-current={active ? "page" : undefined}
+        aria-describedby={working ? workingDescriptionId : undefined}
       >
         <Hash className="h-3.5 w-3.5 shrink-0" />
         <span className={`min-w-0 flex-1 truncate ${unreadState?.count ? "font-medium" : ""}`}>{conversation.name}</span>
-        {working ? <span className="inline-flex shrink-0 text-[var(--muted)]" role="img" aria-label="Agents working" title="Agents working in this conversation or its threads">
+        {working ? <span data-working-indicator className="inline-flex shrink-0 text-[var(--muted)]" aria-hidden="true" title="Agents working in this conversation or its threads">
           <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
         </span> : null}
         {unreadState?.count ? (
@@ -125,6 +127,7 @@ function ConversationNavigationLink({
           </span>
         ) : null}
       </Link>
+      {working ? <span id={workingDescriptionId} className="sr-only">Agents working in this conversation or its threads</span> : null}
       {onLifecycleChange ? (
         <Popover.Root open={menuOpen} onOpenChange={(open) => {
           setMenuOpen(open);

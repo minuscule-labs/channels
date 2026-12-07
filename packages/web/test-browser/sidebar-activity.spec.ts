@@ -29,13 +29,15 @@ test("sidebar shows background and thread work, clears idle/unavailable status, 
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.goto(launchUrl);
   const row = page.getByRole("link", { name: /^Working chat(?:\s|$)/ }).first();
-  const spinner = row.getByRole("img", { name: "Agents working", exact: true });
+  const spinner = row.locator("[data-working-indicator]");
   await expect(row).toBeVisible();
   await expect(spinner).toHaveCount(0);
   try {
     await request.post(`${fixture}/agent-activity?phase=using_tools&conversationId=${encodeURIComponent(primary.id)}`);
     await expect(spinner).toBeVisible({ timeout: 8_000 });
-    await expect(page.getByRole("link", { name: /^Other chat(?:\s|$)/ }).first().getByRole("img", { name: "Agents working" })).toHaveCount(0);
+    await expect(row).toHaveAccessibleName(primary.name);
+    await expect(row).toHaveAccessibleDescription("Agents working in this conversation or its threads");
+    await expect(page.getByRole("link", { name: /^Other chat(?:\s|$)/ }).first().locator("[data-working-indicator]")).toHaveCount(0);
     expect((await spinner.boundingBox())!.width).toBe(14);
     await page.screenshot({ path: info.outputPath("sidebar-working.png") });
     await request.post(`${fixture}/agent-activity?phase=idle`);
