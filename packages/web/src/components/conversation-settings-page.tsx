@@ -127,7 +127,6 @@ export function ConversationSettingsPage() {
         <section className="rounded-lg border border-[var(--border)] p-5"><h2 className="text-sm font-semibold">Agent autonomy</h2>
           <p className="mt-2 text-sm text-[var(--muted)]">Approve trusted agents on the <Link className="underline" to="/app/workspaces/$workspaceId/agents" params={{ workspaceId: data.workspaceId }}>Agents page</Link> to manage Channels and run focused tasks. Approved agents need no setting in each conversation.</p></section>
         <RosterForm key={`${conversationId}:roster:${conversation.data.rosterRevision}`} conversation={conversation.data} participants={data.participants} humanId={data.session.data.identityId} />
-        <p className="text-xs text-[var(--muted)]">Create and configure agents on the <Link className="text-[var(--accent)] underline" to="/app/workspaces/$workspaceId/agents" params={{ workspaceId: data.workspaceId }}>Agents page</Link>.</p>
         <ConversationWorkingFolders conversationId={conversationId} canAdminister={data.canAdminister} />
       </div> : null}
     </AdministrationState>

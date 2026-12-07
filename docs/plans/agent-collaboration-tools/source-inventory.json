@@ -114,7 +114,7 @@
     },
     {
       "path": "packages/storage-drizzle/test/message-search.test.ts",
-      "sha256": "48f465cb173eea2b35d13e2de4510c4b11bf83d6253028e4ee957e0d2638516b"
+      "sha256": "845c37cffda5b12109473539af8edc551650e14a042a81d15ab71122da750414"
     },
     {
       "path": "packages/storage-drizzle/test/message-task-migration.test.ts",
@@ -130,7 +130,7 @@
     },
     {
       "path": "packages/web/src/components/conversation-settings-page.tsx",
-      "sha256": "e46cc4394384f365e314b9593b77337f9acf847fcfaf85baabfcb3d280206953"
+      "sha256": "580b33fbc8d667d74bfc8b744e4a57935c53302884bc9e94b26d8bb7c14894e8"
     },
     {
       "path": "packages/web/src/components/conversation-timeline.tsx",
@@ -145,6 +145,10 @@
       "sha256": "bac88dc205e889233acefe601e772ba412ec40357ac3b9a2ab8ca1a128dac874"
     },
     {
+      "path": "packages/web/test-browser/conversation-threads.spec.ts",
+      "sha256": "f0722b9ab9b25281f4a912cc55cad147e5c488bdcfe86f5e3da871dbdc5972a0"
+    },
+    {
       "path": "packages/web/test-browser/fixture-server.mjs",
       "sha256": "075e62b08a5f0f7f5c5c4354186796d9c9420bab185bde9e278a094df981481f"
     },
@@ -153,9 +157,17 @@
       "sha256": "884b62ba6cb72b875cc4489deaa464145d641bd7a61622ba994d9f1113e5934a"
     },
     {
+      "path": "packages/web/test-browser/recipient-targeting.spec.ts",
+      "sha256": "b797644ffa4aa8183f717822aa022308d7bf5ec38d213e7af0ee469da350fc26"
+    },
+    {
+      "path": "packages/web/test-browser/steering.spec.ts",
+      "sha256": "c102effb95c0775fe0efd39905f39cbcd42263289740a68b6b3acec85b6cc773"
+    },
+    {
       "path": "scripts/smoke-native-collaboration-tools.mjs",
       "sha256": "39dcd34720161ecbacf427ab955d905b24b8fcb4fe947e2c2604fe6a5f63f19f"
     }
   ],
-  "inventorySha256": "f009aa07b8c2a09e8267b3a8257cab098e93b46cf6b57f3f2b8ed67d4a30a2e3"
+  "inventorySha256": "b23aea8fc17222453e0c5fa6906e02aa0401d5da555b53c6a9e24bdfbbe3dad6"
 }

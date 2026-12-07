@@ -32,7 +32,7 @@ Initial focused tests found a duplicate target in final post authorization and a
 
 The first combined Linux CI run exposed 12 historical migration cases that seeded old schemas through the current DAL or compared all columns without allowing for the new default-off membership field. Corrected historical membership seeding to use original SQL columns; the complex legacy-task fixture supplies the new field only while seeding and removes it **before** the real production upgrade. Pre-feature snapshots retain equality checks for the old columns and separately assert `manage_channels = 0`. All 12 failing upgrade cases passed locally, including refused/atomic legacy-task upgrades and restart history preservation. Production authorization/migration logic was unchanged by this correction.
 
-Runtime Linux CI passed. Its first macOS job failed to acquire any runner; GitHub annotated macOS arm64 capacity constraints. Only that job was retried. Current PR CI remains the final platform gate.
+Runtime Linux and macOS CI passed after a retry was requested for a macOS runner-capacity failure. Channels Linux verification and package/install smoke passed at `a6423ce`. Broader browser checks then identified five existing menu/link expectations affected by the new action; all five passed after updating the expected task entry and removing the duplicate Agents link. macOS also exposed an existing Unicode-search test whose short `cafe` term could match a generated link ID; a non-hex word now scopes that assertion, and both affected memory/SQLite cases passed. These final corrections received focused browser and type checks; final-head CI remains the integration gate.
 
 ## CI and limits
 

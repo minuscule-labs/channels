@@ -263,7 +263,7 @@ for (const durable of [false, true]) {
       const title = "ÜBERPRÜFUNG task";
       const resultBody = "ΑΠΟΤΕΛΕΣΜΑ ready";
       // appendMessage: main message and thread reply.
-      const main = await f.post(planning.id, f.alice.id, "ÉCOLE ПРИВЕТ ΟΔΟΣ İSTANBUL Straße cafe\u0301 🧵");
+      const main = await f.post(planning.id, f.alice.id, "ÉCOLE ПРИВЕТ ΟΔΟΣ İSTANBUL Straße linguistic cafe\u0301 🧵");
       const thread = await f.service.createThread(planning.id, { actorIdentityId: f.human.id, rootMessageId: main.id });
       const reply = await f.post(thread.id, f.alice.id, "Ответ в ТРЕДЕ");
       // commitMessage (idempotency key).
@@ -289,8 +289,8 @@ for (const durable of [false, true]) {
       assert.deepEqual(new Set(await ids("αποτελεσμα")), new Set([report!.id, (await f.service.listMessages(task.id))[0]!.id]), "result and parent report are both searchable");
       // Documented exceptions: no length-changing folds, no normalization (literal code units).
       assert.deepEqual(await ids("STRASSE"), []);
-      assert.deepEqual(await ids("café"), []);
-      assert.deepEqual(await ids("cafe"), [main.id]);
+      assert.deepEqual(await ids("linguistic café"), []);
+      assert.deepEqual(await ids("linguistic cafe"), [main.id]);
       assert.deepEqual(await ids("🧵"), [main.id]);
       if (durable && f.url) {
         const client = createClient({ url: f.url });
