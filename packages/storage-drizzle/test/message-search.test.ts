@@ -447,7 +447,8 @@ test("SQLite search_text migration backfills history idempotently across upgrade
     let service = new ConversationService(storage);
     const human = await service.createIdentity({ type: "human" });
     const workspace = await service.createWorkspace({ slug: "upgrade", name: "Upgrade" });
-    await service.addWorkspaceMember(workspace.id, { identityId: human.id, mentionHandle: "owner", accessRole: "owner" });
+    await client.execute({ sql: "INSERT INTO workspace_members (workspace_id,identity_id,mention_handle,access_role,status,joined_at,updated_at) VALUES (?,?,'owner','owner','active',?,?)",
+      args: [workspace.id,human.id,workspace.createdAt,workspace.createdAt] });
     // Seed the previous release's schema directly; current writers also reference newer attribution columns.
     const conversation = { id: "conversation_legacy_search_upgrade" };
     const createdAt = new Date().toISOString();

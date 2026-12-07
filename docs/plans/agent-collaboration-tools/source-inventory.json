@@ -101,6 +101,26 @@
       "sha256": "5639169d74b865a4896de992a0dab7501119992a13bc6769b65113761703131e"
     },
     {
+      "path": "packages/storage-drizzle/test/authored-invocation-messages.test.ts",
+      "sha256": "e39b4c59760d485ad8a8f74ae1cce4fb1a5af16fce0be97eb0466b011edd42c9"
+    },
+    {
+      "path": "packages/storage-drizzle/test/folder-storage.test.ts",
+      "sha256": "c3e9844a58d12093b7b4526de3b444232a1fbbe1b4a70842c8ab08d36a6d2a3a"
+    },
+    {
+      "path": "packages/storage-drizzle/test/folders.test.ts",
+      "sha256": "4e56ae7303714df6ca311b1747ee9d1c4f721998609657a438ab9ee385d7a8b8"
+    },
+    {
+      "path": "packages/storage-drizzle/test/message-search.test.ts",
+      "sha256": "48f465cb173eea2b35d13e2de4510c4b11bf83d6253028e4ee957e0d2638516b"
+    },
+    {
+      "path": "packages/storage-drizzle/test/message-task-migration.test.ts",
+      "sha256": "3f8723dccbe7f9b743b1dd262fa43914007cb6b9a1a235082d21d347003ea4ec"
+    },
+    {
       "path": "packages/web/src/components/agent-management-page.tsx",
       "sha256": "7a1bde0067548c7212eaffa2f98419555edaddf10ddcc2d6e52ad6dc8e12c3f4"
     },
@@ -137,5 +157,5 @@
       "sha256": "39dcd34720161ecbacf427ab955d905b24b8fcb4fe947e2c2604fe6a5f63f19f"
     }
   ],
-  "inventorySha256": "fa7f76262819248ffd445a04b8eeba17b5779a3c97b8849f42fef61d5f425e58"
+  "inventorySha256": "f009aa07b8c2a09e8267b3a8257cab098e93b46cf6b57f3f2b8ed67d4a30a2e3"
 }

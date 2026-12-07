@@ -13,6 +13,7 @@ Reviewed source checks cover active identity/member/Workspace, inherited thread 
 - `pnpm exec tsc -b packages/control packages/storage-drizzle`: passed, including dependencies.
 - Eight affected native/context/thread test files: 59/59 passed. Subsequent approval HTTP-boundary, SQLite reopen and transport-capacity additions passed in their focused runs (62 unique affected cases across those files plus the new core file). Native approval covers real callback dispatch, attributed post/thread/report, exact retry, changed-payload rejection, no joining/startup, and revoke. SQL/memory tests also exercise approved task creation without an Allowed flag.
 - Selected Relay Workspace-local routing/prompt check: passed with the new autonomy and recent-review guidance.
+- Additional shared human thread/report/membership persistence checks: 17/17 passed.
 - `pnpm web:check`: passed.
 - Focused browser coverage: existing task navigation and legacy result/Close checks passed. New approval/human-task flow passed, including persistence, chosen agent/title, source message, a committed-but-lost start receipt, frozen retry payload and exactly one task. Fixture exercises actual UI/client/control/core wiring; it deliberately executes no model worker. Representative desktop/mobile dialog screenshots were captured for inspection. No whole browser suite or local packaging/release suite was run.
 - Runtime affected core/Pi/Codex/Claude builds passed; four explicit host-tool test files passed 38/38. Nine declarations reach each adapter, count 13 and oversized declarations reject, and existing byte/concurrency/cancellation/revalidation behavior remains covered.
@@ -26,6 +27,12 @@ These real flows used the same authorization/execution implementation, before me
 ## Corrected findings during verification
 
 Initial focused tests found a duplicate target in final post authorization and a missing SQL projection of the approval field; both were fixed and rerun. Native thread attribution uses the existing API source plus native transport, actual agent identity and captured public name, preserving the existing SQLite source CHECK. A final presentation review added the native-name label; the affected memory/SQLite and browser checks passed again, including a non-participating creator. The new Runtime cap required updating an old eight-tool expectation; the affected Pi checks then passed. The browser fixture uses a loopback URL with the original host for intercepted requests because Node DNS does not resolve the test localhost alias. Its controlled checkbox assertion waits for confirmed asynchronous state. A first Pi acceptance attempt mistakenly treated an interim tool post as final; the harness now waits for the response to the actual trigger and all three final flows passed.
+
+## CI migration-fixture correction
+
+The first combined Linux CI run exposed 12 historical migration cases that seeded old schemas through the current DAL or compared all columns without allowing for the new default-off membership field. Corrected historical membership seeding to use original SQL columns; the complex legacy-task fixture supplies the new field only while seeding and removes it **before** the real production upgrade. Pre-feature snapshots retain equality checks for the old columns and separately assert `manage_channels = 0`. All 12 failing upgrade cases passed locally, including refused/atomic legacy-task upgrades and restart history preservation. Production authorization/migration logic was unchanged by this correction.
+
+Runtime Linux CI passed. Its first macOS job failed to acquire any runner; GitHub annotated macOS arm64 capacity constraints. Only that job was retried. Current PR CI remains the final platform gate.
 
 ## CI and limits
 
