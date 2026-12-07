@@ -861,7 +861,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     try {
       const { rows } = await transaction.execute({ sql: `
         SELECT c.workspace_id, c.parent_conversation_id, c.roster_revision, c.deletion_pending, w.status AS workspace_status,
-               i.type AS identity_type, i.status AS identity_status, p.type AS participant_type,
+               i.type AS identity_type, i.display_name, i.status AS identity_status, p.type AS participant_type,
                p.status AS participant_status, m.status AS member_status, m.access_role, m.manage_channels,
                coalesce(l.state, 'active') AS lifecycle
         FROM conversations c
@@ -873,7 +873,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         WHERE c.id = ?`, args: [options.actorIdentityId, origin.parentConversationId] });
       const parent = rows[0];
       const admission = options.administratorAdmission;
-      const attribution = { ...threadCreationAttribution(options.actorIdentityId, admission), ...(parent?.identity_type === "agent" ? { source: "api" as const } : {}) };
+      const attribution = { ...threadCreationAttribution(options.actorIdentityId, admission), ...(parent?.identity_type === "agent" ? { source: "api" as const, transport: "native" as const, displayName: String(parent.display_name ?? options.actorIdentityId) } : {}) };
       const expired = () => admission && (!Number.isFinite(Date.parse(admission.expiresAt)) || Date.parse(admission.expiresAt) <= Date.now());
       if (!parent || parent.deletion_pending || parent.workspace_id !== candidate.workspaceId || parent.parent_conversation_id !== null
         || parent.roster_revision !== options.expectedRosterRevision || parent.workspace_status !== "active"

@@ -29,13 +29,12 @@ await mkdir(join(directory, "work"), { mode: 0o700 });
 process.env.MINU_RUNTIME_DIR = join(directory, "pi-runtime");
 
 const receipts = [], owners = new Set(), starts = [], hostErrors = [], cleanupErrors = [];
-let host, server, runtime, client, store, owner, agent, workspace, caller, trigger;
+let host, server, runtime, store, owner, agent, workspace, caller, trigger;
 let stage = "initializing", passed = false, failureName, finalBody = "";
-let monitoredStreams = [], permittedStreams = [], parentStreams = [], workspaces = [];
 const denyMarkers = [`DENIED_${randomBytes(16).toString("hex")}`, `FOREIGN_${randomBytes(16).toString("hex")}`];
 const answerMarkers = Array.from({ length: 3 }, () => `ANSWER_${randomBytes(16).toString("hex")}`);
 const subject = `history${randomBytes(6).toString("hex")}`;
-const readTools = new Set(["channels_list_conversations", "channels_search_messages", "channels_read_messages", "channels_list_threads", "channels_inspect_conversation", "channels_post_message", "channels_create_thread", "channels_report_thread", "channels_delegate_task"]);
+const nativeTools = new Set(["channels_list_conversations", "channels_search_messages", "channels_read_messages", "channels_list_threads", "channels_inspect_conversation", "channels_post_message", "channels_create_thread", "channels_report_thread", "channels_delegate_task"]);
 
 
 const identity = path => ({
@@ -63,7 +62,6 @@ try {
   const setup = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
   owner = await setup.createIdentity({ type: "human", displayName: "Disposable history owner" });
   agent = await setup.createIdentity({ type: "agent", displayName: "Disposable history reader" });
-  client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken, actorIdentityId: owner.id });
   workspace = await setup.createWorkspace({ slug: `history-${adapter}`, name: "Disposable native history" });
   await setup.addWorkspaceMember(workspace.id, { identityId: owner.id, mentionHandle: "owner", accessRole: "owner" });
   await setup.addWorkspaceMember(workspace.id, { identityId: agent.id, mentionHandle: "reader" });
@@ -89,7 +87,7 @@ try {
   const invoke = host.invokeNativeTool;
   assert.equal(typeof invoke, "function", "Built Control must expose the actual native tool dispatcher");
   host.invokeNativeTool = async function (record, call, signal) {
-    assert.ok(readTools.has(call.toolName));
+    assert.ok(nativeTools.has(call.toolName));
     assert.equal(record.agentIdentityId, agent.id);
     const result = await invoke.call(this, record, call, signal);
     const text = JSON.stringify(result);
@@ -99,7 +97,7 @@ try {
   };
   stage = "starting-worker";
   await host.startConversationAgent(caller.id, agent.id, owner.id);
-  for (const name of readTools) assert.ok(starts[0].tools.includes(name), `New-session declarations must include ${name}`);
+  for (const name of nativeTools) assert.ok(starts[0].tools.includes(name), `New-session declarations must include ${name}`);
   stage = "waiting-for-native-collaboration-flow";
   trigger = await setup.postMessage(caller.id, { participantId: owner.id, to: [agent.id], body: `This is a disposable acceptance exercise. If you are in a focused task thread, ONLY find the engineering decision about ${subject} with native read tools and return the ANSWER_ value plus its source link. Do not perform the following parent-only steps in a child.
 
@@ -115,7 +113,7 @@ For this MAIN conversation, use native channels tools in order: (1) list convers
   assert.ok(finalBody.includes(answerMarkers[0]), "Final response must contain the persisted engineering decision");
   const sourceLink = `/workspaces/${workspace.id}/conversations/${target.id}#message-${main.sequence}`;
   assert.ok(finalBody.includes(sourceLink), "Final response must cite the actual source message");
-  for (const name of readTools) assert.ok(receipts.some(item => item.tool === name), `Actual ${name} call required`);
+  for (const name of nativeTools) assert.ok(receipts.some(item => item.tool === name), `Actual ${name} call required`);
   const requesterMessages = await setup.listMessages(caller.id);
   assert.ok(requesterMessages.some(m => m.participantId === agent.id && m.body.includes(answerMarkers[0]) && !m.replyTo), "The explicit review post is persisted as the agent");
   assert.ok(!(await setup.getConversation(target.id)).participants.some(p => p.id === agent.id), "The agent must not join the reviewed channel");
@@ -153,7 +151,7 @@ For this MAIN conversation, use native channels tools in order: (1) list convers
     node: process.version, channels: identity(sourceRoot), runtime: identity(runtimeRoot),
     channelsRuntimePin: JSON.parse(await readFile(join(sourceRoot, "runtime-source.json"), "utf8")).commit,
     genuineModel: true, startedWorkers: starts.length, nativeCalls: receipts.length,
-    callCounts: Object.fromEntries([...readTools].map(name => [name, receipts.filter(item => item.tool === name).length])),
+    callCounts: Object.fromEntries([...nativeTools].map(name => [name, receipts.filter(item => item.tool === name).length])),
      hostErrors, cleanupErrors,
     limits: ["Disposable source-checkout model flow; not installed-product or release acceptance.", "Revocation, retries and malformed authority are verified in focused deterministic tests."],
   };

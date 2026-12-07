@@ -189,8 +189,10 @@ export interface ThreadCreationAttribution {
   source: "human" | "api";
   externalAgent?: ExternalAgentIdentity;
   authorizedByIdentityId?: string;
-  /** Client-reported transport; never authority or model verification. */
-  transport?: "api" | "mcp";
+  /** Transport provenance; never authority or model verification. */
+  transport?: "api" | "mcp" | "native";
+  /** Captured public name for an owned native agent; authority remains identityId. */
+  displayName?: string;
 }
 export interface ThreadAdministratorAdmission {
   workspaceId: string;

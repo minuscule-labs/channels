@@ -54,7 +54,7 @@
     },
     {
       "path": "packages/core/src/storage.ts",
-      "sha256": "fa4c55d4379a005de73466ca2b897928e79eacc640631f034e2840e5d1a43dbf"
+      "sha256": "4a0fe7d97c06c2a16125b2c38598b4ef0d0ca42d7eb85faaea62f92ffc930305"
     },
     {
       "path": "packages/core/src/thread-tasks.ts",
@@ -62,7 +62,7 @@
     },
     {
       "path": "packages/core/src/types.ts",
-      "sha256": "b68f994c4ef72acd8d7d9d93ea5eb9407b41e36d9dec26066456e0f1e90f0df1"
+      "sha256": "bbb90826445fd8755007faa2f8c50eda1d971e7c70b63b5d30ba7fd6bd55c475"
     },
     {
       "path": "packages/core/test/agent-collaboration.test.ts",
@@ -94,11 +94,11 @@
     },
     {
       "path": "packages/storage-drizzle/src/storage.ts",
-      "sha256": "923eb2688e3dcded4b423cb42861653ee3c73d5036af9c7d94ce9f21e5e055cb"
+      "sha256": "1f5156fa4cd1046c22d31fc4010ef8d0101f9f4d275551930f3ecb817e57cb33"
     },
     {
       "path": "packages/storage-drizzle/test/agent-context.test.ts",
-      "sha256": "7e690c0f42896acf335a9ba0ae6083582b5199338f7ead3ad74f879fc4360078"
+      "sha256": "5639169d74b865a4896de992a0dab7501119992a13bc6769b65113761703131e"
     },
     {
       "path": "packages/web/src/components/agent-management-page.tsx",
@@ -121,17 +121,21 @@
       "sha256": "b43d7d7918025bc2bf9fe9d34a3e35981f5d1ca0f06b96859a29250984795afb"
     },
     {
+      "path": "packages/web/src/components/thread-creation-info.tsx",
+      "sha256": "bac88dc205e889233acefe601e772ba412ec40357ac3b9a2ab8ca1a128dac874"
+    },
+    {
       "path": "packages/web/test-browser/fixture-server.mjs",
       "sha256": "075e62b08a5f0f7f5c5c4354186796d9c9420bab185bde9e278a094df981481f"
     },
     {
       "path": "packages/web/test-browser/focused-tasks.spec.ts",
-      "sha256": "aff69e8ab05ae7b2c7041382a17c78c07c6c6b7cc0e99b28d6972e4d821887fe"
+      "sha256": "884b62ba6cb72b875cc4489deaa464145d641bd7a61622ba994d9f1113e5934a"
     },
     {
       "path": "scripts/smoke-native-collaboration-tools.mjs",
-      "sha256": "92844f041e2092793976cc78c26d9c7afc9fd7c753dbbe03aeba862e90e189f9"
+      "sha256": "39dcd34720161ecbacf427ab955d905b24b8fcb4fe947e2c2604fe6a5f63f19f"
     }
   ],
-  "inventorySha256": "ea383b16ac57adab89a12d2e9843ccbccc66dd2764fc7692c8cda83462f17211"
+  "inventorySha256": "fa7f76262819248ffd445a04b8eeba17b5779a3c97b8849f42fef61d5f425e58"
 }

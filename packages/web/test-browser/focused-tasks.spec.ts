@@ -160,6 +160,11 @@ test('one agent approval enables Workspace review and a human starts a focused t
   await expect(approval).not.toBeChecked(); await approval.click(); await expect(approval).toBeChecked();
   await page.reload(); await expect(approval).toBeChecked();
   await page.screenshot({path:info.outputPath('agent-channels-approval.png')});
+  const {conversation:reviewed}=await(await request.post(`${api}/conversations`,{headers,data:{workspaceId:workspace.id,name:'Reviewed elsewhere',participantIds:[owner.identityId]}})).json();
+  const {message:reviewRoot}=await(await request.post(`${api}/conversations/${reviewed.id}/messages`,{headers,data:{participantId:owner.identityId,body:'Engineering decision',to:[]}})).json();
+  const {thread:reviewThread}=await(await request.post(`${api}/conversations/${reviewed.id}/threads`,{headers,data:{actorIdentityId:agent.identityId,rootMessageId:reviewRoot.id}})).json();
+  await page.goto(`/app/workspaces/${workspace.id}/conversations/${reviewed.id}?threadId=${reviewThread.id}`);
+  await expect(page.getByLabel('Thread creation',{exact:true})).toContainText('Started by Builder Agent');
   const destination=`/app/workspaces/${workspace.id}/conversations/${conversation.id}`;
   await page.goto(destination);
   await page.getByRole('button',{name:'Open actions for message 1',exact:true}).click();

@@ -749,7 +749,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     // No yield between the current authority check and publication in this adapter.
     if (existing) return { conversation: (await this.getConversation(existing.id))!, created: false };
     if (this.conversations.has(candidate.id)) throw new ConversationThreadUnavailableError("Thread id is unavailable");
-    const attributed = { ...candidate, thread: { ...origin!, createdBy: { ...threadCreationAttribution(actor.id, admission), ...(actor.type === "agent" ? { source: "api" as const } : {}) } } };
+    const attributed = { ...candidate, thread: { ...origin!, createdBy: { ...threadCreationAttribution(actor.id, admission), ...(actor.type === "agent" ? { source: "api" as const, transport: "native" as const, displayName: actor.displayName ?? member.mentionHandle } : {}) } } };
     this.sealThreadContext(origin!.parentConversationId, origin!.context);
 
     this.conversations.set(candidate.id, copyConversation(attributed));

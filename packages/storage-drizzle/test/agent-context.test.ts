@@ -226,6 +226,8 @@ for (const durable of [false,true]) test(`${durable ? "SQLite" : "memory"} appro
     await assert.rejects(f.service.mutateAgentConversation(f.workspace.id,f.agent.id,{...input,body:"Changed payload"}));
     assert.equal((await f.service.getConversation(b.id)).messages.find(m=>m.id===receipt.messageId)?.participantId,f.agent.id);
     const created=await f.service.mutateAgentConversation(f.workspace.id,f.agent.id,{operation:"thread",conversationId:b.id,rootMessageId:second.id});
+    const origin=(await f.service.getConversation(created.conversationId)).thread!.createdBy!;
+    assert.equal(origin.identityId,f.agent.id);assert.equal(origin.transport,"native");assert.equal(origin.displayName,"Native reader");
     const report={operation:"report" as const,conversationId:created.conversationId,requestId:"autonomy-report-request1",body:"Review done"};
     const reported=await f.service.mutateAgentConversation(f.workspace.id,f.agent.id,report);
     assert.equal((await f.service.mutateAgentConversation(f.workspace.id,f.agent.id,report)).messageId,reported.messageId);
