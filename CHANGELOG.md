@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.0.59
+
+Release overview: [Orderly service shutdown](docs/releases/v0.0.59.md).
+
+- Close unfinished control HTTP connections during shutdown so a quiesced service can release its data directory and exit before an update or supervised restart.
+- Make concurrent signal and update shutdown requests await the same cleanup before exiting. Preserve successful update-stop and supervised-restart exit statuses.
+- Add real CLI regressions for blocked control requests, concurrent SIGTERM, physical process exit, readiness/installation marker cleanup and data-lock reacquisition. Document their scope separately from exact-artifact acceptance.
+- Keep Runtime pinned to `d5a2e10df0670e89622b033f2cfe48711bddd569` and database schemas unchanged from 0.0.58. Existing Runtime sessions retain their history and configuration.
+
 ## 0.0.58
 
 Release overview: [Native conversation tools and clearer activity](docs/releases/v0.0.58.md).
