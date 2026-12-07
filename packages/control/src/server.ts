@@ -2496,7 +2496,10 @@ export async function createLocalControlHttpServer(
     close: () => new Promise<void>((resolve, reject) => {
       surfaceSockets?.close();
       server.close((error) => error ? reject(error) : resolve());
-      server.closeIdleConnections();
+      // Incomplete headers/uploads remain active HTTP connections. They must not
+      // hold the daemon's shutdown (and data-directory lock) open indefinitely.
+      // Upgraded work-surface sockets are retired separately above.
+      server.closeAllConnections();
     }),
   };
 }

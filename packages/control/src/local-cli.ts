@@ -313,10 +313,10 @@ Other commands:
   let web: Awaited<ReturnType<typeof createLocalWebServer>> | undefined;
   let serviceOpenBroker: Awaited<ReturnType<typeof startServiceOpenBroker>> | undefined;
   let serviceRestartBroker: Awaited<ReturnType<typeof startServiceRestartBroker>> | undefined;
-  let closing = false;
-  const close = async (): Promise<void> => {
-    if (closing) return;
-    closing = true;
+  let closing: Promise<void> | undefined;
+  // Signals and the update broker can request shutdown concurrently. Every
+  // caller must await the same cleanup before it is allowed to exit the host.
+  const close = (): Promise<void> => closing ??= (async () => {
     await Promise.all([
       serviceOpenBroker?.close().catch(() => undefined),
       serviceRestartBroker?.close().catch(() => undefined),
@@ -325,7 +325,7 @@ Other commands:
     await app.close();
     await installationInstance.close();
     await serviceLog?.close().catch(() => undefined);
-  };
+  })();
   const exitAfterQuiesce = async (action: ServiceQuiesceAction): Promise<void> => {
     try {
       await close();
