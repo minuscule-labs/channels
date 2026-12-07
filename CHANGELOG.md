@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.0.58
+
+Release overview: [Native conversation tools and clearer activity](docs/releases/v0.0.58.md).
+
+- Give newly created owned Pi, Codex and Claude Code sessions permission-scoped Conversation discovery, message search, chronological history, thread listing and safe status inspection. Reads require current participation in the invoking Workspace, revalidate access on repeated calls and preserve delegation's separate policy.
+- Preserve existing sessions and their saved tool declarations. Use explicit New session with context to adopt the new native tools; updating does not replace live sessions automatically or expand external API/MCP key grants.
+- Show a working indicator beside sidebar Conversations, including work in their threads. Refresh one Workspace summary every five seconds without starting agents or probing Runtime; retain accessible Conversation link names and respect reduced motion.
+- Use the system font stack, lighter pane titles and author names, roomier message line spacing and compact sidebar labels while preserving unread emphasis and row click targets.
+- Pin Runtime `d5a2e10df0670e89622b033f2cfe48711bddd569` for the bounded native tool catalogue and permission-sensitive read replay. Database schemas are unchanged from 0.0.57.
+
 ## 0.0.57
 
 Release overview: [Harness history and verification](docs/releases/v0.0.57.md).
