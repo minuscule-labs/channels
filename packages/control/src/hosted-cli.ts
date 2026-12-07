@@ -7,9 +7,11 @@ import { createHostedProductApp, hostedStartupFailure } from "./hosted.ts";
 import { loadLocalRuntimes } from "./local-runtimes.ts";
 import { recoverHostedAccount } from "./hosted-account-recovery.ts";
 import { backupHostedData, restoreHostedData } from "./hosted-data-recovery.ts";
+import { hostedBindAddress } from "./hosted-server.ts";
 
 const port=(value:string)=>{const number=Number(value);if(!Number.isSafeInteger(number)||number<1||number>65535)throw new InvalidArgumentError("must be between 1 and 65535");return number;};
 const collect=(value:string,values:string[])=>[...values,value];
+const bind=(value:string)=>{try{return hostedBindAddress(value);}catch{throw new InvalidArgumentError("must be 127.0.0.1, ::1 or explicit 0.0.0.0");}};
 const directory=dirname(fileURLToPath(import.meta.url));
 const packaged=(...parts:string[])=>resolve(directory,"..",...parts);
 const migrations=(kind:string)=>existsSync(packaged("assets","migrations",kind))?packaged("assets","migrations",kind):undefined;
@@ -42,7 +44,8 @@ async function main(){
     .requiredOption("--data-dir <path>","dedicated hosted state directory; never the installed local profile")
     .requiredOption("--origin <url>","approved public HTTPS origin (HTTP loopback for disposable preview)")
     .requiredOption("--cwd <path>","operator-controlled workspace source folder")
-    .option("--port <number>","loopback ingress port",port,47415)
+    .option("--port <number>","hosted ingress port",port,47415)
+    .option("--host <address>","hosted ingress bind; explicit 0.0.0.0 for isolated containers",bind,"127.0.0.1")
     .option("--web-dir <path>","built web assets")
     .option("--agent <key=adapter>","operator-configured workspace agent; repeat for multiple agents",collect,[])
     .option("--runtime-module <path>","operator Pi Runtime module override")
@@ -51,12 +54,12 @@ async function main(){
   command.addHelpText("after", "\nOffline recovery: minu-crew-hosted recover-account --data-dir <existing> --account <exact-name>\nStop the hosted service first; run as its OS user. No Runtime or agent is started.\n");
   command.addHelpText("after", "\nManual data backup: minu-crew-hosted backup --data-dir <existing> --destination <new-backup>\nFresh restore: minu-crew-hosted restore --backup <backup> --data-dir <new-state> --cwd <existing-project-folder>\nRestored accounts require recover-account; agents require Enable then Start. Project files/native history are excluded.\n");
   command.parse(process.argv);
-  const options=command.opts<{dataDir:string;origin:string;cwd:string;port:number;webDir?:string;agent:string[];runtimeModule?:string;codexRuntimeModule?:string;claudeCodeRuntimeModule?:string}>();
+  const options=command.opts<{dataDir:string;origin:string;cwd:string;port:number;host:ReturnType<typeof hostedBindAddress>;webDir?:string;agent:string[];runtimeModule?:string;codexRuntimeModule?:string;claudeCodeRuntimeModule?:string}>();
   const agents=(options.agent.length?options.agent:["builder=codex"]).map(value=>{
     const match=/^([A-Za-z0-9_-]{1,48})=([A-Za-z0-9_-]{1,80})$/.exec(value);if(!match)throw new Error("Agents must use key=adapter");return{key:match[1]!,adapter:match[2]!,label:match[1]!};
   });
   const runtimes=await loadLocalRuntimes({pi:options.runtimeModule,codex:options.codexRuntimeModule,claudeCode:options.claudeCodeRuntimeModule});
-  const app=await createHostedProductApp({dataDirectory:options.dataDir,origin:options.origin,workspaceRoot:options.cwd,port:options.port,agents,runtimes,
+  const app=await createHostedProductApp({dataDirectory:options.dataDir,origin:options.origin,workspaceRoot:options.cwd,port:options.port,host:options.host,agents,runtimes,
     webDirectory:options.webDir??(existsSync(packaged("assets","web"))?packaged("assets","web"):resolve(directory,"../../../..","packages/web/dist")),
     conversationsMigrationsFolder:migrations("channels"),relayMigrationsFolder:migrations("agent-host"),onDiagnostic:event=>process.stderr.write(JSON.stringify({source:"minucrew-hosted",...event})+"\n")});
   process.stdout.write(JSON.stringify({source:"minucrew-hosted",event:"listening",origin:app.origin,teamUrl:app.origin+"/team"})+"\n");

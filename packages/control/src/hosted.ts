@@ -13,7 +13,7 @@ import { TeamMembership } from "./team-membership.ts";
 import { createSharedExecutionPolicy } from "./shared-execution.ts";
 import { HostedSharedExecution } from "./hosted-shared-execution.ts";
 import { HostedAgentActions } from "./hosted-agent-actions.ts";
-import { createHostedServer } from "./hosted-server.ts";
+import { createHostedServer, hostedBindAddress, type HostedBindAddress } from "./hosted-server.ts";
 
 export interface HostedAgentSpec { key:string; label:string; adapter:string }
 interface HostedSlot extends HostedAgentSpec { identityId:string; configId:string }
@@ -43,7 +43,7 @@ export interface HostedProductOptions {
   webDirectory:string;
   agents:readonly HostedAgentSpec[];
   runtimes:Readonly<Record<string,LocalManagedRuntimePort>>;
-  host?:"127.0.0.1"|"::1";
+  host?:HostedBindAddress;
   port?:number;
   conversationsMigrationsFolder?:string;
   relayMigrationsFolder?:string;
@@ -62,6 +62,7 @@ function specification(value:HostedAgentSpec):HostedAgentSpec {
 }
 /** Persistent same-server composition. Foreground process only; no installed-service mutation. */
 export async function createHostedProductApp(options:HostedProductOptions){
+  hostedBindAddress(options.host);
   options={...options,runtimes:Object.freeze({...options.runtimes}),agents:options.agents.map(item=>({...item}))};
   const emit=(event:HostedDiagnostic)=>{try{options.onDiagnostic?.(Object.freeze(event));}catch{/* Optional logging cannot gate authority or cleanup. */}};
   const approved=new URL(options.origin);
