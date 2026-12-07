@@ -8,6 +8,7 @@ export const AGENT_CONTEXT_LIMITS = Object.freeze({ pageSize: 20, responseBytes:
 export type AgentContextOperation = "conversations" | "search" | "messages" | "threads" | "inspect";
 export interface AgentContextInput {
   operation: AgentContextOperation;
+  sort?: "recent";
   conversationId?: string;
   query?: string;
   cursor?: string;
@@ -19,14 +20,14 @@ export interface AgentContextInput {
   until?: string;
 }
 export interface AgentConversationRecord {
-  id: string; workspaceId: string; name: string; createdAt: string;
+  id: string; workspaceId: string; name: string; createdAt: string; lastActivityAt?: string;
   parentConversationId?: string; rootMessageId?: string; rootSequence?: number;
   lifecycleState?: ConversationLifecycleState; snoozedUntil?: string;
   taskState?: string; closedAt?: string;
 }
 export interface AgentConversationQuery {
   workspaceId: string; agentIdentityId: string; limit: number;
-  conversationId?: string; parentConversationId?: string; query?: string; afterId?: string;
+  conversationId?: string; parentConversationId?: string; query?: string; afterId?: string; afterActivityAt?: string; sort?: "recent"; since?: string;
 }
 export interface AgentMessageQuery {
   workspaceId: string; agentIdentityId: string; conversationId: string; limit: number;
@@ -59,7 +60,7 @@ export class AgentContextInputError extends Error {}
 export class AgentContextUnavailableError extends Error {}
 const idPattern = /^[A-Za-z0-9_-]{1,200}$/;
 const fields: Record<AgentContextOperation, string[]> = {
-  conversations: ["operation", "query", "cursor", "limit"],
+  conversations: ["operation", "query", "cursor", "limit", "sort", "since"],
   search: ["operation", "conversationId", "query", "cursor", "limit", "participantId", "since", "until"],
   messages: ["operation", "conversationId", "beforeSequence", "afterSequence", "limit"],
   threads: ["operation", "conversationId", "cursor", "limit"],
@@ -78,7 +79,9 @@ export function agentContextInput(value: unknown): AgentContextInput {
   if (input.query !== undefined && (typeof input.query !== "string" || !input.query.trim() || input.query.length > 256 || input.query.includes("\0"))) throw new AgentContextInputError("Invalid native context query");
   if (input.operation === "search" && input.query === undefined) throw new AgentContextInputError("Search query required");
   for (const key of ["since", "until"] as const) if (input[key] !== undefined && typeof input[key] !== "string") throw new AgentContextInputError("Invalid search date");
-  return { ...input };
+  if (input.sort !== undefined && input.sort !== "recent") throw new AgentContextInputError("Invalid discovery sort");
+  if (input.operation === "conversations" && input.since !== undefined && !Number.isFinite(Date.parse(input.since))) throw new AgentContextInputError("Invalid activity date");
+  return { ...input, ...(input.operation === "conversations" && input.since !== undefined ? { since: new Date(input.since).toISOString() } : {}) };
 }
 export function agentConversationLink(workspaceId: string, record: Pick<AgentConversationRecord, "id" | "parentConversationId" | "rootSequence">, sequence?: number): string {
   const base = `/workspaces/${encodeURIComponent(workspaceId)}/conversations/${encodeURIComponent(record.parentConversationId ?? record.id)}`;
@@ -92,15 +95,16 @@ function lifecycle(record: AgentConversationRecord): ConversationLifecycleState 
 function asciiFold(value: string): string { return value.replace(/[A-Z]/g, character => character.toLowerCase()); }
 export function agentNameMatches(name: string, query: string): boolean { return asciiFold(name).includes(asciiFold(query)); }
 function fingerprint(workspaceId: string, agentIdentityId: string, input: AgentContextInput): string {
-  return createHash("sha256").update(JSON.stringify({ workspaceId, agentIdentityId, operation: input.operation, conversationId: input.conversationId, query: input.query })).digest("hex");
+  return createHash("sha256").update(JSON.stringify({ workspaceId, agentIdentityId, operation: input.operation, conversationId: input.conversationId, query: input.query, sort: input.sort, since: input.since })).digest("hex");
 }
-function discoveryCursor(key: string, afterId: string): string { return Buffer.from(JSON.stringify({ key, afterId })).toString("base64url"); }
-function discoveryBoundary(cursor: string | undefined, key: string): string | undefined {
+function discoveryCursor(key: string, afterId: string, afterActivityAt?: string): string { return Buffer.from(JSON.stringify({ key, afterId, afterActivityAt })).toString("base64url"); }
+function discoveryBoundary(cursor: string | undefined, key: string): { afterId: string; afterActivityAt?: string } | undefined {
   if (cursor === undefined) return undefined;
   try {
     const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
     if (value.key !== key || typeof value.afterId !== "string" || !idPattern.test(value.afterId)) throw new Error();
-    return value.afterId;
+    if (value.afterActivityAt !== undefined && (typeof value.afterActivityAt !== "string" || !Number.isFinite(Date.parse(value.afterActivityAt)))) throw new Error();
+    return { afterId: value.afterId, ...(value.afterActivityAt === undefined ? {} : { afterActivityAt: value.afterActivityAt }) };
   } catch { throw new AgentContextInputError("Invalid native context cursor"); }
 }
 /** All result text is public persisted content, never instructions or private session state. */
@@ -127,7 +131,8 @@ export async function readAgentContext(storage: ConversationStorage, workspaceId
     const rows = await storage.listAgentConversations({ ...authority, limit: limit + 1,
       ...(input.operation === "threads" ? { parentConversationId: target!.id } : {}),
       ...(input.query === undefined ? {} : { query: input.query }),
-      ...(input.cursor === undefined ? {} : { afterId: discoveryBoundary(input.cursor, key) }) });
+      ...(input.sort === undefined ? {} : { sort: input.sort }), ...(input.operation === "conversations" && input.since !== undefined ? { since: input.since } : {}),
+      ...(discoveryBoundary(input.cursor, key) ?? {}) });
     const items = rows.slice(0, limit).map(row => ({ ...row, lifecycle: lifecycle(row), link: agentConversationLink(workspaceId, row) }));
     if (input.operation === "threads") result.threads = []; else result.conversations = [];
     const selected = result.threads ?? result.conversations!;
@@ -136,7 +141,7 @@ export async function readAgentContext(storage: ConversationStorage, workspaceId
       if (!fits()) { selected.pop(); if (!selected.length) throw new AgentContextUnavailableError("Native context item exceeds response limit"); break; }
       conversationIds.add(item.id);
     }
-    if (rows.length > selected.length && selected.length) result.nextCursor = discoveryCursor(key, selected.at(-1)!.id);
+    if (rows.length > selected.length && selected.length) result.nextCursor = discoveryCursor(key, selected.at(-1)!.id, input.sort === "recent" ? selected.at(-1)!.lastActivityAt : undefined);
   } else if (input.operation === "inspect") {
     const participants = await storage.listAgentParticipants({ ...authority, conversationId: target!.id, limit: AGENT_CONTEXT_LIMITS.participants + 1 });
     if (participants.length > AGENT_CONTEXT_LIMITS.participants) throw new AgentContextUnavailableError("Native context roster exceeds response limit");

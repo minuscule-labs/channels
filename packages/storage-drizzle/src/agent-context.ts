@@ -10,16 +10,24 @@ export const NATIVE_CONTEXT_ACCESS_SQL = `c.workspace_id = :workspaceId
     JOIN workspaces workspace ON workspace.id = member.workspace_id
     WHERE actor.id = :agentIdentityId AND actor.type = 'agent' AND actor.status = 'active'
       AND member.workspace_id = :workspaceId AND member.status = 'active' AND workspace.status = 'active')
-  AND EXISTS (SELECT 1 FROM participants participant WHERE participant.conversation_id = coalesce(parent.id, c.id)
-    AND participant.id = :agentIdentityId AND participant.type = 'agent' AND participant.status = 'active')`;
+  AND (EXISTS (SELECT 1 FROM workspace_members approved WHERE approved.workspace_id = :workspaceId
+    AND approved.identity_id = :agentIdentityId AND approved.manage_channels = 1)
+    OR EXISTS (SELECT 1 FROM participants participant WHERE participant.conversation_id = coalesce(parent.id, c.id)
+    AND participant.id = :agentIdentityId AND participant.type = 'agent' AND participant.status = 'active'))`;
+const ACTIVITY = `max(c.created_at, coalesce((SELECT max(activity_message.created_at) FROM messages activity_message
+  JOIN conversations activity_stream ON activity_stream.id=activity_message.conversation_id
+  WHERE (activity_stream.id=c.id OR activity_stream.parent_conversation_id=c.id) AND activity_stream.deletion_pending=0
+    AND activity_message.delivery_state IN ('pending','sealed')), c.created_at))`;
 const FROM = "FROM conversations c LEFT JOIN conversations parent ON parent.id = c.parent_conversation_id";
 export async function listAgentConversations(client: Reader, query: AgentConversationQuery): Promise<AgentConversationRecord[]> {
   const args: Record<string, string | number> = { workspaceId: query.workspaceId, agentIdentityId: query.agentIdentityId, limit: query.limit };
   if (query.conversationId !== undefined) args.conversationId = query.conversationId;
   if (query.parentConversationId !== undefined) args.parentConversationId = query.parentConversationId;
   if (query.afterId !== undefined) args.afterId = query.afterId;
+  if (query.afterActivityAt !== undefined) args.afterActivityAt = query.afterActivityAt;
+  if (query.since !== undefined) args.since = query.since;
   if (query.query !== undefined) args.query = query.query.replace(/[A-Z]/g, character => character.toLowerCase());
-  const rows = (await client.execute({ sql: `SELECT c.id, c.workspace_id, c.name, c.created_at, c.parent_conversation_id,
+  const rows = (await client.execute({ sql: `SELECT c.id, c.workspace_id, c.name, c.created_at, ${ACTIVITY} AS last_activity_at, c.parent_conversation_id,
     c.root_message_id, root.sequence AS root_sequence, lifecycle.state AS lifecycle_state, lifecycle.snoozed_until,
     json_extract(c.focused_task_json, '$.state') AS task_state, json_extract(c.focused_task_json, '$.closedAt') AS closed_at
     ${FROM}
@@ -27,10 +35,11 @@ export async function listAgentConversations(client: Reader, query: AgentConvers
     LEFT JOIN conversation_lifecycles lifecycle ON lifecycle.conversation_id = coalesce(parent.id, c.id)
     WHERE ${NATIVE_CONTEXT_ACCESS_SQL}
     ${query.conversationId !== undefined ? "AND c.id = :conversationId" : query.parentConversationId !== undefined ? "AND c.parent_conversation_id = :parentConversationId" : "AND c.parent_conversation_id IS NULL"}
-    ${query.afterId === undefined ? "" : "AND c.id > :afterId"}
+    ${query.since === undefined ? "" : `AND ${ACTIVITY} >= :since`}
+    ${query.afterId === undefined ? "" : query.sort === "recent" ? query.afterActivityAt === undefined ? "AND 0" : `AND (${ACTIVITY} < :afterActivityAt OR (${ACTIVITY} = :afterActivityAt AND c.id > :afterId))` : "AND c.id > :afterId"}
     ${query.query === undefined ? "" : "AND instr(lower(c.name), :query) > 0"}
-    ORDER BY c.id ASC LIMIT :limit`, args })).rows;
-  return rows.map(row => ({ id: String(row.id), workspaceId: String(row.workspace_id), name: String(row.name), createdAt: String(row.created_at),
+    ORDER BY ${query.sort === "recent" ? `${ACTIVITY} DESC,` : ""} c.id ASC LIMIT :limit`, args })).rows;
+  return rows.map(row => ({ id: String(row.id), workspaceId: String(row.workspace_id), name: String(row.name), createdAt: String(row.created_at), lastActivityAt: String(row.last_activity_at),
     ...(row.parent_conversation_id == null ? {} : { parentConversationId: String(row.parent_conversation_id) }),
     ...(row.root_message_id == null ? {} : { rootMessageId: String(row.root_message_id) }),
     ...(row.root_sequence == null ? {} : { rootSequence: Number(row.root_sequence) }),

@@ -63,6 +63,8 @@ export interface WorkspaceMember {
   roleLabel?: string;
   profileOverride?: string;
   status: WorkspaceMemberStatus;
+  /** Human-approved autonomy over public Channels in this Workspace. */
+  manageChannels?: boolean;
   joinedAt: string;
   updatedAt: string;
 }
@@ -76,6 +78,7 @@ export interface AddWorkspaceMemberInput {
 }
 
 export interface UpdateWorkspaceMemberInput {
+  manageChannels?: boolean;
   /** Advisory until requests are authenticated. */
   actorIdentityId: string;
   mentionHandle?: string;

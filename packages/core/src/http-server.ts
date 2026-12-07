@@ -225,6 +225,18 @@ export async function createConversationHttpServer(
       const actor = authenticatedActor(request);
       const url = new URL(request.url ?? "/", "http://conversations.local");
 
+      const nativeMutationMatch = url.pathname.match(/^\/internal\/workspaces\/([^/]+)\/agent-collaboration$/);
+      if (nativeMutationMatch && request.method === "POST") {
+        response.setHeader("cache-control", "private, no-store");
+        if (actor) { json(response, 403, { error: "Internal agent host only" }); return; }
+        const envelope = await readJsonObject(request, 24 * 1024);
+        if (Object.keys(envelope).some(key => !["agentIdentityId", "input"].includes(key)) || typeof envelope.agentIdentityId !== "string")
+          throw new ConversationValidationError("Invalid native mutation envelope");
+        const result = await service.mutateAgentConversation(nativeMutationMatch[1]!, envelope.agentIdentityId, envelope.input);
+        if (!response.destroyed) json(response, 200, result);
+        return;
+      }
+
       const nativeContextAuthorizationMatch = url.pathname.match(/^\/internal\/workspaces\/([^/]+)\/agent-context-authorize$/);
       if (nativeContextAuthorizationMatch && request.method === "POST") {
         response.setHeader("cache-control", "private, no-store");

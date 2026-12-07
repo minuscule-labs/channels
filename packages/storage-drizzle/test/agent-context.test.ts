@@ -198,3 +198,73 @@ test("SQLite native context preserves history, exact admission seals and revocat
     assert.deepEqual(ids(await service.readAgentContext(f.workspace.id, f.agent.id, { operation: "search", query: "removed target marker" })), []);
   } finally { await storage.close(); await rm(f.directory, { recursive: true, force: true }); }
 });
+
+
+for (const durable of [false,true]) test(`${durable ? "SQLite" : "memory"} approved autonomy reviews recent channels, writes as itself and revokes atomically`, async () => {
+  const f=await fixture(durable);
+  try {
+    const a=await f.conversation("Older engineering",false), b=await f.conversation("Other engineering",false);
+    const foreign=await f.conversation("Foreign autonomy canary",false,f.foreign.id);
+    const first=await f.service.createMessage(a.id,{participantId:f.human.id,body:"Release pending",to:[]});
+    const second=await f.service.createMessage(b.id,{participantId:f.human.id,body:"Other work",to:[]});
+    const thread=await f.service.createThread(a.id,{actorIdentityId:f.human.id,rootMessageId:first.id});
+    await f.service.createMessage(thread.id,{participantId:f.human.id,body:"New engineering activity",to:[]});
+    assert.equal((await f.service.listWorkspaceMembers(f.workspace.id)).find(m=>m.identityId===f.agent.id)?.manageChannels ?? false,false);
+    await assert.rejects(f.read({operation:"messages",conversationId:a.id}));
+    await assert.rejects(f.service.updateWorkspaceMember(f.workspace.id,f.agent.id,{actorIdentityId:f.agent.id,manageChannels:true}));
+    await f.service.updateWorkspaceMember(f.workspace.id,f.agent.id,{actorIdentityId:f.human.id,manageChannels:true});
+    const recent=await f.read({operation:"conversations",sort:"recent",since:first.createdAt,limit:1});
+    assert.equal(recent.conversations?.[0]?.id,a.id);
+    const next=await f.read({operation:"conversations",sort:"recent",since:first.createdAt,limit:1,cursor:recent.nextCursor});
+    assert.equal(next.conversations?.[0]?.id,b.id);
+    assert.ok(!(await f.read({operation:"conversations"})).conversations?.some(c=>c.id===foreign.id));
+    assert.equal((await f.read({operation:"search",query:"engineering activity"})).messages?.[0]?.conversationId,thread.id);
+    assert.equal((await f.read({operation:"messages",conversationId:thread.id})).messages?.[0]?.body,"New engineering activity");
+    const input={operation:"post" as const,conversationId:b.id,requestId:"autonomy-post-request-01",body:"My review",to:[]};
+    const receipt=await f.service.mutateAgentConversation(f.workspace.id,f.agent.id,input);
+    assert.equal((await f.service.mutateAgentConversation(f.workspace.id,f.agent.id,input)).messageId,receipt.messageId);
+    await assert.rejects(f.service.mutateAgentConversation(f.workspace.id,f.agent.id,{...input,body:"Changed payload"}));
+    assert.equal((await f.service.getConversation(b.id)).messages.find(m=>m.id===receipt.messageId)?.participantId,f.agent.id);
+    const created=await f.service.mutateAgentConversation(f.workspace.id,f.agent.id,{operation:"thread",conversationId:b.id,rootMessageId:second.id});
+    const report={operation:"report" as const,conversationId:created.conversationId,requestId:"autonomy-report-request1",body:"Review done"};
+    const reported=await f.service.mutateAgentConversation(f.workspace.id,f.agent.id,report);
+    assert.equal((await f.service.mutateAgentConversation(f.workspace.id,f.agent.id,report)).messageId,reported.messageId);
+    assert.equal((await f.service.getConversation(b.id)).messages.length,3);
+    assert.ok(!(await f.service.getConversation(b.id)).participants.some(p=>p.id===f.agent.id));
+    await assert.rejects(f.service.mutateAgentConversation(f.workspace.id,f.agent.id,{...input,conversationId:foreign.id,requestId:"foreign-post-request-0001"}));
+    const asking=await f.conversation("Agent request",true);
+    const taskRoot=await f.service.createMessage(asking.id,{participantId:f.human.id,to:[],body:"Check engineering"});
+    const task=await f.service.createFocusedTask(asking.id,{actorIdentityId:f.agent.id,agentIdentityId:f.agent.id,rootMessageId:taskRoot.id,requestId:"approved-task-no-flag-01"});
+    assert.equal(task.thread.task?.state,"pending");
+    assert.notEqual((await f.service.getConversationMetadata(asking.id)).agentTaskPolicy,"allowed");
+    await f.service.updateWorkspaceMember(f.workspace.id,f.agent.id,{actorIdentityId:f.human.id,manageChannels:false});
+    await assert.rejects(f.read({operation:"messages",conversationId:a.id}));
+    await assert.rejects(f.service.mutateAgentConversation(f.workspace.id,f.agent.id,input));
+    // Bypass the earlier service admission to model revocation during an awaited write.
+    await assert.rejects(f.storage.commitAgentMessage({id:"message_late_write",conversationId:b.id,participantId:f.agent.id,body:"Late",to:[],createdAt:new Date().toISOString()},"late-write","fingerprint",f.workspace.id));
+    await assert.rejects(f.storage.commitThreadReport({id:"message_late_report",conversationId:b.id,participantId:f.agent.id,body:"Late report",to:[],createdAt:new Date().toISOString()},"late-report","fingerprint",{threadId:created.conversationId,expiresAt:new Date(Date.now()+5000).toISOString()}));
+    assert.equal((await f.service.getConversation(b.id)).messages.length,3);
+  } finally { await f.close(); }
+});
+
+test("SQLite Workspace agent approval persists and revocation survives restart without a roster change",async()=>{
+  const directory=await mkdtemp(join(tmpdir(),"agent-approval-persist-"));
+  const url=`file:${join(directory,"approval.db")}`;
+  let storage=await DrizzleLibSqlConversationStorage.open({url});
+  try{
+    let service=new ConversationService(storage);
+    const owner=await service.createIdentity({type:"human"}), agent=await service.createIdentity({type:"agent"});
+    const workspace=await service.createWorkspace({slug:"persist",name:"Persist"});
+    await service.addWorkspaceMember(workspace.id,{identityId:owner.id,mentionHandle:"owner",accessRole:"owner"});
+    await service.addWorkspaceMember(workspace.id,{identityId:agent.id,mentionHandle:"agent"});
+    const target=await service.createConversation({workspaceId:workspace.id,participantIds:[owner.id]});
+    await service.updateWorkspaceMember(workspace.id,agent.id,{actorIdentityId:owner.id,manageChannels:true});
+    storage.close();storage=await DrizzleLibSqlConversationStorage.open({url});service=new ConversationService(storage);
+    assert.equal((await service.listWorkspaceMembers(workspace.id)).find(m=>m.identityId===agent.id)?.manageChannels,true);
+    assert.equal((await service.readAgentContext(workspace.id,agent.id,{operation:"conversations"})).conversations?.[0]?.id,target.id);
+    await service.updateWorkspaceMember(workspace.id,agent.id,{actorIdentityId:owner.id,manageChannels:false});
+    storage.close();storage=await DrizzleLibSqlConversationStorage.open({url});service=new ConversationService(storage);
+    await assert.rejects(service.readAgentContext(workspace.id,agent.id,{operation:"messages",conversationId:target.id}));
+    assert.equal((await service.getConversation(target.id)).participants.length,1);
+  }finally{storage.close();await rm(directory,{recursive:true,force:true});}
+});

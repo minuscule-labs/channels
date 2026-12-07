@@ -104,21 +104,6 @@ function ConversationNameForm({ conversation, actorIdentityId }: { conversation:
   </form>;
 }
 
-function AgentDelegationPolicy({conversation,actorIdentityId}:{conversation:ConversationMetadata;actorIdentityId:string}){
-  const queryClient=useQueryClient();
-  const save=useMutation({mutationFn:(allowed:boolean)=>conversations.setAgentTaskPolicy(conversation.id,actorIdentityId,allowed?"allowed":"approval_required"),
-    onSuccess:()=>queryClient.invalidateQueries({queryKey:queryKeys.conversation(conversation.id),exact:true})});
-  const canChange=conversation.participants.some(participant=>participant.id===actorIdentityId&&participant.type==="human"&&participant.status==="active");
-  return <section className="rounded-lg border border-[var(--border)] p-5">
-    <h2 className="mb-4 text-sm font-semibold">Agent delegation</h2>
-    <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={conversation.agentTaskPolicy==="allowed"}
-      disabled={!canChange||save.isPending||Boolean(save.error)} onChange={event=>save.mutate(event.target.checked)}/>
-      <span>Allow agents to delegate tasks</span></label>
-    <p className="mt-2 text-xs text-[var(--muted)]">Agents can run tasks in separate threads, report their results and continue in main. Up to five agent-created tasks can stay open; close them when their work is finished.</p>
-    {!canChange?<p className="mt-2 text-xs text-[var(--muted)]">An active participant who is a Workspace owner or admin can change this setting.</p>:null}
-    {save.error?<p role="alert" className="mt-3 text-xs text-[var(--danger)]">The delegation setting couldn’t be confirmed. <button type="button" className="underline" onClick={async()=>{const result=await queryClient.fetchQuery({queryKey:queryKeys.conversation(conversation.id),queryFn:()=>conversations.getConversation(conversation.id),staleTime:0}).catch(()=>undefined);if(result)save.reset();}}>Reload setting</button></p>:null}
-  </section>;
-}
 
 function RosterForm({ conversation, participants, humanId }: { conversation: ConversationMetadata; participants: WorkspaceParticipant[]; humanId: string }) {
   const [selected, setSelected] = useState(new Set(conversation.participants.filter(({ status }) => status === "active").map(({ id }) => id)));
@@ -139,7 +124,8 @@ export function ConversationSettingsPage() {
     <AdministrationState pending={data.pending || conversation.isPending} error={data.error ?? conversation.error} canAdminister={data.canAdminister}>
       {conversation.data?.workspaceId !== data.workspaceId ? <p role="alert">Conversation unavailable in this Workspace.</p> : conversation.data && data.session.data ? conversation.data.thread ? <p className="text-sm">This thread inherits its settings. <Link className="underline" to="/app/workspaces/$workspaceId/conversations/$conversationId/settings" params={{ workspaceId: data.workspaceId, conversationId: conversation.data.thread.parentConversationId }}>Edit parent Conversation settings</Link></p> : <div className="max-w-4xl space-y-6">
         <ConversationNameForm key={`${conversationId}:name`} conversation={conversation.data} actorIdentityId={data.session.data.identityId} />
-        <AgentDelegationPolicy key={`${conversationId}:delegation`} conversation={conversation.data} actorIdentityId={data.session.data.identityId} />
+        <section className="rounded-lg border border-[var(--border)] p-5"><h2 className="text-sm font-semibold">Agent autonomy</h2>
+          <p className="mt-2 text-sm text-[var(--muted)]">Approve trusted agents on the <Link className="underline" to="/app/workspaces/$workspaceId/agents" params={{ workspaceId: data.workspaceId }}>Agents page</Link> to manage Channels and run focused tasks. Approved agents need no setting in each conversation.</p></section>
         <RosterForm key={`${conversationId}:roster:${conversation.data.rosterRevision}`} conversation={conversation.data} participants={data.participants} humanId={data.session.data.identityId} />
         <p className="text-xs text-[var(--muted)]">Create and configure agents on the <Link className="text-[var(--accent)] underline" to="/app/workspaces/$workspaceId/agents" params={{ workspaceId: data.workspaceId }}>Agents page</Link>.</p>
         <ConversationWorkingFolders conversationId={conversationId} canAdminister={data.canAdminister} />

@@ -218,3 +218,9 @@ lost connection or unavailable result, and retain a bounded failure reason.
 Completion, verified worker cleanup, report delivery and Close need clear meanings
 so a person can tell whether it is safe to retry. This state redesign is separate
 from aligning the execution timeout with the workspace policy.
+
+## Workspace-approved agents and human task creation
+
+A human administrator can approve an agent once to manage Channels in its Workspace. Approved agents can delegate without enabling the old conversation flag; their child tasks keep the existing limits, ownership, saved context and automatic result reporting. Legacy Allowed-task access remains compatible for unapproved agents.
+
+A human owner/admin who participates in the parent can choose **Start focused task…** on a message, select an active agent and optional title, and open the resulting task. Instructions and attachments belong to the selected starting message. If the start receipt is uncertain, **Retry same task** retains the original identity and payload. Execution completion is not approval or proof of passing checks.

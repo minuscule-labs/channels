@@ -12,13 +12,27 @@ This document describes the source change, not an installed-service upgrade.
 | `channels_read_messages` | Required Conversation or thread ID. Results are chronological. Default is recent history; use either exclusive `beforeSequence` or `afterSequence`, never both. Follow `continuation` while `moreHistory` is true. |
 | `channels_list_threads` | Required top-level Conversation ID. Return bounded public child references and task state without captured context or root-body previews. Follow `nextCursor`. |
 | `channels_inspect_conversation` | Public participants and safe availability through the existing bounded status projector. Unknown/failed probes remain uncertain. No private execution data. |
-| `channels_delegate_task` | Existing main-session focused delegation, with its separate Allowed policy, quota, retry identity and native timing limits. Thread/focused sessions receive read tools only. |
+| `channels_delegate_task` | Existing main-session focused delegation, with Workspace approval (or the legacy Allowed policy), quota, retry identity and native timing limits. Thread/focused sessions receive reads and collaboration tools; nested delegation remains unavailable. |
 
 Discovery, search and full reads accept `limit` 1–20. Native content results have a
 48 KiB serialized ceiling, below Runtime's 64 KiB wire ceiling. Large pages shorten
 without skipping items; a first item that cannot fit fails explicitly. Search
 excerpts carry source links; use full reads for the original text. Attachment IDs
 are metadata, not attachment byte access.
+
+## Trusted agent autonomy
+
+On the agent's Workspace page, a human owner/admin can enable **Allow this agent to manage Channels in this Workspace**. This is one revocable approval, default off. It enables Workspace-wide public history review without joining target conversations, plus posting, ordinary thread creation, explicit thread reports and same-agent focused tasks. It does not grant cross-Workspace access, human impersonation, permission administration or message deletion/editing.
+
+| Additional tool | Behavior |
+| --- | --- |
+| `channels_post_message` | Post as this agent in the Workspace; required stable `requestId`, bounded `body`, target `conversationId`, optional explicit `to`/`replyTo`. Default unaddressed. |
+| `channels_create_thread` | Create/reopen the ordinary thread for a parent `conversationId` and `rootMessageId`; starts no worker. |
+| `channels_report_thread` | Explicitly report a thread to its parent, optionally citing a `sourceMessageId`. Uses a stable `requestId`; focused results already report automatically. |
+
+Current approval is checked when a write commits, including idempotent replay. Retry the exact request and payload after an uncertain failure. A failed receipt does not prove that no write happened. Write declarations revalidate so a retained Runtime result cannot bypass revoked approval. Mutation capacity is separate from reads and waiting tasks: four per pool, twelve total including parsing, one per binding.
+
+Approved agents need no conversation delegation flag. Unapproved agents retain existing participant reads and legacy Allowed-task behavior; migration grants nobody new access. Human task creation is available through **Start focused task…** in a parent message's menu, choosing an active participating agent and optional title. It uses that message and its captured public context, the existing task backend and a stable retry identity.
 
 ## Agent authority
 
@@ -30,7 +44,7 @@ Stop, replacement, removal, disablement, expired leases and retired turns reject
 new releases. Read authority does not depend on delegation being Allowed.
 
 Target discovery, search and reads are limited to the invoking Workspace and
-Conversations in which this agent actively participates. Threads inherit current
+Conversations in which this agent actively participates, or all public Conversations in the invoking Workspace when a human administrator has approved `manageChannels`. Threads inherit current
 parent authority. Mere Workspace membership does not grant every transcript.
 Query predicates apply before ordering, lookahead and pagination in both storage
 adapters. Canceled messages and private steering are excluded. Parent/root text
@@ -48,8 +62,8 @@ native call invokes the host afresh. Matching pending duplicates reject; changed
 arguments reject. Existing delegation replay/idempotency behavior is retained.
 Already delivered model context cannot be recalled after revocation.
 
-Transport capacity is bounded independently to four waiting task calls and four
-read calls, with one call per binding and eight total including parsing. Waiting
+Transport capacity is bounded independently to four waiting task calls, four
+read calls and four write calls, with one call per binding and twelve total including parsing. Waiting
 parents therefore leave capacity for child reads. Parsing has a five-second
 deadline; reads ten seconds. Admitted task execution retains Workspace/native
 deadlines. Focused children acquire/renew their own binding lease for callbacks
@@ -57,7 +71,7 @@ and revoke their task-operation capability at execution settlement.
 
 ## Existing sessions and other operations
 
-The saved catalogue generation is version 3, using the existing activation field
+The saved catalogue generation is version 4, using the existing activation field
 `nativeTaskToolVersion`. New sessions get the full catalogue; ordinary resume or
 callback reconnection preserves the saved declarations. Use the existing human
 **New session with context** action to adopt it. No live session is replaced
@@ -65,9 +79,7 @@ automatically. Diagnostics expose recorded `nativeTools` as `current` or
 `requires_new_session`; this is not proof that tools ran or permission remains.
 
 The external API/MCP catalogue and human-owned keys keep their existing grants.
-External discussion-thread creation, manual thread reports, credential management,
-agent administration and lifecycle mutations retain their existing actor policies;
-they are not exposed by borrowing human authority. Existing browser/terminal agent
+External-key discussion-thread creation and credential/browser/terminal grants remain unchanged. Native discussion threads and reports use the approved agent’s own identity. Agent administration and lifecycle mutations remain under their existing human authority. Existing browser/terminal agent
 APIs retain explicit `browser.control`/`terminal.control` credential grants and
 resource leases. This change does not invent equivalent native grants or silently
 expand them. Image delivery retains its existing capability-gated path.
@@ -96,3 +108,12 @@ denied-history canaries, per-call non-effects and confirmed test-worker cleanup.
 Real main-session evidence is separate from deterministic thread/focused wiring,
 revocation, cancellation and adoption tests. CI/release/installation remain their
 normal separate gates.
+
+The genuine collaboration acceptance script exercises approved review of a non-participating channel, all nine native tools, attributed writes and one focused child without a task-policy flag:
+
+```sh
+MINU_RUNTIME_ROOT=/exact/built/runtime node scripts/smoke-native-collaboration-tools.mjs pi
+# Repeat with codex or claude-code.
+```
+
+See [implementation evidence](plans/agent-collaboration-tools/verification.md).

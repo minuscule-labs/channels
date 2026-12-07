@@ -125,6 +125,21 @@ function AgentIdentityForm({
   );
 }
 
+function AgentChannelsApproval({ workspaceId, actorIdentityId, member }: { workspaceId: string; actorIdentityId: string; member: WorkspaceMember }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({ mutationFn: (manageChannels: boolean) => conversations.updateWorkspaceMember(workspaceId, member.identityId, { actorIdentityId, manageChannels }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.workspaceMembers(workspaceId), exact: true }) });
+  return <section className="mt-4 rounded-lg border border-[var(--border)] p-4">
+    <label className="flex items-start gap-2 text-sm font-medium"><input type="checkbox" checked={member.manageChannels === true}
+      disabled={save.isPending || Boolean(save.error)} onChange={event => save.mutate(event.target.checked)} />
+      Allow this agent to manage Channels in this Workspace</label>
+    <p className="mt-2 text-xs text-[var(--muted)]">The agent can review all conversations, post as itself, create threads and run focused tasks. It does not need to join conversations to review them. Turn this off to revoke approval.</p>
+    {save.error ? <p role="alert" className="mt-2 text-xs">Approval could not be confirmed. <button type="button" className="underline" onClick={async () => {
+      try { await queryClient.fetchQuery({ queryKey: queryKeys.workspaceMembers(workspaceId), queryFn: () => conversations.listWorkspaceMembers(workspaceId), staleTime: 0 }); save.reset(); } catch { /* Keep uncertain state blocked until reload succeeds. */ }
+    }}>Reload approval</button></p> : null}
+  </section>;
+}
+
 function AgentLaunchProfileForm({
   workspaceId,
   agent,
@@ -773,6 +788,7 @@ export function AgentDetailPage() {
             ) : null}
             {data.error ? <p role="alert" className="mt-3 text-sm text-[var(--danger)]">{data.error.message}</p> : null}
             <AgentIdentityForm workspaceId={workspaceId} actorIdentityId={data.session.data.identityId} identity={agent.identity} member={agent.member} />
+            {agent.identity.type === "agent" ? <AgentChannelsApproval workspaceId={workspaceId} actorIdentityId={data.session.data.identityId} member={agent.member} /> : null}
             <AgentLaunchProfileForm
               workspaceId={workspaceId}
               agent={agent.config}

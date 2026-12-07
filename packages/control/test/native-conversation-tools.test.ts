@@ -79,8 +79,8 @@ test("native main discovers, searches, reads and inspects with agent permissions
   const f = await fixture(); t.after(() => f.close());
   const current = await f.begin();
   const call = (tool: string, args: Record<string, unknown>) => f.invoke(current.sessionId, current.turn.id, tool, args);
-  assert.equal(f.starts[0].hostTools?.length, 6);
-  assert.equal(f.starts[0].hostTools?.filter(tool => tool.replayPolicy === "revalidate").length, 5);
+  assert.equal(f.starts[0].hostTools?.length, 9);
+  assert.equal(f.starts[0].hostTools?.filter(tool => tool.replayPolicy === "revalidate").length, 8);
   const discovered = await call("channels_list_conversations", { query: "AT-1654", limit: 1 });
   assert.equal(discovered.status, 200); assert.equal(discovered.body.conversations[0].id, f.other.id);
   const searched = await call("channels_search_messages", { query: "AT-1654" });
@@ -165,7 +165,7 @@ test("ordinary thread sessions receive read tools, retain their own turn scope a
   const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, to: [], body: "Thread root" });
   const thread = await f.client.createThread(f.parent.id, { actorIdentityId: f.owner.id, rootMessageId: root.id });
   const current = await f.begin(thread.id);
-  assert.equal(f.starts[0].hostTools?.length, 5); assert.ok(!f.starts[0].hostTools?.some(tool => tool.name === "channels_delegate_task"));
+  assert.equal(f.starts[0].hostTools?.length, 8); assert.ok(!f.starts[0].hostTools?.some(tool => tool.name === "channels_delegate_task"));
   const result = await f.invoke(current.sessionId, current.turn.id, "channels_read_messages", { conversationId: f.other.id });
   assert.equal(result.status, 200); assert.equal(result.body.messages[0].body, f.answer.body);
   const inspection = new LocalAgentSessionInspections({ client: f.client, store: f.store, runtimes: { fake: f.runtime } });
@@ -181,7 +181,7 @@ test("focused task sessions use their actual task operation and lease for native
   const child = await f.host.createConversationTask(f.parent.id, f.owner.id, { requestId: "native-child-read-0001", agentIdentityId: f.agent.id, rootMessageId: root.id });
   await until(() => [...f.turns.values()].some(value => value.turn.id.startsWith(`focused-task:${child.id}:`)));
   const current = [...f.turns.values()].find(value => value.turn.id.startsWith(`focused-task:${child.id}:`))!;
-  assert.equal(f.starts[0].hostTools?.length, 5);
+  assert.equal(f.starts[0].hostTools?.length, 8);
   const response = await f.invoke(current.sessionId, current.turn.id, "channels_read_messages", { conversationId: f.other.id });
   assert.equal(response.status, 200); assert.equal(response.body.messages[0].body, f.answer.body);
   f.complete(current.turn.id, "Confirmed " + f.answer.body);
@@ -210,9 +210,35 @@ test("a read-capable harness without a supported delegation wait cannot admit a 
   let writes = 0;
   f.client.createFocusedTask = async () => { writes++; throw new Error("Unsupported task must not reach source admission"); };
   const current = await f.begin();
-  assert.equal(f.starts[0].hostTools?.length, 5);
+  assert.equal(f.starts[0].hostTools?.length, 8);
   assert.equal((await f.invoke(current.sessionId, current.turn.id, "channels_read_messages", { conversationId: f.other.id })).status, 200);
   assert.equal((await f.invoke(current.sessionId, current.turn.id, "channels_delegate_task", { requestId: "forged-unsupported-task-0001" })).status, 503);
   assert.equal(writes, 0, "read callback authority does not restore unsupported delegation");
+  f.complete(current.turn.id);
+});
+
+
+test("approved native agent reviews and updates non-member channels, retries exactly and loses access on revoke", { timeout: 15000 }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const current = await f.begin();
+  const target = f.denied;
+  const args = { conversationId: target.id, requestId: "native-autonomy-post-0001", body: "Reviewed engineering status", to: [] };
+  assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_post_message",args)).status,503);
+  await f.client.updateWorkspaceMember(f.workspace.id,f.agent.id,{actorIdentityId:f.owner.id,manageChannels:true});
+  const discovered = await f.invoke(current.sessionId,current.turn.id,"channels_list_conversations",{sort:"recent"});
+  assert.ok(discovered.body.conversations.some((c: {id:string})=>c.id===target.id));
+  const posted = await f.invoke(current.sessionId,current.turn.id,"channels_post_message",args);
+  assert.equal(posted.status,200);
+  assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_post_message",args)).body.messageId,posted.body.messageId);
+  assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_post_message",{...args,body:"Changed"})).status,503);
+  const thread = await f.invoke(current.sessionId,current.turn.id,"channels_create_thread",{conversationId:target.id,rootMessageId:posted.body.messageId});
+  assert.equal(thread.status,200);
+  const report = await f.invoke(current.sessionId,current.turn.id,"channels_report_thread",{conversationId:thread.body.conversationId,requestId:"native-autonomy-report-001",body:"Reviewed the thread"});
+  assert.equal(report.status,200);
+  assert.equal(f.starts.length,1,"review and write tools do not start workers");
+  assert.ok(!(await f.client.getConversation(target.id)).participants.some(p=>p.id===f.agent.id),"no implicit joining");
+  await f.client.updateWorkspaceMember(f.workspace.id,f.agent.id,{actorIdentityId:f.owner.id,manageChannels:false});
+  assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_post_message",args)).status,503);
+  assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_read_messages",{conversationId:target.id})).status,503);
   f.complete(current.turn.id);
 });

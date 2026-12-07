@@ -1,3 +1,4 @@
+import { NATIVE_COLLABORATION_OPERATIONS } from "./native-collaboration-tools.ts";
 import type { AgentContextInput } from "@minu/channels-core";
 
 export interface NativeHostToolDefinition {
@@ -26,7 +27,7 @@ const tool = (name: NativeConversationToolName, description: string, properties:
   inputSchema: { type: "object", additionalProperties: false, properties, required },
 });
 export const NATIVE_CONVERSATION_TOOLS: readonly NativeHostToolDefinition[] = [
-  tool("channels_list_conversations", "Discover Conversations you can read in this Workspace, optionally by name. Returns public IDs, names, links and a bounded page. Follow nextCursor using cursor; an empty page does not grant wider access. No messages or worker starts.", { query, cursor, limit }),
+  tool("channels_list_conversations", "Discover Conversations you can read in this Workspace, optionally by name. Use sort=recent and optional since (ISO time) to review recent activity including thread replies. Returns IDs, names, lastActivityAt, links and a bounded page. Follow nextCursor using cursor; an empty page does not grant wider access. No messages or worker starts.", { query, cursor, limit, sort: { type: "string", enum: ["recent"] }, since: { type: "string", format: "date-time" } }),
   tool("channels_search_messages", "Search persisted messages across Conversations and threads you can read in this Workspace. Literal Unicode-folded terms must all match. Optional conversationId scopes a top-level Conversation, including its threads; participantId filters the author. since is inclusive, until exclusive ISO time. Follow nextCursor using cursor. Results include excerpts and links; use channels_read_messages for full text. No posting or read acknowledgments.", { query, conversationId: id, participantId: id, since: { type: "string", format: "date-time" }, until: { type: "string", format: "date-time" }, cursor, limit }, ["query"]),
   tool("channels_read_messages", "Read a bounded chronological page of full public messages in a permitted Conversation or thread. Default is recent history. Use either beforeSequence for older history or afterSequence for newer history, never both; follow continuation while moreHistory is true. No attachment bytes, private steering, read acknowledgments or delivery-cursor changes. Oversized messages fail explicitly rather than being skipped.", { conversationId: id, beforeSequence: sequence, afterSequence: sequence, limit }, ["conversationId"]),
   tool("channels_list_threads", "Discover a bounded page of threads and safe public task state under a permitted top-level Conversation. Follow nextCursor using cursor. Does not expose captured background, read messages, create threads or start workers.", { conversationId: id, cursor, limit }, ["conversationId"]),
@@ -45,7 +46,7 @@ export function nativeHostCall(value: unknown): NativeHostCall {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid native tool call");
   const input = value as Record<string, unknown>;
   if (Object.keys(input).some(key => !["toolName", "toolCallId", "operationId", "arguments"].includes(key))
-    || typeof input.toolName !== "string" || (input.toolName !== "channels_delegate_task" && !Object.hasOwn(operations, input.toolName))
+    || typeof input.toolName !== "string" || (input.toolName !== "channels_delegate_task" && !Object.hasOwn(operations, input.toolName) && !Object.hasOwn(NATIVE_COLLABORATION_OPERATIONS, input.toolName))
     || typeof input.operationId !== "string" || !input.operationId || input.operationId.length > 700
     || typeof input.toolCallId !== "string" || !input.toolCallId || input.toolCallId.length > 200
     || !input.arguments || typeof input.arguments !== "object" || Array.isArray(input.arguments)) throw new Error("Invalid native tool call");
