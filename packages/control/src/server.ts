@@ -9,7 +9,7 @@ import type {
   EffectiveConversationLifecycle,
   UpdateConversationLifecycleInput,
 } from "@minu/channels-core/types";
-import { ConversationClientError, ConversationValidationError, resolveMessageTargets } from "@minu/channels-core";
+import { ConversationClientError, ConversationValidationError, resolveMessageTargets, type ConversationClient } from "@minu/channels-core";
 import { threadDefaultRecipient } from "@minu/channels-core/mentions";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -93,6 +93,7 @@ import {
   type LocalBulkAgentLifecycleResult,
   type LocalConversationAgent,
   type LocalConversationAgentsResponse,
+  type LocalWorkspaceActivity,
   type LocalConversationWorkingFolders,
   type LocalConversationTurnFailuresResponse,
   type LocalControlCapabilities,
@@ -111,6 +112,9 @@ import {
 } from "./contracts.ts";
 
 export interface LocalControlConversationDirectory {
+  getWorkspace?: ConversationClient["getWorkspace"];
+  getIdentity?: ConversationClient["getIdentity"];
+  listWorkspaceMembers?: ConversationClient["listWorkspaceMembers"];
   authorizeConversationDeletion?(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<ConversationMetadata | undefined>;
   deleteConversation?(conversationId: string, actorIdentityId: string, confirmedName: string): Promise<void>;
   deliveryOperation?(conversationId: string, input: Record<string, unknown>): Promise<import("@minu/channels-core").DeliveryResult>;
@@ -231,6 +235,7 @@ export interface LocalControlAgentLifecyclePort {
     limit: number,
   ): Promise<LocalConversationTurnFailuresResponse>;
   activity?(conversationId: string, agentIdentityId: string): LocalAgentActivity | undefined;
+  activeConversationIds?(): readonly string[];
 }
 
 export interface LocalControlConfigurationPort {
@@ -1215,6 +1220,38 @@ export class LocalControlService {
     };
   }
 
+  async workspaceActivity(workspaceId: string, actorIdentityId: string): Promise<LocalWorkspaceActivity> {
+    const directory = this.options.conversations;
+    if (!directory.getWorkspace || !directory.getIdentity || !directory.listWorkspaceMembers || !this.options.lifecycle?.activeConversationIds) {
+      throw new LocalConfigurationRequestError("Workspace activity unavailable", 409, "unavailable");
+    }
+    const authorize = async () => {
+      try {
+        const [workspace, identity, members] = await Promise.all([
+          directory.getWorkspace!(workspaceId), directory.getIdentity!(actorIdentityId), directory.listWorkspaceMembers!(workspaceId),
+        ]);
+        if (workspace.status === "active" && identity.type === "human" && identity.status === "active"
+          && members.some(member => member.identityId === actorIdentityId && member.status === "active")) return;
+      } catch { /* Missing/revoked resources do not disclose activity. */ }
+      throw new LocalConfigurationRequestError("Workspace activity unavailable", 403, "forbidden");
+    };
+    await authorize();
+    const working = new Set<string>();
+    for (const id of new Set(this.options.lifecycle.activeConversationIds())) {
+      try {
+        const conversation = await directory.getConversation(id);
+        if (conversation.workspaceId !== workspaceId || conversation.deletionPending) continue;
+        const parent = conversation.thread ? await directory.getConversation(conversation.thread.parentConversationId) : conversation;
+        if (parent.workspaceId === workspaceId && !parent.deletionPending) working.add(parent.id);
+      } catch (error) {
+        if (!(error instanceof ConversationClientError && (error.status === 404 || error.status === 410))) throw error;
+      }
+    }
+    // Membership can change while resolving thread parents.
+    await authorize();
+    return { protocolVersion: LOCAL_CONTROL_PROTOCOL_VERSION, workspaceId, workingConversationIds: [...working].sort() };
+  }
+
   /** Read-only inspection projection using the same state interpreter, without capability probes. */
   async inspectionAgentStatus(
     conversation: ConversationMetadata,
@@ -1819,6 +1856,19 @@ export async function createLocalControlHttpServer(
       if (path === "/local/capabilities" && request.method === "GET") {
         const capabilities = options.service.capabilities();
         json(response, 200, agentApi ? { ...capabilities, agentApi } : capabilities, origin);
+        return;
+      }
+      const workspaceActivityMatch = path.match(/^\/local\/workspaces\/([^/]+)\/activity$/);
+      if (workspaceActivityMatch) {
+        response.setHeader("cache-control", "private, no-store");
+        if (request.method !== "GET") { response.setHeader("allow", "GET"); json(response, 405, { error: "Method not allowed" }, origin); return; }
+        if (!browserSession) { json(response, 401, { error: "Local browser session required" }, origin); return; }
+        const activity = await options.service.workspaceActivity(decodeURIComponent(workspaceActivityMatch[1]!), browserSession.identityId);
+        const fresh = options.browserSessions?.authenticate(request.headers.cookie);
+        if (!fresh || fresh.scope !== browserSession.scope || fresh.identityId !== browserSession.identityId) {
+          json(response, 401, { error: "Local browser session required" }, origin); return;
+        }
+        json(response, 200, activity, origin);
         return;
       }
       const threadSendMatch = path.match(/^\/local\/conversations\/([^/]+)\/messages$/);

@@ -3,7 +3,7 @@ import type { ConversationFolder, ConversationLifecycleState, ConversationMetada
 import { Link } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, MessageSquare, Pencil, Settings, Search, SquarePen, X } from "lucide-react";
+import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, LoaderCircle, MessageSquare, Pencil, Settings, Search, SquarePen, X } from "lucide-react";
 import { folderCollapseKey, folderUnread, groupConversationFolders, readFolderCollapsed, type ConversationFolderGroup } from "../lib/conversation-folders";
 import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conversation-folder-dialog";
 import type { NotificationSound } from "../lib/conversation-notifications";
@@ -52,6 +52,7 @@ export interface WorkspaceNavigationItem {
   loading: boolean;
   lifecycle?: ReadonlyMap<string, ConversationLifecycleState>;
   unread?: ReadonlyMap<string, NavigationUnread>;
+  workingConversations?: ReadonlySet<string>;
 }
 
 function ConversationNavigationLink({
@@ -59,6 +60,7 @@ function ConversationNavigationLink({
   workspaceId,
   activeConversationId,
   unread,
+  working = false,
   lifecycleState,
   onLifecycleChange,
   pendingLifecycle,
@@ -69,6 +71,7 @@ function ConversationNavigationLink({
   workspaceId: string;
   activeConversationId?: string;
   unread?: ReadonlyMap<string, NavigationUnread>;
+  working?: boolean;
   lifecycleState: ConversationLifecycleState;
   onLifecycleChange?(
     conversationId: string,
@@ -80,6 +83,7 @@ function ConversationNavigationLink({
 }) {
   const active = conversation.id === activeConversationId;
   const unreadState = unread?.get(conversation.id);
+  const workingDescriptionId = useId();
   const [customSnoozeUntil, setCustomSnoozeUntil] = useState(() => datetimeLocalValue(snoozeAt(60)));
   const [menuOpen, setMenuOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
@@ -106,9 +110,13 @@ function ConversationNavigationLink({
             : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
         }`}
         aria-current={active ? "page" : undefined}
+        aria-describedby={working ? workingDescriptionId : undefined}
       >
         <Hash className="h-3.5 w-3.5 shrink-0" />
         <span className={`min-w-0 flex-1 truncate ${unreadState?.count ? "font-medium" : ""}`}>{conversation.name}</span>
+        {working ? <span data-working-indicator className="inline-flex shrink-0 text-[var(--muted)]" aria-hidden="true" title="Agents working in this conversation or its threads">
+          <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+        </span> : null}
         {unreadState?.count ? (
           <span
             className={`min-w-5 rounded-full px-1.5 text-center text-[10px] font-semibold ${unreadState.mentionCount ? "bg-[var(--accent)] text-white" : "bg-[var(--border)] text-[var(--text)]"}`}
@@ -119,6 +127,7 @@ function ConversationNavigationLink({
           </span>
         ) : null}
       </Link>
+      {working ? <span id={workingDescriptionId} className="sr-only">Agents working in this conversation or its threads</span> : null}
       {onLifecycleChange ? (
         <Popover.Root open={menuOpen} onOpenChange={(open) => {
           setMenuOpen(open);
@@ -440,7 +449,7 @@ export function NavigationSidebar({
         ) : null}
         <div className="flex min-h-full flex-col">
           <div className="space-y-5">
-            {items.map(({ workspace, conversations, folders = [], loading, lifecycle, unread }) => {
+            {items.map(({ workspace, conversations, folders = [], loading, lifecycle, unread, workingConversations }) => {
               const groups = groupConversationFolders(folders, conversations, lifecycle);
               return (
                 <section key={workspace.id}>
@@ -458,7 +467,7 @@ export function NavigationSidebar({
                   {groups.map(group => (
                     <FolderConversationGroup key={group.folder?.id ?? "unfiled"} group={group} workspace={workspace} identityId={identityId} actorIdentityId={actorIdentityId} activeConversationId={activeConversationId} unread={unread} collapsedFolders={collapsedFolders} onFolderCollapseChange={onFolderCollapseChange} onNavigate={onNavigate}>
                       {group.conversations.map(conversation => (
-                        <ConversationNavigationLink key={conversation.id} conversation={conversation} workspaceId={workspace.id} activeConversationId={activeConversationId} unread={unread} lifecycleState="active" onLifecycleChange={onLifecycleChange} pendingLifecycle={pendingLifecycleConversationId === conversation.id} onNavigate={onNavigate} onMove={actorIdentityId ? setMovingConversation : undefined} />
+                        <ConversationNavigationLink key={conversation.id} conversation={conversation} workspaceId={workspace.id} activeConversationId={activeConversationId} unread={unread} working={workingConversations?.has(conversation.id)} lifecycleState="active" onLifecycleChange={onLifecycleChange} pendingLifecycle={pendingLifecycleConversationId === conversation.id} onNavigate={onNavigate} onMove={actorIdentityId ? setMovingConversation : undefined} />
                       ))}
                     </FolderConversationGroup>
                   ))}
@@ -467,7 +476,7 @@ export function NavigationSidebar({
             })}
           </div>
           <div className="mt-auto space-y-5 pt-4">
-            {items.map(({ workspace, conversations, lifecycle, unread }) => {
+            {items.map(({ workspace, conversations, lifecycle, unread, workingConversations }) => {
               const snoozed = conversations.filter((conversation) => lifecycle?.get(conversation.id) === "snoozed");
               const settled = conversations.filter((conversation) => lifecycle?.get(conversation.id) === "settled");
               if (snoozed.length === 0 && settled.length === 0) return null;
@@ -478,6 +487,7 @@ export function NavigationSidebar({
                   workspaceId={workspace.id}
                   activeConversationId={activeConversationId}
                   unread={unread}
+                  working={workingConversations?.has(conversation.id)}
                   lifecycleState={lifecycle?.get(conversation.id) ?? "active"}
                   onLifecycleChange={onLifecycleChange}
                   pendingLifecycle={pendingLifecycleConversationId === conversation.id}

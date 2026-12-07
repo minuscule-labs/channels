@@ -433,6 +433,12 @@ export class LocalAgentHost {
     };
   }
 
+  /** Read only Relay-owned turns; never probe or start a Runtime for navigation. */
+  activeConversationIds(): string[] {
+    return [...this.runners].filter(([, { relay }]) => relay.workSnapshot().activeTurns > 0)
+      .map(([conversationId]) => conversationId);
+  }
+
   agentWorkSnapshot(conversationId: string, agentIdentityId: string): RelayAgentWorkSnapshot | undefined {
     return this.runners.get(conversationId)?.relay.agentWorkSnapshot(agentIdentityId);
   }
