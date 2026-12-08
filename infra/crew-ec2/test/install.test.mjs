@@ -27,6 +27,13 @@ test("rendered install validates authority inputs and refuses existing output", 
     assert.throws(() => renderInstall(configuration, join(root, "bundle")));
     assert.equal(lstatSync(join(root, "bundle/app.json")).mode & 0o777, 0o600);
     assert.ok(readFileSync(join(root, "bundle/minucrew.service"), "utf8").includes(process.execPath));
+    const rotation = readFileSync(join(root, "bundle/minucrew-logrotate"), "utf8");
+    // The permission probe's bounded numbered filenames must not inherit a
+    // machine-wide compressed/date-based naming policy.
+    assert.match(rotation, /^\s*nocompress\s*$/m); assert.match(rotation, /^\s*nodateext\s*$/m);
+    // strict would remount the data disk ro in this unit's namespace and make
+    // the unchanged EBS rw-readiness guard report a false failure.
+    assert.match(readFileSync(join(root, "bundle/minucrew-health.service"), "utf8"), /^ProtectSystem=full$/m);
   } finally { clean(root); }
 });
 test("root-control checking permits an owned selector symlink but rejects writable files and symlink parents", () => {
@@ -141,6 +148,9 @@ test("successful first publication uses isolated builds, checked source pins and
     assert.equal(lstatSync(join(layout.config, "Caddyfile")).mode & 0o777, 0o644);
     assert.equal(lstatSync(join(layout.helpers, "check-data.sh")).mode & 0o777, 0o755);
     assert.equal(lstatSync(join(layout.helpers, "start.mjs")).mode & 0o777, 0o644);
+    assert.equal(lstatSync(join(layout.helpers, "diagnostics.mjs")).mode & 0o777, 0o644);
+    for (const name of ["minucrew-health.service", "minucrew-health.timer"]) assert.equal(lstatSync(join(layout.units, name)).mode & 0o777, 0o644);
+    assert.equal(existsSync(join(layout.units, "timers.target.wants/minucrew-health.timer")), false);
     assert.equal(lstatSync(layout.logs).mode & 0o777, 0o700);
     assert.equal(lstatSync(join(layout.logs, "private.log")).mode & 0o777, 0o600);
     assert.equal(lstatSync(join(result.release, "crew/runtime-source.json")).mode & 0o222, 0);

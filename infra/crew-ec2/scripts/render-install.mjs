@@ -12,7 +12,7 @@ export function renderInstall(config, output) {
   writeFileSync(resolve(output, "app.json"), JSON.stringify(validated, null, 2) + "\n", { mode: 0o600 });
   writeFileSync(resolve(output, "install-config.mjs"), readFileSync(new URL("./install-config.mjs", import.meta.url)), { mode: 0o600 });
   const values = { ORIGIN_HOST: new URL(validated.origin).hostname, NODE_PATH: validated.nodePath, NODE_DIR: dirname(validated.nodePath) };
-  for (const name of ["install.sh", "installer.mjs", "start.mjs", "check-data.sh", "minucrew-data.service", "minucrew.service", "Caddyfile", "caddy-minucrew.conf", "minucrew-logrotate"]) {
+  for (const name of ["install.sh", "installer.mjs", "start.mjs", "diagnostics.mjs", "check-data.sh", "minucrew-data.service", "minucrew.service", "minucrew-health.service", "minucrew-health.timer", "Caddyfile", "caddy-minucrew.conf", "minucrew-logrotate"]) {
     const text = readFileSync(new URL(name, templates), "utf8").replace(/@@([A-Z_]+)@@/g, (_, key) => {
       if (!(key in values)) throw new Error("Unknown install template placeholder");
       return values[key];
