@@ -15,14 +15,14 @@ const { diagnostics, boundedCommand, readStatus, privateLogPermissions, diskInve
 const { requiredAssets } = await import(pathToFileURL(join(bundle, "start.mjs")));
 test.after(() => rmSync(root, { recursive: true, force: true }));
 const secret = "NEVER-EMIT-OWNER-PROOF-PASSWORD-BODY-LOG";
-function put(path, content = "fixture", mode = 0o644) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content, { mode }); chmodSync(path, mode); }
+function put(path, content = "fixture", mode = 0o644) { mkdirSync(dirname(path), { recursive: true, mode: 0o755 }); writeFileSync(path, content, { mode }); chmodSync(path, mode); }
 function installation() {
   const directory = mkdtempSync(join(root, "host-")), installRoot = join(directory, "install"), release = join(installRoot, "releases", config.crewCommit), dataRoot = join(directory, "data"), logRoot = join(directory, "logs"), configPath = join(directory, "app.json");
   for (const asset of requiredAssets) put(join(release, asset));
   put(join(release, "crew/runtime-source.json"), JSON.stringify({ commit: pin }));
   put(join(release, "release.json"), JSON.stringify({ crewCommit: config.crewCommit, runtimeCommit: pin, nodeVersion: process.version, pnpmVersion: "8.15.5" }));
   symlinkSync(release, join(installRoot, "current"));
-  mkdirSync(join(dataRoot, "projects", config.project), { recursive: true });
+  mkdirSync(join(dataRoot, "projects", config.project), { recursive: true, mode: 0o755 });
   put(join(dataRoot, "untouched-state"), secret, 0o600);
   put(configPath, JSON.stringify(config), 0o640); mkdirSync(logRoot, { mode: 0o700 }); put(join(logRoot, "private.log"), secret, 0o600);
   const executables = { "/usr/local/lib/minucrew/check-data.sh": join(directory, "bin/check-data.sh"), "/usr/bin/systemctl": join(directory, "bin/systemctl") };
@@ -74,7 +74,7 @@ test("actual bounded subprocess has fixed cwd, no inherited HOME/credentials, an
 test("real receipt and private permission boundaries yield only validated inventory and no state/log mutation", async () => {
   const { options, commands, release } = installation();
   const before = readFileSync(join(options.dataRoot, "untouched-state")), log = readFileSync(join(options.logRoot, "private.log"));
-  const result = await diagnostics(options); safe(result); assert.equal(result.status, "healthy");
+  const result = await diagnostics(options); safe(result); assert.equal(result.status, "healthy", JSON.stringify(result.checks));
   assert.deepEqual(result.inventory, { privateLogFiles: 1, crewCommit: config.crewCommit, runtimeCommit: pin, nodeVersion: process.version, buildPnpmVersion: "8.15.5" });
   assert.deepEqual(commands.map(item => [item.binary, item.args]), [["/usr/local/lib/minucrew/check-data.sh", []], ["/usr/bin/systemctl", ["is-active", "--quiet", "minucrew.service"]], ["/usr/bin/systemctl", ["is-active", "--quiet", "caddy.service"]]]);
   for (const { settings } of commands) { assert.equal(settings.timeout, 3000); assert.equal(settings.maxBuffer, 8192); assert.equal(settings.env.HOME, undefined); }
@@ -91,7 +91,7 @@ test("real receipt and private permission boundaries yield only validated invent
 });
 test("root/data low space degrade safely; guard/config/command/transport failures still report fixed useful codes", async () => {
   const { options } = installation();
-  const low = await diagnostics({ ...options, filesystem: () => ({ bsize: 4096n, blocks: 26214400n, bavail: 1n }) }); safe(low); assert.equal(low.status, "degraded"); assert.equal(low.checks.rootDisk, "root_disk_low"); assert.equal(low.checks.dataDisk, "data_disk_low");
+  const low = await diagnostics({ ...options, filesystem: () => ({ bsize: 4096n, blocks: 26214400n, bavail: 1n }) }); safe(low); assert.equal(low.status, "degraded", JSON.stringify(low.checks)); assert.equal(low.checks.rootDisk, "root_disk_low"); assert.equal(low.checks.dataDisk, "data_disk_low");
   const failed = await diagnostics({ ...options, command: async () => { throw new Error(secret); }, http: async () => secret, filesystem: () => { throw new Error(secret); } }); safe(failed); assert.equal(failed.status, "unhealthy"); assert.equal(failed.checks.dataDisk, "data-disk-not-checked"); assert.equal(failed.checks.http, "http-invalid"); assert.equal(failed.checks.rootDisk, "root-disk-unavailable");
   writeFileSync(options.configPath, secret); const invalid = await diagnostics({ ...options, http: async () => { assert.fail("No HTTP request without validated origin"); } }); safe(invalid); assert.equal(invalid.checks.configuration, "configuration-invalid"); assert.equal(invalid.checks.http, "http-not-checked"); assert.equal(invalid.checks.service, "ok");
   assert.throws(() => diskInventory({ bsize: 4096n, blocks: 1n, bavail: 2n }));

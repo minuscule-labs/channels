@@ -27,3 +27,7 @@ Review caught and resolved root-CWD/environment inheritance, inherited logrotate
 ## Final root-command permission review
 
 Root review found that the new root monitor must validate the previously crew-run data helper before executing it. Final delta checks the executable path, resolved target ownership/nonwritable ancestry and regular/executable type before invocation; systemctl validation is cached only within one probe. A real temporary helper with group-writable or missing executable mode is refused without calling the command, and unsafe symlink target is refused. Three affected receipt/failure/helper cases and syntax passed after this delta. Initial0caad76 CI was superseded during draft review; only fresh final-head CI can authorize merge. HTTP/process transport code is unchanged, so applicable independent eight-case evidence is retained.
+
+## Linux fixture correction
+
+CI48063454945 on sourcec20c24d rejected the healthy/low-space fixtures because Linux runner umask0002 created group-writable ancestor directories. Parent and writer reproduced both failures on Mac with that umask; production root-control correctly refused them. Fixtures now explicitly create0755 ancestors and expose fixed checks in failure messages. Three affected cases passed under0002 and normal umask; parent independently reran the original two reproductions successfully after the fix. Product guards, helper code, HTTP transport and app behavior are unchanged. Fresh corrected-head required CI is mandatory; no gate waived.
