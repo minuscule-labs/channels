@@ -26,7 +26,7 @@ minu-channels open
 minu-channels run
 ```
 
-The background lifecycle is currently supported on macOS. `start` installs or refreshes a data-directory-scoped user LaunchAgent and starts it without enabling login startup. `open` starts it if needed and obtains a fresh authenticated browser launch through owner-private state. Use `stop`, `restart`, and `status` for normal lifecycle. An ordinary `restart` refuses while an agent turn is active; `restart --when-idle` stops admitting new turns, waits for turns already active at the boundary, and leaves queued or newly arriving Conversation work durable for processing after restart. It never silently stops or replaces Runtime sessions. Opt into login startup with `enable-login`, reverse it with `disable-login`, and unregister it with `remove-service`. Service removal preserves all product data. Use `minu-channels run` for explicit foreground operation; bare `minu-channels` remains a compatibility alias and Linux remains foreground-capable.
+The background lifecycle is currently supported on macOS. `start` installs or refreshes a data-directory-scoped user LaunchAgent when the service is stopped and starts it without enabling login startup. `start` and `open` reuse an already-running service and its saved launch environment, even when the calling shell has a different `PATH`; a stopped-service start refreshes that definition. `open` starts the service if needed and obtains a fresh authenticated browser launch through owner-private state. Use `stop`, `restart`, and `status` for normal lifecycle. An ordinary `restart` refuses while an agent turn is active; `restart --when-idle` stops admitting new turns, waits for turns already active at the boundary, and leaves queued or newly arriving Conversation work durable for processing after restart. It never silently stops or replaces Runtime sessions. Opt into login startup with `enable-login`, reverse it with `disable-login`, and unregister it with `remove-service`. Service removal preserves all product data. Use `minu-channels run` for explicit foreground operation; bare `minu-channels` remains a compatibility alias and Linux remains foreground-capable.
 
 Choose the first Workspace source folder in browser onboarding. Passing an absolute Workspace path remains available as a non-interactive shortcut. Use `--no-open` to print the one-time browser URL instead of opening it automatically. The product advertises `http://minu-channels.localhost:47412/` while binding only to `127.0.0.1`; internal Conversations and control ports default to `47410` and `47411`. Use the printed bootstrap URL for the first browser login; afterward the web URL works while the browser cookie remains valid. Use `--data-dir` to create an independent installation.
 
@@ -162,5 +162,14 @@ npm uninstall -g @minu/channels
 Uninstalling the package does not delete `~/.minu/channels`. Remove that directory separately only when its Conversations, messages, agent configuration, and bindings are no longer needed.
 
 ## Verification
+
+Service shutdown has a focused source check:
+
+```bash
+pnpm exec tsc -b packages/control
+node --test packages/control/dist/test/service-shutdown.test.js packages/control/dist/test/service-lifecycle.test.js
+```
+
+The shutdown check starts the actual service CLI with disposable data and offline adapters. It requires update-stop and supervised restart to retire unfinished control HTTP connections, exit with the expected status, remove readiness and installation markers, and release the data lock. Retained consumer connections must not keep the host alive after cleanup; their independent peer stays running. Gated cleanup checks require a concurrent SIGTERM to await the original cleanup and preserve the explicit stop's successful exit even during a supervised restart. These controlled checks run in backend CI on macOS and Linux; they do not exercise launchd itself, use a genuine model, or establish exact-artifact acceptance.
 
 The release producer must provide a `SHA256SUMS` file beside the tarball. Verify the downloaded artifact before installation using the platform's SHA-256 utility. The tag workflow prepares a draft release; keep it non-public/non-latest until its exact uploaded artifact passes acceptance. The release is not complete until the installed artifact has been tested from a clean account, reopened against its own persisted data, and used to receive a genuine Pi response. After recording that evidence and confirming all PR, post-merge and tag-workflow checks passed, publish the draft as the latest release. Never move an existing tag or replace its assets to incorporate a fix.

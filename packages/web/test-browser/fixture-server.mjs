@@ -122,6 +122,7 @@ const browserSessions = new LocalControlBrowserSessions({
 const agentBindings = new Map([[`${conversation.id}:${agent.id}`, "connected"]]);
 const attachedAgents = new Set([`${conversation.id}:${agent.id}`]);
 let agentActivity;
+let activityConversationId = conversation.id;
 let runtimeReachable = true;
 let runtimeCapabilityMode = "available";
 let turnFailuresVisible = false;
@@ -184,6 +185,9 @@ const fixtureBindings = {
   },
 };
 const controlConversationDirectory = {
+    getWorkspace: service.getWorkspace.bind(service),
+    getIdentity: service.getIdentity.bind(service),
+    listWorkspaceMembers: service.listWorkspaceMembers.bind(service),
     authorizeConversationDeletion: conversationClient.authorizeConversationDeletion.bind(conversationClient),
     deleteConversation: conversationClient.deleteConversation.bind(conversationClient),
     getConversation: service.getConversation.bind(service),
@@ -202,6 +206,7 @@ const controlService = new LocalControlService({
   runtimes: fixtureRuntimes,
   lifecycle: {
     available: true,
+    activeConversationIds() { return agentActivity ? [activityConversationId] : []; },
     async steeringEligibility(conversationId, participantId) {
       const base = { participantId, turnScope: conversationId };
       return controlConversationDirectory.deliveryOperation && conversationId === conversation.id && participantId === agent.id && agentActivity
@@ -213,6 +218,9 @@ const controlService = new LocalControlService({
         || token !== steeringFixtureToken || !agentActivity) return { state: "not_delivered", reason: "target_stale" };
       steeringFixtureCalls.push(body);
       return { state: "accepted" };
+    },
+    async createConversationTask(conversationId,actorIdentityId,input) {
+      return service.createFocusedTask(conversationId,{...input,actorIdentityId});
     },
     // Browser task observation/Close only: real collaboration writes, no worker execution.
     async closeConversationTask(threadId,actorIdentityId) {
@@ -406,6 +414,7 @@ const controlServer = createServer(async (request, response) => {
     return;
   }
   if (request.method === "POST" && url.pathname === "/agent-activity") {
+    activityConversationId = url.searchParams.get("conversationId") ?? conversation.id;
     const phase = url.searchParams.get("phase") ?? "running";
     if (phase === "idle") {
       agentActivity = undefined;

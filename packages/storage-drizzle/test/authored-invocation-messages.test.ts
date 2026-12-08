@@ -22,7 +22,11 @@ test("authored message migration upgrades existing conversation folders without 
     let service = new ConversationService(storage);
     const human = await service.createIdentity({ type: "human" });
     const workspace = await service.createWorkspace({ slug: "upgrade", name: "Upgrade" });
-    await service.addWorkspaceMember(workspace.id, { identityId: human.id, mentionHandle: "owner", accessRole: "owner" });
+    const membershipSeed = createClient({ url });
+    try {
+      await membershipSeed.execute({ sql: "INSERT INTO workspace_members (workspace_id,identity_id,mention_handle,access_role,status,joined_at,updated_at) VALUES (?,?,'owner','owner','active',?,?)",
+        args: [workspace.id,human.id,workspace.createdAt,workspace.createdAt] });
+    } finally { membershipSeed.close(); }
     // Seed the legacy column shape directly; current storage expects all migrations applied.
     const conversation = { id: createResourceId("conversation") };
     const now = new Date().toISOString();

@@ -4,11 +4,11 @@ This guide follows the accepted [EC2 foundation](../crew-ec2-foundation/operator
 
 ## Prepare a reviewable local bundle
 
-From `infra/crew-ec2`, choose an exact accepted Crew source commit and read its `runtime-source.json`. The renderer requires the existing Runtime pin of the checkout containing the renderer; it does not silently upgrade it. For example, this base's Runtime is `c94c0e94f60d52e433560218cd7b662e0482bec2`. Supply the intended public origin before the first startup; Crew binds its hosted profile to that origin.
+From `infra/crew-ec2`, choose an exact accepted Crew source commit and read its `runtime-source.json`. The renderer requires the existing Runtime pin of the checkout containing the renderer; it does not silently upgrade it. For example, this base's Runtime is `65815a2a28526dc53378b12c13c89c3c598b0062`. Supply the intended public origin before the first startup; Crew binds its hosted profile to that origin.
 
 ```sh
 crew_commit=REPLACE_WITH_ACCEPTED_40_HEX_COMMIT
-runtime_commit=c94c0e94f60d52e433560218cd7b662e0482bec2
+runtime_commit=65815a2a28526dc53378b12c13c89c3c598b0062
 pnpm install:render \
   --origin https://crew.example.com \
   --crew-commit "$crew_commit" \

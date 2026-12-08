@@ -1,0 +1,173 @@
+{
+  "files": [
+    {
+      "path": "packages/control/src/agent-host.ts",
+      "sha256": "1ecdc2782c1348b1ff36ef7768abf1e2f13003755a711a85da159bc78413d1e0"
+    },
+    {
+      "path": "packages/control/src/native-collaboration-tools.ts",
+      "sha256": "abbce1f5e968add5ca07ff116debcafb755641cb5f88cdec36cfd63936e6195e"
+    },
+    {
+      "path": "packages/control/src/native-conversation-tools.ts",
+      "sha256": "298644df09b59ea3df09c3312f7bbd9a13286b1c1bf1e755a4a6acc1ec780a09"
+    },
+    {
+      "path": "packages/control/src/native-thread-tools.ts",
+      "sha256": "625260b951f952eda1b7f73e05ea2353ccb620163d50de434599e062198ed59c"
+    },
+    {
+      "path": "packages/control/test/native-conversation-tools.test.ts",
+      "sha256": "600bfe1ce2d233ebae4301a816653408916f30b71f523b98f227617a07f42cec"
+    },
+    {
+      "path": "packages/control/test/native-thread-tasks.test.ts",
+      "sha256": "9fc630e919a704ebb3bd636785062c98e42749dbbd18c27b7f0759b615767c75"
+    },
+    {
+      "path": "packages/control/test/native-thread-tools.test.ts",
+      "sha256": "0480a5cc624637cf5e7167e08785d655dc6cefcbd21dcb73aaee3a78736e6d93"
+    },
+    {
+      "path": "packages/core/src/agent-collaboration.ts",
+      "sha256": "05b208a71af6202aad9b40672e36e2ebd57390c7942c82efe785e47fae01a7ed"
+    },
+    {
+      "path": "packages/core/src/agent-context.ts",
+      "sha256": "ee1abd6b1ae2a3b1c448fadd549d77ec333459d355221d6c490e76a7964ba90b"
+    },
+    {
+      "path": "packages/core/src/client.ts",
+      "sha256": "b9043e035fe2807a50d2ac1ac120c05701bcead246f040644899472ccacb93f2"
+    },
+    {
+      "path": "packages/core/src/conversation-service.ts",
+      "sha256": "ae542ed58ea8efb5b4870097e4c55c204f0f5eb3123553d536c6a700f9f968d7"
+    },
+    {
+      "path": "packages/core/src/http-server.ts",
+      "sha256": "867fcd0d30a57d61eae5a0ad0e7ca63e31985cb961cffb41fc1d088c77a745ca"
+    },
+    {
+      "path": "packages/core/src/index.ts",
+      "sha256": "8ee80b86680592cf530da799951058728897fc01aeac9bbc9e6cd2215512c40a"
+    },
+    {
+      "path": "packages/core/src/storage.ts",
+      "sha256": "4a0fe7d97c06c2a16125b2c38598b4ef0d0ca42d7eb85faaea62f92ffc930305"
+    },
+    {
+      "path": "packages/core/src/thread-tasks.ts",
+      "sha256": "de48959898cb9bc9a39e39e73b3bfdc45eb2f37b16188819a39fdd3b4c26899c"
+    },
+    {
+      "path": "packages/core/src/types.ts",
+      "sha256": "bbb90826445fd8755007faa2f8c50eda1d971e7c70b63b5d30ba7fd6bd55c475"
+    },
+    {
+      "path": "packages/core/test/agent-collaboration.test.ts",
+      "sha256": "88b219d64fd3f132c047d4c0a835699f7c8a3e0ae70239ad3452cb14548d32c7"
+    },
+    {
+      "path": "packages/relay/src/relay.ts",
+      "sha256": "d2ea1cd5b79bffd57f34c5d35464e04a19908f6d8349b0ab5596c960b5a4ef9f"
+    },
+    {
+      "path": "packages/relay/test/relay.test.ts",
+      "sha256": "77e679602f3e991d75613af43784a039c2267d70ab7496695bf386b6a837c75e"
+    },
+    {
+      "path": "packages/storage-drizzle/drizzle/0023_agent_autonomy.sql",
+      "sha256": "d98f9216d14f2720fb0fdc4b4b9409c581220f3fe2b058db020aaaf043a2e651"
+    },
+    {
+      "path": "packages/storage-drizzle/drizzle/meta/_journal.json",
+      "sha256": "efdd520bf99e2938e9ad8d29f50eca118ba8aac326196da5bb896b8140345c07"
+    },
+    {
+      "path": "packages/storage-drizzle/src/agent-context.ts",
+      "sha256": "c7c44a32bce5f638f2ecdd7964af453636157c9dfc937cba3f6d9c1f8eed8040"
+    },
+    {
+      "path": "packages/storage-drizzle/src/schema.ts",
+      "sha256": "a18dedb4bda6cb95f55091839d769542543e2d8f24983a06d3333f8a1d4dfb61"
+    },
+    {
+      "path": "packages/storage-drizzle/src/storage.ts",
+      "sha256": "1f5156fa4cd1046c22d31fc4010ef8d0101f9f4d275551930f3ecb817e57cb33"
+    },
+    {
+      "path": "packages/storage-drizzle/test/agent-context.test.ts",
+      "sha256": "5639169d74b865a4896de992a0dab7501119992a13bc6769b65113761703131e"
+    },
+    {
+      "path": "packages/storage-drizzle/test/authored-invocation-messages.test.ts",
+      "sha256": "e39b4c59760d485ad8a8f74ae1cce4fb1a5af16fce0be97eb0466b011edd42c9"
+    },
+    {
+      "path": "packages/storage-drizzle/test/folder-storage.test.ts",
+      "sha256": "c3e9844a58d12093b7b4526de3b444232a1fbbe1b4a70842c8ab08d36a6d2a3a"
+    },
+    {
+      "path": "packages/storage-drizzle/test/folders.test.ts",
+      "sha256": "4e56ae7303714df6ca311b1747ee9d1c4f721998609657a438ab9ee385d7a8b8"
+    },
+    {
+      "path": "packages/storage-drizzle/test/message-search.test.ts",
+      "sha256": "845c37cffda5b12109473539af8edc551650e14a042a81d15ab71122da750414"
+    },
+    {
+      "path": "packages/storage-drizzle/test/message-task-migration.test.ts",
+      "sha256": "3f8723dccbe7f9b743b1dd262fa43914007cb6b9a1a235082d21d347003ea4ec"
+    },
+    {
+      "path": "packages/web/src/components/agent-management-page.tsx",
+      "sha256": "7a1bde0067548c7212eaffa2f98419555edaddf10ddcc2d6e52ad6dc8e12c3f4"
+    },
+    {
+      "path": "packages/web/src/components/conversation-page.tsx",
+      "sha256": "487da96e6302507cb4ccb1da2e852aba27f96d0dd2e4d33afccd490d894f6055"
+    },
+    {
+      "path": "packages/web/src/components/conversation-settings-page.tsx",
+      "sha256": "580b33fbc8d667d74bfc8b744e4a57935c53302884bc9e94b26d8bb7c14894e8"
+    },
+    {
+      "path": "packages/web/src/components/conversation-timeline.tsx",
+      "sha256": "d5deee5f0e66e4067e9faa3056bed1f68806ec646ccefbb050419ba2a5369873"
+    },
+    {
+      "path": "packages/web/src/components/create-focused-task-dialog.tsx",
+      "sha256": "b43d7d7918025bc2bf9fe9d34a3e35981f5d1ca0f06b96859a29250984795afb"
+    },
+    {
+      "path": "packages/web/src/components/thread-creation-info.tsx",
+      "sha256": "bac88dc205e889233acefe601e772ba412ec40357ac3b9a2ab8ca1a128dac874"
+    },
+    {
+      "path": "packages/web/test-browser/conversation-threads.spec.ts",
+      "sha256": "f0722b9ab9b25281f4a912cc55cad147e5c488bdcfe86f5e3da871dbdc5972a0"
+    },
+    {
+      "path": "packages/web/test-browser/fixture-server.mjs",
+      "sha256": "075e62b08a5f0f7f5c5c4354186796d9c9420bab185bde9e278a094df981481f"
+    },
+    {
+      "path": "packages/web/test-browser/focused-tasks.spec.ts",
+      "sha256": "884b62ba6cb72b875cc4489deaa464145d641bd7a61622ba994d9f1113e5934a"
+    },
+    {
+      "path": "packages/web/test-browser/recipient-targeting.spec.ts",
+      "sha256": "b797644ffa4aa8183f717822aa022308d7bf5ec38d213e7af0ee469da350fc26"
+    },
+    {
+      "path": "packages/web/test-browser/steering.spec.ts",
+      "sha256": "c102effb95c0775fe0efd39905f39cbcd42263289740a68b6b3acec85b6cc773"
+    },
+    {
+      "path": "scripts/smoke-native-collaboration-tools.mjs",
+      "sha256": "39dcd34720161ecbacf427ab955d905b24b8fcb4fe947e2c2604fe6a5f63f19f"
+    }
+  ],
+  "inventorySha256": "b23aea8fc17222453e0c5fa6906e02aa0401d5da555b53c6a9e24bdfbbe3dad6"
+}

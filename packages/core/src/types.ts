@@ -63,6 +63,8 @@ export interface WorkspaceMember {
   roleLabel?: string;
   profileOverride?: string;
   status: WorkspaceMemberStatus;
+  /** Human-approved autonomy over public Channels in this Workspace. */
+  manageChannels?: boolean;
   joinedAt: string;
   updatedAt: string;
 }
@@ -76,6 +78,7 @@ export interface AddWorkspaceMemberInput {
 }
 
 export interface UpdateWorkspaceMemberInput {
+  manageChannels?: boolean;
   /** Advisory until requests are authenticated. */
   actorIdentityId: string;
   mentionHandle?: string;
@@ -186,8 +189,10 @@ export interface ThreadCreationAttribution {
   source: "human" | "api";
   externalAgent?: ExternalAgentIdentity;
   authorizedByIdentityId?: string;
-  /** Client-reported transport; never authority or model verification. */
-  transport?: "api" | "mcp";
+  /** Transport provenance; never authority or model verification. */
+  transport?: "api" | "mcp" | "native";
+  /** Captured public name for an owned native agent; authority remains identityId. */
+  displayName?: string;
 }
 export interface ThreadAdministratorAdmission {
   workspaceId: string;

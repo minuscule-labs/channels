@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.0.60
+
+Release overview: [Reliable service lifecycle and optional agent autonomy](docs/releases/v0.0.60.md).
+
+- Keep `open` and `start` from reloading an already running service when the calling shell has a different PATH. Preserve the service PID and launch definition; adopt definition changes on an explicit restart or after stopping.
+- Exit the service host after its awaited cleanup even when adapter consumers retain referenced connections. Preserve independent managed workers and successful explicit stop when SIGINT/SIGTERM arrives during a supervised restart.
+- Add retained-consumer and concurrent-restart regressions alongside the existing real CLI shutdown, marker cleanup and data-lock checks.
+- Include the merged trusted agent autonomy update: human owners/admins can approve a Workspace agent to review public Workspace conversations and post, create/report threads and run focused tasks as itself. Existing agents are unapproved by default; existing participant reads and legacy delegation remain compatible.
+- Add **Start focused task…** on messages and public migration `0023_agent_autonomy`, which adds the default-false approval field. Pin Runtime `65815a2a28526dc53378b12c13c89c3c598b0062`. Existing sessions retain their saved tool catalogue; use explicit New session with context to adopt the expanded tools after approval.
+
+## 0.0.59
+
+Release overview: [Orderly service shutdown](docs/releases/v0.0.59.md).
+
+- Close unfinished control HTTP connections during shutdown so a quiesced service can release its data directory and exit before an update or supervised restart.
+- Make concurrent signal and update shutdown requests await the same cleanup before exiting. Preserve successful update-stop and supervised-restart exit statuses.
+- Add real CLI regressions for blocked control requests, concurrent SIGTERM, physical process exit, readiness/installation marker cleanup and data-lock reacquisition. Document their scope separately from exact-artifact acceptance.
+- Keep Runtime pinned to `d5a2e10df0670e89622b033f2cfe48711bddd569` and database schemas unchanged from 0.0.58. Existing Runtime sessions retain their history and configuration.
+
+## 0.0.58
+
+Release overview: [Native conversation tools and clearer activity](docs/releases/v0.0.58.md).
+
+- Give newly created owned Pi, Codex and Claude Code sessions permission-scoped Conversation discovery, message search, chronological history, thread listing and safe status inspection. Reads require current participation in the invoking Workspace, revalidate access on repeated calls and preserve delegation's separate policy.
+- Preserve existing sessions and their saved tool declarations. Use explicit New session with context to adopt the new native tools; updating does not replace live sessions automatically or expand external API/MCP key grants.
+- Show a working indicator beside sidebar Conversations, including work in their threads. Refresh one Workspace summary every five seconds without starting agents or probing Runtime; retain accessible Conversation link names and respect reduced motion.
+- Use the system font stack, lighter pane titles and author names, roomier message line spacing and compact sidebar labels while preserving unread emphasis and row click targets.
+- Pin Runtime `d5a2e10df0670e89622b033f2cfe48711bddd569` for the bounded native tool catalogue and permission-sensitive read replay. Database schemas are unchanged from 0.0.57.
+
 ## 0.0.57
 
 Release overview: [Harness history and verification](docs/releases/v0.0.57.md).

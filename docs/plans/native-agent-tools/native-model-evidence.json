@@ -1,0 +1,101 @@
+[
+  {
+    "passed": true,
+    "adapter": "pi",
+    "stage": "verified",
+    "node": "v22.23.0",
+    "channels": {
+      "commit": "20b86614d1e2f459b55ad8d98ff2491c93aa1df2",
+      "dirty": true
+    },
+    "runtime": {
+      "commit": "7cb85814cc3a2c1e7ed21fc6b40fdc6474996f27",
+      "dirty": false
+    },
+    "channelsRuntimePin": "c94c0e94f60d52e433560218cd7b662e0482bec2",
+    "genuineModel": true,
+    "startedWorkers": 1,
+    "nativeCalls": 12,
+    "callCounts": {
+      "channels_list_conversations": 2,
+      "channels_search_messages": 5,
+      "channels_read_messages": 3,
+      "channels_list_threads": 1,
+      "channels_inspect_conversation": 1
+    },
+    "noUnexpectedEffectsChecks": 12,
+    "hostErrors": [],
+    "cleanupErrors": [],
+    "limits": [
+      "Disposable main session exercised; thread and focused-session callers require separate wiring evidence.",
+      "Read revocation/cancellation races and old-session adoption are covered by focused deterministic checks, not this model flow.",
+      "Focused native acceptance is not CI, release, installed-service or other-platform acceptance."
+    ]
+  },
+  {
+    "passed": true,
+    "adapter": "codex",
+    "stage": "verified",
+    "node": "v22.23.0",
+    "channels": {
+      "commit": "20b86614d1e2f459b55ad8d98ff2491c93aa1df2",
+      "dirty": true
+    },
+    "runtime": {
+      "commit": "7cb85814cc3a2c1e7ed21fc6b40fdc6474996f27",
+      "dirty": false
+    },
+    "channelsRuntimePin": "c94c0e94f60d52e433560218cd7b662e0482bec2",
+    "genuineModel": true,
+    "startedWorkers": 1,
+    "nativeCalls": 12,
+    "callCounts": {
+      "channels_list_conversations": 2,
+      "channels_search_messages": 5,
+      "channels_read_messages": 3,
+      "channels_list_threads": 1,
+      "channels_inspect_conversation": 1
+    },
+    "noUnexpectedEffectsChecks": 12,
+    "hostErrors": [],
+    "cleanupErrors": [],
+    "limits": [
+      "Disposable main session exercised; thread and focused-session callers require separate wiring evidence.",
+      "Read revocation/cancellation races and old-session adoption are covered by focused deterministic checks, not this model flow.",
+      "Focused native acceptance is not CI, release, installed-service or other-platform acceptance."
+    ]
+  },
+  {
+    "passed": true,
+    "adapter": "claude-code",
+    "stage": "verified",
+    "node": "v22.23.0",
+    "channels": {
+      "commit": "20b86614d1e2f459b55ad8d98ff2491c93aa1df2",
+      "dirty": true
+    },
+    "runtime": {
+      "commit": "7cb85814cc3a2c1e7ed21fc6b40fdc6474996f27",
+      "dirty": false
+    },
+    "channelsRuntimePin": "c94c0e94f60d52e433560218cd7b662e0482bec2",
+    "genuineModel": true,
+    "startedWorkers": 1,
+    "nativeCalls": 12,
+    "callCounts": {
+      "channels_list_conversations": 2,
+      "channels_search_messages": 5,
+      "channels_read_messages": 3,
+      "channels_list_threads": 1,
+      "channels_inspect_conversation": 1
+    },
+    "noUnexpectedEffectsChecks": 12,
+    "hostErrors": [],
+    "cleanupErrors": [],
+    "limits": [
+      "Disposable main session exercised; thread and focused-session callers require separate wiring evidence.",
+      "Read revocation/cancellation races and old-session adoption are covered by focused deterministic checks, not this model flow.",
+      "Focused native acceptance is not CI, release, installed-service or other-platform acceptance."
+    ]
+  }
+]

@@ -76,6 +76,11 @@ test("closed hosted ingress denies scope spoofing, foreign resources and privile
   assert.equal((await f.call(`${f.api}/messages?limit=1&limit=2`)).status, 400);
   assert.equal((await f.call(`${f.api}/events?cursor=ignored`)).status, 400);
   for (const path of ["/local/session/bootstrap", "/workspaces", "/api/agent", "/team/auth-internal/get-session", `${f.api}/settings`, `${f.api}/agents/start-all`]) assert.equal((await f.call(path)).status, 404, path);
+  for(const suffix of["agent-context","agent-context-authorize","agent-collaboration"]){
+    for(const prefix of["/internal","/api/crew/internal"]){
+      assert.equal((await f.call(`${prefix}/workspaces/${f.owner.value.workspace.id}/${suffix}`,{agentIdentityId:f.ownerId,input:{operation:"messages"}})).status,404);
+    }
+  }
   assert.equal((await f.send("Cross origin", { ...f.ownerHeaders, origin: "https://evil.example" })).status, 403);
   const hostile = request(f.origin + f.api, { headers: { ...f.ownerHeaders, host: "evil.example" } });
   const deniedHost = new Promise<number>((resolve, reject) => { hostile.on("response", response => { response.resume(); resolve(response.statusCode!); }); hostile.on("error", reject); });
