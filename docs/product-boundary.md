@@ -44,6 +44,14 @@ Local roots are host configuration rather than secrets, but should not be reflec
 
 ## Canonical work flow
 
+Owned native agents can discover Conversations, search persisted history, read
+messages, list threads and inspect safe availability using
+[agent-scoped native tools](native-agent-tools.md). Authority comes from the
+current agent/Workspace membership, parent participation and active Runtime
+binding/turn. Internal service authentication is transport authority, never a
+model-selected principal. Native read access does not grant human administration,
+external API-key capabilities or agent execution authority.
+
 ```text
 UI ⇄ Conversations Server ⇄ Agent Host / Relay ⇄ Runtime sessions
 ```
@@ -160,3 +168,7 @@ The owner approved explicit steering and editing/cancellation of ordinary pendin
 11. ~~Add harness-discovered, per-agent skill selection.~~ Protocol v7 discovers sanitized skill metadata, persists validated per-agent selections, and applies them only to newly started Runtime sessions and both new-session modes as defined in [`skills.md`](skills.md).
 12. ~~Add Conversation rename.~~ Implemented through the owner/admin-governed Conversation endpoint and management dialog, with live metadata refresh for connected clients.
 13. Freeze MVP feature work after the items above, fix release blockers, and validate the product with real use before promoting documented future capabilities into implementation.
+
+## Trusted Workspace agent autonomy
+
+Native agents may be explicitly approved by a human Workspace administrator to manage Channels. One revocable Workspace membership approval permits public conversation discovery/history review without joining every target, attributed message posts, discussion threads/reports and same-agent focused tasks. Default-off migration preserves existing access. The grant does not confer cross-Workspace access, administrator authority, impersonation or destructive message operations. Read/write source authorization and owned-turn callback checks remain enforced.

@@ -1,4 +1,5 @@
 import { TeamJoinError, teamJoinFingerprint, validateTeamJoin, type TeamJoinRequest, type TeamJoinResult } from "./team-membership.ts";
+import { agentNameMatches, type AgentConversationQuery, type AgentConversationRecord, type AgentMessageQuery, type AgentMessageRecord, type AgentPublicParticipant, type AgentContextAdmission } from "./agent-context.ts";
 import { compareSearchHits, afterSearchBoundary } from "./search.ts";
 import type { SteeringIntent, SteeringStorage, SteeringIntentResult } from "./steering-storage.ts";
 import type { SteeringSubmission } from "./message-delivery.ts";
@@ -106,6 +107,12 @@ export interface TeamWorkspaceRoleChange {
 }
 export interface ConversationStorage extends ConversationCursorStore, MessageAdmissionStorage, SteeringStorage {
   changeTeamWorkspaceRole(input: TeamWorkspaceRoleChange, beforeCommit?: () => Promise<void>): Promise<boolean>;
+  /** Native identity/resource predicates are applied before ordering and LIMIT. */
+  listAgentConversations(query: AgentConversationQuery): Promise<AgentConversationRecord[]>;
+  listAgentMessages(query: AgentMessageQuery): Promise<AgentMessageRecord[]>;
+  listAgentParticipants(query: Pick<AgentMessageQuery, "workspaceId" | "agentIdentityId" | "conversationId" | "limit">): Promise<AgentPublicParticipant[]>;
+  /** Atomically authorize the complete release and seal its exact persisted read set. */
+  admitAgentContext(admission: AgentContextAdmission): Promise<boolean>;
   listInbox(identityId: string): Promise<ConversationUnreadSummary[]>;
   listActivity(identityId: string, before?: string, workspaceId?: string, view?: ActivityView): Promise<ActivityPage>;
   /** Read-only. Persisted message rows only (never thread context snapshots), newest first by (createdAt, id). */
@@ -126,6 +133,7 @@ export interface ConversationStorage extends ConversationCursorStore, MessageAdm
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    approvalActorId?: string,
     teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined>;
   getWorkspaceMember(workspaceId: string, identityId: string): Promise<WorkspaceMember | undefined>;
@@ -166,6 +174,7 @@ export interface ConversationStorage extends ConversationCursorStore, MessageAdm
   claimStagedAttachmentsForCleanup(cutoff: string, limit: number): Promise<ConversationAttachmentRecord[]>;
   completeAttachmentDeletion(attachmentIds: string[]): Promise<void>;
   appendMessage(message: NewConversationMessage, attachmentIds?: string[]): Promise<ConversationMessage>;
+  commitAgentMessage(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string, workspaceId: string): Promise<MessageCommitResult>;
   commitMessage(
     message: NewConversationMessage,
     idempotencyKey: string,
@@ -228,6 +237,79 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     if (input.action === "transfer") this.workspaceMembers.set(`${input.workspaceId}:${actor.identityId}`, { ...actor, accessRole: "admin", updatedAt });
     return true;
   }
+  private nativeActor(workspaceId: string, agentIdentityId: string): boolean {
+    const actor = this.identities.get(agentIdentityId);
+    return this.workspaces.get(workspaceId)?.status === "active" && actor?.type === "agent" && actor.status === "active"
+      && this.workspaceMembers.get(`${workspaceId}:${agentIdentityId}`)?.status === "active";
+  }
+
+  private nativeConversation(workspaceId: string, agentIdentityId: string, conversationId: string): Conversation | undefined {
+    const conversation = this.conversations.get(conversationId);
+    const parent = conversation?.thread ? this.conversations.get(conversation.thread.parentConversationId) : conversation;
+    if (!this.nativeActor(workspaceId, agentIdentityId) || !conversation || !parent || parent.thread
+      || conversation.workspaceId !== workspaceId || parent.workspaceId !== workspaceId || conversation.deletionPending || parent.deletionPending
+      || (!this.workspaceMembers.get(`${workspaceId}:${agentIdentityId}`)?.manageChannels
+        && !parent.participants.some(participant => participant.id === agentIdentityId && participant.type === "agent" && participant.status !== "disabled"))) return undefined;
+    return conversation;
+  }
+
+  async listAgentConversations(query: AgentConversationQuery): Promise<AgentConversationRecord[]> {
+    const records: AgentConversationRecord[] = [];
+    const compare = (left: AgentConversationRecord, right: AgentConversationRecord) => (query.sort === "recent" ? (right.lastActivityAt ?? "").localeCompare(left.lastActivityAt ?? "") : 0) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+    for (const conversation of this.conversations.values()) {
+      if (query.conversationId !== undefined ? conversation.id !== query.conversationId
+        : query.parentConversationId !== undefined ? conversation.thread?.parentConversationId !== query.parentConversationId : Boolean(conversation.thread)) continue;
+      const streams = [...this.conversations.values()].filter(c => c.id === conversation.id || c.thread?.parentConversationId === conversation.id);
+      const lastActivityAt = streams.flatMap(c => c.deletionPending ? [] : c.messages.filter(m => m.delivery?.state !== "canceled" && m.delivery?.kind !== "steering").map(m => m.createdAt))
+        .reduce((a, b) => a > b ? a : b, conversation.createdAt);
+      if (query.since !== undefined && lastActivityAt < query.since) continue;
+      if (query.afterId !== undefined && (query.sort === "recent"
+        ? !query.afterActivityAt || lastActivityAt > query.afterActivityAt || (lastActivityAt === query.afterActivityAt && conversation.id <= query.afterId)
+        : conversation.id <= query.afterId)) continue;
+      if (query.query !== undefined && !agentNameMatches(conversation.name, query.query)) continue;
+      if (!this.nativeConversation(query.workspaceId, query.agentIdentityId, conversation.id)) continue;
+      const parent = conversation.thread ? this.conversations.get(conversation.thread.parentConversationId)! : conversation;
+      const lifecycle = this.lifecycles.get(parent.id);
+      const root = conversation.thread ? parent.messages.find(message => message.id === conversation.thread!.rootMessageId) : undefined;
+      records.push({ id: conversation.id, workspaceId: conversation.workspaceId, name: conversation.name, createdAt: conversation.createdAt, lastActivityAt,
+        ...(conversation.thread ? { parentConversationId: parent.id, rootMessageId: conversation.thread.rootMessageId } : {}),
+        ...(root ? { rootSequence: root.sequence } : {}),
+        ...(lifecycle ? { lifecycleState: lifecycle.state, ...(lifecycle.snoozedUntil ? { snoozedUntil: lifecycle.snoozedUntil } : {}) } : {}),
+        ...(conversation.thread?.task ? { taskState: conversation.thread.task.state, ...(conversation.thread.task.closedAt ? { closedAt: conversation.thread.task.closedAt } : {}) } : {}) });
+      records.sort(compare);
+      if (records.length > query.limit) records.pop();
+    }
+    return records.sort(compare).slice(0, query.limit);
+  }
+
+  async listAgentMessages(query: AgentMessageQuery): Promise<AgentMessageRecord[]> {
+    const conversation = this.nativeConversation(query.workspaceId, query.agentIdentityId, query.conversationId);
+    if (!conversation) return [];
+    const rows = conversation.messages.filter(message => message.delivery?.state !== "canceled" && message.delivery?.kind !== "steering"
+      && (query.beforeSequence === undefined || message.sequence < query.beforeSequence)
+      && (query.afterSequence === undefined || message.sequence > query.afterSequence));
+    const page = query.beforeSequence === undefined ? rows.slice(0, query.limit) : rows.slice(-query.limit);
+    return page.map(message => ({ id: message.id, conversationId: message.conversationId, sequence: message.sequence,
+      participantId: message.participantId, body: message.body, to: [...message.to], createdAt: message.createdAt,
+      ...(message.replyTo ? { replyTo: message.replyTo } : {}), attachmentIds: (message.attachments ?? []).map(attachment => attachment.id),
+      revision: message.delivery?.revision ?? 1 }));
+  }
+
+  async listAgentParticipants(query: Pick<AgentMessageQuery, "workspaceId" | "agentIdentityId" | "conversationId" | "limit">): Promise<AgentPublicParticipant[]> {
+    const conversation = this.nativeConversation(query.workspaceId, query.agentIdentityId, query.conversationId);
+    if (!conversation) return [];
+    const parent = conversation.thread ? this.conversations.get(conversation.thread.parentConversationId)! : conversation;
+    return parent.participants.slice(0, query.limit).map(participant => ({ id: participant.id, handle: participant.handle, type: participant.type,
+      ...(participant.displayName === undefined ? {} : { displayName: participant.displayName }), status: participant.status ?? "active" }));
+  }
+
+  async admitAgentContext(admission: AgentContextAdmission): Promise<boolean> {
+    if (!this.nativeActor(admission.workspaceId, admission.agentIdentityId)
+      || admission.conversationIds.some(id => !this.nativeConversation(admission.workspaceId, admission.agentIdentityId, id))
+      || admission.messages.some(message => !this.nativeConversation(admission.workspaceId, admission.agentIdentityId, message.conversationId))) return false;
+    return this.admitMessagesNow(admission.messages);
+  }
+
   private mutableDeliveryActor(conversationId: string, actorId: string): boolean {
     const child = this.conversations.get(conversationId);
     const parent = child?.thread ? this.conversations.get(child.thread.parentConversationId) : child;
@@ -400,16 +482,18 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return { items: page, ...(remaining.length > 50 ? { nextCursor: activityCursor(page.at(-1)!) } : {}) };
   }
 
-  async searchMessages({ workspaceId, conversationId, terms, before, limit, sort, ...filters }: MessageSearchQuery): Promise<MessageSearchHit[]> {
+  async searchMessages({ workspaceId, conversationId, terms, before, limit, sort, nativeAgentIdentityId, ...filters }: MessageSearchQuery): Promise<MessageSearchHit[]> {
     const hits: MessageSearchHit[] = [];
     for (const conversation of this.conversations.values()) {
       const parentId = conversation.thread?.parentConversationId ?? conversation.id;
       if (conversation.workspaceId !== workspaceId || (conversationId !== undefined && parentId !== conversationId)) continue;
+      if (nativeAgentIdentityId !== undefined && !this.nativeConversation(workspaceId, nativeAgentIdentityId, conversation.id)) continue;
       const parent = this.conversations.get(parentId);
       const root = conversation.thread ? parent?.messages.find(message => message.id === conversation.thread!.rootMessageId)
         ?? conversation.thread.context.find(message => message.id === conversation.thread!.rootMessageId) : undefined;
       const lifecycle = this.lifecycles.get(parentId);
       for (const message of conversation.messages) {
+        if (nativeAgentIdentityId !== undefined && (message.delivery?.state === "canceled" || message.delivery?.kind === "steering")) continue;
         if (!messageMatchesFilters(message, filters) || !messageMatchesTerms(message.body, terms)) continue;
         hits.push({ id: message.id, conversationId: conversation.id, workspaceId,
           ...(conversation.thread ? { parentConversationId: parentId } : {}),
@@ -417,7 +501,13 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
           sequence: message.sequence, participantId: message.participantId,
           authorName: this.identities.get(message.participantId)?.displayName ?? message.participantId,
           createdAt: message.createdAt, body: message.body, conversationName: parent?.name ?? conversation.name,
+          ...(nativeAgentIdentityId === undefined ? {} : { deliveryRevision: message.delivery?.revision ?? 1 }),
           ...(lifecycle ? { lifecycleState: lifecycle.state, ...(lifecycle.snoozedUntil ? { snoozedUntil: lifecycle.snoozedUntil } : {}) } : {}) });
+        if (nativeAgentIdentityId !== undefined) {
+          if (before && !afterSearchBoundary(hits.at(-1)!, before, sort)) hits.pop();
+          hits.sort((left, right) => compareSearchHits(left, right, sort));
+          if (hits.length > limit) hits.pop();
+        }
       }
     }
     // Binary string order, matching SQLite and the cursor boundary.
@@ -516,6 +606,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    approvalActorId?: string,
     teamActorIdentityId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     const key = `${member.workspaceId}:${member.identityId}`;
@@ -527,6 +618,13 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
         || member.status !== "disabled" || member.accessRole !== current?.accessRole) throw new TeamJoinError("forbidden");
     }
     if (current?.updatedAt !== expectedUpdatedAt) return undefined;
+    if (approvalActorId) {
+      const administrator = this.workspaceMembers.get(`${member.workspaceId}:${approvalActorId}`);
+      const identity = this.identities.get(approvalActorId);
+      if (identity?.type !== "human" || identity.status !== "active" || administrator?.status !== "active"
+        || !["owner", "admin"].includes(administrator.accessRole) || this.workspaces.get(member.workspaceId)?.status !== "active"
+        || this.identities.get(member.identityId)?.type !== "agent") throw new Error("Approval administrator unavailable");
+    }
     if (current.status === "active" && current.accessRole === "owner"
       && (member.status !== "active" || member.accessRole !== "owner")
       && ![...this.workspaceMembers.values()].some((candidate) =>
@@ -692,11 +790,11 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     const actor = this.identities.get(options.actorIdentityId);
     const member = parent && this.workspaceMembers.get(`${parent.workspaceId}:${options.actorIdentityId}`);
     const admission = options.administratorAdmission;
-    if (!parent || parent.thread || parent.workspaceId !== candidate.workspaceId
+    if (!parent || parent.deletionPending || parent.thread || parent.workspaceId !== candidate.workspaceId
       || parent.rosterRevision !== options.expectedRosterRevision
       || this.workspaces.get(parent.workspaceId)?.status !== "active"
-      || actor?.type !== "human" || actor.status !== "active" || member?.status !== "active"
-      || !parent.participants.some(p => p.id === actor.id && p.type === "human" && p.status !== "disabled")
+      || actor?.status !== "active" || member?.status !== "active"
+      || !(actor.type === "agent" && member.manageChannels || actor.type === "human" && parent.participants.some(p => p.id === actor.id && p.status !== "disabled"))
       || this.lifecycles.get(parent.id)?.state === "settled"
       || !parent.messages.some(m => m.id === origin!.rootMessageId)
       || (admission && (admission.workspaceId !== parent.workspaceId || !Number.isFinite(Date.parse(admission.expiresAt))
@@ -707,7 +805,7 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     // No yield between the current authority check and publication in this adapter.
     if (existing) return { conversation: (await this.getConversation(existing.id))!, created: false };
     if (this.conversations.has(candidate.id)) throw new ConversationThreadUnavailableError("Thread id is unavailable");
-    const attributed = { ...candidate, thread: { ...origin!, createdBy: threadCreationAttribution(actor.id, admission) } };
+    const attributed = { ...candidate, thread: { ...origin!, createdBy: { ...threadCreationAttribution(actor.id, admission), ...(actor.type === "agent" ? { source: "api" as const, transport: "native" as const, displayName: actor.displayName ?? member.mentionHandle } : {}) } } };
     this.sealThreadContext(origin!.parentConversationId, origin!.context);
 
     this.conversations.set(candidate.id, copyConversation(attributed));
@@ -974,6 +1072,10 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     return copyMessage(stored);
   }
 
+  async commitAgentMessage(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string, workspaceId: string): Promise<MessageCommitResult> {
+    return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, [], undefined, workspaceId);
+  }
+
   async commitMessage(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string,
     attachmentIds: string[] = []): Promise<MessageCommitResult> {
     return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, attachmentIds);
@@ -990,15 +1092,17 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     requestFingerprint: string,
     attachmentIds: string[],
     threadReport?: ThreadReportCommitContext,
+    nativeWorkspaceId?: string,
   ): Promise<MessageCommitResult> {
     const requestKey = JSON.stringify([message.conversationId, message.participantId, idempotencyKey]);
     const pending = this.pendingMessages.get(requestKey);
     if (pending) {
       await pending;
+      if (nativeWorkspaceId !== undefined) this.assertAgentMessage(message, nativeWorkspaceId);
       if (threadReport) this.assertThreadReport(message, threadReport);
       return this.resolveMessageRequest(requestKey, requestFingerprint);
     }
-    const commit = this.commitMessageOnce(requestKey, message, requestFingerprint, attachmentIds, threadReport);
+    const commit = this.commitMessageOnce(requestKey, message, requestFingerprint, attachmentIds, threadReport, nativeWorkspaceId);
     this.pendingMessages.set(requestKey, commit);
     try {
       return await commit;
@@ -1019,15 +1123,26 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     };
   }
 
+  private assertAgentMessage(message: NewConversationMessage, workspaceId: string): void {
+    const target = this.nativeConversation(workspaceId, message.participantId, message.conversationId);
+    const parent = target?.thread ? this.conversations.get(target.thread.parentConversationId) : target;
+    if (!target || !this.workspaceMembers.get(`${workspaceId}:${message.participantId}`)?.manageChannels
+      || this.lifecycles.get(parent!.id)?.state === "settled" || target.thread?.task?.closedAt
+      || (target.thread?.task && ["pending", "starting", "running"].includes(target.thread.task.state))
+      || message.to.some(id => id !== "@conversation" && (!parent!.participants.some(p => p.id === id && p.status !== "disabled")
+        || this.identities.get(id)?.status !== "active" || this.workspaceMembers.get(`${workspaceId}:${id}`)?.status !== "active")))
+      throw new ConversationThreadUnavailableError("Agent write permission changed");
+  }
+
   private assertThreadReport(message: NewConversationMessage, report: ThreadReportCommitContext): void {
     const child = this.conversations.get(report.threadId);
     const parent = this.conversations.get(message.conversationId);
     const actor = this.identities.get(message.participantId);
     const member = parent && this.workspaceMembers.get(`${parent.workspaceId}:${message.participantId}`);
-    if (!child?.thread || !parent || parent.thread || child.thread.parentConversationId !== parent.id
+    if (!child?.thread || child.deletionPending || !parent || parent.deletionPending || parent.thread || child.thread.parentConversationId !== parent.id
       || child.workspaceId !== parent.workspaceId || this.workspaces.get(parent.workspaceId)?.status !== "active"
-      || actor?.type !== "human" || actor.status !== "active" || member?.status !== "active"
-      || !parent.participants.some(p => p.id === actor.id && p.status !== "disabled")
+      || actor?.status !== "active" || member?.status !== "active"
+      || !(actor.type === "agent" && member.manageChannels || actor.type === "human" && parent.participants.some(p => p.id === actor.id && p.status !== "disabled"))
       || this.lifecycles.get(parent.id)?.state === "settled"
       || !Number.isFinite(Date.parse(report.expiresAt)) || Date.parse(report.expiresAt) <= Date.now()
       || (report.sourceMessageId !== undefined && !child.messages.some(m => m.id === report.sourceMessageId))
@@ -1043,7 +1158,9 @@ export class InMemoryConversationStorage implements ConversationStorage, Convers
     requestFingerprint: string,
     attachmentIds: string[],
     threadReport?: ThreadReportCommitContext,
+    nativeWorkspaceId?: string,
   ): Promise<MessageCommitResult> {
+    if (nativeWorkspaceId !== undefined) this.assertAgentMessage(message, nativeWorkspaceId);
     if (threadReport) this.assertThreadReport(message, threadReport);
     if (this.messageRequests.has(requestKey)) {
       return this.resolveMessageRequest(requestKey, requestFingerprint);

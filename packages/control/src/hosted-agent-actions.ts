@@ -26,6 +26,12 @@ export class HostedAgentActions {
   private view(receipt:LocalAgentActionReceipt):LocalAgentActionReceipt {
     return {...receipt,...(receipt.error?{error:receipt.state==="unconfirmed"?"Participant action outcome is unconfirmed":"Participant action was not completed"}:{})};
   }
+  async workspaceActivity(scope:HostedRequestAuthorization,workspaceId:string){
+    const workspace=await scope.workspace(workspaceId,"read");
+    const result=await this.status.workspaceActivity(workspaceId,scope.principal.identityId),guards=[];
+    for(const id of result.workingConversationIds){const guard=await scope.conversation(id,"read");if(guard.workspaceId!==workspaceId)throw new TeamAccessError("forbidden",403,"Workspace activity unavailable.");guards.push(guard);}
+    await Promise.all(guards.map(guard=>guard.check()));await workspace.check();return result;
+  }
   async agents(scope:HostedRequestAuthorization,conversationId:string){
     const guard=await scope.conversation(conversationId,"read"),actor=scope.principal.identityId;
     const [snapshot,catalog,conversation]=await Promise.all([this.status.listConversationAgents(conversationId),this.sharing.policy.catalog(guard.workspaceId,actor),this.service.getConversationMetadata(conversationId)]);

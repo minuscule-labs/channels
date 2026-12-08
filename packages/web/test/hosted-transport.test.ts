@@ -16,6 +16,13 @@ describe("hosted existing-app adapter",()=>{
     await expect(core("/conversations/a/messages",{method:"POST",body:JSON.stringify({body:"spoof",participantId:"other"})})).rejects.toMatchObject({status:403});expect(send).toHaveBeenCalledTimes(1);
     await core("/conversations/a/messages",{method:"POST",body:JSON.stringify({participantId:"human-a",body:"work",to:["agent-a"]})});expect(JSON.parse((send.mock.calls[1] as unknown as [string,RequestInit])[1].body as string)).not.toHaveProperty("participantId");
   });
+  it("maps only the scoped sidebar activity facade and keeps focused tasks and autonomy writes unavailable",async()=>{
+    const scope=page(),send=vi.fn(async()=>Response.json({workspaceId:"w",workingConversationIds:[]})),control=hostedTransport(scope,"control",send);
+    await control("/local/workspaces/w/activity",{});
+    expect((send.mock.calls[0]as unknown as[string,RequestInit])[0]).toBe("https://crew.example/api/crew/workspaces/w/agent-activity");
+    await expect(control("/local/conversations/a/tasks",{method:"POST",body:"{}"})).rejects.toMatchObject({status:404});
+    await expect(control("/local/workspaces/w/agents/agent/config",{method:"PATCH",body:JSON.stringify({manageChannels:true})})).rejects.toMatchObject({status:404});expect(send).toHaveBeenCalledTimes(1);
+  });
   it("keeps action receipt shapes and configured creation while refusing caller folders or native setup",async()=>{
     const scope=page(),send=vi.fn(async()=>Response.json({receipts:[]})),control=hostedTransport(scope,"control",send);
     expect(await (await control("/local/conversations/a/agent-actions",{})).json()).toEqual({actions:[]});

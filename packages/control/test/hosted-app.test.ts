@@ -75,6 +75,12 @@ test("persistent hosted app bootstraps once, gives members configured start/stop
   const status=(await(await f.call("/team/api/status",undefined,memberHeaders)).json()).session;assert.deepEqual(status.principal,member.principal);
   assert.equal((await f.call(`/api/crew/conversations/${conversationId}/agent-actions/${start.requestId}`,undefined,memberHeaders)).status,404,"restart means unknown receipt, never automatic replay");
   assert.equal(f.counts().starts,1);assert.equal((await f.call(`/api/crew/conversations/${conversationId}/messages`,undefined,memberHeaders)).status,200);
+  const activityPath=`/api/crew/workspaces/${workspaceId}/agent-activity`;
+  assert.equal((await f.call(activityPath,undefined,memberHeaders)).status,200);
+  assert.equal((await f.call(`/api/crew/workspaces/${createResourceId("workspace")}/agent-activity`,undefined,memberHeaders)).status,403);
+  assert.equal((await f.call(activityPath,undefined,{...memberHeaders,"x-minu-team-account":owner.session.principal.accountId})).status,401);
+  assert.equal((await f.call(`/team/api/workspaces/${workspaceId}/members/${member.principal.identityId}/remove`,{},owner.headers)).status,200);
+  assert.equal((await f.call(activityPath,undefined,memberHeaders)).status,403);
   assert.ok(f.events.some(event=>(event as{outcome:string}).outcome==="ready"));assert.ok(!JSON.stringify(f.events).includes(key.toString("base64url")));
 });
 

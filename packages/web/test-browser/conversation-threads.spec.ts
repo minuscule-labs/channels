@@ -52,7 +52,7 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await messageMenu.press("ArrowDown");
   const startThread = page.getByRole("menuitem", { name: "Start thread", exact: true });
   await expect(startThread).toBeFocused();
-  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Copy link", "Copy message"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Start focused task…", "Copy link", "Copy message"]);
   await expect(page.getByRole("menuitem", { name: "Reply", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);

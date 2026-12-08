@@ -73,7 +73,7 @@ export function assertTaskActor(parent: ConversationMetadata | undefined, actor:
   if (!parent || parent.thread || !workspaceActive || lifecycle !== "active" || actor?.status !== "active"
     || member?.status !== "active" || !parent.participants.some(p => p.id === actor.id && p.status === "active")
     || (actor.type === "human" ? !["owner", "admin"].includes(member.accessRole)
-      : actor.type !== "agent" || parent.agentTaskPolicy !== "allowed")
+      : actor.type !== "agent" || (!member.manageChannels && parent.agentTaskPolicy !== "allowed"))
     || (task && actor.type !== "human" && task.creatorIdentityId !== actor.id)
     || (agentId && !parent.participants.some(p => p.id === agentId && p.type === "agent" && p.status === "active"))) {
     throw new ThreadTaskUnavailableError("Focused task target or permission changed");

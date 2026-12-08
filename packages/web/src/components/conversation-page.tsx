@@ -24,6 +24,7 @@ import { readThreadSelection, threadSelectionStorageKey, writeThreadSelection } 
 import { ConversationActivityStrip } from "./conversation-activity-strip";
 import { ConversationComposer } from "./conversation-composer";
 import { threadDefaultRecipient } from "@minu/channels-core/mentions";
+import { CreateFocusedTaskDialog } from "./create-focused-task-dialog";
 import { ConversationTimeline } from "./conversation-timeline";
 import { MessageMarkdown } from "./message-markdown";
 import { MessageImages } from "./message-images";
@@ -79,6 +80,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const threadRequestHandled = useCallback((id: string) => setThreadTabRequest(current => current?.requestId === id ? undefined : current), []);
   const [workThreadId, setWorkThreadId] = useState<string | null>();
   const setActiveWorkThread = useCallback((id: string | null) => { setWorkThreadId(id); setReadingParentThreadId(undefined); }, []);
+  const [taskDraft, setTaskDraft] = useState<{ message: ConversationMessage; trigger: HTMLButtonElement }>();
   const [taskCloseError,setTaskCloseError]=useState<string>();
   const [taskClosing,setTaskClosing]=useState(false);
   const [copyFeedback,setCopyFeedback]=useState<string>();
@@ -859,6 +861,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               threads={threads.data}
               threadUnread={threadUnread}
               hideEmptyState={activeThread}
+              onStartFocusedTask={!hostedPage() && !activeThread && !settled && canManageAgents && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" && participants.some(p => p.type === "agent" && p.status !== "disabled")
+                ? (message, trigger) => setTaskDraft({ message, trigger }) : undefined}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
               onCopy={async(message,kind)=>{
                 let text=message.body;
@@ -964,6 +968,13 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           onDismissBulkResults={() => setBulkResults(undefined)}
         />
       </div> : null}
+      {!hostedPage() && taskDraft ? <CreateFocusedTaskDialog key={taskDraft.message.id} conversationId={conversationId} message={taskDraft.message} trigger={taskDraft.trigger}
+        agents={participants.filter(p => p.type === "agent" && p.status !== "disabled")} onClose={() => setTaskDraft(undefined)} onCreated={thread => {
+          threadTriggerRef.current = taskDraft.trigger;
+          setTaskDraft(undefined);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.conversationThreads(conversationId) });
+          selectThread(thread);
+        }} /> : null}
       {selectedThread ? <Dialog.Content
         aria-describedby={undefined}
         onOpenAutoFocus={event => { if (linkedThreadMessage !== undefined) event.preventDefault(); }}

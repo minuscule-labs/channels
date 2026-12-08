@@ -42,6 +42,10 @@ export async function hostedAppRoute(options:HostedServerOptions,scope:HostedReq
     await Promise.all([...guards.values()].map(guard=>guard.check()));
     await reply("summaries"in result?{summaries:visible}:{...result,items:visible},workspaceGuard);return true;
   }
+  const activity=/^\/workspaces\/([^/]+)\/agent-activity$/.exec(path);
+  if(get&&activity){queryFields(url,[]);if(!options.agentActions)throw new TeamAccessError("not-found",404,"Workspace activity unavailable.");
+    const id=decodeURIComponent(activity[1]!),guard=await scope.workspace(id,"read");await reply(await options.agentActions.workspaceActivity(scope,id),guard);return true;
+  }
   const workspace=/^\/workspaces\/([^/]+)(?:\/(members|folders)(?:\/([^/]+))?)?$/.exec(path);
   if(workspace){
     const id=decodeURIComponent(workspace[1]!),route=workspace[2],folderId=workspace[3]?decodeURIComponent(workspace[3]):undefined,guard=await scope.workspace(id,get?"read":"participate");queryFields(url,[]);

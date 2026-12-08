@@ -43,6 +43,8 @@ export function hostedTransport(scope:HostedPageScope,kind:"core"|"control",send
         if(get&&route[2]==="agent-actions")transform=value=>({actions:value.receipts});
         else if(get&&route[2]!.startsWith("agent-actions/"))transform=value=>value.receipt;
       }
+      const activity=/^\/local\/workspaces\/([^/]+)\/activity$/.exec(target);
+      if(get&&activity){target=`/workspaces/${activity[1]}/agent-activity`;allowed=true;}
       const create=/^\/local\/workspaces\/([^/]+)\/conversations$/.exec(target);
       if(post&&create){
         const input=json();if(Object.keys(input).some(key=>!["id","name","folderId","participants"].includes(key)))throw new ErrorType("Hosted creation uses configured workspace agents",400);

@@ -60,6 +60,7 @@ async function fixture(options: { ready?: boolean; lifecycleTimeoutMs?: number }
     data,
     service,
     calls,
+    runCommand,
     async replaceProcess(nextPid: number) {
       pid = nextPid;
       running = true;
@@ -112,6 +113,40 @@ test("lifecycle commands are idempotent and removal preserves product data", asy
     });
     assert.equal(await readFile(join(data, "channels.db"), "utf8"), "preserve");
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("start preserves a running service across caller PATH changes", async () => {
+  const { root, data, service, calls, runCommand } = await fixture();
+  let lock: Awaited<ReturnType<typeof acquireConversationsDataDirectoryLock>> | undefined;
+  try {
+    await service.start();
+    const definition = await readFile(service.plistPath, "utf8");
+    // A real running app owns this lock while its open broker is available.
+    lock = await acquireConversationsDataDirectoryLock(data);
+    const fromAnotherShell = new LocalServiceLifecycle({
+      dataDirectory: data,
+      nodeExecutable: join(root, "node"),
+      cliEntryPoint: join(root, "minu-channels.js"),
+      homeDirectory: join(root, "home"),
+      uid: 501,
+      platform: "darwin",
+      runCommand,
+      environmentPath: "/different-shell/bin:/usr/bin:/bin",
+    });
+    const previousCalls = calls.length;
+    assert.equal((await fromAnotherShell.start()).ready, true);
+    assert.deepEqual(calls.slice(previousCalls).filter(([command]) => command !== "print"), []);
+    assert.equal(await fromAnotherShell.processId(), 123);
+    assert.equal(await readFile(service.plistPath, "utf8"), definition);
+    await lock.release();
+    lock = undefined;
+    await service.stop();
+    assert.equal((await fromAnotherShell.start()).ready, true);
+    assert.match(await readFile(service.plistPath, "utf8"), /\/different-shell\/bin:\/usr\/bin:\/bin/);
+  } finally {
+    await lock?.release();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("waits for a different ready launchd process after service-owned restart", async () => {

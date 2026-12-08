@@ -9,7 +9,7 @@ import { defaultConversationMigrationsFolder, DrizzleLibSqlConversationStorage }
 const timestamp = "2026-12-01T00:00:00.000Z";
 const member = (identityId: string, accessRole: WorkspaceMember["accessRole"] = "member"): WorkspaceMember => ({ workspaceId: "workspace", identityId, mentionHandle: `u_${identityId}`, accessRole, status: "active", joinedAt: timestamp, updatedAt: timestamp });
 async function seed(store: ConversationStorage) {
-  for (const id of ["owner", "admin", "human", "other"]) await store.createIdentity({ id, type: "human", status: "active", createdAt: timestamp, updatedAt: timestamp });
+  for (const id of ["owner", "admin", "human", "other", "peeradmin"]) await store.createIdentity({ id, type: "human", status: "active", createdAt: timestamp, updatedAt: timestamp });
   await store.createWorkspace({ id: "workspace", slug: "workspace", name: "Workspace", status: "active", createdAt: timestamp, updatedAt: timestamp });
   await store.addWorkspaceMember(member("owner", "owner")); await store.addWorkspaceMember(member("admin", "admin"));
 }
@@ -24,7 +24,7 @@ for (const kind of ["memory", "sqlite"] as const) {
     const first = request(); assert.equal((await store.commitTeamJoin(first)).state, "joined");
     assert.equal((await store.commitTeamJoin(first)).state, "already-joined");
     const human = (await store.getWorkspaceMember("workspace", "human"))!;
-    await store.updateWorkspaceMember({ ...human, status: "disabled", updatedAt: "2026-12-01T00:00:01.000Z" }, { id: "human", type: "human", status: "disabled" }, human.updatedAt, "owner");
+    await store.updateWorkspaceMember({ ...human, status: "disabled", updatedAt: "2026-12-01T00:00:01.000Z" }, { id: "human", type: "human", status: "disabled" }, human.updatedAt, undefined, "owner");
     assert.equal((await store.commitTeamJoin(first)).state, "removed");
     await assert.rejects(store.commitTeamJoin({ ...first, id: "new-invite" }), TeamJoinError);
     assert.equal((await store.getWorkspaceMember("workspace", "human"))?.status, "disabled");
@@ -32,8 +32,18 @@ for (const kind of ["memory", "sqlite"] as const) {
     assert.equal((await store.commitTeamJoin(existingAdmin)).member?.accessRole, "admin", "member invite cannot downgrade an existing admin");
     await assert.rejects(store.commitTeamJoin({ ...request("other"), member: { ...member("other"), mentionHandle: "channel" } }), TeamJoinError);
     await assert.rejects(store.commitTeamJoin({ ...request("other"), issuerIdentityId: "human" }), TeamJoinError);
-    await assert.rejects(store.updateWorkspaceMember({ ...member("owner", "owner"), status: "disabled" }, { id: "owner", type: "human", status: "disabled" }, timestamp, "owner"), TeamJoinError);
-    await assert.rejects(store.updateWorkspaceMember({ ...member("admin", "admin"), status: "disabled" }, { id: "admin", type: "human", status: "disabled" }, timestamp, "admin"), TeamJoinError);
+    await assert.rejects(store.updateWorkspaceMember({ ...member("owner", "owner"), status: "disabled" }, { id: "owner", type: "human", status: "disabled" }, timestamp, undefined, "owner"), TeamJoinError);
+    await assert.rejects(store.updateWorkspaceMember({ ...member("admin", "admin"), status: "disabled" }, { id: "admin", type: "human", status: "disabled" }, timestamp, undefined, "admin"), TeamJoinError);
+    await store.addWorkspaceMember(member("peeradmin","admin"));
+    await assert.rejects(store.updateWorkspaceMember({...member("peeradmin","admin"),status:"disabled"},{id:"peeradmin",type:"human",status:"disabled"},timestamp,undefined,"admin"),TeamJoinError);
+    await store.createIdentity({id:"agent",type:"agent",status:"active",createdAt:timestamp,updatedAt:timestamp});
+    await store.addWorkspaceMember(member("agent"));
+    const approved=await store.updateWorkspaceMember({...member("agent"),manageChannels:true,updatedAt:"2026-12-01T00:00:02.000Z"},{id:"agent",type:"agent",status:"active"},timestamp,"admin");
+    assert.equal(approved?.member.manageChannels,true,"approval admits an active agent independently of Team removal policy");
+    assert.equal(await store.changeTeamWorkspaceRole({workspaceId:"workspace",actorIdentityId:"owner",targetIdentityId:"admin",action:"member",expectedRole:"admin",expectedUpdatedAt:timestamp}),true);
+    await assert.rejects(store.updateWorkspaceMember({...approved!.member,manageChannels:false},{id:"agent",type:"agent",status:"active"},approved!.member.updatedAt,"admin"),/Approval administrator unavailable/);
+    assert.equal((await store.getWorkspaceMember("workspace","agent"))?.manageChannels,true);
+
   });
 }
 
@@ -53,20 +63,23 @@ test("SQL receipt failure rolls membership back; retry commits one grant and rec
 });
 
 
-test("0023 upgrades released 0022 state, preserves members and reopens durable join receipts", async t => {
+test("0024 upgrades released 0023 autonomy state, preserves members and reopens durable join receipts", async t => {
   const directory = await mkdtemp(join(tmpdir(), "crew-team-join-upgrade-")), migrations = defaultConversationMigrationsFolder(), oldMigrations = join(directory, "released");
   await mkdir(join(oldMigrations, "meta"), { recursive: true });
   const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ idx: number; tag: string }>; [key: string]: unknown };
-  const entries = journal.entries.filter(entry => entry.idx <= 22);
+  const entries = journal.entries.filter(entry => entry.idx <= 23);
   for (const entry of entries) await copyFile(join(migrations, `${entry.tag}.sql`), join(oldMigrations, `${entry.tag}.sql`));
   await writeFile(join(oldMigrations, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
   const url = `file:${join(directory, "public.db")}`;
   let store = await DrizzleLibSqlConversationStorage.open({ url, migrationsFolder: oldMigrations });
   t.after(async () => { await store.close(); await rm(directory, { recursive: true, force: true }); });
   await seed(store);
+  await store.createIdentity({id:"agent",type:"agent",status:"active",createdAt:timestamp,updatedAt:timestamp});
+  await store.addWorkspaceMember({...member("agent"),manageChannels:true});
   const before = await store.listWorkspaceMembers("workspace");
   await store.close(); store = await DrizzleLibSqlConversationStorage.open({ url });
   assert.deepEqual(await store.listWorkspaceMembers("workspace"), before);
+  assert.equal((await store.getWorkspaceMember("workspace","agent"))?.manageChannels,true);
   const grant = request();
   assert.equal((await store.commitTeamJoin(grant)).state, "joined");
   await store.close(); store = await DrizzleLibSqlConversationStorage.open({ url });

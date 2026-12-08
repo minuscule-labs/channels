@@ -2,6 +2,8 @@
 
 This preview runs the existing hosted Crew UI and accounts on your computer. It is separate from native Crew data and the pending AWS installation. Docker Engine with Compose v2, Git and Node22.17.1+ on the host are required. The final runtime stage excludes compiler tools and pins Node22, pnpm8.15.5, CodexCLI0.167.0 and the existing Runtime commit (including Pi0.84.3). It builds all three Runtime adapter modules; Claude Code's external harness is not installed by this image. Choose Codex or Pi for the supplied preview.
 
+The retained experimental preview volume is **not** an automatic upgrade target for the v0.0.60 reconciliation. Its old Crew `0023_team_join_receipts` ledger collides with released main's `0023_agent_autonomy`; current Crew receipts now occupy `0024`. Keep that volume and its backups intact. Rebuilding an image does not reconcile this experimental ledger. Use its matching prior Crew source to inspect or recover it until a separate upgrade path is reviewed. Fresh state is an explicit operator choice, never an instruction to delete or overwrite the retained volume. See the [source reconciliation compatibility record](../crew-main-sync-v60/author-summary.md).
+
 From this checkout, with the Runtime Git repository beside the primary Channels checkout:
 
 ```bash

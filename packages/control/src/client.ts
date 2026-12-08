@@ -29,6 +29,7 @@ import type {
   LocalBulkAgentLifecycleResponse,
   LocalConversationAgent,
   LocalConversationAgentsResponse,
+  LocalWorkspaceActivity,
   LocalConversationWorkingFolders,
   LocalConversationWorkingFolderPreview,
   LocalTerminalSession,
@@ -155,6 +156,10 @@ export class LocalControlClient {
 
   async listConversationAgents(conversationId: string): Promise<LocalConversationAgentsResponse> {
     return this.get<LocalConversationAgentsResponse>(`/local/conversations/${encodeURIComponent(conversationId)}/agents`);
+  }
+
+  async workspaceActivity(workspaceId: string, signal?: AbortSignal): Promise<LocalWorkspaceActivity> {
+    return this.request(`/local/workspaces/${encodeURIComponent(workspaceId)}/activity`, { signal });
   }
 
   async listConversationPresets(workspaceId: string): Promise<LocalConversationPresets> {

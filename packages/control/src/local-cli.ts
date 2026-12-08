@@ -313,10 +313,11 @@ Other commands:
   let web: Awaited<ReturnType<typeof createLocalWebServer>> | undefined;
   let serviceOpenBroker: Awaited<ReturnType<typeof startServiceOpenBroker>> | undefined;
   let serviceRestartBroker: Awaited<ReturnType<typeof startServiceRestartBroker>> | undefined;
-  let closing = false;
-  const close = async (): Promise<void> => {
-    if (closing) return;
-    closing = true;
+  let closing: Promise<void> | undefined;
+  let signalStopRequested = false;
+  // Signals and the update broker can request shutdown concurrently. Every
+  // caller must await the same cleanup before it is allowed to exit the host.
+  const close = (): Promise<void> => closing ??= (async () => {
     await Promise.all([
       serviceOpenBroker?.close().catch(() => undefined),
       serviceRestartBroker?.close().catch(() => undefined),
@@ -325,15 +326,19 @@ Other commands:
     await app.close();
     await installationInstance.close();
     await serviceLog?.close().catch(() => undefined);
-  };
+  })();
   const exitAfterQuiesce = async (action: ServiceQuiesceAction): Promise<void> => {
     try {
       await close();
     } finally {
       // launchd restarts only unsuccessful exits. Updates use a successful exit so
       // executable replacement happens while no process from this install is live.
-      process.exitCode = action === "restart" ? 75 : 0;
+      process.exitCode = signalStopRequested ? 0 : action === "restart" ? 75 : 0;
     }
+    // Adapter consumers can retain referenced connections to independent managed
+    // workers. The owning CLI exits after its cleanup instead of waiting for those
+    // connections to drain naturally; the workers themselves remain running.
+    process.exit(process.exitCode);
   };
   try {
     web = await createLocalWebServer({
@@ -380,8 +385,12 @@ Other commands:
     throw error;
   }
 
-  process.on("SIGINT", () => void close().then(() => process.exit(0)));
-  process.on("SIGTERM", () => void close().then(() => process.exit(0)));
+  const stopOnSignal = (): void => {
+    signalStopRequested = true;
+    void close().then(() => process.exit(0));
+  };
+  process.on("SIGINT", stopOnSignal);
+  process.on("SIGTERM", stopOnSignal);
 }
 
 main().catch(async (error) => {

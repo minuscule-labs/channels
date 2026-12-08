@@ -27,7 +27,7 @@ test.afterEach(async ({ request }) => {
 
 test("steers the reviewed turn and looks up a lost response without redispatch", async ({ page, request }, info) => {
   const data = await open(page, request);
-  // The message menu keeps just Thread, Copy and Edit/Cancel; conversion lives on the Queued status.
+  // The message menu keeps thread/task, copy and edit/cancel actions; conversion lives on the Queued status.
   const queuedResponse = await request.post(`${api}/conversations/${data.conversationId}/messages`, {
     data: { participantId: data.authorId, to: [data.agentId], body: "Queued guidance to convert" },
   });
@@ -38,7 +38,7 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
   await expect(queuedRow.getByRole("button", { name: /Steer/ })).toHaveCount(0);
   const queuedActions = queuedRow.getByRole("button", { name: `Open actions for message ${queued.sequence}`, exact: true });
   await queuedActions.click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Copy link", "Copy message", "Edit message", "Cancel message"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Start focused task…", "Copy link", "Copy message", "Edit message", "Cancel message"]);
   await expect(page.getByRole("menu")).not.toContainText("Steer");
   await page.screenshot({ path: info.outputPath("queued-message-steering-menu.png") });
   await page.keyboard.press("Escape");
@@ -213,7 +213,7 @@ test("edits and cancels pending messages and preserves an edit when dispatch win
   await expect(composer).toBeFocused();
   await expect(row).toContainText("Pending browser message to edit and cancel");
   await actions.click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Copy link", "Copy message", "Edit message", "Cancel message"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Start thread", "Start focused task…", "Copy link", "Copy message", "Edit message", "Cancel message"]);
   await page.screenshot({ path: info.outputPath("pending-message-actions.png") });
   await page.getByRole("menuitem", { name: "Edit message", exact: true }).click();
   await expect(firstEdit).toBeFocused();

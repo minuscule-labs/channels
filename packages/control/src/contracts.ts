@@ -522,6 +522,13 @@ export interface LocalConversationAgentsResponse {
   agents: LocalConversationAgent[];
 }
 
+/** Active turns projected onto sidebar parents; no Runtime/session details. */
+export interface LocalWorkspaceActivity {
+  protocolVersion: typeof LOCAL_CONTROL_PROTOCOL_VERSION;
+  workspaceId: string;
+  workingConversationIds: string[];
+}
+
 /** Minimal issue notice safe to show in a shared Conversation timeline. */
 export interface LocalTurnFailureNotice {
   participant: {
@@ -630,6 +637,8 @@ export interface LocalAgentSessionInspection {
   availability: "available" | "unbound" | "unavailable" | "changed" | "conflict" | "legacy";
   recorded?: {
     delegation?: "current" | "requires_new_session";
+    /** Recorded catalogue generation, not proof that a tool ran or current content access. */
+    nativeTools?: "current" | "requires_new_session";
     bindingState: "connected" | "sleeping" | "waking" | "offline" | "replacing" | "stopping" | "paused" | "disabled";
     origin: "started" | "resumed" | "forked" | "restored" | "attached" | "migrated" | "unknown";
     adapter?: string;

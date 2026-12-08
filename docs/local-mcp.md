@@ -93,7 +93,14 @@ admission inside the atomic create/replay transaction.
 
 ## Native delegation and hosted access
 
-Native focused task execution uses the separate `channels_delegate_task` tool in an eligible owned Pi session. It does not expand this external MCP catalogue or upgrade API keys. See [native tasks](native-thread-workflow.md). Hosted access remains a separate track.
+Native owned Pi, Codex and Claude Code sessions have a separate
+[Conversation tool catalogue](native-agent-tools.md): discovery, indexed search,
+message reads, thread listing, safe status inspection and eligible main-session
+`channels_delegate_task`. Native reads use the agent's current permissions and
+turn/binding capability rather than an external human-owned key. Existing sessions
+need explicit new-session adoption. This does not expand this external MCP
+catalogue or upgrade API keys. See [native tasks](native-thread-workflow.md).
+Hosted access remains a separate track.
 
 ## External-agent attribution
 
