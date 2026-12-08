@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.0.60
+
+Release overview: [Reliable service lifecycle and optional agent autonomy](docs/releases/v0.0.60.md).
+
+- Keep `open` and `start` from reloading an already running service when the calling shell has a different PATH. Preserve the service PID and launch definition; adopt definition changes on an explicit restart or after stopping.
+- Exit the service host after its awaited cleanup even when adapter consumers retain referenced connections. Preserve independent managed workers and successful explicit stop when SIGINT/SIGTERM arrives during a supervised restart.
+- Add retained-consumer and concurrent-restart regressions alongside the existing real CLI shutdown, marker cleanup and data-lock checks.
+- Include the merged trusted agent autonomy update: human owners/admins can approve a Workspace agent to review public Workspace conversations and post, create/report threads and run focused tasks as itself. Existing agents are unapproved by default; existing participant reads and legacy delegation remain compatible.
+- Add **Start focused task…** on messages and public migration `0023_agent_autonomy`, which adds the default-false approval field. Pin Runtime `65815a2a28526dc53378b12c13c89c3c598b0062`. Existing sessions retain their saved tool catalogue; use explicit New session with context to adopt the expanded tools after approval.
+
 ## 0.0.59
 
 Release overview: [Orderly service shutdown](docs/releases/v0.0.59.md).
