@@ -2,6 +2,8 @@
     daily
     maxsize 10M
     rotate 3
+    nocompress
+    nodateext
     missingok
     notifempty
     copytruncate
