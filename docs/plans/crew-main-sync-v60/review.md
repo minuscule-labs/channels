@@ -27,3 +27,7 @@ After Control compilation, root ran the three new hosted-native cases against ac
 ## Final source review
 
 Author froze the nine semantic resolutions and narrow hosted adaptation after34 unique focused passes; exact inventory/commands are in author-summary.md. Root reviewed final in-process mutation authority capture/comparison and nonserializable callback path, restored post-await native delegation guard, distinct storage authority arguments, closed internal paths, scoped activity mapping and hosted UI gating. Root visually reviewed the representative hosted conversation/thread screenshot: readable shared account/result UI, no page-layout issue or secret/proof content observed. Source acceptance still requires all seven exact-source/current-base CI results; no new genuine provider proof or live data change is claimed.
+
+## Final version/lock/parent verification
+
+Root verified exact main Runtime JSON bytes, version0.0.60, every released main script and retained Crew Docker scripts. An initial final check incorrectly compared the lock to main rather than the accepted hosted baseline, which includes additive authentication dependencies; that assertion failed. Corrected comparison proves pnpm-lock.yaml is byte-identical to accepted4fda775, with no lock delta in the reconciliation and successful frozen installs. No product/dependency edit was needed. The isolated merge commit has exact parents4fda775 andf7f6fbc; nothing was pushed before completing this check.
