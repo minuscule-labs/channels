@@ -162,6 +162,13 @@
       "when": 1788314400011,
       "tag": "0022_message_task_contract",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1788314400012,
+      "tag": "0023_agent_autonomy",
+      "breakpoints": true
     }
   ]
 }

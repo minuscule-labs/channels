@@ -1,3 +1,4 @@
+import type { AgentCollaborationInput, AgentCollaborationReceipt } from "./agent-collaboration.ts";
 import type { AgentContextInput, AgentContextResult } from "./agent-context.ts";
 import type {
   AssignConversationFolderInput,
@@ -76,6 +77,13 @@ function retryAfterMilliseconds(value: string | null, now = Date.now()): number 
 }
 
 export class ConversationClient {
+  async mutateAgentConversation(workspaceId: string, agentIdentityId: string, input: AgentCollaborationInput, options: { signal?: AbortSignal } = {}): Promise<AgentCollaborationReceipt> {
+    const response = await this.request(`/internal/workspaces/${encodeURIComponent(workspaceId)}/agent-collaboration`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agentIdentityId, input }), signal: options.signal,
+    });
+    return await response.json() as AgentCollaborationReceipt;
+  }
+
   async readAgentContext(workspaceId: string, agentIdentityId: string, input: AgentContextInput, options: { signal?: AbortSignal } = {}): Promise<AgentContextResult> {
     const response = await this.request(`/internal/workspaces/${encodeURIComponent(workspaceId)}/agent-context`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agentIdentityId, input }), signal: options.signal,

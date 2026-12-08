@@ -1,3 +1,4 @@
+export * from "./agent-collaboration.ts";
 export { AGENT_CONTEXT_LIMITS, agentContextInput, agentConversationLink } from "./agent-context.ts";
 export type { AgentContextInput, AgentContextOperation, AgentContextResult, AgentConversationRecord, AgentConversationQuery, AgentMessageQuery, AgentMessageRecord, AgentPublicParticipant, AgentContextAdmission } from "./agent-context.ts";
 export {

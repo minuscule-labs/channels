@@ -1,4 +1,5 @@
-import { readAgentContext, AgentContextInputError, AgentContextUnavailableError, type AgentContextInput } from "./agent-context.ts";
+import { agentCollaborationInput, type AgentCollaborationReceipt } from "./agent-collaboration.ts";
+import { agentConversationLink, readAgentContext, AgentContextInputError, AgentContextUnavailableError, type AgentContextInput } from "./agent-context.ts";
 import { createHash } from "node:crypto";
 import { activityBoundary, type ActivityView } from "./inbox.ts";
 import { MESSAGE_SEARCH_LIMITS, normalizeSearchFilters, normalizeSearchTerms, projectSearchHit, searchCursor, searchCursorBoundary, searchFingerprint, type MessageSearchPage, type MessageSearchBoundary } from "./search.ts";
@@ -729,7 +730,7 @@ export class ConversationService {
     }
     if (input.mentionHandle === undefined && input.accessRole === undefined
       && input.roleLabel === undefined && input.profileOverride === undefined
-      && input.status === undefined) {
+      && input.status === undefined && input.manageChannels === undefined) {
       throw new ConversationValidationError("At least one membership field must be updated");
     }
     const [identity, target, actor, members] = await Promise.all([
@@ -739,6 +740,12 @@ export class ConversationService {
       this.storage.listWorkspaceMembers(workspaceId),
     ]);
     if (!target) throw new ConversationNotFoundError(`Workspace member not found: ${identityId}`);
+    if (input.manageChannels !== undefined && (typeof input.manageChannels !== "boolean" || identity.type !== "agent")) {
+      throw new ConversationValidationError("Channels approval must be a boolean for an agent");
+    }
+    if (input.manageChannels !== undefined && (await this.getIdentity(input.actorIdentityId)).type !== "human") {
+      throw new ConversationValidationError("Only a human administrator can approve an agent");
+    }
     if (!actor || actor.status !== "active" || !["owner", "admin"].includes(actor.accessRole)) {
       throw new ConversationValidationError("An active Workspace owner or admin is required");
     }
@@ -802,6 +809,7 @@ export class ConversationService {
     const updatedAt = new Date(Math.max(Date.now(), Date.parse(target.updatedAt) + 1)).toISOString();
     const member: WorkspaceMember = {
       ...target,
+      ...(input.manageChannels === undefined ? {} : { manageChannels: input.manageChannels }),
       mentionHandle,
       accessRole,
       roleLabel,
@@ -819,7 +827,7 @@ export class ConversationService {
         role: member.roleLabel,
         profile: member.profileOverride ?? identity.publicProfile,
         status: member.status,
-      }, target.updatedAt);
+      }, target.updatedAt, input.manageChannels === undefined ? undefined : input.actorIdentityId);
     } catch (error) {
       if (error instanceof Error && error.message.includes("retain an active owner")) {
         throw new ConversationValidationError("A Workspace must retain an active owner");
@@ -855,6 +863,38 @@ export class ConversationService {
     }));
   }
 
+  private async approvedAgent(workspaceId: string, identityId: string): Promise<boolean> {
+    const [identity, member, workspace] = await Promise.all([this.storage.getIdentity(identityId),
+      this.storage.getWorkspaceMember(workspaceId, identityId), this.storage.getWorkspace(workspaceId)]);
+    return identity?.type === "agent" && identity.status === "active" && member?.status === "active"
+      && member.manageChannels === true && workspace?.status === "active";
+  }
+
+  async mutateAgentConversation(workspaceId: string, agentIdentityId: string, value: unknown): Promise<AgentCollaborationReceipt> {
+    let input: ReturnType<typeof agentCollaborationInput>;
+    try { input = agentCollaborationInput(value); } catch { throw new ConversationValidationError("Invalid collaboration input"); }
+    const target = await this.getConversationMetadata(input.conversationId);
+    if (target.workspaceId !== workspaceId || !await this.approvedAgent(workspaceId, agentIdentityId))
+      throw new ConversationValidationError("Approved Workspace agent required");
+    const link = (conversation: ConversationMetadata, sequence?: number) => agentConversationLink(workspaceId, { id: conversation.id,
+      ...(conversation.thread ? { parentConversationId: conversation.thread.parentConversationId,
+        rootSequence: conversation.thread.context.find(m => m.id === conversation.thread!.rootMessageId)?.sequence } : {}) }, sequence);
+    if (input.operation === "thread") {
+      const thread = await this.createThread(target.id, { actorIdentityId: agentIdentityId, rootMessageId: input.rootMessageId });
+      return { conversationId: thread.id, link: link(thread) };
+    }
+    if (input.operation === "report") {
+      const result = await this.reportThread(target.id, { actorIdentityId: agentIdentityId, requestId: input.requestId,
+        body: input.body, ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}) });
+      return { conversationId: result.parentConversationId, messageId: result.message.id, sequence: result.message.sequence,
+        link: link(await this.getConversationMetadata(result.parentConversationId), result.message.sequence) };
+    }
+    const message = await this.withConversationMessageAdmission(target.id, () => this.serializeConversation(target.id,
+      () => this.createMessageOnce(target.id, { participantId: agentIdentityId, body: input.body, to: input.to ?? [],
+        ...(input.replyTo ? { replyTo: input.replyTo } : {}) }, `native-post:${input.requestId}`, workspaceId)));
+    return { conversationId: target.id, messageId: message.id, sequence: message.sequence, link: link(target, message.sequence) };
+  }
+
   async createThread(conversationId: string, input: CreateThreadInput): Promise<ConversationThread> {
     return this.withConversationMessageAdmission(conversationId, () => this.serializeConversation(conversationId, async () => {
       const parent = await this.getConversation(conversationId);
@@ -863,8 +903,9 @@ export class ConversationService {
       if (!input || typeof input.actorIdentityId !== "string" || typeof input.rootMessageId !== "string") {
         throw new ConversationValidationError("actorIdentityId and rootMessageId are required");
       }
-      const actor = parent.participants.find((participant) => participant.id === input.actorIdentityId);
-      if (!actor || actor.type !== "human" || actor.status === "disabled") {
+      const actor = await this.getIdentity(input.actorIdentityId);
+      const approved = await this.approvedAgent(parent.workspaceId, actor.id);
+      if (!approved && (actor.type !== "human" || !parent.participants.some(p => p.id === actor.id && p.status !== "disabled"))) {
         throw new ConversationValidationError("An active human Conversation participant is required");
       }
       await this.assertActiveWorkspaceIdentity(parent, actor.id);
@@ -908,8 +949,9 @@ export class ConversationService {
       const child = await this.getConversation(threadId);
       if (!child.thread) throw new ConversationValidationError("A thread is required");
       const parent = await this.getConversationMetadata(child.thread.parentConversationId);
-      const actor = parent.participants.find(p => p.id === input.actorIdentityId && p.type === "human" && p.status !== "disabled");
-      if (!actor || parent.thread || child.workspaceId !== parent.workspaceId) throw new ConversationValidationError("An active parent participant is required");
+      const actor = await this.getIdentity(input.actorIdentityId);
+      const approved = await this.approvedAgent(parent.workspaceId, actor.id);
+      if ((!approved && (actor.type !== "human" || !parent.participants.some(p => p.id === actor.id && p.status !== "disabled"))) || parent.thread || child.workspaceId !== parent.workspaceId) throw new ConversationValidationError("An active parent participant is required");
       await this.assertActiveWorkspaceIdentity(child, actor.id);
       await this.assertConversationMutable(parent.id);
       const source = input.sourceMessageId === undefined ? undefined : child.messages.find(m => m.id === input.sourceMessageId);
@@ -1612,6 +1654,7 @@ export class ConversationService {
     conversationId: string,
     input: CreateMessageInput,
     idempotencyKey?: string,
+    nativeWorkspaceId?: string,
   ): Promise<ConversationMessage> {
     const validatedKey = validateIdempotencyKey(idempotencyKey);
     if (input?.id !== undefined && (!isResourceId(input.id, "message") || validatedKey === undefined)) {
@@ -1637,7 +1680,9 @@ export class ConversationService {
       throw new ConversationValidationError("participantId must be a non-empty string");
     }
     const participantId = input.participantId.trim();
-    if (!conversation.participants.some((participant) => participant.id === participantId)) {
+    if (nativeWorkspaceId !== undefined && (conversation.workspaceId !== nativeWorkspaceId || !await this.approvedAgent(nativeWorkspaceId, participantId)))
+      throw new ConversationValidationError("Approved Workspace agent required");
+    if (nativeWorkspaceId === undefined && !conversation.participants.some((participant) => participant.id === participantId)) {
       throw new ConversationValidationError(`Participant is not in conversation: ${participantId}`);
     }
     await this.assertActiveWorkspaceIdentity(conversation, participantId);
@@ -1684,6 +1729,8 @@ export class ConversationService {
     try {
       result = validatedKey === undefined
         ? { message: await this.storage.appendMessage(pendingMessage, attachmentIds), outcome: "created" as const }
+        : nativeWorkspaceId !== undefined ? await this.storage.commitAgentMessage(pendingMessage, validatedKey,
+            requestFingerprint({ participantId, body: input.body, to, replyTo: input.replyTo, attachmentIds: [] }), nativeWorkspaceId)
         : await this.storage.commitMessage(
             pendingMessage,
             validatedKey,
