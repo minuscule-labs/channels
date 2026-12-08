@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { renderInstall } from "../scripts/render-install.mjs";
-import { assertRootControlled } from "../scripts/install-config.mjs";
+import { assertRootControlled, inside } from "../scripts/install-config.mjs";
 const pin = JSON.parse(readFileSync(new URL("../../../runtime-source.json", import.meta.url))).commit;
 const root = mkdtempSync(join(realpathSync(tmpdir()), "crew-diagnostics-"));
-const config = { origin: "https://sensitive.example.com", crewCommit: "a".repeat(40), runtimeCommit: pin, project: "SECRET_PROJECT", agents: ["PRIVATE_AGENT=pi"], nodePath: process.execPath, pnpmPath: "/usr/bin/env" };
+const config = { origin: "https://sensitive.example.com", crewCommit: "a".repeat(40), runtimeCommit: pin, project: "SECRET_PROJECT", agents: ["PRIVATE_AGENT=pi"], nodePath: process.execPath, pnpmPath: process.execPath };
 const bundle = join(root, "bundle"); renderInstall(config, bundle);
 const { diagnostics, boundedCommand, readStatus, privateLogPermissions, diskInventory, assertExecutable } = await import(pathToFileURL(join(bundle, "diagnostics.mjs")));
 const { requiredAssets } = await import(pathToFileURL(join(bundle, "start.mjs")));
@@ -24,17 +24,21 @@ function installation() {
   symlinkSync(release, join(installRoot, "current"));
   mkdirSync(join(dataRoot, "projects", config.project), { recursive: true, mode: 0o755 });
   put(join(dataRoot, "untouched-state"), secret, 0o600);
-  put(configPath, JSON.stringify(config), 0o640); mkdirSync(logRoot, { mode: 0o700 }); put(join(logRoot, "private.log"), secret, 0o600);
+  const pnpmPath = join(directory, "bin/pnpm"); put(pnpmPath, "#!/bin/sh\nexit 99\n", 0o755);
+  put(configPath, JSON.stringify({ ...config, pnpmPath }), 0o640); mkdirSync(logRoot, { mode: 0o700 }); put(join(logRoot, "private.log"), secret, 0o600);
   const executables = { "/usr/local/lib/minucrew/check-data.sh": join(directory, "bin/check-data.sh"), "/usr/bin/systemctl": join(directory, "bin/systemctl") };
   for (const path of Object.values(executables)) put(path, "#!/bin/sh\nexit 0\n", 0o755);
-  const executableChecks = [], commands = [], options = { configPath, installRoot, dataRoot, logRoot, logUid: process.getuid(), checkControl(path, settings = {}) {
-    if (path === process.execPath || path === realpathSync(process.execPath) || path === "/usr/bin/env") return; // Explicit trusted system-binary boundary; no fixture chown/root privileges.
-    assertRootControlled(path, { ...settings, uid: process.getuid(), boundary: directory });
+  const controlFailures = [], executableChecks = [], commands = [], options = { configPath, installRoot, dataRoot, logRoot, logUid: process.getuid(), checkControl(path, settings = {}) {
+    if (path === process.execPath || path === realpathSync(process.execPath)) return; // Only the actual Node system binary is an explicit fixture trust boundary.
+    try {
+      assert.ok(path === directory || inside(directory, path), "Fixture metadata must remain inside its explicit authority boundary");
+      assertRootControlled(path, { ...settings, uid: process.getuid(), boundary: directory });
+    } catch (error) { controlFailures.push(path); throw error; }
   }, checkExecutable(binary) {
     executableChecks.push(binary); assert.ok(Object.hasOwn(executables, binary));
     assertExecutable(executables[binary], (path, settings = {}) => assertRootControlled(path, { ...settings, uid: process.getuid(), boundary: directory }));
   }, command: async (binary, args, settings) => { commands.push({ binary, args, settings }); return { ok: true, exit: 0, value: secret }; }, http: async () => "ok", filesystem: () => ({ bsize: 4096n, blocks: 26214400n, bavail: 13107200n }) };
-  return { directory, release, options, commands, executables, executableChecks };
+  return { directory, release, options, commands, executables, executableChecks, pnpmPath, controlFailures };
 }
 async function server(handler, operation) {
   const sockets = new Set(), service = createServer(handler);
@@ -72,12 +76,13 @@ test("actual bounded subprocess has fixed cwd, no inherited HOME/credentials, an
   } finally { if (prior === undefined) delete process.env.CREW_DIAGNOSTIC_TEST_SECRET; else process.env.CREW_DIAGNOSTIC_TEST_SECRET = prior; }
 });
 test("real receipt and private permission boundaries yield only validated inventory and no state/log mutation", async () => {
-  const { options, commands, release } = installation();
+  const { options, commands, release, pnpmPath, controlFailures } = installation();
   const before = readFileSync(join(options.dataRoot, "untouched-state")), log = readFileSync(join(options.logRoot, "private.log"));
-  const result = await diagnostics(options); safe(result); assert.equal(result.status, "healthy", JSON.stringify(result.checks));
+  const result = await diagnostics(options); safe(result); assert.equal(result.status, "healthy", JSON.stringify({ checks: result.checks, fixtureControlFailures: controlFailures }));
   assert.deepEqual(result.inventory, { privateLogFiles: 1, crewCommit: config.crewCommit, runtimeCommit: pin, nodeVersion: process.version, buildPnpmVersion: "8.15.5" });
   assert.deepEqual(commands.map(item => [item.binary, item.args]), [["/usr/local/lib/minucrew/check-data.sh", []], ["/usr/bin/systemctl", ["is-active", "--quiet", "minucrew.service"]], ["/usr/bin/systemctl", ["is-active", "--quiet", "caddy.service"]]]);
   for (const { settings } of commands) { assert.equal(settings.timeout, 3000); assert.equal(settings.maxBuffer, 8192); assert.equal(settings.env.HOME, undefined); }
+  assert.equal(commands.some(item => item.binary === pnpmPath), false, "Build pnpm metadata must not execute the fixture tool");
   assert.deepEqual(readFileSync(join(options.dataRoot, "untouched-state")), before); assert.deepEqual(readFileSync(join(options.logRoot, "private.log")), log);
   assert.ok(diskInventory(statfsSync(options.dataRoot, { bigint: true })).totalBytes > 0);
   for (const number of [1, 2, 3]) put(join(options.logRoot, `private.log.${number}`), secret, 0o600);
@@ -88,6 +93,20 @@ test("real receipt and private permission boundaries yield only validated invent
   symlinkSync(join(options.logRoot, "private.log"), join(options.logRoot, "private.log.1")); assert.throws(() => privateLogPermissions(options.logRoot, process.getuid())); unlinkSync(join(options.logRoot, "private.log.1"));
   put(join(release, "release.json"), JSON.stringify({ crewCommit: config.crewCommit, runtimeCommit: "f".repeat(40), nodeVersion: process.version, pnpmVersion: "8.15.5", secret }));
   const mismatch = await diagnostics(options); safe(mismatch); assert.equal(mismatch.checks.installation, "installation-invalid"); assert.equal(mismatch.inventory.crewCommit, undefined);
+});
+test("fixture pnpm metadata is local and symlink target validation exposes an untrusted system-tool boundary", async () => {
+  const { directory, options, pnpmPath, controlFailures, commands } = installation();
+  const original = readFileSync(options.configPath, "utf8"), external = join(root, "outside-host-tool/pnpm");
+  put(external, "#!/bin/sh\nexit 99\n", 0o755);
+  const alias = join(directory, "bin/pnpm-alias"); symlinkSync(external, alias);
+  // Models the old env-only exemption: an accepted literal tool path can
+  // resolve to a different platform-specific binary outside fixture authority.
+  writeFileSync(options.configPath, JSON.stringify({ ...JSON.parse(original), pnpmPath: alias }));
+  const rejected = await diagnostics(options); assert.equal(rejected.checks.installation, "installation-invalid");
+  assert.ok(controlFailures.includes(realpathSync(external)), JSON.stringify(controlFailures));
+  writeFileSync(options.configPath, original); controlFailures.length = 0;
+  const accepted = await diagnostics(options); assert.equal(accepted.status, "healthy", JSON.stringify({ checks: accepted.checks, fixtureControlFailures: controlFailures }));
+  assert.equal(commands.some(item => [pnpmPath, alias, external].includes(item.binary)), false);
 });
 test("root/data low space degrade safely; guard/config/command/transport failures still report fixed useful codes", async () => {
   const { options } = installation();
