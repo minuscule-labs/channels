@@ -89,7 +89,7 @@ test("native main turn delegates child with normal thread context, publishes one
     const children=(await f.client.listThreads(f.parent.id)).filter(t=>t.thread.task);
     assert.equal(children.length,1); assert.ok(children[0].thread.context.some(message=>message.id===root.id));
     assert.equal(children[0].thread.task?.state,"completed"); assert.ok(children[0].thread.task?.reportMessageId);
-    assert.equal(f.starts.length,2); assert.equal(f.starts[1].hostTools?.length,5); assert.ok(f.starts[1].hostTools?.every(tool=>tool.replayPolicy === "revalidate"));
+    assert.equal(f.starts.length,2); assert.equal(f.starts[1].hostTools?.length,8); assert.ok(f.starts[1].hostTools?.every(tool=>tool.replayPolicy === "revalidate"));
     assert.equal(f.starts[0].hostTools?.[0].timeoutMs,0,"Control owns the native task deadline");
     const childTurn=[...f.turns.values()].find(t=>t.id.startsWith("focused-task:"))!;
     assert.match(f.starts[1].appendSystemPrompt??"",/PUBLIC_PARENT_CONTEXT_SENTINEL/);
@@ -379,7 +379,7 @@ test("an adapter with a mandatory native call limit starts normally without the 
     await f.client.setAgentTaskPolicy(f.parent.id, f.owner.id, "allowed");
     await f.host.startConversationAgent(f.parent.id, f.agent.id, f.owner.id);
     assert.equal(f.starts.length, 1);
-    assert.equal(f.starts[0].hostTools?.length, 5); assert.ok(f.starts[0].hostTools?.every(tool=>tool.name !== "channels_delegate_task"));
+    assert.equal(f.starts[0].hostTools?.length, 8); assert.ok(f.starts[0].hostTools?.every(tool=>tool.name !== "channels_delegate_task"));
     const binding = (await f.store.listConversationBindings(f.parent.id))[0];
     assert.equal(f.targets.has(binding.runtimeSessionId), false);
   } finally { await f.close(); }
@@ -395,6 +395,6 @@ test("a harness with a documented native maximum receives the tool and callback 
     await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "Delegate a check", to: [f.agent.id] });
     await until(async () => (await f.client.listMessages(f.parent.id)).some(message => message.body === "Main continued after child result"));
     assert.equal((await f.client.listThreads(f.parent.id)).filter(thread => thread.thread.task).length, 1);
-    assert.equal(f.starts[1].hostTools?.length, 5);
+    assert.equal(f.starts[1].hostTools?.length, 8);
   } finally { await f.close(); }
 });

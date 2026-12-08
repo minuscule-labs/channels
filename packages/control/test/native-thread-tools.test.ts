@@ -128,3 +128,17 @@ test("four waiting delegations leave bounded native read capacity for child sess
   release.resolve();
   for (const response of await Promise.all([...tasks, ...reads])) assert.equal(response.status, 200);
 });
+
+
+test("four collaboration writes leave read capacity and excess writes do not enter", async t => {
+  const bridge=await createNativeThreadTools(), release=deferred<void>();
+  t.after(async()=>{release.resolve();await bridge.close();});
+  let entered=0;
+  const write={toolName:"channels_post_message",toolCallId:"write",operationId:"turn",arguments:{conversationId:"target",requestId:"write-request-0001",body:"Update"}};
+  const writes=Array.from({length:4},(_,i)=>invoke(bridge.register(`writer-${i}`,async()=>{entered++;await release.promise;return {messageId:"committed"};}),true,write).promise);
+  while(entered<4)await immediate();
+  assert.equal((await invoke(bridge.register("excess-write",async()=>assert.fail("write pool bounded")),true,write).promise).status,503);
+  const read={toolName:"channels_read_messages",toolCallId:"read",operationId:"other-turn",arguments:{conversationId:"target"}};
+  assert.equal((await invoke(bridge.register("reader",async()=>({messages:[]})),true,read).promise).status,200);
+  release.resolve();for(const response of await Promise.all(writes))assert.equal(response.status,200);
+});

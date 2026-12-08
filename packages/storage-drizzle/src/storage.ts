@@ -427,11 +427,12 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    approvalActorId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     const key = `${this.storageKey}:${member.workspaceId}`;
     const prior = pendingWorkspaceMemberUpdates.get(key) ?? Promise.resolve();
     const operation = prior.catch(() => undefined).then(
-      () => this.updateWorkspaceMemberOnce(member, participant, expectedUpdatedAt),
+      () => this.updateWorkspaceMemberOnce(member, participant, expectedUpdatedAt, approvalActorId),
     );
     pendingWorkspaceMemberUpdates.set(key, operation);
     try {
@@ -447,14 +448,25 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     member: WorkspaceMember,
     participant: Participant,
     expectedUpdatedAt: string,
+    approvalActorId?: string,
   ): Promise<WorkspaceMemberUpdateResult | undefined> {
     return await this.database.transaction(async (transaction) => {
+      if (approvalActorId) {
+        const authority = await transaction.select({ id: schema.identities.id }).from(schema.identities)
+          .innerJoin(schema.workspaceMembers, and(eq(schema.workspaceMembers.identityId, schema.identities.id), eq(schema.workspaceMembers.workspaceId, member.workspaceId)))
+          .innerJoin(schema.workspaces, eq(schema.workspaces.id, schema.workspaceMembers.workspaceId))
+          .where(and(eq(schema.identities.id, approvalActorId), eq(schema.identities.type, "human"), eq(schema.identities.status, "active"),
+            eq(schema.workspaceMembers.status, "active"), inArray(schema.workspaceMembers.accessRole, ["owner", "admin"]), eq(schema.workspaces.status, "active")));
+        const target = await transaction.select({ type: schema.identities.type }).from(schema.identities).where(eq(schema.identities.id, member.identityId));
+        if (!authority.length || target[0]?.type !== "agent") throw new Error("Approval administrator unavailable");
+      }
       const updated = await transaction.update(schema.workspaceMembers).set({
         mentionHandle: member.mentionHandle,
         accessRole: member.accessRole,
         roleLabel: member.roleLabel,
         profileOverride: member.profileOverride,
         status: member.status,
+        manageChannels: member.manageChannels ?? false,
         updatedAt: member.updatedAt,
       }).where(and(
         eq(schema.workspaceMembers.workspaceId, member.workspaceId),
@@ -729,7 +741,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
 
   private async taskAuthority(transaction: Transaction, parentId: string, actorId: string, agentId?: string, task?: FocusedThreadTask) {
     const row = (await transaction.execute({ sql: `SELECT c.*, w.status AS workspace_status, i.type AS actor_type,
-      i.status AS actor_status, p.status AS participant_status, m.status AS member_status, m.access_role,
+      i.status AS actor_status, p.status AS participant_status, m.status AS member_status, m.access_role, m.manage_channels,
       coalesce(l.state,'active') AS lifecycle FROM conversations c JOIN workspaces w ON w.id=c.workspace_id
       JOIN identities i ON i.id=? JOIN participants p ON p.conversation_id=c.id AND p.id=i.id
       JOIN workspace_members m ON m.workspace_id=c.workspace_id AND m.identity_id=i.id
@@ -737,7 +749,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     if (!row || row.parent_conversation_id !== null || row.workspace_status !== "active" || row.lifecycle !== "active"
       || row.actor_status !== "active" || row.participant_status !== "active" || row.member_status !== "active"
       || (row.actor_type === "human" ? !["owner", "admin"].includes(String(row.access_role))
-        : row.actor_type !== "agent" || row.agent_task_policy !== "allowed" || (task && task.creatorIdentityId !== actorId))) throw new ThreadTaskUnavailableError("Focused task permission changed");
+        : row.actor_type !== "agent" || (!row.manage_channels && row.agent_task_policy !== "allowed") || (task && task.creatorIdentityId !== actorId))) throw new ThreadTaskUnavailableError("Focused task permission changed");
     if (agentId && !(await transaction.execute({ sql: `SELECT p.id FROM participants p JOIN identities i ON i.id=p.id
       JOIN workspace_members m ON m.identity_id=i.id AND m.workspace_id=? WHERE p.conversation_id=? AND p.id=?
       AND p.type='agent' AND p.status='active' AND i.status='active' AND m.status='active'`, args: [row.workspace_id, parentId, agentId] })).rows.length) throw new ThreadTaskUnavailableError();
@@ -848,25 +860,25 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     let created = false;
     try {
       const { rows } = await transaction.execute({ sql: `
-        SELECT c.workspace_id, c.parent_conversation_id, c.roster_revision, w.status AS workspace_status,
-               i.type AS identity_type, i.status AS identity_status, p.type AS participant_type,
-               p.status AS participant_status, m.status AS member_status, m.access_role,
+        SELECT c.workspace_id, c.parent_conversation_id, c.roster_revision, c.deletion_pending, w.status AS workspace_status,
+               i.type AS identity_type, i.display_name, i.status AS identity_status, p.type AS participant_type,
+               p.status AS participant_status, m.status AS member_status, m.access_role, m.manage_channels,
                coalesce(l.state, 'active') AS lifecycle
         FROM conversations c
         JOIN workspaces w ON w.id = c.workspace_id
         JOIN identities i ON i.id = ?
-        JOIN participants p ON p.conversation_id = c.id AND p.id = i.id
+        LEFT JOIN participants p ON p.conversation_id = c.id AND p.id = i.id
         JOIN workspace_members m ON m.workspace_id = c.workspace_id AND m.identity_id = i.id
         LEFT JOIN conversation_lifecycles l ON l.conversation_id = c.id
         WHERE c.id = ?`, args: [options.actorIdentityId, origin.parentConversationId] });
       const parent = rows[0];
       const admission = options.administratorAdmission;
-      const attribution = threadCreationAttribution(options.actorIdentityId, admission);
+      const attribution = { ...threadCreationAttribution(options.actorIdentityId, admission), ...(parent?.identity_type === "agent" ? { source: "api" as const, transport: "native" as const, displayName: String(parent.display_name ?? options.actorIdentityId) } : {}) };
       const expired = () => admission && (!Number.isFinite(Date.parse(admission.expiresAt)) || Date.parse(admission.expiresAt) <= Date.now());
-      if (!parent || parent.workspace_id !== candidate.workspaceId || parent.parent_conversation_id !== null
+      if (!parent || parent.deletion_pending || parent.workspace_id !== candidate.workspaceId || parent.parent_conversation_id !== null
         || parent.roster_revision !== options.expectedRosterRevision || parent.workspace_status !== "active"
-        || parent.identity_type !== "human" || parent.identity_status !== "active"
-        || parent.participant_type !== "human" || parent.participant_status === "disabled" || parent.member_status !== "active"
+        || parent.identity_status !== "active" || parent.member_status !== "active"
+        || !(parent.identity_type === "agent" && parent.manage_channels || parent.identity_type === "human" && parent.participant_type === "human" && parent.participant_status === "active")
         || parent.lifecycle === "settled" || (admission && (admission.workspaceId !== parent.workspace_id
           || !["owner", "admin"].includes(String(parent.access_role)) || expired()))) {
         throw new ConversationThreadUnavailableError("Thread target changed or is unavailable");
@@ -883,7 +895,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         await transaction.execute({ sql: `INSERT INTO conversations
           (id, workspace_id, name, folder_id, created_at, next_sequence, roster_revision, parent_conversation_id, root_message_id, thread_context_json, thread_creator_identity_id, thread_creation_source, thread_creation_attribution_json)
           VALUES (?, ?, ?, NULL, ?, 1, ?, ?, ?, ?, ?, ?, ?)`, args: [candidate.id, candidate.workspaceId, candidate.name,
-          candidate.createdAt, candidate.rosterRevision, origin.parentConversationId, origin.rootMessageId, JSON.stringify(origin.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))), options.actorIdentityId, admission ? "api" : "human", JSON.stringify(attribution)] });
+          candidate.createdAt, candidate.rosterRevision, origin.parentConversationId, origin.rootMessageId, JSON.stringify(origin.context.map(message => ({ ...message, ...(message.delivery ? { delivery: { ...message.delivery, state: "sealed", editable: false } } : {}) }))), options.actorIdentityId, attribution.source, JSON.stringify(attribution)] });
 
         for (const [position, participant] of candidate.participants.entries()) await transaction.execute({ sql: `INSERT INTO participants
           (conversation_id, id, handle, type, display_name, role, profile, status, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1371,6 +1383,10 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     });
   }
 
+  async commitAgentMessage(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string, workspaceId: string): Promise<MessageCommitResult> {
+    return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, [], undefined, workspaceId);
+  }
+
   async commitMessage(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string,
     attachmentIds: string[] = []): Promise<MessageCommitResult> {
     return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, attachmentIds);
@@ -1387,6 +1403,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     requestFingerprint: string,
     attachmentIds: string[],
     threadReport?: ThreadReportCommitContext,
+    nativeWorkspaceId?: string,
   ): Promise<MessageCommitResult> {
     const requestKey = JSON.stringify([
       this.storageKey,
@@ -1397,8 +1414,8 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     const pending = pendingMessageCommits.get(requestKey);
     if (pending) {
       const result = await pending.commit;
-      if (threadReport || pending.requestFingerprint !== requestFingerprint) {
-        return await this.commitMessageWithRetry(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport);
+      if (nativeWorkspaceId !== undefined || threadReport || pending.requestFingerprint !== requestFingerprint) {
+        return await this.commitMessageWithRetry(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport, nativeWorkspaceId);
       }
       return {
         message: { ...result.message, to: [...result.message.to] },
@@ -1409,7 +1426,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
             : "conflict",
       };
     }
-    const commit = this.commitMessageWithRetry(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport);
+    const commit = this.commitMessageWithRetry(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport, nativeWorkspaceId);
     pendingMessageCommits.set(requestKey, { requestFingerprint, commit });
     try {
       return await commit;
@@ -1424,11 +1441,12 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     requestFingerprint: string,
     attachmentIds: string[],
     threadReport?: ThreadReportCommitContext,
+    nativeWorkspaceId?: string,
   ): Promise<MessageCommitResult> {
     let lastError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
-        const result = await this.commitMessageOnce(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport);
+        const result = await this.commitMessageOnce(message, idempotencyKey, requestFingerprint, attachmentIds, threadReport, nativeWorkspaceId);
         const current = (await this.listMessages(message.conversationId))?.find(candidate => candidate.id === result.message.id);
         return current ? { ...result, message: current } : result;
       } catch (error) {
@@ -1447,6 +1465,7 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     requestFingerprint: string,
     attachmentIds: string[],
     threadReport?: ThreadReportCommitContext,
+    nativeWorkspaceId?: string,
   ): Promise<MessageCommitResult> {
     // A write transaction acquires the lock before the first read. Drizzle's libSQL
     // transaction wrapper currently always starts deferred transactions, which can
@@ -1458,20 +1477,41 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
         throw new ConversationThreadUnavailableError("Thread report admission expired");
     };
     try {
+      if (nativeWorkspaceId !== undefined) {
+        const row = (await transaction.execute({ sql: `SELECT c.id, c.focused_task_json, coalesce(l.state,'active') AS lifecycle
+          FROM conversations c LEFT JOIN conversations p ON p.id=c.parent_conversation_id
+          JOIN workspaces w ON w.id=c.workspace_id JOIN identities i ON i.id=?
+          JOIN workspace_members m ON m.workspace_id=c.workspace_id AND m.identity_id=i.id
+          LEFT JOIN conversation_lifecycles l ON l.conversation_id=coalesce(p.id,c.id)
+          WHERE c.id=? AND c.workspace_id=? AND (c.parent_conversation_id IS NULL OR (p.id IS NOT NULL AND p.parent_conversation_id IS NULL AND p.workspace_id=c.workspace_id))
+            AND c.deletion_pending=0 AND coalesce(p.deletion_pending,0)=0
+            AND w.status='active' AND i.type='agent' AND i.status='active' AND m.status='active' AND m.manage_channels=1`,
+          args: [message.participantId, message.conversationId, nativeWorkspaceId] })).rows[0];
+        const task = row?.focused_task_json ? JSON.parse(String(row.focused_task_json)) as FocusedThreadTask : undefined;
+        if (!row || row.lifecycle === "settled" || task?.closedAt || (task && ["pending","starting","running"].includes(task.state)))
+          throw new ConversationThreadUnavailableError("Agent write permission changed");
+        for (const id of message.to.filter(id => id !== "@conversation")) {
+          if (!(await transaction.execute({ sql: `SELECT r.id FROM participants r JOIN conversations c ON c.id=?
+            JOIN identities i ON i.id=r.id JOIN workspace_members m ON m.identity_id=i.id AND m.workspace_id=c.workspace_id
+            WHERE r.conversation_id=coalesce(c.parent_conversation_id,c.id) AND r.id=? AND r.status='active'
+              AND i.status='active' AND m.status='active'`, args: [message.conversationId,id] })).rows.length)
+            throw new ConversationThreadUnavailableError("Agent recipient changed");
+        }
+      }
       if (threadReport) {
         checkExpiry();
-        const row = (await transaction.execute({ sql: `SELECT p.id, p.workspace_id, p.parent_conversation_id,
+        const row = (await transaction.execute({ sql: `SELECT p.id, p.workspace_id, p.parent_conversation_id, p.deletion_pending, c.deletion_pending AS child_deletion_pending,
             c.workspace_id AS child_workspace_id, w.status AS workspace_status, i.type, i.status AS identity_status,
-            m.status AS member_status, r.status AS participant_status, coalesce(l.state,'active') AS lifecycle
+            m.status AS member_status, m.manage_channels, r.status AS participant_status, coalesce(l.state,'active') AS lifecycle
           FROM conversations c JOIN conversations p ON p.id = c.parent_conversation_id
           JOIN workspaces w ON w.id = p.workspace_id JOIN identities i ON i.id = ?
           JOIN workspace_members m ON m.workspace_id = p.workspace_id AND m.identity_id = i.id
-          JOIN participants r ON r.conversation_id = p.id AND r.id = i.id
+          LEFT JOIN participants r ON r.conversation_id = p.id AND r.id = i.id
           LEFT JOIN conversation_lifecycles l ON l.conversation_id = p.id WHERE c.id = ?`,
           args: [message.participantId, threadReport.threadId] })).rows[0];
-        if (!row || row.id !== message.conversationId || row.parent_conversation_id !== null || row.workspace_id !== row.child_workspace_id
-          || row.workspace_status !== "active" || row.type !== "human" || row.identity_status !== "active"
-          || row.member_status !== "active" || row.participant_status === "disabled" || row.lifecycle === "settled" || attachmentIds.length) {
+        if (!row || row.deletion_pending || row.child_deletion_pending || row.id !== message.conversationId || row.parent_conversation_id !== null || row.workspace_id !== row.child_workspace_id
+          || row.workspace_status !== "active" || row.identity_status !== "active"
+          || row.member_status !== "active" || !(row.type === "agent" && row.manage_channels || row.type === "human" && row.participant_status === "active") || row.lifecycle === "settled" || attachmentIds.length) {
           throw new ConversationThreadUnavailableError("Thread report target changed or is unavailable");
         }
         if (threadReport.sourceMessageId !== undefined && !(await transaction.execute({

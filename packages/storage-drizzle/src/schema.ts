@@ -48,6 +48,7 @@ export const workspaceMembers = sqliteTable(
     roleLabel: text("role_label"),
     profileOverride: text("profile_override"),
     status: text("status", { enum: ["active", "disabled"] }).notNull().default("active"),
+    manageChannels: integer("manage_channels", { mode: "boolean" }).notNull().default(false),
     joinedAt: text("joined_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

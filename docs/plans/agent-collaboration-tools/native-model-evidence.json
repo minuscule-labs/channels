@@ -1,0 +1,74 @@
+[
+  {
+    "adapter": "pi",
+    "passed": true,
+    "genuineModel": true,
+    "startedWorkers": 2,
+    "nativeCalls": 13,
+    "callCounts": {
+      "channels_list_conversations": 2,
+      "channels_search_messages": 2,
+      "channels_read_messages": 2,
+      "channels_list_threads": 1,
+      "channels_inspect_conversation": 1,
+      "channels_post_message": 2,
+      "channels_create_thread": 1,
+      "channels_report_thread": 1,
+      "channels_delegate_task": 1
+    },
+    "hostErrors": [],
+    "cleanupErrors": [],
+    "limits": [
+      "Disposable source-checkout model flow; not installed-product or release acceptance.",
+      "Revocation, retries and malformed authority are verified in focused deterministic tests."
+    ]
+  },
+  {
+    "adapter": "codex",
+    "passed": true,
+    "genuineModel": true,
+    "startedWorkers": 2,
+    "nativeCalls": 13,
+    "callCounts": {
+      "channels_list_conversations": 2,
+      "channels_search_messages": 2,
+      "channels_read_messages": 2,
+      "channels_list_threads": 1,
+      "channels_inspect_conversation": 1,
+      "channels_post_message": 2,
+      "channels_create_thread": 1,
+      "channels_report_thread": 1,
+      "channels_delegate_task": 1
+    },
+    "hostErrors": [],
+    "cleanupErrors": [],
+    "limits": [
+      "Disposable source-checkout model flow; not installed-product or release acceptance.",
+      "Revocation, retries and malformed authority are verified in focused deterministic tests."
+    ]
+  },
+  {
+    "adapter": "claude-code",
+    "passed": true,
+    "genuineModel": true,
+    "startedWorkers": 2,
+    "nativeCalls": 12,
+    "callCounts": {
+      "channels_list_conversations": 1,
+      "channels_search_messages": 2,
+      "channels_read_messages": 2,
+      "channels_list_threads": 1,
+      "channels_inspect_conversation": 1,
+      "channels_post_message": 2,
+      "channels_create_thread": 1,
+      "channels_report_thread": 1,
+      "channels_delegate_task": 1
+    },
+    "hostErrors": [],
+    "cleanupErrors": [],
+    "limits": [
+      "Disposable source-checkout model flow; not installed-product or release acceptance.",
+      "Revocation, retries and malformed authority are verified in focused deterministic tests."
+    ]
+  }
+]

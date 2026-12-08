@@ -60,6 +60,7 @@ import { beginLifecycleObservation, type LifecycleDiagnostics } from "./lifecycl
 import type { RecordedOperation } from "./diagnostics-recorder.ts";
 import { authorizeDiagnosticAccess } from "./agent-diagnostic-reads.ts";
 import { taskTitle, taskSeed, taskTerminal, threadResultPreview, type ThreadExecutionReceipt, type ConversationThread } from "@minu/channels-core";
+import { NATIVE_COLLABORATION_OPERATIONS, NATIVE_COLLABORATION_TOOLS, nativeCollaborationInput } from "./native-collaboration-tools.ts";
 import { NATIVE_TASK_TOOL_VERSION, createNativeThreadTools, nativeTaskToolOptions, nativeTaskCall, type NativeTaskCall } from "./native-thread-tools.ts";
 
 export interface ManagedRuntimeStartConfig {
@@ -98,7 +99,7 @@ export interface LocalManagedRuntimePort extends LocalControlRuntimePort, Partia
 
 /** Native read tools are independent of focused-task eligibility and native wait limits. */
 function nativeToolOptions(runtime: LocalManagedRuntimePort, delegation: boolean): { hostTools: NativeHostToolDefinition[] } {
-  return { hostTools: [...(delegation ? nativeTaskToolOptions(runtime).hostTools ?? [] : []), ...NATIVE_CONVERSATION_TOOLS] };
+  return { hostTools: [...(delegation ? nativeTaskToolOptions(runtime).hostTools ?? [] : []), ...NATIVE_CONVERSATION_TOOLS, ...NATIVE_COLLABORATION_TOOLS] };
 }
 
 interface BulkLifecycleTarget {
@@ -2022,7 +2023,8 @@ export class LocalAgentHost {
   private async nativeTaskAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
     const trigger = await this.nativeReadAuthority(record, operationId);
     const parent = await this.options.client.getConversation(record.conversationId);
-    if (parent.thread || parent.agentTaskPolicy !== "allowed") throw new Error("Native task permission unavailable");
+    const member = (await this.options.client.listWorkspaceMembers(record.workspaceId)).find(m => m.identityId === record.agentIdentityId);
+    if (parent.thread || (!member?.manageChannels && parent.agentTaskPolicy !== "allowed")) throw new Error("Native task permission unavailable");
     await this.nativeBindingAuthority(record, operationId);
     return trigger;
   }
@@ -2034,6 +2036,18 @@ export class LocalAgentHost {
       return this.invokeNativeTask(record, nativeTaskCall(call), signal);
     }
     signal.throwIfAborted();
+    if (Object.hasOwn(NATIVE_COLLABORATION_OPERATIONS, call.toolName)) {
+      const scope = await this.nativeBindingAuthority(record, call.operationId);
+      await this.nativeReadAuthority(record, call.operationId);
+      const input = nativeCollaborationInput(call);
+      signal.throwIfAborted();
+      const result = await this.options.client.mutateAgentConversation(record.workspaceId, record.agentIdentityId, input, { signal });
+      await this.nativeReadAuthority(record, call.operationId);
+      await this.options.client.authorizeAgentContext(record.workspaceId, record.agentIdentityId, [...new Set([input.conversationId, result.conversationId])], { signal });
+      if (await this.nativeBindingAuthority(record, call.operationId) !== scope) throw new Error("Native turn retired after write");
+      signal.throwIfAborted();
+      return result;
+    }
     const input = nativeConversationInput(call);
     const admittedScope = await this.nativeBindingAuthority(record, call.operationId);
     await this.nativeReadAuthority(record, call.operationId);

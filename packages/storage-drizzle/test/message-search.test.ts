@@ -263,7 +263,7 @@ for (const durable of [false, true]) {
       const title = "ÜBERPRÜFUNG task";
       const resultBody = "ΑΠΟΤΕΛΕΣΜΑ ready";
       // appendMessage: main message and thread reply.
-      const main = await f.post(planning.id, f.alice.id, "ÉCOLE ПРИВЕТ ΟΔΟΣ İSTANBUL Straße cafe\u0301 🧵");
+      const main = await f.post(planning.id, f.alice.id, "ÉCOLE ПРИВЕТ ΟΔΟΣ İSTANBUL Straße linguistic cafe\u0301 🧵");
       const thread = await f.service.createThread(planning.id, { actorIdentityId: f.human.id, rootMessageId: main.id });
       const reply = await f.post(thread.id, f.alice.id, "Ответ в ТРЕДЕ");
       // commitMessage (idempotency key).
@@ -289,8 +289,8 @@ for (const durable of [false, true]) {
       assert.deepEqual(new Set(await ids("αποτελεσμα")), new Set([report!.id, (await f.service.listMessages(task.id))[0]!.id]), "result and parent report are both searchable");
       // Documented exceptions: no length-changing folds, no normalization (literal code units).
       assert.deepEqual(await ids("STRASSE"), []);
-      assert.deepEqual(await ids("café"), []);
-      assert.deepEqual(await ids("cafe"), [main.id]);
+      assert.deepEqual(await ids("linguistic café"), []);
+      assert.deepEqual(await ids("linguistic cafe"), [main.id]);
       assert.deepEqual(await ids("🧵"), [main.id]);
       if (durable && f.url) {
         const client = createClient({ url: f.url });
@@ -447,7 +447,8 @@ test("SQLite search_text migration backfills history idempotently across upgrade
     let service = new ConversationService(storage);
     const human = await service.createIdentity({ type: "human" });
     const workspace = await service.createWorkspace({ slug: "upgrade", name: "Upgrade" });
-    await service.addWorkspaceMember(workspace.id, { identityId: human.id, mentionHandle: "owner", accessRole: "owner" });
+    await client.execute({ sql: "INSERT INTO workspace_members (workspace_id,identity_id,mention_handle,access_role,status,joined_at,updated_at) VALUES (?,?,'owner','owner','active',?,?)",
+      args: [workspace.id,human.id,workspace.createdAt,workspace.createdAt] });
     // Seed the previous release's schema directly; current writers also reference newer attribution columns.
     const conversation = { id: "conversation_legacy_search_upgrade" };
     const createdAt = new Date().toISOString();

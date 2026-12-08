@@ -219,6 +219,9 @@ const controlService = new LocalControlService({
       steeringFixtureCalls.push(body);
       return { state: "accepted" };
     },
+    async createConversationTask(conversationId,actorIdentityId,input) {
+      return service.createFocusedTask(conversationId,{...input,actorIdentityId});
+    },
     // Browser task observation/Close only: real collaboration writes, no worker execution.
     async closeConversationTask(threadId,actorIdentityId) {
       const task=(await service.getConversationMetadata(threadId)).thread?.task;
