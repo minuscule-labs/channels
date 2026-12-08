@@ -59,12 +59,27 @@ export function diskInventory(info) {
   if (total <= 0n || available < 0n || available > total || total > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error();
   return { totalBytes: Number(total), availableBytes: Number(available), availablePercent: Number(available * 10000n / total) / 100 };
 }
-export async function diagnostics({ configPath = "/etc/minucrew/app.json", installRoot = "/opt/minucrew", dataRoot = "/srv/minucrew", logRoot = "/var/log/minucrew", checkControl = assertRootControlled, logUid = 0, command = boundedCommand, http = readStatus, filesystem = statfsSync, execPath = process.execPath, nodeVersion = process.version } = {}) {
+export function assertExecutable(path, checkControl = assertRootControlled) {
+  checkControl(path, { allowLeafSymlink: true });
+  const target = realpathSync(path); checkControl(target);
+  const info = lstatSync(target);
+  if (!info.isFile() || (info.mode & 0o111) === 0) throw new Error();
+}
+export async function diagnostics({ configPath = "/etc/minucrew/app.json", installRoot = "/opt/minucrew", dataRoot = "/srv/minucrew", logRoot = "/var/log/minucrew", checkControl = assertRootControlled, checkExecutable = path => assertExecutable(path, checkControl), logUid = 0, command = boundedCommand, http = readStatus, filesystem = statfsSync, execPath = process.execPath, nodeVersion = process.version } = {}) {
   const checks = {}, inventory = {}, output = { schema: 1, status: "healthy", checks, inventory };
   let config;
   try { checkControl(configPath); smallFile(configPath); config = readInstallConfig(configPath); checks.configuration = "ok"; } catch { checks.configuration = "configuration-invalid"; }
   const fixed = { timeout: 3000, maxBuffer: 8192, env: { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C", SYSTEMD_PAGER: "cat", SYSTEMD_COLORS: "0" } };
-  const safeCommand = async (binary, args, options = fixed) => { try { return await command(binary, args, options); } catch { return { ok: false, exit: null, value: "" }; } };
+  const executableChecks = new Map();
+  const safeCommand = async (binary, args, options = fixed) => {
+    try {
+      if (!executableChecks.has(binary)) {
+        try { checkExecutable(binary); executableChecks.set(binary, true); } catch { executableChecks.set(binary, false); }
+      }
+      if (!executableChecks.get(binary)) throw new Error();
+      return await command(binary, args, options);
+    } catch { return { ok: false, exit: null, value: "" }; }
+  };
   const [data, service, proxy] = await Promise.all([
     safeCommand("/usr/local/lib/minucrew/check-data.sh", []),
     safeCommand("/usr/bin/systemctl", ["is-active", "--quiet", "minucrew.service"]),

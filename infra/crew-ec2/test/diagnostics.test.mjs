@@ -11,7 +11,7 @@ const pin = JSON.parse(readFileSync(new URL("../../../runtime-source.json", impo
 const root = mkdtempSync(join(realpathSync(tmpdir()), "crew-diagnostics-"));
 const config = { origin: "https://sensitive.example.com", crewCommit: "a".repeat(40), runtimeCommit: pin, project: "SECRET_PROJECT", agents: ["PRIVATE_AGENT=pi"], nodePath: process.execPath, pnpmPath: "/usr/bin/env" };
 const bundle = join(root, "bundle"); renderInstall(config, bundle);
-const { diagnostics, boundedCommand, readStatus, privateLogPermissions, diskInventory } = await import(pathToFileURL(join(bundle, "diagnostics.mjs")));
+const { diagnostics, boundedCommand, readStatus, privateLogPermissions, diskInventory, assertExecutable } = await import(pathToFileURL(join(bundle, "diagnostics.mjs")));
 const { requiredAssets } = await import(pathToFileURL(join(bundle, "start.mjs")));
 test.after(() => rmSync(root, { recursive: true, force: true }));
 const secret = "NEVER-EMIT-OWNER-PROOF-PASSWORD-BODY-LOG";
@@ -25,11 +25,16 @@ function installation() {
   mkdirSync(join(dataRoot, "projects", config.project), { recursive: true });
   put(join(dataRoot, "untouched-state"), secret, 0o600);
   put(configPath, JSON.stringify(config), 0o640); mkdirSync(logRoot, { mode: 0o700 }); put(join(logRoot, "private.log"), secret, 0o600);
-  const commands = [], options = { configPath, installRoot, dataRoot, logRoot, logUid: process.getuid(), checkControl(path, settings = {}) {
+  const executables = { "/usr/local/lib/minucrew/check-data.sh": join(directory, "bin/check-data.sh"), "/usr/bin/systemctl": join(directory, "bin/systemctl") };
+  for (const path of Object.values(executables)) put(path, "#!/bin/sh\nexit 0\n", 0o755);
+  const executableChecks = [], commands = [], options = { configPath, installRoot, dataRoot, logRoot, logUid: process.getuid(), checkControl(path, settings = {}) {
     if (path === process.execPath || path === realpathSync(process.execPath) || path === "/usr/bin/env") return; // Explicit trusted system-binary boundary; no fixture chown/root privileges.
     assertRootControlled(path, { ...settings, uid: process.getuid(), boundary: directory });
-  }, command: async (binary, args, settings) => { commands.push({ binary, args, settings }); return { ok: true, exit: 0, value: binary === config.pnpmPath ? "8.15.5" : secret }; }, http: async () => "ok", filesystem: () => ({ bsize: 4096n, blocks: 26214400n, bavail: 13107200n }) };
-  return { directory, release, options, commands };
+  }, checkExecutable(binary) {
+    executableChecks.push(binary); assert.ok(Object.hasOwn(executables, binary));
+    assertExecutable(executables[binary], (path, settings = {}) => assertRootControlled(path, { ...settings, uid: process.getuid(), boundary: directory }));
+  }, command: async (binary, args, settings) => { commands.push({ binary, args, settings }); return { ok: true, exit: 0, value: secret }; }, http: async () => "ok", filesystem: () => ({ bsize: 4096n, blocks: 26214400n, bavail: 13107200n }) };
+  return { directory, release, options, commands, executables, executableChecks };
 }
 async function server(handler, operation) {
   const sockets = new Set(), service = createServer(handler);
@@ -90,4 +95,20 @@ test("root/data low space degrade safely; guard/config/command/transport failure
   const failed = await diagnostics({ ...options, command: async () => { throw new Error(secret); }, http: async () => secret, filesystem: () => { throw new Error(secret); } }); safe(failed); assert.equal(failed.status, "unhealthy"); assert.equal(failed.checks.dataDisk, "data-disk-not-checked"); assert.equal(failed.checks.http, "http-invalid"); assert.equal(failed.checks.rootDisk, "root-disk-unavailable");
   writeFileSync(options.configPath, secret); const invalid = await diagnostics({ ...options, http: async () => { assert.fail("No HTTP request without validated origin"); } }); safe(invalid); assert.equal(invalid.checks.configuration, "configuration-invalid"); assert.equal(invalid.checks.http, "http-not-checked"); assert.equal(invalid.checks.service, "ok");
   assert.throws(() => diskInventory({ bsize: 4096n, blocks: 1n, bavail: 2n }));
+});
+test("root probe refuses an actually writable helper or unsafe executable target before command invocation", async () => {
+  const { options, commands, executables, executableChecks } = installation();
+  const helper = executables["/usr/local/lib/minucrew/check-data.sh"];
+  chmodSync(helper, 0o775);
+  const writable = await diagnostics(options); safe(writable);
+  assert.equal(writable.checks.data, "data-not-ready"); assert.equal(writable.checks.dataDisk, "data-disk-not-checked");
+  assert.equal(commands.some(item => item.binary === "/usr/local/lib/minucrew/check-data.sh"), false);
+  assert.equal(executableChecks.filter(path => path === "/usr/bin/systemctl").length, 1);
+  chmodSync(helper, 0o644); commands.length = 0;
+  assert.equal((await diagnostics(options)).checks.data, "data-not-ready"); assert.equal(commands.some(item => item.binary === "/usr/local/lib/minucrew/check-data.sh"), false);
+  chmodSync(helper, 0o755);
+  const target = executables["/usr/bin/systemctl"], alias = join(dirname(target), "systemctl-link");
+  symlinkSync(target, alias);
+  const control = (path, settings = {}) => assertRootControlled(path, { ...settings, uid: process.getuid(), boundary: dirname(dirname(target)) });
+  assertExecutable(alias, control); chmodSync(target, 0o777); assert.throws(() => assertExecutable(alias, control));
 });

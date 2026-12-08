@@ -23,3 +23,7 @@ Review caught and resolved root-CWD/environment inheritance, inherited logrotate
 ## Operational teardown receipt
 
 8 December2026 owner requested removing local Docker preview. Exact container31c58478aa88, Compose network and image5f2859df6d57381ca6edb79f63045279adcab7c58f500fcbed18520febf3ccbc removed; named data volume retained. No unrelated resources/cache pruned, no AWS or installed native service action. Accepted Docker source/proof remains #176.
+
+## Final root-command permission review
+
+Root review found that the new root monitor must validate the previously crew-run data helper before executing it. Final delta checks the executable path, resolved target ownership/nonwritable ancestry and regular/executable type before invocation; systemctl validation is cached only within one probe. A real temporary helper with group-writable or missing executable mode is refused without calling the command, and unsafe symlink target is refused. Three affected receipt/failure/helper cases and syntax passed after this delta. Initial0caad76 CI was superseded during draft review; only fresh final-head CI can authorize merge. HTTP/process transport code is unchanged, so applicable independent eight-case evidence is retained.

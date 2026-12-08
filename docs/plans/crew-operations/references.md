@@ -10,3 +10,5 @@
 - Existing account/data recovery boundaries: `docs/crew-account-recovery.md`, `packages/control/src/hosted-account-recovery.ts`, `hosted-data-recovery.ts`; database restoration and account access recovery are separate operations.
 
 - [Official systemd.exec ProtectSystem semantics](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#ProtectSystem=), read 8 December 2026: `full` protects OS/config directories; `strict` makes the broader hierarchy read-only. The health unit uses `full` so it can observe the real data rw mount, with no mutation commands. Actual installed-unit namespace behavior remains target acceptance.
+
+- Root-command security follow-up: `assertExecutable` in the rendered diagnostics validates fixed executable path/ancestors and resolved target before `safeCommand`. `diagnostics.test.mjs` exercises actual writable/non-executable temporary helper refusal without invocation and safe/unsafe symlink targets; fixture ownership uses the test UID at an explicit boundary rather than claiming real installed root ownership.
