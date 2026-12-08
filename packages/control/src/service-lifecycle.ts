@@ -112,12 +112,13 @@ export class LocalServiceLifecycle {
 
   async start(): Promise<LocalServiceStatus> {
     const before = await this.status();
-    const changed = await this.ensureDefinition(before.loginEnabled);
-    if (before.running && !changed) {
+    // Opening a running service must not reload it to adopt the caller's PATH.
+    if (before.running) {
       return before.ready
         ? before
         : this.waitFor((status) => status.ready, "MinuCrew did not become ready in time");
     }
+    const changed = await this.ensureDefinition(before.loginEnabled);
     if (before.loaded && changed) await this.launchctl(["bootout", this.target]);
     await this.assertDataDirectoryAvailable();
     await this.ensureLoaded();
