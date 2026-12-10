@@ -5,8 +5,8 @@
   "packageManager": "pnpm@8.15.5",
   "scripts": {
     "check": "tsc --noEmit",
-    "check:shell": "bash -n templates/bootstrap.sh && bash -n templates/prepare-data.sh && bash -n templates/install.sh && bash -n templates/check-data.sh",
-    "check:install": "node --check scripts/render-install.mjs && node --check scripts/install-config.mjs && node --check templates/installer.mjs && node --check templates/start.mjs && node --check templates/diagnostics.mjs",
+    "check:shell": "bash -n templates/bootstrap.sh && bash -n templates/prepare-data.sh && bash -n templates/install.sh && bash -n templates/maintenance.sh && bash -n templates/check-data.sh",
+    "check:install": "node --check scripts/render-install.mjs && node --check scripts/install-config.mjs && node --check templates/installer.mjs && node --check templates/release-builder.mjs && node --check templates/host-contract.mjs && node --check templates/maintenance.mjs && node --check templates/start.mjs && node --check templates/diagnostics.mjs",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
     "platform:install": "sst install --stage foundation-check",
     "preview:local": "node scripts/preview.mjs",

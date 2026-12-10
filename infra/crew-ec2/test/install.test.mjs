@@ -83,7 +83,9 @@ async function installation(scenario) {
   try {
     const runtimeSource = join(root, "source-runtime"), crewSource = join(root, "source-crew");
     const runtimeCommit = repository(runtimeSource, { "package.json": '{"name":"runtime-fixture"}' });
-    const crewCommit = repository(crewSource, { "runtime-source.json": JSON.stringify({ commit: runtimeCommit }), "package.json": '{"name":"crew-fixture"}' });
+    const crewFiles={ "runtime-source.json": JSON.stringify({ commit: runtimeCommit }), "package.json": '{"name":"crew-fixture"}',"infra/crew-ec2/scripts/install-config.mjs":readFileSync(new URL("../scripts/install-config.mjs",import.meta.url),"utf8") };
+    for(const name of readdirSync(new URL("../templates/",import.meta.url)))crewFiles[`infra/crew-ec2/templates/${name}`]=readFileSync(new URL(`../templates/${name}`,import.meta.url),"utf8");
+    const crewCommit = repository(crewSource, crewFiles);
     const bundle = join(root, "bundle"); renderInstall({ ...configuration, crewCommit }, bundle);
     writeFileSync(join(bundle, "app.json"), JSON.stringify({ ...configuration, crewCommit, runtimeCommit }));
     const { installCrew } = await import(pathToFileURL(join(bundle, "installer.mjs")));
@@ -102,6 +104,7 @@ async function installation(scenario) {
         if (command === "bash") return ""; // Hardware readiness boundary is exercised separately.
         if (command === "runuser") {
           if (effects.failBuild) throw new Error("controlled build failure");
+          if(args.at(-1)==="operator-contract")return JSON.stringify({kind:"minucrew-hosted-maintenance",version:1,commands:["backup","verify-backup","restore","maintenance-lock"]});
           if (args.at(-1) === "web:build") {
             const candidate = dirname(options.cwd);
             for (const asset of requiredAssets) if (!effects.missAsset || !asset.includes("claude-code")) put(join(candidate, asset));
@@ -154,14 +157,16 @@ test("successful first publication uses isolated builds, checked source pins and
     assert.equal(lstatSync(layout.logs).mode & 0o777, 0o700);
     assert.equal(lstatSync(join(layout.logs, "private.log")).mode & 0o777, 0o600);
     assert.equal(lstatSync(join(result.release, "crew/runtime-source.json")).mode & 0o222, 0);
-    assert.deepEqual(JSON.parse(readFileSync(join(result.release, "release.json"))), { crewCommit, runtimeCommit, nodeVersion: process.version, pnpmVersion: "8.15.5" });
+    const hostContract=JSON.parse(readFileSync(join(layout.config,"host-contract.json")));
+    assert.equal(lstatSync(join(layout.config,"host-contract.json")).mode&0o777,0o640);
+    assert.deepEqual(JSON.parse(readFileSync(join(result.release, "release.json"))), { crewCommit, runtimeCommit, nodeVersion: process.version, pnpmVersion: "8.15.5",maintenanceContract:1,hostFingerprint:hostContract.fingerprint,upgradeFrom:null });
     const build = commands.filter(item => item.command === "runuser");
-    assert.equal(build.length, 7);
+    assert.equal(build.length, 8);
     for (const item of build) {
       assert.deepEqual(item.args.slice(0, 4), ["--preserve-environment", "-u", "crew-build", "--"]);
       assert.ok(item.options.env.HOME.includes("/.build-")); assert.ok(item.options.env.HOME.endsWith("/home"));
       assert.deepEqual(Object.keys(item.options.env).sort(), ["CI", "HOME", "LOGNAME", "NODE_ENV", "NPM_CONFIG_USERCONFIG", "PATH", "USER"]);
-      assert.equal(item.options.stdio, "inherit");
+      assert.equal(item.options.stdio, item.args.at(-1)==="operator-contract"?"pipe":"inherit");
     }
     assert.ok(build.some(item => item.args.includes("packages/pi") && item.args.includes("packages/codex") && item.args.includes("packages/claude-code")));
     assert.ok(build.some(item => item.args.at(-1) === "--help")); assert.ok(build.some(item => item.args.includes("--eval")));
@@ -172,5 +177,21 @@ test("successful first publication uses isolated builds, checked source pins and
     assert.equal(commands.some(item => item.command === "systemctl"), false);
     assert.equal(existsSync(join(result.release, "crew/.git")), false);
     assert.throws(() => installCrew({ bundleDirectory: bundle, crewSource, runtimeSource }, io), /destination exists/);
+  });
+});
+test("prepare proves real Git forward history and unchanged host sources without selecting; changed host bytes refuse before builds",async()=>{
+  await installation(async({crewSource,runtimeSource,installCrew,bundle,layout,crewCommit,runtimeCommit,io,commands})=>{
+    installCrew({bundleDirectory:bundle,crewSource,runtimeSource},io);
+    const {maintenance}=await import(pathToFileURL(join(bundle,"maintenance.mjs")));
+    const prior=readFileSync(join(layout.config,"app.json")),selector=realpathSync(join(layout.install,"current"));
+    put(join(crewSource,"app-only-change"),"new application behavior");git(crewSource,"add",".");git(crewSource,"commit","-m","app-only successor");const next=git(crewSource,"rev-parse","HEAD");
+    const result=await maintenance("prepare",{expectedCurrent:crewCommit,crewCommit:next,runtimeCommit,crewSource,runtimeSource},io);
+    assert.equal(result.activation,"not-selected");assert.deepEqual(readFileSync(join(layout.config,"app.json")),prior);assert.equal(realpathSync(join(layout.install,"current")),selector);
+    const candidate=join(layout.install,"releases",next),receipt=JSON.parse(readFileSync(join(candidate,"release.json")));
+    assert.equal(receipt.upgradeFrom,crewCommit);assert.equal(lstatSync(join(candidate,"crew/app-only-change")).mode&0o222,0);
+    assert.ok(commands.some(item=>item.command==="git"&&item.args.includes("--is-ancestor")&&item.args.includes(crewCommit)&&item.args.includes(next)));
+    put(join(crewSource,"infra/crew-ec2/templates/minucrew.service"),"changed host service semantics");git(crewSource,"add",".");git(crewSource,"commit","-m","host migration needs separate review");const changed=git(crewSource,"rev-parse","HEAD"),builds=commands.filter(item=>item.command==="runuser").length;
+    await assert.rejects(maintenance("prepare",{expectedCurrent:crewCommit,crewCommit:changed,runtimeCommit,crewSource,runtimeSource},io),/migration/);
+    assert.equal(commands.filter(item=>item.command==="runuser").length,builds);assert.deepEqual(readFileSync(join(layout.config,"app.json")),prior);assert.equal(realpathSync(join(layout.install,"current")),selector);assert.equal(existsSync(join(layout.install,"releases",changed)),false);
   });
 });

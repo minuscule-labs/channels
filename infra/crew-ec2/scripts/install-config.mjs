@@ -1,10 +1,11 @@
 import { lstatSync, realpathSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 
-const fields = ["origin", "crewCommit", "runtimeCommit", "project", "agents", "nodePath", "pnpmPath"];
+const fields = ["origin", "crewCommit", "runtimeCommit", "project", "agents", "nodePath", "pnpmPath", "state"];
 export function validateInstallConfig(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key))) throw new Error("Unexpected installation configuration");
-  for (const field of fields.filter(field => field !== "agents")) if (typeof value[field] !== "string") throw new Error(`Missing ${field}`);
+  for (const field of fields.filter(field => field !== "agents" && field !== "state")) if (typeof value[field] !== "string") throw new Error(`Missing ${field}`);
+  if(value.state!==undefined && (typeof value.state!=="string" || !/^state(?:-restored-[a-f0-9]{32})?$/.test(value.state)))throw new Error("Use the default or a bounded fresh restored state");
   const url = new URL(value.origin);
   if (url.protocol !== "https:" || url.origin !== value.origin || url.port || url.username || url.password || url.hostname.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname)) throw new Error("Use one lowercase HTTPS DNS origin without path, credentials or port");
   for (const field of ["crewCommit", "runtimeCommit"]) if (!/^[a-f0-9]{40}$/.test(value[field])) throw new Error(`Use an exact ${field}`);

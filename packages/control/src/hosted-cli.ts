@@ -6,7 +6,9 @@ import { Command, InvalidArgumentError } from "commander";
 import { createHostedProductApp, hostedStartupFailure } from "./hosted.ts";
 import { loadLocalRuntimes } from "./local-runtimes.ts";
 import { recoverHostedAccount } from "./hosted-account-recovery.ts";
-import { backupHostedData, restoreHostedData } from "./hosted-data-recovery.ts";
+import { backupHostedData, restoreHostedData, verifyHostedBackup } from "./hosted-data-recovery.ts";
+import { withExistingHostedState, exists as stateEntryExists } from "./hosted-state.ts";
+import { createHash } from "node:crypto";
 import { hostedBindAddress } from "./hosted-server.ts";
 
 const port=(value:string)=>{const number=Number(value);if(!Number.isSafeInteger(number)||number<1||number>65535)throw new InvalidArgumentError("must be between 1 and 65535");return number;};
@@ -16,6 +18,26 @@ const directory=dirname(fileURLToPath(import.meta.url));
 const packaged=(...parts:string[])=>resolve(directory,"..",...parts);
 const migrations=(kind:string)=>existsSync(packaged("assets","migrations",kind))?packaged("assets","migrations",kind):undefined;
 async function main(){
+  if(process.argv[2]==="operator-contract"){
+    if(process.argv.length!==3)throw new Error("No contract arguments accepted");
+    process.stdout.write(JSON.stringify({kind:"minucrew-hosted-maintenance",version:1,commands:["backup","verify-backup","restore","maintenance-lock"]})+"\n");return;
+  }
+  if(process.argv[2]==="verify-backup"){
+    const command=new Command().name("minu-crew-hosted verify-backup").requiredOption("--backup <path>","completed private backup directory").option("--service-id <id>","expected service identity");
+    command.parse(process.argv.slice(3),{from:"user"});const values=command.opts<{backup:string;serviceId?:string}>();
+    try{const result=await verifyHostedBackup(values.backup,{conversationsMigrationsFolder:migrations("channels"),relayMigrationsFolder:migrations("agent-host"),expectedServiceId:values.serviceId});process.stdout.write(JSON.stringify({source:"minucrew-recovery",operation:"verify-backup",...result})+"\n");}
+    catch{process.stderr.write("Crew backup verification failed; preserve the source bundle for private operator review.\n");process.exitCode=1;}return;
+  }
+  if(process.argv[2]==="maintenance-lock"){
+    const command=new Command().name("minu-crew-hosted maintenance-lock").requiredOption("--data-dir <path>","existing stopped hosted state").option("--destination <path>","new stopped-service backup destination");
+    command.parse(process.argv.slice(3),{from:"user"});const values=command.opts<{dataDir:string;destination?:string}>();
+    const held=async(result:{serviceId:string;manifestDigest?:string;workspaceRootDigest:string;restored:boolean})=>{
+      const release=new Promise<void>((resolveRelease,reject)=>{let text="";process.stdin.setEncoding("utf8");process.stdin.on("data",chunk=>{text+=chunk;if(text.length>32){reject(new Error());process.stdin.pause();}else if(text==="release\n"){resolveRelease();process.stdin.pause();}});process.stdin.once("end",()=>reject(new Error()));process.stdin.once("error",()=>reject(new Error()));});
+      process.stdout.write(JSON.stringify({kind:"minucrew-maintenance-lock",version:1,serviceId:result.serviceId,manifestDigest:result.manifestDigest??null,workspaceRootDigest:result.workspaceRootDigest,restored:result.restored})+"\n");await release;
+    };
+    try{if(values.destination)await backupHostedData(values.dataDir,values.destination,{conversationsMigrationsFolder:migrations("channels"),relayMigrationsFolder:migrations("agent-host"),whileLocked:held});else await withExistingHostedState(values.dataDir,async({directory,profile})=>held({serviceId:profile.serviceId,workspaceRootDigest:createHash("sha256").update(profile.workspaceRoot).digest("hex"),restored:await stateEntryExists(resolve(directory,"restore-complete.json"))}));}
+    catch{process.stderr.write("Crew maintenance lease failed; preserve the operation fence and private evidence.\n");process.exitCode=1;}return;
+  }
   if(process.argv[2]==="backup" || process.argv[2]==="restore"){
     const restoring=process.argv[2]==="restore", recovery=new Command().name(`minu-crew-hosted ${process.argv[2]}`)
       .requiredOption("--data-dir <path>",restoring?"new private restore destination; existing directories refused":"existing dedicated hosted state; stop Crew first");
