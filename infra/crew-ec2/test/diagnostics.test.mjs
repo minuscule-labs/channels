@@ -91,6 +91,8 @@ test("real receipt and private permission boundaries yield only validated invent
   chmodSync(join(options.logRoot, "private.log"), 0o644); assert.equal((await diagnostics(options)).checks.privateLogs, "private-log-permissions"); chmodSync(join(options.logRoot, "private.log"), 0o600);
   linkSync(join(options.logRoot, "private.log"), join(options.logRoot, "private.log.1")); assert.throws(() => privateLogPermissions(options.logRoot, process.getuid())); unlinkSync(join(options.logRoot, "private.log.1"));
   symlinkSync(join(options.logRoot, "private.log"), join(options.logRoot, "private.log.1")); assert.throws(() => privateLogPermissions(options.logRoot, process.getuid())); unlinkSync(join(options.logRoot, "private.log.1"));
+  const maintenanceFence=join(dirname(options.configPath),"maintenance-incomplete.json");put(maintenanceFence,secret,0o600);
+  const fenced=await diagnostics(options);safe(fenced);assert.equal(fenced.checks.installation,"installation-invalid");assert.equal(fenced.inventory.crewCommit,undefined);unlinkSync(maintenanceFence);
   put(join(release, "release.json"), JSON.stringify({ crewCommit: config.crewCommit, runtimeCommit: "f".repeat(40), nodeVersion: process.version, pnpmVersion: "8.15.5", secret }));
   const mismatch = await diagnostics(options); safe(mismatch); assert.equal(mismatch.checks.installation, "installation-invalid"); assert.equal(mismatch.inventory.crewCommit, undefined);
 });

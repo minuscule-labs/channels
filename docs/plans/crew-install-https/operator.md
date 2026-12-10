@@ -1,6 +1,6 @@
 # MC-31 — First installation and HTTPS
 
-This guide follows the accepted [EC2 foundation](../crew-ec2-foundation/operator.md). It prepares one explicit Crew installation with its existing Runtime pin, persistent local SQLite/attachments and server-side harnesses. The installer does not provision AWS, change DNS, obtain certificates, start services or authenticate a provider. MC32 owns broader operations/upgrades; MC10 owns backup scheduling/policy; MC33 owns deployed multiplayer/reconnect acceptance.
+This guide follows the accepted [EC2 foundation](../crew-ec2-foundation/operator.md). It prepares one explicit Crew installation with its existing Runtime pin, persistent local SQLite/attachments and server-side harnesses. The installer does not provision AWS, change DNS, obtain certificates, start services or authenticate a provider. See [deliberate upgrades and restore-based rollback](../crew-safe-upgrades/operator.md) for compatible maintenance-contract hosts; MC32 owns broader operations/upgrades; MC10 owns backup scheduling/policy; MC33 owns deployed multiplayer/reconnect acceptance.
 
 ## Prepare a reviewable local bundle
 
@@ -64,7 +64,7 @@ Publication copies build results into a root-controlled tree with root-owned rea
 | `/srv/minucrew` | Retained EBS state, harness HOME, projects and backup workspace |
 | `/var/log/minucrew/private.log` | Root-private raw application/setup output |
 
-The installer does not enable or start anything. This source slice is not a safe-upgrade framework. Do not change `current`, the origin, receipt or installed pins as an improvised update; MC32 supplies reviewed maintenance behavior. Keep failed staging evidence private and inspect before any cleanup/retry.
+The installer does not enable or start anything. This installer is for first publication. Use the [maintenance entrypoint](../crew-safe-upgrades/operator.md) only on a compatible maintenance-contract host; older layouts require reviewed migration. Do not change `current`, the origin, receipt or installed pins as an improvised update. Keep failed staging evidence private and inspect before any cleanup/retry.
 
 ## Harness setup and explicit activation
 

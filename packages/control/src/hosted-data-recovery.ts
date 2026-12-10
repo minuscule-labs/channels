@@ -155,7 +155,7 @@ async function payloadFiles(directory: string) {
   return result.sort();
 }
 /** Offline coordinated cutoff: the lifetime lock excludes normal Crew writers throughout capture. */
-export async function backupHostedData(dataDirectory: string, destination: string, options: HostedRecoveryOptions = {}) {
+export async function backupHostedData(dataDirectory: string, destination: string, options: HostedRecoveryOptions & { whileLocked?: (result: { directory: string; serviceId: string; files: number; manifestDigest: string; workspaceRootDigest: string; restored: boolean }) => Promise<void> } = {}) {
   return withExistingHostedState(dataDirectory, async ({ directory, profile }) => {
     await separate(directory, destination);
     const expected = await schemas(options);
@@ -178,13 +178,15 @@ export async function backupHostedData(dataDirectory: string, destination: strin
     await sync(join(data, "attachments")); await sync(data);
     const manifest: Manifest = { kind: "minucrew-backup", version: 1, createdAt: new Date().toISOString(), serviceId: profile.serviceId, workspaceId: profile.workspaceId, product: await productVersion(), schemas: expected, files };
     await complete(target, "backup-incomplete.json", "manifest.json", manifest);
-    return { directory: target, serviceId: profile.serviceId, files: files.length };
+    const result = { directory: target, serviceId: profile.serviceId, files: files.length, manifestDigest:hash(JSON.stringify(manifest,null,2)+"\n"),workspaceRootDigest:hash(profile.workspaceRoot),restored:await exists(join(directory,"restore-complete.json")) };
+    await options.whileLocked?.(result);
+    return result;
   });
 }
 async function bundle(directory: string, options: HostedRecoveryOptions) {
   await owned(directory, true);
   if (await exists(join(directory, "backup-incomplete.json"))) throw new Error("Backup is incomplete");
-  const manifest = JSON.parse((await privateBytes(join(directory, "manifest.json"))).toString("utf8")) as Manifest;
+  const manifestBytes=await privateBytes(join(directory,"manifest.json")),manifest = JSON.parse(manifestBytes.toString("utf8")) as Manifest;
   const expected = await schemas(options);
   if (manifest.kind !== "minucrew-backup" || manifest.version !== 1 || JSON.stringify(manifest.schemas) !== JSON.stringify(expected) || !Array.isArray(manifest.files)) throw new Error("Unsupported backup manifest");
   if ((await readdir(directory)).sort().join() !== "data,manifest.json") throw new Error("Unexpected backup files");
@@ -202,7 +204,13 @@ async function bundle(directory: string, options: HostedRecoveryOptions) {
   if (payload.kind !== "minucrew-backup-payload" || payload.version !== 1 || payload.serviceId !== manifest.serviceId) throw new Error("Backup payload marker mismatch");
   const profile = await validateData(join(directory, "data"), expected);
   if (profile.serviceId !== manifest.serviceId || profile.workspaceId !== manifest.workspaceId) throw new Error("Backup source identity mismatch");
-  return { manifest, expected, profile };
+  return { manifest, manifestDigest:hash(manifestBytes), expected, profile };
+}
+/** Read-only, same-code schema/digest/identity validation; never opens live state. */
+export async function verifyHostedBackup(backupDirectory: string, options: HostedRecoveryOptions & { expectedServiceId?: string } = {}) {
+  const { manifest,manifestDigest } = await bundle(resolve(backupDirectory), options);
+  if (options.expectedServiceId && manifest.serviceId !== options.expectedServiceId) throw new Error("Backup belongs to another service");
+  return { complete: true, serviceId: manifest.serviceId, files: manifest.files.length,manifestDigest };
 }
 async function sanitize(directory: string, profile: HostedProfile, workspaceRoot: string) {
   const pub = await sqlite(join(directory, "channels.db"), false); let priv: DatabaseSync | undefined;
