@@ -1,3 +1,4 @@
+import {hostedPage} from "../lib/hosted-scope";
 import { DeleteConversationDialog } from "./delete-conversation-dialog";
 import type { ConversationFolder, ConversationLifecycleState, ConversationMetadata, Workspace } from "@minu/channels-core/types";
 import { Link } from "@tanstack/react-router";
@@ -187,7 +188,7 @@ function ConversationNavigationLink({
                   </button>
                 </div>
               ) : null}
-              <div className="mt-1 border-t border-[var(--border)] pt-1"><button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--hover)]" disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); setDeleteOpen(true); }}>Delete conversation…</button></div>
+              {!hostedPage() ? <div className="mt-1 border-t border-[var(--border)] pt-1"><button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--hover)]" disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); setDeleteOpen(true); }}>Delete conversation…</button></div> : null}
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
@@ -301,20 +302,21 @@ function WorkspaceHeaderActions({ workspace, activeAgents, onNavigate, sound, on
         <Popover.Portal>
           <Popover.Content side="bottom" align="end" sideOffset={4} collisionPadding={12} className="z-[60] w-48 rounded-md border border-[var(--border)] bg-[var(--panel)] p-1 shadow-xl outline-none">
             {actorIdentityId ? <button className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" aria-label={`Create Conversation in ${workspace.name}`} onClick={() => { createFromMenuRef.current = true; setMenuOpen(false); setCreateOpen(true); }}><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />Create Conversation</button> : null}
-            {actorIdentityId ? <button className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" onClick={() => { setMenuOpen(false); setFocusName(true); setSettingsOpen(true); }}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Rename</button> : null}
+            {actorIdentityId && !hostedPage() ? <button className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" onClick={() => { setMenuOpen(false); setFocusName(true); setSettingsOpen(true); }}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Rename</button> : null}
             {actorIdentityId ? <button className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" onClick={() => { setMenuOpen(false); setFolderOpen(true); }}><FolderIcon className="h-3.5 w-3.5" aria-hidden="true" />Create folder</button> : null}
             <button
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]"
               type="button"
               onClick={() => {
                 setMenuOpen(false);
+                if(hostedPage()){window.location.assign("/team");return;}
                 setFocusName(false);
                 setSettingsOpen(true);
               }}
             >
               <Settings className="h-3.5 w-3.5" aria-hidden="true" /> Settings
             </button>
-            <Popover.Close asChild>
+            {hostedPage() ? <a href="/team" className="block rounded px-2 py-1.5 text-sm hover:bg-[var(--hover)]">Workspace agents & team</a> : <Popover.Close asChild>
               <Link
                 to="/app/workspaces/$workspaceId/agents"
                 params={{ workspaceId: workspace.id }}
@@ -325,7 +327,7 @@ function WorkspaceHeaderActions({ workspace, activeAgents, onNavigate, sound, on
               >
                 <Bot className="h-3.5 w-3.5" aria-hidden="true" /> Agents
               </Link>
-            </Popover.Close>
+            </Popover.Close>}
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
@@ -525,7 +527,7 @@ export function NavigationSidebar({
           </div>
         </div>
       </nav>
-      {identityId ? <Link to="/app/account/settings" onClick={onNavigate} className="flex min-h-12 items-center gap-2 border-t border-[var(--border)] px-5 py-3 text-sm text-[var(--muted)] hover:bg-[var(--hover)]">
+      {hostedPage() ? <a href="/team" className="flex min-h-12 items-center gap-2 border-t border-[var(--border)] px-5 py-3 text-sm hover:bg-[var(--hover)]">@{hostedPage()!.session.account.accountName} · Team & sign out</a> : identityId ? <Link to="/app/account/settings" onClick={onNavigate} className="flex min-h-12 items-center gap-2 border-t border-[var(--border)] px-5 py-3 text-sm text-[var(--muted)] hover:bg-[var(--hover)]">
         <Settings className="h-4 w-4" aria-hidden="true" />Account settings
       </Link> : null}
       {movingConversation && actorIdentityId ? <MoveConversationFolderDialog conversation={movingConversation} actorIdentityId={actorIdentityId} onClose={() => setMovingConversation(undefined)} onMoved={updated => {

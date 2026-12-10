@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import { createServer, type AddressInfo } from "node:net";
+import { createHostedProductApp } from "../src/hosted.ts";
+import { recoverHostedAccount } from "../src/hosted-account-recovery.ts";
+
+test("offline recovery refuses missing/unmarked state and running service; actual CLI issues persistent link without agents", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "crew-offline-account-")), data = join(directory, "state"), root = join(directory, "source"), web = join(directory, "web");
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await assert.rejects(recoverHostedAccount(data, "owner"));
+  await assert.rejects(readFile(join(data, "hosted-auth.key")));
+  await mkdir(root); await mkdir(web); await writeFile(join(web, "team.html"), "Team fixture");
+  const reservation = createServer(); await new Promise<void>(resolve => reservation.listen(0, "127.0.0.1", resolve));
+  const port = (reservation.address() as AddressInfo).port; await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const options = { dataDirectory: data, origin: `http://127.0.0.1:${port}`, workspaceRoot: root, webDirectory: web, port, agents: [], runtimes: {} };
+  const app = await createHostedProductApp(options); t.after(() => app.close());
+  const proof = new URLSearchParams(new URL(app.setupUrl!).hash.slice(1)).get("setup");
+  const response = await fetch(app.endpoint + "/team/api/setup", { method: "POST", headers: { host: new URL(options.origin).host, origin: options.origin, "content-type": "application/json" }, body: JSON.stringify({ proof, accountName: "owner", password: "owner existing password", displayName: "Owner", workspaceName: "Team" }) });
+  assert.equal(response.status, 200);
+  await assert.rejects(recoverHostedAccount(data, "owner"), /already using data directory/);
+  await app.close();
+  const key = await readFile(join(data, "hosted-auth.key")), profile = await readFile(join(data, "hosted-profile.json"));
+  const result = await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../src/hosted-cli.js", import.meta.url)), "recover-account", "--data-dir", data, "--account", "owner"], { env: { PATH: process.env.PATH, HOME: directory }, timeout: 15_000 });
+  assert.match(result.stdout, /Password reset link \(expires .*\): http:\/\/127\.0\.0\.1:\d+\/team\/reset#reset=[A-Za-z0-9_-]{43}\n$/);
+  assert.ok(result.stdout.includes(options.origin + "/team/reset#reset="));
+  assert.ok(!result.stderr.includes("listening"));
+  assert.deepEqual(await readFile(join(data, "hosted-auth.key")), key); assert.deepEqual(await readFile(join(data, "hosted-profile.json")), profile);
+  await assert.rejects(recoverHostedAccount(data, "missing"));
+  await rm(join(data, "hosted-auth.key"));
+  await assert.rejects(recoverHostedAccount(data, "owner")); await assert.rejects(readFile(join(data, "hosted-auth.key")));
+});

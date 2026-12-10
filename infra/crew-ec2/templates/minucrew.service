@@ -1,0 +1,28 @@
+[Unit]
+Description=MinuCrew hosted service
+Requires=minucrew-data.service
+After=network-online.target minucrew-data.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=crew
+Group=crew
+WorkingDirectory=/srv/minucrew/projects
+Environment=HOME=/srv/minucrew/home
+Environment=PATH=@@NODE_DIR@@:/srv/minucrew/home/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=NODE_ENV=production
+UMask=0077
+ExecStartPre=/usr/local/lib/minucrew/check-data.sh
+ExecStart=@@NODE_PATH@@ /usr/local/lib/minucrew/start.mjs
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=120
+StandardOutput=append:/var/log/minucrew/private.log
+StandardError=append:/var/log/minucrew/private.log
+
+[Install]
+WantedBy=multi-user.target

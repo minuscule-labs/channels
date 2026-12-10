@@ -54,12 +54,13 @@ test("navigation unread synchronization reports initial failure, stale refresh a
     const backgroundLink = navigation.getByRole("link").filter({ hasText: background.name });
     await expect(status).toContainText("Unread counts unavailable.");
     await expect(backgroundLink.getByLabel(/unread message/)).toHaveCount(0);
-    // Let the observer's initial ready refresh fail too, so it cannot recover
-    // automatically between enabling success and activating Retry.
+    // Observe the initial ready refresh failing before testing explicit Retry.
+    // Later inbox hints can disable Retry between assertions and activation;
+    // click waits for actionability instead of dropping Enter on a disabled button.
     await expect.poll(() => failedInboxRequests).toBeGreaterThanOrEqual(2);
     await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
     failInbox = false;
-    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).click();
     await expect(status).toHaveCount(0);
     await expect(backgroundLink.getByLabel(/1 unread message/)).toBeVisible();
     failInbox = true;
@@ -71,17 +72,17 @@ test("navigation unread synchronization reports initial failure, stale refresh a
     await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
     // Hold the failed retry long enough to observe its busy state. Otherwise
     // the next enabled assertion can pass before this request even starts,
-    // and a second Enter can land on a newly disabled button in CI.
+    // and another activation can otherwise reach a newly disabled button in CI.
     heldFailure = new Promise<void>(resolve => { releaseFailedRetry = resolve; });
     const failedRetry = page.waitForResponse(response => new URL(response.url()).pathname === "/identities/me/inbox" && response.status() === 503);
-    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).click();
     await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeDisabled();
     releaseFailedRetry!(); heldFailure = undefined;
     await failedRetry;
     await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
     await expect(status).toContainText("Unread counts may be outdated.");
     failInbox = false;
-    await status.getByRole("button", { name: "Retry unread counts", exact: true }).press("Enter");
+    await status.getByRole("button", { name: "Retry unread counts", exact: true }).click();
     await expect(status).toHaveCount(0);
     await expect(backgroundLink.getByLabel(/2 unread messages/)).toBeVisible();
     expect(readRequests).toEqual([]);

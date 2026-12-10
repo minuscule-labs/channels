@@ -50,9 +50,42 @@ jobs:
           cache-dependency-path: |
             channels/pnpm-lock.yaml
             runtime/pnpm-lock.yaml
+            channels/infra/crew-ec2/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: runtime
+      - name: Verify Crew EC2 foundations without AWS
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        working-directory: channels/infra/crew-ec2
+        env:
+          CREW_CONFIG: config.example.json
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm platform:install
+          pnpm check
+          pnpm check:shell
+          pnpm check:install
+          pnpm test
+          pnpm preview:local
+      - name: Verify Crew Linux units and HTTPS proxy configuration
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        working-directory: channels/infra/crew-ec2
+        run: |
+          sudo apt-get update
+          fixture_tools=$(mktemp -d)
+          pushd "$fixture_tools"
+          apt-get download caddy
+          popd
+          dpkg-deb -x "$fixture_tools/"*.deb "$fixture_tools/extracted"
+          CREW_TEST_LINUX_CONFIG=1 CREW_CADDY_PATH="$fixture_tools/extracted/usr/bin/caddy" node --test test/install-linux.test.mjs
       - run: pnpm install --frozen-lockfile
+      - name: Verify local Crew Docker preview on Linux
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: |
+          node --test docker/test/packaging.test.mjs
+          node docker/prepare.mjs --runtime-repo ../runtime
+          docker compose config --quiet
+          docker build --tag minucrew-preview:local .
+          node docker/test/smoke.mjs
       - name: Build pinned Runtime
         run: pnpm check
         working-directory: runtime
@@ -119,6 +152,34 @@ jobs:
         env:
           MINU_TEST_SKILLS_FIXTURE: "1"
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/skills-results.json
+      - name: Verify no-email team access with its isolated production fixture
+        if: matrix.shard == 1
+        run: |
+          pnpm web:build
+          pnpm --filter @minu/channels-web exec playwright test --config team-access.playwright.config.ts --workers=1 --reporter=line,json
+        env:
+          # Keep later-started listeners outside Linux's default automatic client-port range.
+          MINU_TEST_TEAM_PORT: "29432"
+          MINU_TEST_TEAM_FIXTURE_PORT: "29433"
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/team-results.json
+      - name: Verify hosted conversations with its isolated production fixture
+        if: matrix.shard == 2
+        run: |
+          pnpm web:build
+          pnpm --filter @minu/channels-web exec playwright test --config hosted-app.playwright.config.ts --workers=1 --reporter=line,json
+        env:
+          MINU_TEST_HOSTED_PORT: "29542"
+          MINU_TEST_HOSTED_FIXTURE_PORT: "29543"
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/hosted-app-results.json
+      - name: Inspect fixture sockets after browser failure
+        if: ${{ failure() }}
+        run: |
+          if test -r /proc/sys/net/ipv4/ip_local_port_range; then
+            cat /proc/sys/net/ipv4/ip_local_port_range
+          fi
+          if command -v ss >/dev/null 2>&1; then
+            ss -tanp '( sport = :29432 or sport = :29433 or sport = :29542 or sport = :29543 or sport = :59432 or sport = :59433 or sport = :59542 or sport = :59543 )' || true
+          fi
       - name: Upload browser timings and results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

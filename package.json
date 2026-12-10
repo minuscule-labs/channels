@@ -8,6 +8,11 @@
     "packages/*"
   ],
   "scripts": {
+    "docker:prepare": "node docker/prepare.mjs",
+    "docker:up": "node docker/prepare.mjs && docker compose up --build -d",
+    "docker:operator": "docker compose exec crew node /opt/crew/app/docker/operator.mjs",
+    "docker:test": "node --test docker/test/packaging.test.mjs",
+    "docker:smoke": "node docker/test/smoke.mjs",
     "build": "tsc -b",
     "check": "tsc -b --pretty false",
     "test": "pnpm build && node --test packages/*/dist/test/*.test.js",

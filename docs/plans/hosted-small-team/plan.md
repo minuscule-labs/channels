@@ -1,6 +1,6 @@
 # MinuCrew implementation plan: shared workspaces and connected agents
 
-Status: proposed implementation plan, 2026-11-30. Planning only; no application implementation or deployment is performed by this document. Current request: specify MinuCrew (the new product name for MinuChannels), shared hosted workspaces for fewer than ten people, connected local/cloud/external agents, and generic integration operations. The canonical proposed requirements are in [the MinuCrew specification](../../minucrew-spec.md). Existing source/package paths retain their current names.
+Status: hosted-pilot delivery in progress. The first milestone integrates on `codex/crew-hosted-pilot` in the dedicated worktree; see [the delivery workflow](../crew-hosted-pilot/plan.md). Naming is merged to main; MC-05 through MC-07 are accepted on pilot integration after required CI. Shared-agent execution grants, runnable hosted composition and recovery remain pending. This plan is the roadmap, not a claim that hosted functionality is shipped. Canonical requirements remain [the MinuCrew specification](../../minucrew-spec.md).
 
 ## Specification checklist and delivery dependencies
 
@@ -10,14 +10,15 @@ Status: proposed implementation plan, 2026-11-30. Planning only; no application 
 - [x] Describe a Slack-style connector using public operations only, personal/shared bindings, authorized intake and controlled engineering escalation.
 - [x] Specify multi-agent parent/child work, explicit routing and capability limits without claiming current cross-harness parity.
 - [x] Scope the MinuCrew rename with a compatible CLI alias and preserved installed storage/service/distribution/wire identities.
-- [ ] Implement the small naming slice independently, then the Phase 1 public account/resource boundary and same-server pilot.
+- [x] Land the independent MinuCrew/Conversations naming slice in main (PR #142).
+- [ ] Complete the Phase 1 public account/resource boundary and same-server pilot through scoped PRs into the hosted-pilot integration branch, then one milestone PR to main.
 - [ ] After Phase 1, deliver the generic work API/events (Phase 4 foundation) and the first remote Runtime host (Phase 2) as independently reviewable work. Phase numbers below identify work areas, not a requirement to delay all external integrations until three-host support is complete.
 - [ ] Use the first real consumer to validate the generic integration contract, then combine supported remote agents and delegation for the three-person pilot.
 
 ## Naming slice — MinuCrew
 
-- [ ] Change user-facing branding to MinuCrew in web title/welcome/loading surfaces, CLI/service human messages and maintained product documentation. Preserve historical verification/commit references.
-- [ ] Standardize MinuCrew work discussion labels to Conversation/Conversations across navigation, creation, settings, empty states and accessible text. Keep external Slack channel terminology accurate and preserve existing routes/broadcast aliases.
+- [x] Change user-facing branding to MinuCrew in web title/welcome/loading surfaces, CLI/service human messages and maintained product documentation. Preserve historical verification/commit references.
+- [x] Standardize MinuCrew work discussion labels to Conversation/Conversations across navigation, creation, settings, empty states and accessible text. Keep external Slack channel terminology accurate and preserve existing routes/broadcast aliases.
 - [ ] Track optional `conv_` IDs separately: generate the short prefix only for new resources after explicit compatibility tests; retain existing `conversation_`, `channel_` and otherwise supported legacy identifiers without database key rewrites. Inspect `packages/core/src/ids.ts` and ID/URL/storage/API/MCP consumers; the prefix is beyond a UI-only rename.
 - [ ] Add preferred `minu-crew` command as an alias of the same product entry/state/lock; retain `minu-channels`. Preserve the installed distribution package/artifact identity for this first slice.
 - [ ] Preserve data roots, service registration, local hostname, existing browser/session keys, API/MCP identifiers, key formats and environment variables initially. Do not automatically move files or start a new empty installation. Any later alias/migration needs explicit precedence and conflict handling.
@@ -128,11 +129,11 @@ Do not turn on a public reverse proxy over the existing local owner session or e
 
 This is the first implementation milestone. Complete it before building a remote connector or expanding hosted MCP.
 
-- [ ] Resolve an authenticated Channels account to its stable human identity on every request. Bind authorship on the server rather than trusting identity fields supplied by clients.
-- [ ] Implement sign-in/out, durable sessions, owner bootstrap, expiring single-use invitations and member removal. Start with owner-shared invitation links; outbound invitation email is not a dependency. Keep the identity-provider boundary replaceable. Reuse reviewed local-login work where appropriate without importing its singleton-user assumptions.
+- [x] Resolve an authenticated Channels account to its stable human identity on every request. Bind authorship on the server rather than trusting identity fields supplied by clients.
+- [x] Implement sign-in/out, durable sessions, owner bootstrap, expiring single-use invitations and member removal. Start with owner-shared invitation links; outbound invitation email is not a dependency. Keep the identity-provider boundary replaceable. Reuse reviewed local-login work where appropriate without importing its singleton-user assumptions.
 - [ ] Start with one team workspace and explicit owner/admin/member permissions. Members can read/join the team's approved conversations, post and address shared agents; owner/admin manage membership and shared configuration. Keep execution administration separate from ordinary conversation access.
 - [ ] Make sharing a runnable agent an explicit grant of access to that agent's configured tools. The first pilot is for a trusted team using a dedicated service OS account. Do not claim member-level filesystem isolation from a shared full-access worker. A later need for stronger execution isolation requires separate OS/container/sandbox boundaries.
-- [ ] Create a closed hosted HTTP composition with trusted principal propagation and current resource checks. Cover reads/writes, search, streams, attachments, identity discovery, settings and lifecycle operations; deny internal/legacy bypass routes. Revalidate long-lived streams and pending operations when membership changes.
+- [x] Create a closed hosted HTTP composition with trusted principal propagation and current resource checks. Cover reads/writes, search, streams, attachments, identity discovery, settings and lifecycle operations; deny internal/legacy bypass routes. Revalidate long-lived streams and pending operations when membership changes.
 - [ ] Preserve the standalone local composition and its current launch/session flow. Select local versus hosted composition explicitly.
 - [ ] Establish authority/account/workspace-scoped client contracts and preserve current account-library semantics as described above. Follow the shared browser pilot with a minimal local/hosted workspace switcher; hosted conversation state remains server-authoritative.
 - [ ] Use one application writer and durable local SQL/attachment storage initially, subject to transaction, restart and backup/restore acceptance. Do not require a new database vendor or multiple application replicas for this pilot.
@@ -250,3 +251,13 @@ For backend checks, compile only the affected package and dependencies (for exam
 - [x] Reconcile the local-plus-hosted client refinement against current singleton API clients, account-library ownership and template/shared-skill behavior. Separate authority-scoped accounts, workspace policy, host execution state and optional caches; defer database merge/offline editing.
 - [x] Reconcile the MinuCrew specification, generic external intake/escalation and independent rename slice with the plan's delivery dependencies and candidate file inventory. Application implementation remains unchecked.
 - [x] Verify specification R1–R9 and acceptance coverage, fenced blocks, whitespace and all nine relative documentation links across the spec/plan. No application tests run for these documentation-only changes.
+
+## Delivery update — 2 December 2026
+
+Use `codex/crew-hosted-pilot` and its durable canonical worktree under `worktrees/channels/crew-hosted-pilot`. Task PR #148 targets integration; #150 stays stacked on #148 until the parent lands, then refreshes/retargets to integration. Both retain their existing heads and draft states during the move. Future task PRs branch from accepted integration. The milestone and actual preview availability are tracked in [the delivery workflow](../crew-hosted-pilot/plan.md).
+
+Initial team setup uses account-name/password and manually shared invitation links; no email service is required. MC-06 contains the reviewed access-only UI/factory. Full hosted conversation/stream ingress and platform pilot acceptance are still pending.
+
+## Closed-ingress checkpoint — 2 December 2026
+
+MC-07 HTTP/SSE is accepted via [PR #154](https://github.com/minuscule-labs/channels/pull/154) at `9fdffd3`, with exact-head required CI passed. [The exposure inventory](../crew-hosted-ingress/exposure.md) records supported account-authorized routes and default-closed controls. The installed launcher and main Conversation UI remain separate composition work; MC-08 must establish explicit shared execution grants before MC-09 attaches Runtime delivery. No deployment or release is claimed by this checkpoint.

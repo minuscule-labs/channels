@@ -1,3 +1,5 @@
+import {hostedPage} from "../lib/hosted-scope";
+import {optionalSessionStorage as sessionStorage} from "../lib/browser-storage";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import type { LocalTerminalSession, LocalTerminalSupport, LocalManagedBrowser } from "@minu/channels-control/contracts";
@@ -22,12 +24,17 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
   renderThread(thread: ConversationMetadata, active: boolean, close: () => void, actions: ReactNode): ReactNode;
   onOpenThreadInMain(threadId: string): void;
 }) {
+  const nativeSurfaces = !hostedPage();
   const pinKey = threadPinsKey(workspaceId, identityId);
   const [pins, setPins] = useState(() => readThreadPins(pinKey));
   const storageKey = `minu.work-tabs.v2.${workspaceId}.${identityId}.${conversationId}`;
   const [work, setWork] = useState<WorkTabsState>(() => {
     let restored: WorkTabsState = { tabs: [] };
     try { restored = restoreWorkTabs(sessionStorage.getItem(storageKey), window.location.hostname); } catch {}
+    if (!nativeSurfaces) {
+      const tabs = restored.tabs.filter(tab => tab.kind === "thread");
+      restored = { tabs, activeId: tabs.some(tab => tab.id === restored.activeId) ? restored.activeId : tabs[0]?.id };
+    }
     return mergePinnedThreadTabs(restored, readThreadPins(pinKey), conversationId);
   });
   const inbox = useInboxQuery(identityId);
@@ -78,7 +85,7 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
     return () => cancelAnimationFrame(frame);
   }, [work.activeId, work.tabs.length]);
 
-  const refreshSessions = useCallback(() => sessionLists.current.load(
+  const refreshSessions = useCallback(() => nativeSurfaces ? sessionLists.current.load(
     () => localControl.listTerminalSessions(conversationId),
     result => {
       setSessions(result.sessions);
@@ -87,14 +94,15 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
       setWork(current => reconcileWorkTabs(current, result.sessions));
     },
     cause => setError(cause instanceof Error ? cause.message : "Terminals unavailable"),
-  ), [conversationId]);
+  ) : undefined, [conversationId, nativeSurfaces]);
   const browserLists = useRef(new SessionListRequests());
   useEffect(() => { browserLists.current.setActive(true); return () => browserLists.current.setActive(false); }, []);
   const refresh = useCallback(() => {
+    if (!nativeSurfaces) return;
     void refreshSessions();
     void browserLists.current.load(() => localControl.browserRequest<{ sessions: LocalManagedBrowser[]; support: LocalTerminalSupport }>(conversationId, { operation: "list" }),
       result => { setBrowsers(result.sessions); setBrowserSupport(result.support); }, () => undefined);
-  }, [refreshSessions, conversationId]);
+  }, [refreshSessions, conversationId, nativeSurfaces]);
   useEffect(refresh, [refresh]);
   const updateSession = useCallback((next: LocalTerminalSession) => {
     sessionLists.current.invalidate();
@@ -136,7 +144,7 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
     open({ kind: "terminal", id: `terminal:${session.id}`, sessionId: session.id, title: terminalTitle(session) });
   }
   async function createTerminal(persistent = false) {
-    if (pending || full || !loaded || support?.state === "unavailable") return;
+    if (!nativeSurfaces || pending || full || !loaded || support?.state === "unavailable") return;
     setPending(true); setError(undefined);
     sessionLists.current.invalidate();
     try {
@@ -154,7 +162,7 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
   }, []);
   function openBrowser(session: LocalManagedBrowser) { open({ kind: "browser", id: `browser:${session.id}`, sessionId: session.id, title: "Browser" }); }
   async function createBrowser() {
-    if (pending || full) return;
+    if (!nativeSurfaces || pending || full) return;
     setPending(true); setError(undefined); browserLists.current.invalidate();
     try {
       const result = await localControl.browserRequest<{ session: LocalManagedBrowser }>(conversationId, { operation: "create" });
@@ -163,6 +171,7 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
     finally { if (alive.current) setPending(false); }
   }
   function createPreview() {
+    if (!nativeSurfaces) return;
     let number = 1;
     while (work.tabs.some(tab => tab.kind === "preview" && tab.title === `Preview ${number}`)) number++;
     open({ kind: "preview", id: `preview:${crypto.randomUUID()}`, title: `Preview ${number}`, input: "http://localhost:3000", reload: 0 });
@@ -195,13 +204,13 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
           </div>;
         })}
       </div>
-      <DropdownMenu onOpenChange={opened => { if (opened) refresh(); }}>
+      {nativeSurfaces || pins.some(pin => !work.tabs.some(tab => tab.id === pin.id) && pin.threadId !== conversationId) ? <DropdownMenu onOpenChange={opened => { if (opened) refresh(); }}>
         <DropdownMenuTrigger asChild><button ref={addButton} type="button" className="work-chrome-button" aria-label="Add work tab" title="Add work tab"><Plus aria-hidden="true" /></button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" aria-label="Add work tab">
-          <DropdownMenuItem disabled={pending || full || !loaded || support?.state === "unavailable"} onSelect={() => void createTerminal()}><TerminalIcon className="h-4 w-4" />New terminal</DropdownMenuItem>
+          {nativeSurfaces ? <><DropdownMenuItem disabled={pending || full || !loaded || support?.state === "unavailable"} onSelect={() => void createTerminal()}><TerminalIcon className="h-4 w-4" />New terminal</DropdownMenuItem>
           <DropdownMenuItem disabled={pending || full || !support?.persistence || support.state === "unavailable"} onSelect={() => void createTerminal(true)}><TerminalIcon className="h-4 w-4" />New persistent terminal</DropdownMenuItem>
           <DropdownMenuItem disabled={pending || full || browserSupport?.state === "unavailable"} onSelect={() => void createBrowser()}><Globe className="h-4 w-4" />New browser</DropdownMenuItem>
-          <DropdownMenuItem disabled={full || pending} onSelect={createPreview}><Globe className="h-4 w-4" />New preview</DropdownMenuItem>
+          <DropdownMenuItem disabled={full || pending} onSelect={createPreview}><Globe className="h-4 w-4" />New preview</DropdownMenuItem></> : null}
           {pins.filter(pin => !work.tabs.some(tab => tab.id === pin.id) && pin.threadId !== conversationId).map(pin => <DropdownMenuItem key={pin.id} disabled={full} onSelect={() => open(pin)}><MessageSquare className="h-4 w-4" />Reopen pinned thread</DropdownMenuItem>)}
           {browsers.filter(session => session.state === "running" && !work.tabs.some(tab => tab.kind === "browser" && tab.sessionId === session.id)).map(session => <DropdownMenuItem key={session.id} disabled={pending || full} onSelect={() => openBrowser(session)}>Reopen browser {session.id.slice(-4)}</DropdownMenuItem>)}
           {browserSupport?.state === "unavailable" ? <p className="px-3 py-2 text-xs text-[var(--muted)]">{browserSupport.message}</p> : null}
@@ -215,15 +224,15 @@ export function ConversationWorkPane({ workspaceId, identityId, conversationId, 
             </DropdownMenuItem>)}
           </> : null}
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu> : null}
       <button type="button" className="work-chrome-button" aria-label="Close work pane" title="Hide work pane" onClick={onClose}><X aria-hidden="true" /></button>
     </header>
     {error ? <ErrorNotice className="border-b border-[var(--border)] px-3 py-2" dismissLabel="Dismiss work pane error" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
     {support?.state === "unavailable" ? <p role="status" className="px-3 py-2 text-xs text-[var(--muted)]">{support.message}</p> : null}
     {!work.tabs.length ? <div className="work-empty">
       <Monitor aria-hidden="true" className="h-7 w-7" /><p>Work beside this Conversation</p>
-      <span>Open a thread in a tab, or use + for a browser, terminal or app preview.</span>
-      <span>Closing a terminal tab leaves it running. Reopen it from +.</span>
+      <span>{nativeSurfaces ? "Open a thread in a tab, or use + for a browser, terminal or app preview." : "Open a thread in a tab from this Conversation."}</span>
+      {nativeSurfaces ? <span>Closing a terminal tab leaves it running. Reopen it from +.</span> : null}
     </div> : null}
     {work.tabs.map(tab => <section key={tab.id} role="tabpanel" id={`${prefix}-panel-${tab.id}`} aria-labelledby={`${prefix}-tab-${tab.id}`}
       hidden={work.activeId !== tab.id} className="work-tab-panel">

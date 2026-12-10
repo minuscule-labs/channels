@@ -1,3 +1,4 @@
+import {hostedPage} from "../lib/hosted-scope";
 import type { Identity, WorkspaceMember } from "@minu/channels-core/types";
 import { useQuery } from "@tanstack/react-query";
 import { Check } from "lucide-react";
@@ -70,12 +71,12 @@ export function ParticipantChoices({
   onToggle(identityId: string): void;
 }) {
   const choices = participants.filter(({ identity }) =>
-    isConversationParticipantChoice(identity, currentHumanIdentityId, existingParticipantIds));
+    hostedPage() || isConversationParticipantChoice(identity, currentHumanIdentityId, existingParticipantIds));
   return (
     <fieldset>
       <legend className={showHeading ? "text-xs font-medium" : "sr-only"}>Participants</legend>
       {!minimal ? <p className="mt-1 text-[11px] leading-4 text-[var(--muted)]">
-        Choose existing Workspace agents. You are included automatically, and existing participants remain editable.
+        {hostedPage()?"Choose Workspace teammates and configured agents.":"Choose existing Workspace agents."} You are included automatically, and existing participants remain editable.
       </p> : null}
       <div className="mt-3 max-h-72 space-y-1 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2">
         {choices.map(({ identity, member }) => {

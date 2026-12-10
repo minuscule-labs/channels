@@ -1,3 +1,5 @@
+import {hostedPage} from "./hosted-scope";
+import {conversations} from "./api";
 import type { ConversationEvent } from "@minu/channels-core/types";
 import type { EventHubMessage, EventSubscriptionOptions } from "./conversation-event-hub";
 
@@ -18,6 +20,23 @@ export async function* sharedConversationEvents(
   ids: readonly string[],
   options: SharedEventOptions,
 ): AsyncIterable<ConversationEvent> {
+  if(hostedPage()){
+    if(options.signal.aborted)return;
+    // Only the selected Conversation owns a scoped stream. Observers reconcile by polling.
+    if(ids.length===1 && options.mode!=="observe" && options.mode!=="suspended"){
+      options.onConnecting?.();
+      try{yield* conversations.events(ids[0]!,{signal:options.signal,onReady(){options.onLive?.();options.onReady();}});}
+      finally{if(!options.signal.aborted)options.onDisconnected?.();}
+      return;
+    }
+    if(options.mode==="suspended"){options.onPaused?.();return;}
+    options.onPolling?.();
+    while(!options.signal.aborted){options.onReady();await new Promise<void>(resolve=>{
+      const done=()=>{clearTimeout(timer);options.signal.removeEventListener("abort",done);resolve();};
+      const timer=setTimeout(done,30_000);options.signal.addEventListener("abort",done,{once:true});
+    });}
+    return;
+  }
   if (options.signal.aborted) return;
   options.onConnecting?.();
   let worker: SharedWorker | undefined;

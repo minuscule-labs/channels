@@ -1,3 +1,4 @@
+import {hostedPage} from "../lib/hosted-scope";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { ThreadCreationInfo } from "./thread-creation-info";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
@@ -298,7 +299,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const canManageAgents = currentSession.isSuccess && workspace.isSuccess && workspace.data.status === "active" && metadata.isSuccess && metadata.data.workspaceId === workspaceId && workspaceMembers.isSuccess && identities.isSuccess
     && currentIdentity?.type === "human" && currentIdentity.status === "active" && currentMembership?.status === "active"
     && (currentMembership.accessRole === "owner" || currentMembership.accessRole === "admin");
-  const canOpenDiagnostics = canViewTurnFailureNotices && canManageAgents;
+  const canUseAgents = hostedPage() ? canViewTurnFailureNotices : canManageAgents;
+  const canOpenDiagnostics = !hostedPage() && canViewTurnFailureNotices && canManageAgents;
   const profiles = useQuery({
     queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId),
     queryFn: ({ signal }) => localControl.conversationAgentProfiles(conversationId, signal),
@@ -339,7 +341,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceConfiguration(workspaceId) });
   };
-  const agentRequests = useAgentActions(conversationId, currentSession.data?.identityId, Boolean(canManageAgents), refreshAgentState, () => {
+  const agentRequests = useAgentActions(conversationId, currentSession.data?.identityId, Boolean(canUseAgents), refreshAgentState, () => {
     for (const queryKey of [queryKeys.localCurrentSession(), queryKeys.workspaceMembers(workspaceId), queryKeys.identities()]) {
       void queryClient.invalidateQueries({ queryKey });
     }
@@ -449,7 +451,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const turnFailures = useQuery({
     queryKey: queryKeys.localConversationTurnFailures(conversationId, currentSession.data?.identityId),
     queryFn: () => localControl.listConversationTurnFailures(conversationId),
-    enabled: canViewTurnFailureNotices,
+    enabled: canViewTurnFailureNotices && !hostedPage(),
     retry: false,
     refetchInterval: 10_000,
   });
@@ -755,7 +757,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               showDiagnostics={canOpenDiagnostics}
               {...participantFeedback}
               drawer
-              readOnly={settled || taskClosed || !canManageAgents}
+              readOnly={settled || taskClosed || !canUseAgents}
               onStartAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
                 action: contextMode === "fresh" ? "start-fresh" : "start",
                 identityId,
@@ -794,7 +796,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         {focusedTask?<div aria-label="Thread status" className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs sm:px-6">
           <span>{taskClosed?"Closed":focusedTask.state} · {focusedTask.initiator==="agent"?"Agent-created":"Human-started"}</span>
           {focusedTask.resultMessageId&&!focusedTask.reportMessageId?<span>Result retained; not reported to main.</span>:null}
-          {!taskClosed&&!taskBusy&&canManageAgents?<button className="button-secondary ml-auto" type="button" disabled={taskClosing} onClick={async()=>{
+          {!hostedPage()&&!taskClosed&&!taskBusy&&canManageAgents?<button className="button-secondary ml-auto" type="button" disabled={taskClosing} onClick={async()=>{
             setTaskClosing(true);setTaskCloseError(undefined);
             try{await localControl.closeConversationTask(conversationId);void queryClient.invalidateQueries({queryKey:queryKeys.conversation(conversationId),exact:true});
               if(metadata.data.thread)void queryClient.invalidateQueries({queryKey:queryKeys.conversationThreads(metadata.data.thread.parentConversationId),exact:true});}
@@ -859,7 +861,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               threads={threads.data}
               threadUnread={threadUnread}
               hideEmptyState={activeThread}
-              onStartFocusedTask={!activeThread && !settled && canManageAgents && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" && participants.some(p => p.type === "agent" && p.status !== "disabled")
+              onStartFocusedTask={!hostedPage() && !activeThread && !settled && canManageAgents && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" && participants.some(p => p.type === "agent" && p.status !== "disabled")
                 ? (message, trigger) => setTaskDraft({ message, trigger }) : undefined}
               canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
               onCopy={async(message,kind)=>{
@@ -942,7 +944,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           localStatus={localStatus}
           showDiagnostics={canOpenDiagnostics}
           {...participantFeedback}
-          readOnly={settled || taskClosed || !canManageAgents}
+          readOnly={settled || taskClosed || !canUseAgents}
           onStartAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
             action: contextMode === "fresh" ? "start-fresh" : "start",
             identityId,
@@ -966,7 +968,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           onDismissBulkResults={() => setBulkResults(undefined)}
         />
       </div> : null}
-      {taskDraft ? <CreateFocusedTaskDialog key={taskDraft.message.id} conversationId={conversationId} message={taskDraft.message} trigger={taskDraft.trigger}
+      {!hostedPage() && taskDraft ? <CreateFocusedTaskDialog key={taskDraft.message.id} conversationId={conversationId} message={taskDraft.message} trigger={taskDraft.trigger}
         agents={participants.filter(p => p.type === "agent" && p.status !== "disabled")} onClose={() => setTaskDraft(undefined)} onCreated={thread => {
           threadTriggerRef.current = taskDraft.trigger;
           setTaskDraft(undefined);

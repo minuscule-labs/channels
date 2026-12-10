@@ -76,8 +76,10 @@ export class LocalControlClientError extends Error {
 export class LocalControlClient {
   readonly timeoutMs: number;
   readonly lifecycleTimeoutMs: number;
+  private readonly transport?: (path: string, init: RequestInit) => Promise<Response>;
 
-  constructor(readonly endpoint: string, options: { timeoutMs?: number; lifecycleTimeoutMs?: number } = {}) {
+  constructor(readonly endpoint: string, options: { timeoutMs?: number; lifecycleTimeoutMs?: number; transport?: (path: string, init: RequestInit) => Promise<Response> } = {}) {
+    this.transport = options.transport;
     this.timeoutMs = options.timeoutMs ?? 3_000;
     this.lifecycleTimeoutMs = options.lifecycleTimeoutMs ?? 30_000;
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1) {
@@ -622,16 +624,17 @@ export class LocalControlClient {
     else init.signal?.addEventListener("abort", abort, { once: true });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(`${this.endpoint}${path}`, {
+      const request = {
         ...init,
         headers: {
           accept: "application/json",
           ...(init.body ? { "content-type": "application/json" } : {}),
           ...init.headers,
         },
-        credentials: "include",
+        credentials: "include" as const,
         signal: controller.signal,
-      });
+      };
+      const response = await (this.transport ? this.transport(path, request) : fetch(`${this.endpoint}${path}`, request));
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string; compositionOutcome?: string; code?: import("@minu/channels-core").MessageMutationErrorCode; current?: import("@minu/channels-core").MessageMutationError["current"] };
         throw new LocalControlClientError(body.error ?? `Local control request failed (${response.status})`, response.status,

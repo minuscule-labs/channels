@@ -1,3 +1,4 @@
+import {privateStorageKey} from "./hosted-scope";
 import type { ConversationMetadata, Participant } from "@minu/channels-core/types";
 
 /**
@@ -12,16 +13,16 @@ export interface OptionalStorage {
   removeItem(key: string): boolean;
 }
 
-export function optionalStorage(resolve: () => Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined): OptionalStorage {
+export function optionalStorage(resolve: () => Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined, keyFor:(key:string)=>string=key=>key): OptionalStorage {
   return {
     getItem(key) {
-      try { return resolve()?.getItem(key) ?? null; } catch { return null; }
+      try { return resolve()?.getItem(keyFor(key)) ?? null; } catch { return null; }
     },
     setItem(key, value) {
       try {
         const storage = resolve();
         if (!storage) return false;
-        storage.setItem(key, value);
+        storage.setItem(keyFor(key), value);
         return true;
       } catch { return false; }
     },
@@ -29,14 +30,15 @@ export function optionalStorage(resolve: () => Pick<Storage, "getItem" | "setIte
       try {
         const storage = resolve();
         if (!storage) return false;
-        storage.removeItem(key);
+        storage.removeItem(keyFor(key));
         return true;
       } catch { return false; }
     },
   };
 }
 
-export const optionalLocalStorage = optionalStorage(() => typeof window === "undefined" ? undefined : window.localStorage);
+export const optionalLocalStorage = optionalStorage(() => globalThis.localStorage, privateStorageKey);
+export const optionalSessionStorage = optionalStorage(() => globalThis.sessionStorage, privateStorageKey);
 
 /** Parses stored JSON and accepts it only when `accept` returns a value; otherwise `fallback`. */
 export function readStoredJson<T>(storage: Pick<OptionalStorage, "getItem">, key: string, accept: (value: unknown) => T | undefined, fallback: T): T {

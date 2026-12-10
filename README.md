@@ -68,6 +68,8 @@ For installation, upgrades, backup, restore, reset, and uninstall instructions, 
 
 ## Run from source
 
+For an isolated, authenticated local container installation with persistent Docker storage and installed Codex/Pi tooling, see [Local Docker/Compose preview](docs/plans/crew-docker-preview/operator.md). It publishes only on this computer's loopback interface; it is a separate preview from the native alpha above.
+
 This repository expects the [`runtime`](https://github.com/minuscule-labs/runtime) repository beside it:
 
 ```text

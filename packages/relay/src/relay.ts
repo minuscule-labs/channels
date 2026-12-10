@@ -163,11 +163,13 @@ export interface AgentConversationBinding {
   prepareAuthoredTurn?(trigger: ConversationMessage): Promise<string | undefined>;
   /** Sleeping is private binding lifecycle state; the next eligible turn must wake first. */
   isSleeping?: boolean;
-  ensureAwake?(): Promise<void | "missing">;
+  ensureAwake?(actorIdentityId?: string): Promise<void | "missing">;
   /** Persist idle-policy timing only after the turn has fully settled. */
   onTurnSettled?(): Promise<void>;
   /** Trusted turn admission, distinct from observational tool activity. */
   prepareNativeTurn?(trigger: ConversationMessage, operationId: string): Promise<void>;
+  /** Final new-execution admission. Unlike tool preparation, rejection is permanent. */
+  authorizeExecution?(actorIdentityId: string): Promise<void>;
   clearNativeTurn?(): void;
 }
 
@@ -932,7 +934,7 @@ export class ConversationRuntimeRelay {
     return { ...base, canSteer: true, targetToken: target.token, triggerSequence: state.activeTrigger?.sequence };
   }
 
-  async steerReviewed(participantId: string, token: string, input: string): Promise<{ state: "accepted" | "not_delivered" | "uncertain"; reason?: "target_stale" | "target_unavailable" }> {
+  async steerReviewed(participantId: string, token: string, input: string, actorIdentityId?: string): Promise<{ state: "accepted" | "not_delivered" | "uncertain"; reason?: "target_stale" | "target_unavailable" }> {
     const target = this.steeringTargets.get(participantId);
     if (!target || target.token !== token) return { state: "not_delivered", reason: "target_stale" };
     const current = await this.steeringEligibility(participantId);
@@ -945,6 +947,13 @@ export class ConversationRuntimeRelay {
         return { state: "not_delivered", reason: "target_stale" };
     } catch { return { state: "not_delivered", reason: "target_unavailable" }; }
     try {
+      if (binding.authorizeExecution) {
+        if (!actorIdentityId) return { state: "not_delivered", reason: "target_unavailable" };
+        try { await binding.authorizeExecution(actorIdentityId); }
+        catch { return { state: "not_delivered", reason: "target_unavailable" }; }
+        if (target.state.stopRequested || this.isCanceling(target.state) || this.quiescing
+          || target.state.activeTrigger?.id !== target.triggerId || binding.sessionId !== target.sessionId) return { state: "not_delivered", reason: "target_stale" };
+      }
       await binding.runtime.steerTurn!(target.sessionId, `conversation:${this.options.conversationId}:${participantId}:${target.triggerId}`, input);
       return { state: "accepted" };
     } catch (error) {
@@ -966,6 +975,10 @@ export class ConversationRuntimeRelay {
     }
     if ((await state.binding.runtime.status(state.binding.sessionId)) !== "working") {
       throw new Error(`Agent is not working: ${participantId}`);
+    }
+    if (state.binding.authorizeExecution) {
+      await state.binding.authorizeExecution(actorId);
+      if (state.stopRequested || this.isCanceling(state) || this.quiescing || !this.isActiveParticipant(participantId)) throw new Error("Agent binding changed");
     }
     await state.binding.runtime.steer(state.binding.sessionId, input);
     await this.options.client.postMessage(this.options.conversationId, {
@@ -1973,7 +1986,7 @@ export class ConversationRuntimeRelay {
     if (state.sleeping || binding.isSleeping) {
       try {
         if (!binding.ensureAwake) throw new Error("Managed Runtime wake is unavailable");
-        if (await binding.ensureAwake() === "missing") throw new MissingManagedSessionError();
+        if (await binding.ensureAwake(trigger.participantId) === "missing") throw new MissingManagedSessionError();
       } catch (error) {
         if (error instanceof MissingManagedSessionError) throw error;
         throw new DeferredWakeError("Managed Runtime wake is pending");
@@ -2083,7 +2096,7 @@ export class ConversationRuntimeRelay {
           if (!binding.verifyLease || !await binding.verifyLease()) throw new FencedTurnError("Agent binding lease was lost");
           // Lease renewal can wait while access or retirement changes. Revalidate
           // trusted linkage/current policy after that I/O, not just before it.
-          // Keep this the last asynchronous admission step before Runtime start.
+          // Seal private authored input before the separate execution admission.
           try {
             if (!binding.prepareAuthoredTurn) throw new Error();
             const admittedInput = await this.awaitRuntime(
@@ -2097,6 +2110,10 @@ export class ConversationRuntimeRelay {
           }
           prompt += `\n\n${authoredInput}`;
         }
+        // Private authored input has its own admission above. Execution policy is a
+        // separate, final admission after preparation; neither is a cached grant.
+        try { if (binding.authorizeExecution) await this.awaitRuntime(binding.authorizeExecution(trigger.participantId), "authorize shared execution", undefined, deadline); }
+        catch { throw new PermanentTurnError("Shared execution is unavailable or not approved"); }
         // Stop closes admission before its asynchronous interruptibility checks finish.
         if (state.stopRequested && !this.isCanceling(state)) throw new FencedTurnError("Agent binding stop requested");
         if (this.isCanceling(state)) {
@@ -2178,6 +2195,13 @@ export class ConversationRuntimeRelay {
         await this.completeCancellation(state, trigger, deadline);
         return;
       }
+      try { if (binding.authorizeExecution) await this.awaitRuntime(binding.authorizeExecution(trigger.participantId), "authorize shared execution", undefined, deadline); }
+      catch { throw new PermanentTurnError("Shared execution is unavailable or not approved"); }
+      if (this.isCanceling(state)) {
+        await this.completeCancellation(state, trigger, deadline);
+        return;
+      }
+      if (state.stopRequested || !this.isActiveParticipant(binding.participantId)) throw new FencedTurnError("Agent binding changed");
       state.runtimeTurnAccepted = true;
       state.delivery?.event("dispatch_requested");
       try {
