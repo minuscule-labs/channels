@@ -555,6 +555,30 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       : undefined;
 
   const timelineReady = !metadata.isLoading && !messages.isLoading && !metadata.error && !messages.error && Boolean(metadata.data);
+  const isTimelineEndVisible = useCallback(() => {
+    const scroll = scrollRef.current;
+    // Consumers check focus at read/delivery time. Keep exposed geometry valid
+    // across a refocus that does not cause a React render.
+    if (!timelineReady || readBlocked || !scroll || !nearEndRef.current) return false;
+    const sequence = messages.data?.at(-1)?.sequence;
+    const viewport = scroll.getBoundingClientRect();
+    // Use the same physical visibility for read acknowledgements and alerts.
+    // A modal can cover a focused timeline without changing its scroll position.
+    // The end marker also covers empty threads and notices after the last message.
+    return [sequence === undefined ? null : scroll.querySelector<HTMLElement>(`[data-message-sequence="${sequence}"]`),
+      scroll.querySelector<HTMLElement>("[data-timeline-end]")].some(element => {
+      if (!element) return false;
+      const rect = element.getBoundingClientRect();
+      const top = Math.max(rect.top, viewport.top, 0), bottom = Math.min(rect.bottom, viewport.bottom, window.innerHeight);
+      if (bottom <= top || rect.width <= 0) return false;
+      const hit = document.elementFromPoint(Math.min(rect.right, window.innerWidth) - Math.min(rect.width / 2, 20), (top + bottom) / 2);
+      return Boolean(hit && element.contains(hit));
+    });
+  }, [messages.data, readBlocked, timelineReady]);
+  const reportView = useCallback((nearEnd = isTimelineEndVisible()) => {
+    window.dispatchEvent(new CustomEvent("minu-conversation-view", { detail: { conversationId, nearEnd } }));
+    return nearEnd;
+  }, [conversationId, isTimelineEndVisible]);
   const searchLauncher = useSearchLauncher();
   // Search always scopes to the parent Conversation, including from a thread.
   const searchScopeId = metadata.data?.thread?.parentConversationId ?? conversationId;
@@ -576,39 +600,21 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     nearEndRef.current = !/^#?message-\d+$/.test(viewHash);
     previousMessageCountRef.current = undefined;
     setUnseenMessages(0);
-    window.dispatchEvent(new CustomEvent("minu-conversation-view", {
-      detail: { conversationId, nearEnd: nearEndRef.current && !readBlocked },
-    }));
+    reportView();
   }, [conversationId]);
 
   const markRead = useCallback(() => {
-    window.dispatchEvent(new CustomEvent("minu-conversation-view", {
-      detail: { conversationId, nearEnd: nearEndRef.current && !readBlocked },
-    }));
+    const viewingEnd = reportView();
     const identityId = currentSession.data?.identityId;
     const sequence = messages.data?.at(-1)?.sequence;
-    if (readBlocked || !scrollRef.current || !identityId || sequence === undefined || document.visibilityState !== "visible"
-      || !document.hasFocus() || !nearEndRef.current || sequence <= requestedReadSequence.current) return;
-    const scroll = scrollRef.current;
-    const viewport = scroll.getBoundingClientRect();
-    // Failure notices can follow the latest message and push it above the
-    // viewport. Seeing the timeline's end also acknowledges that message.
-    const visibleEnd = [scroll.querySelector<HTMLElement>(`[data-message-sequence="${sequence}"]`),
-      scroll.querySelector<HTMLElement>("[data-timeline-end]")].some(element => {
-      if (!element) return false;
-      const rect = element.getBoundingClientRect();
-      const top = Math.max(rect.top, viewport.top, 0), bottom = Math.min(rect.bottom, viewport.bottom, window.innerHeight);
-      if (bottom <= top || rect.width <= 0) return false;
-      const hit = document.elementFromPoint(Math.min(rect.right, window.innerWidth) - Math.min(rect.width / 2, 20), (top + bottom) / 2);
-      return Boolean(hit && element.contains(hit));
-    });
-    if (!visibleEnd) return;
+    if (!viewingEnd || !identityId || sequence === undefined || document.visibilityState !== "visible"
+      || !document.hasFocus() || sequence <= requestedReadSequence.current) return;
     requestedReadSequence.current = sequence;
     void conversations.acknowledgeRead(conversationId, sequence).then(acknowledged => {
       writeReadSequence(optionalLocalStorage, identityId, conversationId, acknowledged);
       window.dispatchEvent(new Event("minu-read-state"));
     }).catch(() => { if (requestedReadSequence.current === sequence) requestedReadSequence.current = 0; });
-  }, [conversationId, currentSession.data?.identityId, messages.data, readBlocked]);
+  }, [conversationId, currentSession.data?.identityId, messages.data, reportView]);
 
   useEffect(() => {
     if (timelineReady && reconciliationVersion > 0) markRead();
@@ -644,15 +650,20 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   }, [conversationId, markRead, scrollToLatest, timelineReady]);
   useEffect(() => {
     const visible = () => markRead();
+    const requestedView = () => reportView();
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("focus", visible);
     window.addEventListener("online", visible);
+    window.addEventListener("minu-conversation-view-request", requestedView);
+    reportView();
     return () => {
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("focus", visible);
       window.removeEventListener("online", visible);
+      window.removeEventListener("minu-conversation-view-request", requestedView);
+      reportView(false);
     };
-  }, [markRead]);
+  }, [markRead, reportView]);
 
   useLayoutEffect(() => {
     if (!timelineReady || messages.isFetching || focusedHash.current === viewHash) return;
@@ -838,13 +849,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               if (nearEndRef.current && layoutChanged) scrollToLatest(scroll);
               else nearEndRef.current = isNearTimelineEnd(scroll);
               scrollLayoutRef.current = { scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight };
-              window.dispatchEvent(new CustomEvent("minu-conversation-view", {
-                detail: { conversationId, nearEnd: nearEndRef.current && !readBlocked },
-              }));
               if (nearEndRef.current) {
                 setUnseenMessages(0);
                 markRead();
-              }
+              } else reportView(false);
             }}
           >
             <div>

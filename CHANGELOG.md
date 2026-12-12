@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in desktop notification banners in Workspace Settings, independently of sound. Coordinate delivery across browser tabs, suppress messages in the active reading pane, and open the exact Conversation or thread reply when clicked. Banners hide message text and require MinuCrew to remain open with a live subscription.
+
 ## 0.0.60
 
 Release overview: [Reliable service lifecycle and optional agent autonomy](docs/releases/v0.0.60.md).

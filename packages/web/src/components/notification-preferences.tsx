@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { NotificationSound } from "../lib/conversation-notifications";
-export const NotificationPreferencesContext = createContext<{ sound: NotificationSound; onSoundChange(sound: NotificationSound): void } | null>(null);
+import { DesktopNotificationSettings } from "./desktop-notification-settings";
+export const NotificationPreferencesContext = createContext<{ identityId: string; sound: NotificationSound; onSoundChange(sound: NotificationSound): void } | null>(null);
 export function NotificationPreferences() {
   const preferences = useContext(NotificationPreferencesContext);
   if (!preferences) return null;
@@ -13,5 +14,6 @@ export function NotificationPreferences() {
         <option value="off">Off</option><option value="mentions">Mentions and agent replies</option><option value="all">All new messages</option>
       </select>
     </label>
+    <DesktopNotificationSettings key={preferences.identityId} identityId={preferences.identityId} />
   </section>;
 }
