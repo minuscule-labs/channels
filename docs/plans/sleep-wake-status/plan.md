@@ -13,3 +13,9 @@ Focused verification covers label/tone policies, the shared status contract, rea
 ## Local validation
 
 Passed control TypeScript build and web type check; 12 focused control sleep/wake/Snooze cases; 16 status-inspection cases; two MCP state cases; the Relay sleeping-attachment fence regression; 20 status-label cases; and one Chromium participant-card reload/transition check with one worker. A final test-only clock refinement also passed its focused held-resume regression. These are focused checks, not a full-suite pass. Required CI remains the integration gate.
+
+## Restart recovery correction
+
+A controller lost during wake could leave an old `sleptAt` value in a persisted `waking` row. Recovery now clears that confirmation in both rollback paths, and every new wake invalidates it before Runtime work begins. A working or otherwise unconfirmed recovered session stays uncertain; only newly verified suspension restores Sleeping.
+
+Both SQLite close/reopen regressions failed on the original implementation and pass after correction: resume rejection, and resume returning while status remains working. The held-resume regression also checks immediate invalidation. Control typecheck, seven focused control cases, two adjacent Relay restore/fence cases, and the unchanged independent review probe passed. Original unaffected UI evidence is reused; new-head required CI remains the integration gate.

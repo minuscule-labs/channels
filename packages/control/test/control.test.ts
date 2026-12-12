@@ -5143,6 +5143,7 @@ test("sleep and wake presentation follows committed transitions without waking s
     const message = await client.postMessage(conversation.id, { participantId: owner.id, body: "@builder continue" });
     await waitUntil(async () => events.some(event => event.action === "agent.session.wake-requested"));
     assert.equal((await state()).state, "waking");
+    assert.equal((await store.getBinding(initial.id))?.sleptAt, undefined, "a new wake invalidates the earlier suspension confirmation immediately");
     assert.equal((await state()).capabilities.stop, false);
     assert.equal(events.some(event => event.action === "agent.session.woken"), false);
     assert.equal(await store.getCursor(conversation.id, agent.id), 0);
@@ -5214,3 +5215,69 @@ test("waking projection requires a committed request and attached work; ambiguou
   assert.equal(await state(), "uncertain");
   assert.equal(probes, 0, "status reads never contact or wake the suspended worker");
 });
+
+for (const recovery of ["resume fails", "resume returns while still working"] as const) {
+  test(`restart invalidates old sleep confirmation when ${recovery}`, async () => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "minu-wake-restart-status-")));
+    const server = await createConversationHttpServer({ port: 0 });
+    const url = localRelayLibSqlUrl(join(directory, "relay.db"));
+    let store = await DrizzleLibSqlRelayStorage.open({ url });
+    const runtime = new OwnerScopedRuntimeFake();
+    let host: LocalAgentHost | undefined;
+    let recovered: LocalAgentHost | undefined;
+    try {
+      const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
+      const owner = await client.createIdentity({ type: "human", displayName: "Owner" });
+      const agent = await client.createIdentity({ type: "agent", displayName: "Builder" });
+      const workspace = await client.createWorkspace({ slug: "wake-restart", name: "Wake Restart" });
+      await client.addWorkspaceMember(workspace.id, { identityId: owner.id, mentionHandle: "owner", accessRole: "owner" });
+      await client.addWorkspaceMember(workspace.id, { identityId: agent.id, mentionHandle: "builder" });
+      const conversation = await client.createConversation({ workspaceId: workspace.id, name: "wake-restart", participantIds: [owner.id, agent.id] });
+      const configuration = new LocalAgentHostConfiguration({ client, store, runtimes: { managed: runtime } });
+      await configuration.updateWorkspaceConfiguration(workspace.id, owner.id, { rootUri: directory });
+      await configuration.updateWorkspaceAgentConfiguration(workspace.id, agent.id, owner.id, { runtimeAdapter: "managed", modelProvider: "openai", modelId: "gpt-managed" });
+      host = new LocalAgentHost({ client, store, runtimes: { managed: runtime } });
+      await host.startConversationAgent(conversation.id, agent.id, owner.id);
+      const initial = (await store.listConversationBindings(conversation.id))[0]!;
+      const timestamp = new Date().toISOString();
+      await runtime.suspend(initial.runtimeSessionId, initial.runtimeOwnerId!);
+      assert.ok(await store.updateBindingState(initial.id, initial.generation, initial.leaseOwner!, "sleeping",
+        timestamp, timestamp, "connected", { sleptAt: timestamp, wakeRequestedAt: null }));
+      // A previous-version controller can leave a stale sleep timestamp in a persisted waking row.
+      assert.ok(await store.updateBindingState(initial.id, initial.generation, initial.leaseOwner!, "waking",
+        timestamp, timestamp, "sleeping", { wakeRequestedAt: timestamp }));
+      runtime.setStatus(initial.runtimeSessionId, "working");
+      await host.close(); host = undefined;
+      await store.close();
+      store = await DrizzleLibSqlRelayStorage.open({ url });
+      runtime.resume = async (id, ownerId) => {
+        if (recovery === "resume fails") throw new Error("PRIVATE_RECOVERY_FAILURE");
+        return { id, ownerId };
+      };
+      const events: LocalControlAuditEvent[] = [];
+      recovered = new LocalAgentHost({ client, store, runtimes: { managed: runtime }, idleSleepCheckIntervalMs: 5,
+        onAudit: event => events.push(event) });
+      await recovered.restore();
+      await waitUntil(async () => recovered?.agentWorkSnapshot(conversation.id, agent.id)?.queuedTurnsExact === true);
+      const control = new LocalControlService({ conversations: client, bindings: store, runtimes: { managed: runtime }, lifecycle: recovered });
+      const state = async () => (await control.listConversationAgents(conversation.id)).agents.find(item => item.identityId === agent.id)!.state;
+      const restored = await store.getBinding(initial.id);
+      assert.equal(await runtime.status(initial.runtimeSessionId), "working");
+      assert.equal(restored?.state, "sleeping", "the conservative admission fence remains in place");
+      assert.equal(await state(), "uncertain", "a working native session cannot inherit a Sleeping label from an earlier suspension");
+      assert.equal(restored?.sleptAt, undefined);
+      assert.equal(events.some(event => event.action === "agent.session.slept" || event.action === "agent.session.woken"), false);
+      assert.equal(await store.getCursor(conversation.id, agent.id), 0);
+      assert.equal(runtime.suspensionAttempts.length, 1, "reconciliation never suspends the active worker");
+
+      runtime.setStatus(initial.runtimeSessionId, "idle");
+      await waitUntil(async () => (await store.getBinding(initial.id))?.sleptAt !== undefined);
+      assert.equal(await state(), "sleeping", "only a newly verified suspension restores Sleeping");
+      assert.equal(events.filter(event => event.action === "agent.session.slept").length, 1);
+    } finally {
+      await host?.close(); await recovered?.close();
+      await store.close(); await server.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}

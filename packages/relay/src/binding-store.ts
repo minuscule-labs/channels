@@ -1881,7 +1881,7 @@ export async function restoreConversationBindings(
             leased.lastVerifiedAt,
             now().toISOString(),
             "waking",
-            { wakeRequestedAt: null },
+            { sleptAt: null, wakeRequestedAt: null },
           );
           if (!sleeping) {
             outcomes.set(leased.id, "runtime_uncertain");
@@ -1928,7 +1928,7 @@ export async function restoreConversationBindings(
         leased.lastVerifiedAt,
         verifiedAt,
         "waking",
-        { wakeRequestedAt: null },
+        { sleptAt: null, wakeRequestedAt: null },
       );
       if (!sleeping) {
         outcomes.set(leased.id, "runtime_uncertain");
@@ -2026,7 +2026,8 @@ export async function restoreConversationBindings(
           latest.lastVerifiedAt,
           requestedAt,
           latest.state,
-          { wakeRequestedAt: latest.wakeRequestedAt ?? requestedAt },
+          // A prior suspend no longer proves the session is asleep once wake starts.
+          { sleptAt: null, wakeRequestedAt: latest.wakeRequestedAt ?? requestedAt },
         );
         if (!waking) throw new Error("Managed binding lease changed before wake");
         const notify = (record: ConversationAgentBindingRecord, phase: "requested" | "succeeded" | "failed") => {
