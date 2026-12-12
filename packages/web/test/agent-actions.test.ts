@@ -59,6 +59,55 @@ describe("participant request reconciliation", () => {
     expect(JSON.stringify(f.changes)).not.toContain("PRIVATE");
   });
 
+  test.each(["replace-all", "replace-all-fresh"] as const)("lost %s acceptance preserves exact mode, blocks competing work and reconciles by original receipt", async action => {
+    const f = setup();
+    const submit = f.api.submitAgentAction.getMockImplementation()!;
+    f.api.submitAgentAction.mockImplementation(async (...args) => { await submit(...args); throw new TypeError("PRIVATE_PROXY_ERROR"); });
+    await expect(f.requests.submit(action)).rejects.toThrow("unconfirmed");
+    const accepted = [...f.receipts.values()][0]!;
+    await expect(f.requests.submit("replace-fresh", "other")).rejects.toThrow("pending");
+    expect(f.latest[0]!.action).toBe(action);
+    f.receipts.set(accepted.requestId, { ...accepted, state: "succeeded", completedAt: Date.now(), results: [
+      { identityId: "builder", outcome: "started" }, { identityId: "other", outcome: "skipped", reason: "uncertain" },
+    ] });
+    await f.requests.refresh();
+    expect(f.latest[0]).toMatchObject({ action, requestId: accepted.requestId, state: "succeeded" });
+    expect(f.latest[0]!.results).toHaveLength(2);
+    expect(f.api.submitAgentAction).toHaveBeenCalledOnce();
+    expect(f.api.agentAction.mock.calls.every(([, id]) => id === accepted.requestId)).toBe(true);
+    f.requests.dispose();
+  });
+
+  test("a bulk replacement with uncertain targets cannot be repeated, but a known failed target can be retried alone", async () => {
+    const f = setup();
+    await f.requests.submit("replace-all-fresh");
+    const original = f.latest[0]!;
+    f.receipts.set(original.requestId, { ...original, state: "succeeded", completedAt: Date.now(), results: [
+      { identityId: "builder", outcome: "failed", reason: "unavailable" },
+      { identityId: "other", outcome: "skipped", reason: "uncertain" },
+    ] });
+    await f.requests.refresh();
+    await expect(f.requests.submit("replace-all")).rejects.toThrow("Inspect");
+    await expect(f.requests.submit("replace-all-fresh")).rejects.toThrow("Inspect");
+    expect(f.api.submitAgentAction).toHaveBeenCalledOnce();
+    await f.requests.submit("replace-fresh", "builder");
+    expect(f.api.submitAgentAction).toHaveBeenCalledTimes(2);
+    expect(f.latest.find(action => action.requestId === original.requestId)?.results).toHaveLength(2);
+    f.requests.dispose();
+  });
+
+  test("an expired or missing bulk receipt cannot authorize a new whole-group replacement", async () => {
+    const f = setup();
+    await f.requests.submit("replace-all");
+    f.receipts.clear();
+    await f.requests.refresh();
+    expect(f.latest[0]!.state).toBe("unconfirmed");
+    expect(f.latest[0]!.completedAt).toBeDefined();
+    await expect(f.requests.submit("replace-all-fresh")).rejects.toThrow("Inspect");
+    expect(f.api.submitAgentAction).toHaveBeenCalledOnce();
+    f.requests.dispose();
+  });
+
   test("one participant does not block another, but a second intent or bulk action cannot queue behind it", async () => {
     const f = setup();
     await f.requests.submit("stop", "builder");

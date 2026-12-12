@@ -1,3 +1,5 @@
+import { publicSessionMarker, SESSION_MARKER_RETENTION, type SessionMarkerRecord, type SessionMarkerIntent, type SessionMarkerEffect, type SessionMarkerContext,
+  type SessionMarkerActivation, type SessionMarkerQuery } from "@minu/channels-relay";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES, validateImageBytes } from "@minu/channels-core/image-validation";
 import { ConversationClient } from "@minu/channels-core/client";
 import type { ConversationMessage, ConversationMetadata, Participant } from "@minu/channels-core";
@@ -109,6 +111,8 @@ interface BulkLifecycleTarget {
 }
 
 interface BulkDiagnosticContext {
+  markerGroup?: { id: string; afterSequence: number };
+  skipSessionMarker?: boolean;
   parentOperationId?: string;
   operation?: RecordedOperation;
   outcome?: Exclude<DiagnosticOutcome, "pending">;
@@ -145,6 +149,8 @@ export interface LocalAgentHostDiagnosticEvent {
 
 const HANDOFF_SOURCE_TOKEN_LIMIT = 40_000;
 const HANDOFF_GENERATION_TIMEOUT_MS = 30_000;
+const SESSION_MARKER_TIMEOUT_MS = 500;
+const SESSION_MARKER_CONCURRENCY = 3;
 
 function actionFailure(error: unknown, mutationStarted: boolean): unknown {
   return mutationStarted && error instanceof LocalConfigurationRequestError
@@ -364,6 +370,8 @@ function publicConversationHandoffSource(
 }
 
 export class LocalAgentHost {
+  private readonly sessionMarkerEpoch = randomUUID();
+  private sessionMarkerObservations = 0;
   private readonly directory: LocalRelayDirectory;
   private readonly now: () => Date;
   private readonly leaseOwner: string;
@@ -832,6 +840,7 @@ export class LocalAgentHost {
       return await this.exclusive(key, async () => {
       let observation: RecordedOperation | undefined;
       let mutationStarted = false;
+      let marker: SessionMarkerRecord | undefined;
       try {
         if (this.closed || this.quiescing) throw new LocalConfigurationRequestError("Agent host is unavailable", 409, "unavailable");
         await this.assertConversationAdmission(conversationId);
@@ -899,6 +908,7 @@ export class LocalAgentHost {
           if (contextMode === "fresh") throw new LocalConfigurationRequestError("Use Fresh session replacement for a stopped agent", 409, "unavailable");
           mutationStarted = true;
           observation = this.observeLifecycle(conversation.workspaceId, conversationId, agentIdentityId, "resume", existingBindings[0], undefined, diagnostic);
+          if (!initialMessageId) marker = await this.beginSessionMarker(conversation.workspaceId, conversationId, agentIdentityId, actorIdentityId, "resume", diagnostic);
           observation?.event("resume_requested", "started");
           const result = await this.attachBinding(conversationId, existingBindings[0].id, true);
           if (result !== "attached") {
@@ -921,6 +931,7 @@ export class LocalAgentHost {
           observation?.event("route_attached", "confirmed");
           observation?.requestFinished("handler_returned");
           observation?.finish("succeeded");
+          await this.settleSessionMarker(marker, "confirmed", "resumed");
           return;
         }
         if (existingBindings.length > 0) {
@@ -951,6 +962,7 @@ export class LocalAgentHost {
         const authored = await this.authoredLaunchContext(conversation, agentConfig);
         const runtimeOwnerId = await this.options.store.getOrCreateRuntimeOwnerId();
         observation = this.observeLifecycle(conversation.workspaceId, conversationId, agentIdentityId, "start", undefined, undefined, diagnostic);
+        if (!initialMessageId) marker = await this.beginSessionMarker(conversation.workspaceId, conversationId, agentIdentityId, actorIdentityId, contextMode === "fresh" ? "fresh" : "start", diagnostic);
         let session: ManagedRuntimeSession | undefined;
         let sessionOwnerId: string | undefined;
         let bindingId: string | undefined;
@@ -1001,6 +1013,8 @@ export class LocalAgentHost {
             authoredContext: authored.snapshot,
             nativeTaskToolVersion: sessionOwnerId && runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
             origin: "started",
+            sessionMarker: this.sessionMarkerActivation(marker, contextMode === "fresh" ? "fresh" : "new_session",
+              contextMode === "fresh" ? "excluded" : conversation.thread?.context.length ? "included" : "available"),
           });
           bindingId = binding.id;
           observation?.correlate({ targetBinding: { id: binding.id, generation: binding.generation } });
@@ -1054,7 +1068,9 @@ export class LocalAgentHost {
         });
         observation?.requestFinished("handler_returned");
         observation?.finish("succeeded");
+        await this.settleSessionMarker(marker, "confirmed");
       } catch (error) {
+        await this.settleSessionMarker(marker, mutationStarted ? "unconfirmed" : "failed");
         observation?.requestFinished("handler_failed");
         observation?.finish("unknown");
         const conversation = await this.options.client.getConversation(conversationId).catch(() => undefined);
@@ -1092,6 +1108,7 @@ export class LocalAgentHost {
       let sessionOwnerId: string | undefined;
       let runtime: (AgentRuntimePort & LocalManagedRuntimePort & Required<Pick<LocalManagedRuntimePort, "start">>) | undefined;
       let committed = false;
+      let marker: SessionMarkerRecord | undefined;
       let mutationStarted = false;
       let observation: RecordedOperation | undefined;
       let previousBinding: ConversationAgentBindingRecord | undefined;
@@ -1129,6 +1146,7 @@ export class LocalAgentHost {
         await this.assertBindingsIdle([previous], previous.id);
         const authored = await this.authoredLaunchContext(context.conversation, context.agentConfig);
         observation = this.observeLifecycle(workspaceId, conversationId, agentIdentityId, contextMode === "fresh" ? "replace_fresh" : "replace", previous, undefined, diagnostic);
+        marker = await this.beginSessionMarker(workspaceId, conversationId, agentIdentityId, actorIdentityId, contextMode === "fresh" ? "fresh" : "replace", diagnostic);
         mutationStarted = true;
         // Fence the old route durably before selecting the activation boundary. A
         // failed launch stays fenced and can be resolved by explicit replacement.
@@ -1198,6 +1216,8 @@ export class LocalAgentHost {
           authoredContext: authored.snapshot,
           nativeTaskToolVersion: sessionOwnerId && runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
           origin: "started",
+          sessionMarker: this.sessionMarkerActivation(marker, contextMode === "fresh" ? "fresh" : "new_session",
+            contextMode === "fresh" ? "excluded" : handoffBrief || context.conversation.thread?.context.length ? "included" : "available", Boolean(handoffBrief)),
         });
         committed = true;
         observation?.correlate({ targetBinding: { id: replaced.id, generation: replaced.generation } });
@@ -1244,7 +1264,9 @@ export class LocalAgentHost {
         });
         observation?.requestFinished("handler_returned");
         observation?.finish("succeeded");
+        await this.settleSessionMarker(marker, "confirmed");
       } catch (error) {
+        await this.settleSessionMarker(marker, mutationStarted ? "unconfirmed" : "failed");
         observation?.requestFinished("handler_failed");
         observation?.finish("unknown");
         if (!committed && session) {
@@ -1324,6 +1346,7 @@ export class LocalAgentHost {
       let workspaceId: string | undefined;
       let observation: RecordedOperation | undefined;
       let mutationStarted = false;
+      let marker: SessionMarkerRecord | undefined;
       try {
         if (this.closed || this.quiescing) throw new LocalConfigurationRequestError("Agent host is unavailable", 409, "unavailable");
         await this.assertConversationAdmission(conversationId);
@@ -1342,10 +1365,10 @@ export class LocalAgentHost {
           throw new LocalConfigurationRequestError("Agent session is already connected", 409, "unavailable");
         }
         observation = this.observeLifecycle(workspaceId, conversationId, agentIdentityId, "reconnect", binding);
+        marker = await this.beginSessionMarker(workspaceId, conversationId, agentIdentityId, actorIdentityId, "reconnect");
         mutationStarted = true;
-        if (binding.state === "offline" && binding.runtimeOwnerId) {
-          await this.resumeManagedBinding(binding, observation);
-        }
+        const resumed = binding.state === "offline" && binding.runtimeOwnerId
+          ? await this.resumeManagedBinding(binding, observation) : false;
         const result = await this.attachBinding(conversationId, binding.id);
         if (result !== "attached") {
           observation?.event("resume_requested", "failed", { reasonCode: resumeFailureReason(result) });
@@ -1359,6 +1382,7 @@ export class LocalAgentHost {
         observation?.event("route_attached", "confirmed");
         observation?.requestFinished("handler_returned");
         observation?.finish("succeeded");
+        await this.settleSessionMarker(marker, "confirmed", resumed ? "resumed" : "reconnected");
         this.audit({
           action: "agent.session.reconnected",
           outcome: "accepted",
@@ -1368,6 +1392,7 @@ export class LocalAgentHost {
           targetIdentityId: agentIdentityId,
         });
       } catch (error) {
+        await this.settleSessionMarker(marker, mutationStarted ? "unconfirmed" : "failed");
         observation?.requestFinished("handler_failed");
         observation?.finish("unknown");
         this.audit({
@@ -1436,6 +1461,97 @@ export class LocalAgentHost {
         );
       }
     });
+  }
+
+  /** Optional history must not indefinitely delay lifecycle authority. An operation
+   * that ignores cancellation keeps its slot until physical settlement. */
+  private async observeSessionMarker<T>(operation: (signal: AbortSignal) => Promise<T>, message: string): Promise<T | undefined> {
+    if (this.sessionMarkerObservations >= SESSION_MARKER_CONCURRENCY) return undefined;
+    this.sessionMarkerObservations++;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const task = Promise.resolve().then(() => operation(controller.signal)).catch(() => {
+      if (!controller.signal.aborted) this.reportSessionMarkerError(message);
+      return undefined;
+    }).finally(() => { this.sessionMarkerObservations--; });
+    try {
+      return await Promise.race([task, new Promise<undefined>(resolve => {
+        timer = setTimeout(() => {
+          controller.abort();
+          this.reportSessionMarkerError(message);
+          resolve(undefined);
+        }, SESSION_MARKER_TIMEOUT_MS);
+        timer.unref();
+      })]);
+    } finally { if (timer) clearTimeout(timer); }
+  }
+
+  private async beginSessionMarker(workspaceId: string, conversationId: string, participantId: string,
+    actorIdentityId: string, intent: SessionMarkerIntent, diagnostic?: BulkDiagnosticContext): Promise<SessionMarkerRecord | undefined> {
+    if (diagnostic?.skipSessionMarker) return undefined;
+    return this.observeSessionMarker(async signal => {
+      const afterSequence = diagnostic?.markerGroup?.afterSequence ?? (await this.options.client.listMessages(conversationId,
+        { beforeSequence: Number.MAX_SAFE_INTEGER, limit: 1, signal })).at(-1)?.sequence ?? 0;
+      signal.throwIfAborted();
+      const requestedAt = this.now().toISOString();
+      const record: SessionMarkerRecord = { id: randomUUID(), epoch: this.sessionMarkerEpoch, workspaceId, conversationId, participantId,
+        actorIdentityId, intent, outcome: "pending", afterSequence, requestedAt, updatedAt: requestedAt, groupId: diagnostic?.markerGroup?.id };
+      await this.options.store.putSessionMarker(record);
+      if (signal.aborted) {
+        // An insert cannot be assumed canceled/rolled back. This intent was never
+        // handed to the lifecycle path, so it has no verified completion proof.
+        await this.options.store.finishSessionMarker(record.id, record.epoch, { outcome: "unconfirmed", updatedAt: this.now().toISOString() });
+        return undefined;
+      }
+      return record;
+    }, "Session update recording unavailable");
+  }
+
+  private reportSessionMarkerError(message: string) {
+    try { this.options.onError?.(new Error(message)); } catch { /* Observability is not lifecycle authority. */ }
+  }
+
+  private sessionMarkerActivation(record: SessionMarkerRecord | undefined, effect: SessionMarkerActivation["effect"],
+    context: SessionMarkerContext, generatedBriefIncluded = false): SessionMarkerActivation | undefined {
+    return record ? { id: record.id, epoch: record.epoch, effect, context, generatedBriefIncluded } : undefined;
+  }
+
+  private async settleSessionMarker(record: SessionMarkerRecord | undefined, outcome: "confirmed" | "failed" | "unconfirmed", effect?: SessionMarkerEffect) {
+    if (!record) return;
+    await this.observeSessionMarker(() => this.options.store.finishSessionMarker(record.id, record.epoch,
+      { outcome, effect, updatedAt: this.now().toISOString() }), "Session update completion unavailable");
+  }
+
+  async listConversationSessionMarkers(conversationId: string, actorIdentityId: string, query: SessionMarkerQuery) {
+    await this.authorizeTurnFailureAccess(conversationId, actorIdentityId);
+    let page = await this.options.store.listSessionMarkers(conversationId, query).catch(() => {
+      throw new LocalConfigurationRequestError("Session updates unavailable", 409, "unavailable");
+    });
+    // Repair missed publication only from this exact new activation's durable
+    // verified binding. Never infer a resume/compaction from status or token usage.
+    let reconciled = false;
+    for (const record of page.records) {
+      if (record.outcome !== "pending" || record.epoch === this.sessionMarkerEpoch || !record.activation) continue;
+      const proof = record.activation;
+      const binding = await this.options.store.getBinding(proof.bindingId);
+      if (binding?.id === proof.bindingId && binding.generation === proof.generation && binding.state === "connected" && binding.lastVerifiedAt
+        && binding.workspaceId === record.workspaceId && binding.conversationId === record.conversationId && binding.agentIdentityId === record.participantId) {
+        try {
+          await this.options.store.finishSessionMarker(record.id, record.epoch, { outcome: "confirmed", effect: proof.effect, updatedAt: binding.lastVerifiedAt });
+          reconciled = true;
+        } catch { this.reportSessionMarkerError("Session update reconciliation unavailable"); }
+      }
+    }
+    if (reconciled) page = await this.options.store.listSessionMarkers(conversationId, query);
+    // Recheck inherited thread/Conversation access after asynchronous reads.
+    const { conversation } = await this.authorizeTurnFailureAccess(conversationId, actorIdentityId);
+    const markers = page.records.flatMap(record => {
+      if (record.workspaceId !== conversation.workspaceId || record.conversationId !== conversationId
+        || !conversation.participants.some(participant => participant.id === record.participantId && participant.status !== "disabled")) return [];
+      try { return [publicSessionMarker(record, this.sessionMarkerEpoch)]; } catch { return []; }
+    });
+    return { protocolVersion: LOCAL_CONTROL_PROTOCOL_VERSION, conversationId, markers, nextCursor: page.next ? JSON.stringify(page.next) : undefined,
+      coverage: { explicitActions: true as const, automaticTransitions: false as const, compaction: false as const, retentionLimit: SESSION_MARKER_RETENTION } };
   }
 
   async listConversationTurnFailures(
@@ -1572,6 +1688,8 @@ export class LocalAgentHost {
       let observation: RecordedOperation | undefined;
       let workspaceId: string | undefined;
       let fenced = false;
+      let marker: SessionMarkerRecord | undefined;
+      let replaced = false;
       // A retired route may still release its delivery lease while recovery is stopping its worker.
       const recoveryLeaseOwner = `recovery:${randomUUID()}`;
       let recovery: ConversationAgentBindingRecord | undefined;
@@ -1593,6 +1711,7 @@ export class LocalAgentHost {
           throw new LocalConfigurationRequestError("Owner-scoped Runtime recovery is unavailable", 409, "unavailable");
         }
         observation = this.observeLifecycle(workspaceId, conversationId, agentIdentityId, restart ? "runtime_restart" : "runtime_stop", target);
+        marker = await this.beginSessionMarker(workspaceId, conversationId, agentIdentityId, actorIdentityId, restart ? "restart" : "stop");
         observation?.event("delivery_fenced", "started");
         const leaseDurationMs = this.options.bindingLeaseDurationMs ?? 30_000;
         const startedAt = this.now();
@@ -1650,7 +1769,8 @@ export class LocalAgentHost {
             await this.withTimeout(runtime.forceStopManaged(target.runtimeSessionId, target.runtimeOwnerId), 90_000, "Runtime shutdown timed out");
             observation?.event("runtime_verified", "confirmed");
             await assertRecovery();
-            await this.replaceStoppedSession(conversationId, agentIdentityId, actorIdentityId, recovery, observation);
+            await this.replaceStoppedSession(conversationId, agentIdentityId, actorIdentityId, recovery, observation, marker);
+            replaced = true;
           } else {
             await this.baseContext(conversationId, agentIdentityId, actorIdentityId);
             await this.assertConversationAdmission(conversationId);
@@ -1670,9 +1790,11 @@ export class LocalAgentHost {
         }
         observation?.requestFinished("handler_returned");
         observation?.finish("succeeded");
+        await this.settleSessionMarker(marker, "confirmed", restart ? replaced ? "recovered" : "resumed" : "stopped");
         this.audit({ action: restart ? "agent.runtime.restarted" : "agent.runtime.stopped", outcome: "accepted",
           actorIdentityId, workspaceId, conversationId, targetIdentityId: agentIdentityId });
       } catch (error) {
+        await this.settleSessionMarker(marker, fenced ? "unconfirmed" : "failed");
         observation?.requestFinished("handler_failed");
         observation?.finish(fenced ? "unknown" : "failed");
         this.audit({ action: restart ? "agent.runtime.restarted" : "agent.runtime.stopped", outcome: "rejected",
@@ -1728,6 +1850,7 @@ export class LocalAgentHost {
     actorIdentityId: string,
     previous: ConversationAgentBindingRecord,
     observation?: RecordedOperation,
+    marker?: SessionMarkerRecord,
   ): Promise<void> {
     const context = await this.configuredContext(conversationId, agentIdentityId, actorIdentityId);
     await this.assertConversationAdmission(conversationId);
@@ -1795,6 +1918,8 @@ export class LocalAgentHost {
         runtimeOwnerId: started.runtimeOwnerId, conversationSequenceAtActivation: sequence,
         contextMode: activation.contextMode, authoredContext: authored.snapshot,
         origin: "started", recoveryLeaseOwner: previous.leaseOwner,
+        sessionMarker: this.sessionMarkerActivation(marker, "recovered", handoff ? "included" : activation.contextMode === "fresh" ? "excluded"
+          : context.conversation.thread?.context.length ? "included" : "available"),
         nativeTaskToolVersion: context.runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
       });
       committed = true;
@@ -1835,6 +1960,7 @@ export class LocalAgentHost {
     return this.exclusive(this.bindingKey(conversationId, agentIdentityId), async () => {
       let workspaceId: string | undefined;
       let committed = false;
+      let marker: SessionMarkerRecord | undefined;
       let stopFenceAttempted = false;
       let interruptionConfirmed = false;
       let stopTarget: ConversationAgentBindingRecord | undefined;
@@ -1865,6 +1991,7 @@ export class LocalAgentHost {
           throw new LocalConfigurationRequestError("Agent Conversation session is already stopped", 409, "unavailable");
         }
         observation = this.observeLifecycle(workspaceId, conversationId, agentIdentityId, "stop", target, undefined, diagnostic);
+        marker = await this.beginSessionMarker(workspaceId, conversationId, agentIdentityId, actorIdentityId, "pause", diagnostic);
         observation?.event("delivery_fenced", "started");
         // An explicit Stop retry can reuse its existing durable fence. Never
         // reacquire a delivery lease, resume the Runtime, or change generation.
@@ -1916,6 +2043,7 @@ export class LocalAgentHost {
         });
         observation?.requestFinished("handler_returned");
         observation?.finish("succeeded");
+        await this.settleSessionMarker(marker, "confirmed", "paused");
         this.audit({
           action: "agent.session.stopped",
           outcome: "accepted",
@@ -1925,6 +2053,7 @@ export class LocalAgentHost {
           targetIdentityId: agentIdentityId,
         });
       } catch (error) {
+        await this.settleSessionMarker(marker, committed ? "confirmed" : stopFenceAttempted ? "unconfirmed" : "failed", committed ? "paused" : undefined);
         this.audit({
           action: "agent.session.stopped",
           outcome: committed ? "accepted" : "rejected",
@@ -2403,13 +2532,16 @@ export class LocalAgentHost {
     const itemAction = action === "replace" ? "agent.session.bulk-replaced" : action === "start" ? "agent.session.bulk-started" : "agent.session.bulk-stopped";
     try {
       const targets = await this.bulkTargets(conversationId, actorIdentityId);
+      const markerHead = await this.observeSessionMarker(signal => this.options.client.listMessages(conversationId,
+        { beforeSequence: Number.MAX_SAFE_INTEGER, limit: 1, signal }), "Session update group recording unavailable");
+      const markerGroup = markerHead ? { id: randomUUID(), afterSequence: markerHead.at(-1)?.sequence ?? 0 } : undefined;
       workspaceId = targets.workspaceId;
       // The aggregate is scoped to its initiating human; children retain each target's scope.
       observation = this.observeLifecycle(workspaceId, conversationId, actorIdentityId, action === "replace" ? contextMode === "fresh" ? "bulk_replace_fresh" : "bulk_replace" : action === "start" ? "bulk_start" : "bulk_stop");
       progress.targets = targets.targets.length;
       observation?.bulkProgress(progress);
       const results = await this.mapBounded(targets.targets, 3, async (target) => {
-        const diagnostic: BulkDiagnosticContext = { parentOperationId: observation?.operationId };
+        const diagnostic: BulkDiagnosticContext = { parentOperationId: observation?.operationId, markerGroup, skipSessionMarker: !markerGroup };
         let result: LocalBulkAgentLifecycleResult;
         try {
           result = action === "replace"

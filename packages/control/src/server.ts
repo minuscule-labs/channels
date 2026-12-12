@@ -1,3 +1,5 @@
+import { validateSessionMarkerQuery, type SessionMarkerQuery } from "@minu/channels-relay";
+import type { LocalConversationSessionMarkers } from "./contracts.ts";
 import { handleSurfaceHttp, type WorkSurfaceHost } from "./browser-http.ts";
 import { createSurfaceSockets } from "./terminal-websocket.ts";
 import { AGENT_THREAD_CREATE_PATH, type AgentThreadCreates } from "./agent-threads.ts";
@@ -231,6 +233,7 @@ export interface LocalControlAgentLifecyclePort {
     agentIdentityId: string,
     actorIdentityId: string,
   ): Promise<void>;
+  listConversationSessionMarkers?(conversationId: string, actorIdentityId: string, query: SessionMarkerQuery): Promise<LocalConversationSessionMarkers>;
   listConversationTurnFailures?(
     conversationId: string,
     actorIdentityId: string,
@@ -589,6 +592,7 @@ export class LocalControlService {
         agentBulkStop: Boolean(this.options.lifecycle?.available && this.options.lifecycle.stopAllConversationAgents),
         agentBulkReplace: Boolean(this.options.lifecycle?.available && this.options.lifecycle.replaceAllConversationAgents),
         agentBulkFresh: Boolean(this.options.lifecycle?.available && this.options.lifecycle.replaceAllConversationAgents),
+        sessionLifecycleMarkers: Boolean(this.options.lifecycle?.listConversationSessionMarkers),
         steer: false,
         interrupt: Boolean(this.options.lifecycle?.available),
         reconnect: Boolean(this.options.lifecycle?.available && this.options.lifecycle.reconnectConversationAgent),
@@ -1071,6 +1075,11 @@ export class LocalControlService {
   ): Promise<LocalConversationAgent> {
     await this.runLegacyAgentAction(conversationId, actorIdentityId, "cancel", identityId);
     return this.conversationAgent(conversationId, identityId);
+  }
+
+  async listConversationSessionMarkers(conversationId: string, actorIdentityId: string, query: SessionMarkerQuery): Promise<LocalConversationSessionMarkers> {
+    if (!this.options.lifecycle?.listConversationSessionMarkers) throw new LocalConfigurationRequestError("Session updates unavailable", 404, "unavailable");
+    return this.options.lifecycle.listConversationSessionMarkers(conversationId, actorIdentityId, query);
   }
 
   async listConversationTurnFailures(
@@ -1988,6 +1997,30 @@ export async function createLocalControlHttpServer(
         if (!fresh || fresh.scope !== browserSession.scope || fresh.identityId !== browserSession.identityId) {
           json(response, 401, { error: "Local browser session required" }, origin);
           return;
+        }
+        json(response, 200, value, origin);
+        return;
+      }
+      const sessionMarkersMatch = path.match(/^\/local\/conversations\/([^/]+)\/session-markers$/);
+      if (sessionMarkersMatch && browserSession && request.method === "GET") {
+        let query: SessionMarkerQuery;
+        try {
+          const number = (key: string, fallback: number) => {
+            const value = url.searchParams.get(key);
+            return value === null ? fallback : /^\d{1,16}$/.test(value) ? Number(value) : NaN;
+          };
+          if ([...url.searchParams.keys()].some(key => !["fromSequence", "throughSequence", "limit", "cursor"].includes(key)
+            || url.searchParams.getAll(key).length > 1)) throw new Error();
+          const cursor = url.searchParams.get("cursor");
+          if (cursor !== null && (cursor.length === 0 || cursor.length > 256)) throw new Error();
+          query = { fromSequence: number("fromSequence", 0), throughSequence: number("throughSequence", Number.MAX_SAFE_INTEGER),
+            limit: number("limit", 100), before: cursor ? JSON.parse(cursor) : undefined };
+          validateSessionMarkerQuery(query);
+        } catch { json(response, 400, { error: "Invalid session update window" }, origin); return; }
+        const value = await options.service.listConversationSessionMarkers(decodeURIComponent(sessionMarkersMatch[1]!), browserSession.identityId, query);
+        const fresh = options.browserSessions?.authenticate(request.headers.cookie);
+        if (!fresh || fresh.scope !== browserSession.scope || fresh.identityId !== browserSession.identityId) {
+          json(response, 401, { error: "Local browser session required" }, origin); return;
         }
         json(response, 200, value, origin);
         return;

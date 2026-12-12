@@ -11,7 +11,7 @@ import { InMemoryRelayBindingStore, type ManagedRuntimeSessionSummary } from "@m
 import { DiagnosticJournal, DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "@minu/channels-relay-storage-drizzle";
 import { LocalAgentHost, type ManagedRuntimeStartConfig } from "../src/agent-host.ts";
 import { LocalAgentHostConfiguration, LocalConfigurationRequestError } from "../src/configuration.ts";
-import { LocalControlService } from "../src/server.ts";
+import { LocalControlService, LocalControlBrowserSessions, createLocalControlHttpServer } from "../src/server.ts";
 import { DiagnosticRecorder } from "../src/diagnostics-recorder.ts";
 import { createLocalControlDaemon } from "../src/daemon.ts";
 import type { LifecycleDiagnostics } from "../src/lifecycle-diagnostics.ts";
@@ -1429,4 +1429,327 @@ for (const persistent of [false, true]) test(`an explicit Stop retry verifies th
     assert.equal(f.runtime.interrupts, 2);
     assert.equal(f.host.isAttached(f.conversation.id, f.agent.id), false);
   } finally { await f.close(); await rm(databaseDirectory, { recursive: true, force: true }); }
+});
+
+const sessionMarkerWindow = { fromSequence: 0, throughSequence: Number.MAX_SAFE_INTEGER, limit: 100 };
+test("session marker deadline aborts stalled history before Runtime Stop and rejects late recording", async () => {
+  const f = await fixture(), held = gate(), returned = gate();
+  const list = f.client.listMessages.bind(f.client);
+  let stopping: Promise<void> | undefined, signal: AbortSignal | undefined, inserts = 0;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const put = f.store.putSessionMarker.bind(f.store);
+    f.store.putSessionMarker = async record => { inserts++; await put(record); };
+    f.client.listMessages = async (id, options = {}) => {
+      if (options.limit === 1) {
+        signal = options.signal;
+        await held.promise; // Deliberately ignores cancellation to exercise the late-result guard.
+        returned.release();
+      }
+      return list(id, { ...options, signal: undefined });
+    };
+    stopping = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    await until(() => f.runtime.forceStops.length === 1);
+    assert.equal(signal?.aborted, true);
+    await stopping;
+    assert.equal((await f.store.listConversationBindings(f.conversation.id))[0]!.state, "paused");
+    assert.equal(inserts, 0);
+    held.release(); await returned.promise;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(inserts, 0, "A late head response cannot start an insert after the deadline");
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.length, 1);
+    assert.equal(f.runtime.forceStops.length, 1);
+  } finally { held.release(); await stopping?.catch(() => {}); f.client.listMessages = list; await f.close(); }
+});
+
+test("session marker deadline lets Stop proceed while a late intent insert becomes unconfirmed", async () => {
+  const f = await fixture(), held = gate();
+  let stopping: Promise<void> | undefined;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const put = f.store.putSessionMarker.bind(f.store);
+    f.store.putSessionMarker = async record => { await held.promise; await put(record); };
+    stopping = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    await until(() => f.runtime.forceStops.length === 1);
+    await stopping;
+    assert.equal((await f.store.listConversationBindings(f.conversation.id))[0]!.state, "paused");
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.length, 1);
+    held.release();
+    await until(async () => (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.some(record => record.intent === "stop" && record.outcome === "unconfirmed"));
+    const records = (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.filter(record => record.intent === "stop");
+    assert.equal(records.length, 1); assert.equal(records[0]!.effect, undefined); assert.equal(records[0]!.activation, undefined);
+    assert.equal(f.runtime.forceStops.length, 1);
+  } finally { held.release(); await stopping?.catch(() => {}); await f.close(); }
+});
+
+test("session marker completion deadline releases lifecycle handling without replaying a late proven write", async () => {
+  const f = await fixture(), held = gate();
+  let stopping: Promise<void> | undefined, completions = 0;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const finish = f.store.finishSessionMarker.bind(f.store);
+    f.store.finishSessionMarker = async (...args) => { completions++; await held.promise; await finish(...args); };
+    stopping = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    await stopping;
+    assert.equal((await f.store.listConversationBindings(f.conversation.id))[0]!.state, "paused");
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.find(record => record.intent === "stop")!.outcome, "pending");
+    assert.equal(f.host.workSnapshot().pendingLifecycle, 0);
+    held.release();
+    await until(async () => (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.some(record => record.intent === "stop" && record.outcome === "confirmed"));
+    const record = (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.find(record => record.intent === "stop")!;
+    assert.equal(record.effect, "stopped"); assert.equal(completions, 1); assert.equal(f.runtime.forceStops.length, 1);
+  } finally { held.release(); await stopping?.catch(() => {}); await f.close(); }
+});
+
+test("session marker bulk boundary deadline skips child history retries while preserving all pause results", async () => {
+  const f = await fixture(), held = gate();
+  const list = f.client.listMessages.bind(f.client);
+  let stopping: ReturnType<LocalAgentHost["stopAllConversationAgents"]> | undefined, reads = 0;
+  try {
+    const other = await f.client.createIdentity({ type: "agent", displayName: "Other" });
+    await f.client.addWorkspaceMember(f.workspace.id, { identityId: other.id, mentionHandle: "other" });
+    await f.client.updateConversationParticipants(f.conversation.id, { actorIdentityId: f.owner.id, participantIds: [f.owner.id, f.agent.id, other.id], expectedRosterRevision: 1 });
+    await f.store.putAgentConfig({ id: "other-config", workspaceId: f.workspace.id, agentIdentityId: other.id, runtimeAdapter: "fake", status: "active", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    await f.host.startAllConversationAgents(f.conversation.id, f.owner.id);
+    f.client.listMessages = async (id, options = {}) => {
+      if (options.limit === 1) { reads++; await held.promise; }
+      return list(id, { ...options, signal: undefined });
+    };
+    stopping = f.host.stopAllConversationAgents(f.conversation.id, f.owner.id);
+    const results = await stopping;
+    assert.equal(results.length, 2); assert.ok(results.every(result => result.outcome === "stopped"));
+    assert.ok((await f.store.listConversationBindings(f.conversation.id)).every(binding => binding.state === "paused"));
+    assert.equal(reads, 1, "Missing bulk boundary must not trigger one more head read per target");
+    held.release(); await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.filter(record => record.intent === "pause").length, 0);
+  } finally { held.release(); await stopping?.catch(() => {}); f.client.listMessages = list; await f.close(); }
+});
+
+test("session marker deadlines keep unfinished observation work bounded until physical settlement", async () => {
+  const f = await fixture(), held = gate();
+  const list = f.client.listMessages.bind(f.client);
+  let reads = 0;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    f.client.listMessages = async (id, options = {}) => {
+      if (options.limit === 1) { reads++; await held.promise; }
+      return list(id, { ...options, signal: undefined });
+    };
+    for (const restart of [false, true, false, true]) await f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, restart);
+    assert.equal(reads, 3, "A timed-out read must keep its slot instead of allowing new unfinished I/O");
+    assert.equal(f.runtime.forceStops.length, 4); assert.equal(f.runtime.resumes, 2);
+    held.release(); await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.length, 1);
+    f.client.listMessages = list;
+    await f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    assert.ok((await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow)).markers.some(record => record.intent === "stop" && record.outcome === "confirmed"));
+  } finally { held.release(); f.client.listMessages = list; await f.close(); }
+});
+
+test("session marker completion remains available when host close drains an admitted Runtime Stop", async () => {
+  const f = await fixture();
+  let stopping: Promise<void> | undefined, closing: Promise<void> | undefined;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    f.runtime.forceStopGate = gate();
+    stopping = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    await until(() => f.runtime.forceStops.length === 1);
+    closing = f.host.close();
+    f.runtime.forceStopGate.release();
+    await stopping; await closing;
+    const record = (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.find(record => record.intent === "stop")!;
+    assert.equal(record.outcome, "confirmed"); assert.equal(record.effect, "stopped");
+  } finally { f.runtime.forceStopGate?.release(); await stopping?.catch(() => {}); await closing?.catch(() => {}); await f.close(); }
+});
+
+for (const resumeSupported of [false, true]) {
+  test(`session marker reconnect records actual resume result (resume supported=${resumeSupported})`, async () => {
+    const f = await fixture();
+    try {
+      await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+      await f.useDiagnostics(); // Detach routing, retaining the live worker and its exact session.
+      const binding = (await f.store.listConversationBindings(f.conversation.id))[0]!, now = new Date().toISOString();
+      assert.ok(await f.store.acquireBindingLease(binding.id, "fixture-offline", now, new Date(Date.now() + 30_000).toISOString()));
+      assert.ok(await f.store.updateBindingState(binding.id, binding.generation, "fixture-offline", "offline", binding.lastVerifiedAt, now));
+      await f.store.releaseBindingLease(binding.id, binding.generation, "fixture-offline");
+      if (!resumeSupported) Object.defineProperty(f.runtime, "resume", { value: undefined, configurable: true });
+      await f.host.reconnectConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+      assert.equal(f.host.isAttached(f.conversation.id, f.agent.id), true);
+      assert.equal(f.runtime.resumes, resumeSupported ? 1 : 0); assert.equal(f.runtime.starts, 1);
+      const record = (await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow)).markers.find(record => record.intent === "reconnect")!;
+      assert.equal(record.outcome, "confirmed"); assert.equal(record.effect, resumeSupported ? "resumed" : "reconnected");
+      assert.equal(f.runtime.sentInputs.length, 0);
+    } finally { await f.close(); }
+  });
+}
+
+test("session markers report only supplied public context and generated briefs, including inherited thread recovery", async () => {
+  const f = await fixture();
+  try {
+    const root = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, body: "PUBLIC_THREAD_ROOT", to: [] });
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    let records = (await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow)).markers;
+    assert.equal(records[0]!.context, "available", "Enabled public context is not a supplied snapshot");
+    await f.host.replaceConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    records = (await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow)).markers;
+    assert.equal(records[0]!.context, "included"); assert.equal(records[0]!.generatedBriefIncluded, true);
+    assert.match(f.runtime.startConfigs.at(-1)!.appendSystemPrompt!, /fixture response/);
+    const config = (await f.store.getAgentConfig("fixture-config"))!;
+    await f.store.putAgentConfig({ ...config, handoffSummaryTokens: 0, recentContextMessages: 0 });
+    await f.host.replaceConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    records = (await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow)).markers;
+    assert.equal(records[0]!.context, "available"); assert.equal(records[0]!.generatedBriefIncluded, false);
+    const thread = await f.client.createThread(f.conversation.id, { actorIdentityId: f.owner.id, rootMessageId: root.id });
+    await f.host.startConversationAgent(thread.id, f.agent.id, f.owner.id);
+    f.runtime.resumeFailure = true;
+    await f.host.recoverConversationAgent(thread.id, f.agent.id, f.owner.id, true);
+    records = (await f.host.listConversationSessionMarkers(thread.id, f.owner.id, sessionMarkerWindow)).markers;
+    assert.equal(records[0]!.effect, "recovered"); assert.equal(records[0]!.context, "included");
+    assert.equal(records[0]!.generatedBriefIncluded, false, "Inherited snapshot is not a generated brief");
+    assert.match(f.runtime.startConfigs.at(-1)!.appendSystemPrompt!, /PUBLIC_THREAD_ROOT/);
+    assert.equal(f.runtime.sentInputs.length, 1, "Only the existing optional summarizer makes a model turn");
+    assert.doesNotMatch(JSON.stringify(records), /PUBLIC_THREAD_ROOT|fixture response|private/);
+  } finally { await f.close(); }
+});
+
+test("session markers distinguish explicit resume, Fresh restart and recovery without creating messages or model turns", async () => {
+  const f = await fixture();
+  try {
+    await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, body: "PUBLIC_BEFORE_FRESH", to: [] });
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await f.host.stopConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    assert.equal(f.runtime.starts, 1, "Explicit resume keeps the original session");
+    await f.host.replaceConversationAgent(f.conversation.id, f.agent.id, f.owner.id, "fresh");
+    assert.equal(f.runtime.starts, 2);
+    await f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, true);
+    assert.equal(f.runtime.starts, 2, "Successful worker restart resumes, never replaces");
+    await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, body: "PUBLIC_AFTER_FRESH", to: [] });
+    f.runtime.resumeFailure = true;
+    await f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, true);
+    assert.equal(f.runtime.starts, 3, "Confirmed resume failure can produce a distinct recovery session");
+    const { markers, coverage } = await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow);
+    assert.equal(markers.length, 6);
+    assert.ok(markers.every(marker => marker.outcome === "confirmed"));
+    assert.ok(markers.some(marker => marker.intent === "resume" && marker.effect === "resumed"));
+    assert.ok(markers.some(marker => marker.intent === "fresh" && marker.context === "excluded" && marker.effect === "fresh"));
+    assert.ok(markers.some(marker => marker.intent === "restart" && marker.effect === "resumed"));
+    assert.ok(markers.some(marker => marker.intent === "restart" && marker.effect === "recovered" && marker.context === "included"));
+    assert.equal(coverage.compaction, false); assert.equal(coverage.automaticTransitions, false);
+    assert.equal((await f.client.listMessages(f.conversation.id)).length, 2);
+    assert.equal(f.runtime.sentInputs.length, 0, "Markers never wake an agent or become prompts");
+    assert.doesNotMatch(JSON.stringify(markers), /fake-session|runtimeOwnerId|bindingId|epoch|PUBLIC_BEFORE|PUBLIC_AFTER/);
+    assert.doesNotMatch(f.runtime.startConfigs.at(-1)!.appendSystemPrompt!, /PUBLIC_BEFORE_FRESH/);
+    assert.match(f.runtime.startConfigs.at(-1)!.appendSystemPrompt!, /PUBLIC_AFTER_FRESH/);
+  } finally { await f.close(); }
+});
+
+test("session marker reads preserve unknown orphaned intents and recover missed completion from exact activation facts", async () => {
+  const f = await fixture();
+  let reader: LocalAgentHost | undefined;
+  try {
+    const finish = f.store.finishSessionMarker.bind(f.store);
+    f.store.finishSessionMarker = async () => { throw new Error("PRIVATE_OBSERVER_WRITE_ERROR"); };
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id, "fresh");
+    const pending = (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records[0]!;
+    assert.equal(pending.outcome, "pending"); assert.ok(pending.activation);
+    f.store.finishSessionMarker = finish;
+    reader = new LocalAgentHost({ client: f.client, store: f.store, runtimes: { fake: f.runtime } });
+    const starts = f.runtime.starts, resumes = f.runtime.resumes;
+    const repaired = await reader.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow);
+    assert.equal(repaired.markers[0]!.id, pending.id);
+    assert.equal(repaired.markers[0]!.outcome, "confirmed");
+    assert.equal(repaired.markers[0]!.effect, "fresh");
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records[0]!.outcome, "confirmed");
+    assert.equal(f.runtime.starts, starts); assert.equal(f.runtime.resumes, resumes);
+    const orphan = { ...pending, id: "orphan-marker", intent: "restart" as const, activation: undefined, effect: undefined, outcome: "pending" as const };
+    await f.store.putSessionMarker(orphan);
+    const history = await reader.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow);
+    assert.equal(history.markers.find(marker => marker.id === orphan.id)!.outcome, "unconfirmed");
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.find(marker => marker.id === orphan.id)!.outcome, "pending", "Read projection cannot manufacture restart completion");
+  } finally { await reader?.close(); await f.close(); }
+});
+
+test("session markers are visible to current members, isolated from threads, and reauthorize after delayed reads", async () => {
+  const f = await fixture();
+  try {
+    const member = await f.client.createIdentity({ type: "human", displayName: "Member" });
+    await f.client.addWorkspaceMember(f.workspace.id, { identityId: member.id, mentionHandle: "member", accessRole: "member" });
+    await f.client.updateConversationParticipants(f.conversation.id, { actorIdentityId: f.owner.id, participantIds: [f.owner.id, f.agent.id, member.id], expectedRosterRevision: 1 });
+    const root = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, body: "Thread root", to: [] });
+    const thread = await f.client.createThread(f.conversation.id, { actorIdentityId: f.owner.id, rootMessageId: root.id });
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const visible = await f.host.listConversationSessionMarkers(f.conversation.id, member.id, sessionMarkerWindow);
+    assert.equal(visible.markers.length, 1);
+    assert.equal((await f.host.listConversationSessionMarkers(thread.id, member.id, sessionMarkerWindow)).markers.length, 0);
+    const list = f.store.listSessionMarkers.bind(f.store);
+    const held = gate(), entered = gate();
+    f.store.listSessionMarkers = async (...args) => { const rows = await list(...args); entered.release(); await held.promise; return rows; };
+    const reading = f.host.listConversationSessionMarkers(f.conversation.id, member.id, sessionMarkerWindow);
+    await entered.promise;
+    await f.client.updateConversationParticipants(f.conversation.id, { actorIdentityId: f.owner.id, participantIds: [f.owner.id, f.agent.id], expectedRosterRevision: 2 });
+    held.release();
+    await assert.rejects(reading, LocalConfigurationRequestError);
+    f.store.listSessionMarkers = list;
+    await assert.rejects(f.host.listConversationSessionMarkers(thread.id, member.id, sessionMarkerWindow), LocalConfigurationRequestError);
+  } finally { await f.close(); }
+});
+
+test("session marker HTTP reads validate windows, redact private data and reject expired browser sessions after I/O", async () => {
+  const f = await fixture();
+  let controlServer: Awaited<ReturnType<typeof createLocalControlHttpServer>> | undefined;
+  const held = gate();
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id, "fresh");
+    await f.host.replaceConversationAgent(f.conversation.id, f.agent.id, f.owner.id, "fresh");
+    const service = new LocalControlService({ conversations: f.client, bindings: f.store, runtimes: { fake: f.runtime }, lifecycle: f.host });
+    let clock = Date.now();
+    const sessions = new LocalControlBrowserSessions({ browserUrl: "http://127.0.0.1:5174/", currentHumanIdentityId: f.owner.id, sessionTtlMs: 60_000, now: () => new Date(clock) });
+    controlServer = await createLocalControlHttpServer({ service, browserSessions: sessions, allowedOrigins: [sessions.browserOrigin], port: 0 });
+    const bootstrap = await fetch(sessions.issueLaunchUrl(controlServer.endpoint), { redirect: "manual" });
+    const cookie = bootstrap.headers.get("set-cookie")!.split(";", 1)[0]!;
+    const headers = { cookie, origin: sessions.browserOrigin };
+    const path = `${controlServer.endpoint}/local/conversations/${f.conversation.id}/session-markers`;
+    assert.equal((await fetch(path)).status, 401);
+    const response = await fetch(`${path}?limit=1`, { headers });
+    assert.equal(response.status, 200);
+    const result = await response.json() as { markers: unknown[]; nextCursor: string };
+    assert.equal(result.markers.length, 1); assert.ok(result.nextCursor);
+    assert.doesNotMatch(JSON.stringify(result), /fake-session|runtimeOwnerId|bindingId|epoch|workspaceId|appendSystemPrompt/);
+    const older = await fetch(`${path}?limit=1&cursor=${encodeURIComponent(result.nextCursor)}`, { headers });
+    assert.equal(older.status, 200);
+    assert.equal((await older.json() as { markers: unknown[] }).markers.length, 1);
+    for (const query of ["limit=0", "limit=101", "fromSequence=2&throughSequence=1", "fromSequence=-1", "fromSequence=0&fromSequence=1",
+      `cursor=${encodeURIComponent("null")}`, `cursor=${encodeURIComponent("[]")}`, "cursor=", "PRIVATE_PARAMETER=secret"]) {
+      const rejected = await fetch(`${path}?${query}`, { headers });
+      assert.equal(rejected.status, 400, query);
+      assert.doesNotMatch(await rejected.text(), /PRIVATE_PARAMETER|secret/);
+    }
+    const list = f.store.listSessionMarkers.bind(f.store), entered = gate();
+    f.store.listSessionMarkers = async (...args) => { const result = await list(...args); entered.release(); await held.promise; return result; };
+    const pending = fetch(path, { headers });
+    await entered.promise; clock += 60_001; held.release();
+    assert.equal((await pending).status, 401);
+    f.store.listSessionMarkers = list;
+    assert.equal(f.runtime.sentInputs.length, 0);
+  } finally { held.release(); await controlServer?.close(); await f.close(); }
+});
+
+test("session markers share one bulk boundary while retaining each target's activation facts", async () => {
+  const f = await fixture();
+  try {
+    const other = await f.client.createIdentity({ type: "agent", displayName: "Other" });
+    await f.client.addWorkspaceMember(f.workspace.id, { identityId: other.id, mentionHandle: "other" });
+    await f.client.updateConversationParticipants(f.conversation.id, { actorIdentityId: f.owner.id, participantIds: [f.owner.id, f.agent.id, other.id], expectedRosterRevision: 1 });
+    await f.store.putAgentConfig({ id: "other-config", workspaceId: f.workspace.id, agentIdentityId: other.id, runtimeAdapter: "fake", status: "active", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    const root = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, body: "GROUP_CONTEXT", to: [] });
+    const results = await f.host.replaceAllConversationAgents(f.conversation.id, f.owner.id, "fresh");
+    assert.ok(results.every(result => result.outcome === "started"));
+    const { markers } = await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow);
+    assert.equal(markers.length, 2); assert.ok(markers[0]!.groupId);
+    assert.equal(markers[0]!.groupId, markers[1]!.groupId);
+    assert.ok(markers.every(marker => marker.afterSequence === root.sequence && marker.context === "excluded" && marker.newSessionActivated));
+    assert.equal((await f.client.listMessages(f.conversation.id)).length, 1);
+    assert.equal(f.runtime.sentInputs.length, 0);
+  } finally { await f.close(); }
 });

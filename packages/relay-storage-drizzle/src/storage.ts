@@ -1,3 +1,5 @@
+import { SESSION_MARKER_RETENTION, activateSessionMarker, finishSessionMarker as finishSessionMarkerRecord, sameSessionMarkerIntent, validateSessionMarker, validateSessionMarkerQuery,
+  type SessionMarkerRecord, type SessionMarkerQuery, type SessionMarkerPage, type SessionMarkerFinish } from "@minu/channels-relay";
 import { createClient, type Client, type ResultSet } from "@libsql/client";
 import { randomUUID } from "node:crypto";
 import type {
@@ -34,7 +36,7 @@ import type {
   WorkspaceAgentConfig,
 } from "@minu/channels-relay";
 import { reviseAccountLibraryItem, AuthoredContextUnavailableError, validateAuthoredContext, invocationDocumentMatches, invocationTargetMatches, reviseAuthoredDocument, prepareAuthoredDocumentCreation, validateConversationWorkingFolders } from "@minu/channels-relay";
-import { and, asc, desc, inArray, eq, gt, isNull, lte, lt, ne, or, sql, type ExtractTablesWithRelations } from "drizzle-orm";
+import { and, asc, desc, inArray, eq, gt, gte, isNull, lte, lt, ne, or, sql, type ExtractTablesWithRelations } from "drizzle-orm";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import type { SQLiteTransaction } from "drizzle-orm/sqlite-core";
@@ -206,6 +208,13 @@ async function insertSessionActivation(
   }
   await assertManagedSessionReusable(transaction, record);
   const managed = record.runtimeOwnerId !== undefined;
+  if (activation?.sessionMarker) {
+    const [marker] = await transaction.select().from(schema.sessionLifecycleMarkers).where(eq(schema.sessionLifecycleMarkers.id, activation.sessionMarker.id));
+    if (marker) {
+      const definition = activateSessionMarker(marker.definition, activation.sessionMarker, record, activation.conversationSequence ?? 0);
+      await transaction.update(schema.sessionLifecycleMarkers).set({ definition }).where(eq(schema.sessionLifecycleMarkers.id, marker.id));
+    }
+  }
   await transaction.insert(schema.conversationAgentSessionHistory).values({
     id: randomUUID(),
     workspaceId: record.workspaceId,
@@ -385,6 +394,7 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
       await tx.delete(schema.conversationWorkingFolders).where(inArray(schema.conversationWorkingFolders.conversationId, conversationIds));
       await tx.delete(schema.agentHostCursors).where(inArray(schema.agentHostCursors.conversationId, conversationIds));
       await tx.delete(schema.pendingMessageBatches).where(inArray(schema.pendingMessageBatches.conversationId, conversationIds));
+      await tx.delete(schema.sessionLifecycleMarkers).where(inArray(schema.sessionLifecycleMarkers.conversationId, conversationIds));
       await tx.delete(schema.turnFailureDiagnostics).where(inArray(schema.turnFailureDiagnostics.conversationId, conversationIds));
       await tx.delete(schema.turnFailureFinalizationTombstones).where(inArray(schema.turnFailureFinalizationTombstones.conversationId, conversationIds));
       await tx.delete(schema.deliveryDeadLetters).where(inArray(schema.deliveryDeadLetters.conversationId, conversationIds));
@@ -1216,6 +1226,47 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
       await retireSessionActivation(transaction, bindingId, expectedGeneration, updatedAt, "stopped");
       return binding(rows[0]);
     });
+  }
+
+  async putSessionMarker(record: SessionMarkerRecord): Promise<void> {
+    validateSessionMarker(record);
+    await this.database.transaction(async tx => {
+      const [previous] = await tx.select().from(schema.sessionLifecycleMarkers).where(eq(schema.sessionLifecycleMarkers.id, record.id));
+      if (previous && !sameSessionMarkerIntent(previous.definition, record)) throw new Error("Session marker identity conflict");
+      if (!previous) await tx.insert(schema.sessionLifecycleMarkers).values({ id: record.id, conversationId: record.conversationId,
+        afterSequence: record.afterSequence, requestedAt: record.requestedAt, definition: record });
+      await tx.run(sql`DELETE FROM session_lifecycle_markers WHERE id IN (
+        SELECT id FROM session_lifecycle_markers WHERE conversation_id = ${record.conversationId}
+        ORDER BY after_sequence DESC, requested_at DESC, id DESC LIMIT -1 OFFSET ${SESSION_MARKER_RETENTION}
+      )`);
+    });
+  }
+
+  async finishSessionMarker(id: string, epoch: string, finish: SessionMarkerFinish): Promise<void> {
+    await this.database.transaction(async tx => {
+      const [previous] = await tx.select().from(schema.sessionLifecycleMarkers).where(eq(schema.sessionLifecycleMarkers.id, id));
+      if (previous) await tx.update(schema.sessionLifecycleMarkers).set({ definition: finishSessionMarkerRecord(previous.definition, epoch, finish) })
+        .where(eq(schema.sessionLifecycleMarkers.id, id));
+    });
+  }
+
+  async listSessionMarkers(conversationId: string, query: SessionMarkerQuery): Promise<SessionMarkerPage> {
+    validateSessionMarkerQuery(query);
+    const table = schema.sessionLifecycleMarkers;
+    const before = query.before;
+    const rows = await this.database.select().from(table).where(and(eq(table.conversationId, conversationId),
+      gte(table.afterSequence, query.fromSequence), lte(table.afterSequence, query.throughSequence),
+      before ? or(lt(table.afterSequence, before.afterSequence),
+        and(eq(table.afterSequence, before.afterSequence), lt(table.requestedAt, before.requestedAt)),
+        and(eq(table.afterSequence, before.afterSequence), eq(table.requestedAt, before.requestedAt), lt(table.id, before.id))) : undefined,
+    )).orderBy(desc(table.afterSequence), desc(table.requestedAt), desc(table.id)).limit(query.limit + 1);
+    const records = rows.slice(0, query.limit).map(row => row.definition);
+    const last = records.at(-1);
+    return { records, next: rows.length > query.limit && last ? { afterSequence: last.afterSequence, requestedAt: last.requestedAt, id: last.id } : undefined };
+  }
+
+  async deleteSessionMarkers(conversationId: string): Promise<void> {
+    await this.database.delete(schema.sessionLifecycleMarkers).where(eq(schema.sessionLifecycleMarkers.conversationId, conversationId));
   }
 
   async getPendingMessageBatch(

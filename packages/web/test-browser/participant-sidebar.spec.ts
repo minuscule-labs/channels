@@ -724,6 +724,205 @@ for (const [status, label] of [[401, "Local browser session is missing or expire
   });
 }
 
+async function bulkSessionCapabilities(page: Page, fresh = true, context = true) {
+  await page.route("**/local/capabilities", async route => {
+    const response = await route.fetch({ url: `http://127.0.0.1:${process.env.MINU_TEST_CONTROL_PORT ?? 58411}/local/capabilities` });
+    const value = await response.json();
+    await route.fulfill({ response, json: { ...value, features: { ...value.features, agentBulkFresh: fresh, agentBulkReplace: context } } });
+  });
+}
+
+async function mixedSessionTargets(page: Page, data: Fixture) {
+  const paused = { ...data.agent, id: "bulk-paused-agent", handle: "bulk-paused", displayName: "Paused Agent" };
+  const unbound = { ...data.agent, id: "bulk-unbound-agent", handle: "bulk-unbound", displayName: "Unbound Agent" };
+  const busy = { ...data.agent, id: "bulk-busy-agent", handle: "bulk-busy", displayName: "Busy Agent" };
+  const uncertain = { ...data.agent, id: "bulk-uncertain-agent", handle: "bulk-uncertain", displayName: "Uncertain Agent" };
+  const disabled = { ...data.agent, id: "bulk-disabled-agent", handle: "bulk-disabled", displayName: "Disabled Agent", status: "disabled" as const };
+  const service = { ...data.agent, id: "bulk-service", handle: "bulk-service", displayName: "Service Agent", type: "service" as const };
+  const unsupported = { ...data.agent, id: "bulk-unsupported-agent", handle: "bulk-unsupported", displayName: "Unsupported Agent" };
+  const participants = [...data.primary.participants.filter(p => p.type === "human"), data.agent, paused, unbound, busy, uncertain, disabled, service, unsupported];
+  const views = participants.filter(p => p.type !== "human").map(p => {
+    const state = p.id === paused.id ? "stopped" : p.id === unbound.id ? "unbound" : p.id === busy.id ? "running" : p.id === uncertain.id ? "uncertain" : p.id === disabled.id ? "disabled" : "idle";
+    const view = { ...agentView(data, state), identityId: p.id };
+    view.capabilities = { ...view.capabilities, start: state === "unbound" || state === "stopped", replace: [data.agent.id, paused.id, service.id].includes(p.id) };
+    return view;
+  });
+  await page.route(`**/conversations/${data.primary.id}`, route => route.fulfill({ json: { conversation: { ...data.primary, participants } } }));
+  await page.route(`**/local/conversations/${data.primary.id}/agents`, route => route.fulfill({ json: { protocolVersion: 25, conversationId: data.primary.id, agents: views } }));
+  await page.route(`**/local/conversations/${data.primary.id}/agents/*`, route => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    return route.fulfill({ json: { agent: views.find(v => v.identityId === id) } });
+  });
+  return { paused, unbound, busy, uncertain, disabled, service, unsupported };
+}
+
+test("bulk Fresh confirms mixed targets, preserves partial results and retries failed targets in Fresh mode", async ({ page, request }, testInfo) => {
+  const data = await fixture(request);
+  await bulkSessionCapabilities(page);
+  const targets = await mixedSessionTargets(page, data);
+  const actions = await mockActionRequests(page, data.primary.id);
+  await launch(page, request, data);
+  const menu = page.getByRole("button", { name: "Open participant actions" });
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: "New sessions with context (4)", exact: true })).toBeEnabled();
+  await page.getByRole("menuitem", { name: "Fresh sessions (4)", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "Start fresh sessions?", exact: true });
+  await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await expect(confirmation).toContainText("without earlier conversation messages or a handoff");
+  await expect(confirmation).toContainText("Eligible now (4)");
+  await expect(confirmation).toContainText("Not currently eligible (4)");
+  await expect(confirmation).toContainText("Paused Agent");
+  await expect(confirmation).toContainText("Service Agent");
+  await expect(confirmation).toContainText("Busy Agent · Busy");
+  await expect(confirmation).toContainText("Uncertain Agent · Status uncertain");
+  await expect(confirmation).toContainText("Disabled Agent · Disabled participant");
+  await expect(confirmation).toContainText("Unsupported Agent · New session unavailable");
+  expect(actions.calls).toHaveLength(0);
+  await page.screenshot({ path: testInfo.outputPath("bulk-fresh-confirmation.png") });
+  const targetList = confirmation.getByRole("group", { name: "Session targets" });
+  await targetList.focus();
+  await targetList.press("End");
+  await expect(targetList.getByText("Unsupported Agent · New session unavailable", { exact: true })).toBeInViewport();
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(menu).toBeFocused();
+  expect(actions.calls).toHaveLength(0);
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Fresh sessions (4)", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Fresh sessions", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(confirmation).toHaveCount(0);
+  expect(actions.calls).toEqual([{ requestId: expect.any(String), action: "replace-all-fresh" }]);
+  const modal = await details(page, data.agent.displayName!);
+  await expect(modal.getByRole("region", { name: "Pending participant action" })).toContainText("Bulk Fresh sessions");
+  await modal.getByRole("button", { name: "Close participant details" }).click();
+  actions.complete({ results: [
+    { identityId: data.agent.id, outcome: "started" },
+    { identityId: targets.paused.id, outcome: "failed", reason: "unavailable" },
+    { identityId: targets.unbound.id, outcome: "failed", reason: "unavailable" },
+    { identityId: targets.service.id, outcome: "skipped", reason: "uncertain" },
+    { identityId: targets.busy.id, outcome: "skipped", reason: "busy" },
+  ] });
+  const results = page.getByRole("status").filter({ hasText: "Bulk action complete" });
+  await expect(results).toContainText("Fresh sessions");
+  const pausedRow = results.getByRole("listitem").filter({ hasText: "Paused Agent:" });
+  const unboundRow = results.getByRole("listitem").filter({ hasText: "Unbound Agent:" });
+  await expect(results.getByRole("button", { name: /^Retry/ })).toHaveCount(2);
+  await expect(results).toContainText("busy");
+  await pausedRow.getByRole("button", { name: /^Retry/ }).click();
+  await expect.poll(() => actions.calls.length).toBe(2);
+  expect(actions.calls[1]).toMatchObject({ action: "replace-fresh", identityId: targets.paused.id });
+  await expect(pausedRow).toContainText("retry pending");
+  await expect(unboundRow.getByRole("button", { name: /^Retry/ })).toBeEnabled();
+  const pausedRetry = actions.receipts.get(actions.calls[1]!.requestId)!;
+  actions.receipts.set(pausedRetry.requestId, { ...pausedRetry, state: "succeeded", completedAt: Date.now() });
+  await expect(pausedRow).toContainText("started");
+  await expect(pausedRow.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+  await unboundRow.getByRole("button", { name: /^Retry/ }).click();
+  await expect.poll(() => actions.calls.length).toBe(3);
+  expect(actions.calls[2]).toMatchObject({ action: "start-fresh", identityId: targets.unbound.id });
+  const unboundRetry = actions.receipts.get(actions.calls[2]!.requestId)!;
+  actions.receipts.set(unboundRetry.requestId, { ...unboundRetry, state: "unconfirmed", completedAt: Date.now(), error: "Participant action outcome unconfirmed" });
+  await expect(unboundRow).toContainText("retry outcome unconfirmed");
+  await expect(unboundRow.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+  await expect(results.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+  expect(actions.calls.filter(call => !call.identityId)).toHaveLength(1);
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: "Fresh sessions (4)", exact: true })).toBeDisabled();
+  await expect(page.getByRole("menuitem", { name: "New sessions with context (4)", exact: true })).toBeDisabled();
+  await expect(page.getByRole("menu")).toContainText("Inspect the affected sessions");
+  await expect(page.getByRole("menuitem", { name: "View details", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  // Adoption from another tab must not relabel this Fresh result as a context result.
+  const external = { ...actions.receipts.get(actions.calls[0]!.requestId)!, requestId: "other-tab-context", action: "replace-all" as const,
+    state: "pending" as const, completedAt: undefined, results: undefined };
+  actions.receipts.set(external.requestId, external);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(results).toHaveCount(0);
+  const externalDetails = await details(page, data.agent.displayName!);
+  await expect(externalDetails.getByRole("region", { name: "Pending participant action" })).toContainText("Bulk New sessions with context");
+  actions.receipts.set(external.requestId, { ...external, state: "failed", completedAt: Date.now(), error: "Other tab action rejected" });
+  await expect(externalDetails.getByRole("region", { name: "Failed participant action" })).toContainText("Other tab action rejected");
+  await expect(results).toHaveCount(0);
+  expect(actions.calls).toHaveLength(3);
+});
+
+test("bulk context in a mobile thread reconciles lost acceptance and replaces a paused failed target", async ({ page, request }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let data = await fixture(request);
+  const { messages } = await (await request.get(`${conversationsBase}/conversations/${data.primary.id}/messages`)).json();
+  const created = await request.post(`${conversationsBase}/conversations/${data.primary.id}/threads`, { data: {
+    actorIdentityId: data.primary.participants.find(p => p.type === "human")!.id, rootMessageId: messages[0].id,
+  } });
+  expect(created.ok()).toBe(true);
+  const { thread } = await created.json();
+  const parentId = data.primary.id;
+  data = { ...data, primary: thread };
+  let parentMutations = 0;
+  await page.route(`**/local/conversations/${parentId}/agent-actions**`, route => {
+    if (route.request().method() === "POST") parentMutations++;
+    return route.continue();
+  });
+  await bulkSessionCapabilities(page);
+  const paused = agentView(data, "stopped");
+  paused.capabilities = { ...paused.capabilities, start: true, replace: true };
+  const other = await inspectionAgents(page, data, () => paused);
+  const actions = await mockActionRequests(page, thread.id, { loseAcceptance: true });
+  const destination = canonicalBrowserPath(`/app/workspaces/${data.workspaceId}/conversations/${thread.id}`);
+  const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
+  await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("article", { name: "Thread root", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show participants" }).click();
+  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await page.getByRole("menuitem", { name: "New sessions with context (2)", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "Start new sessions with context?", exact: true });
+  await expect(confirmation).toContainText("Private session memory is not preserved");
+  await expect(confirmation).toContainText("generated handoff is not guaranteed");
+  await expect(confirmation).toContainText("only to this conversation or thread");
+  await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  const box = (await confirmation.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath("bulk-context-thread-mobile.png") });
+  await confirmation.getByRole("button", { name: "New sessions with context", exact: true }).click();
+  await expect(confirmation.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+  await confirmation.getByRole("button", { name: "Close", exact: true }).click();
+  const modal = await details(page, data.agent.displayName!);
+  await expect(modal.getByRole("region", { name: "Pending participant action" })).toContainText("Bulk New sessions with context");
+  await modal.getByRole("button", { name: "Close participant details" }).click();
+  actions.complete({ results: [{ identityId: data.agent.id, outcome: "failed", reason: "unavailable" }, { identityId: other.id, outcome: "started" }] });
+  const results = page.getByRole("status").filter({ hasText: "Bulk action complete" });
+  await expect(results).toContainText("New sessions with context");
+  expect(actions.calls).toEqual([{ requestId: expect.any(String), action: "replace-all" }]);
+  await results.getByRole("button", { name: /^Retry/ }).click();
+  await expect.poll(() => actions.calls.length).toBe(2);
+  expect(actions.calls[1]).toMatchObject({ action: "replace", identityId: data.agent.id });
+  const retried = actions.receipts.get(actions.calls[1]!.requestId)!;
+  actions.receipts.set(retried.requestId, { ...retried, state: "succeeded", completedAt: Date.now() });
+  await expect(results.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+  expect(parentMutations).toBe(0);
+});
+
+test("bulk session menu respects advertised modes, unavailable status and read-only access", async ({ page, request }) => {
+  const data = await fixture(request);
+  let view = agentView(data, "uncertain");
+  view.capabilities.replace = true;
+  await mockAgent(page, data, () => view);
+  await bulkSessionCapabilities(page, true, false);
+  const actions = await mockActionRequests(page, data.primary.id);
+  await launch(page, request, data);
+  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await expect(page.getByRole("menuitem", { name: /^New sessions with context/ })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Fresh sessions (0)", exact: true })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  view = agentView(data, "idle"); view.capabilities.replace = true;
+  await page.reload();
+  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Fresh sessions (1)", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await launch(page, request, data, "member");
+  await expect(page.getByRole("button", { name: "Open participant actions" })).toHaveCount(0);
+  expect(actions.calls).toHaveLength(0);
+});
 
 test("sleeping and waking labels survive reload and refresh to verified idle", async ({ page, request }) => {
   const data = await fixture(request);
@@ -732,6 +931,9 @@ test("sleeping and waking labels survive reload and refresh to verified idle", a
   await launch(page, request, data);
   await expect(page.getByTitle("Runtime: Sleeping · wakes on mention", { exact: true })).toBeVisible();
   await expect(page.getByText("Sleeping · wakes on mention", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open participant actions", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Stop active agents (1)", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
   await page.reload();
   await expect(page.getByTitle("Runtime: Sleeping · wakes on mention", { exact: true })).toBeVisible();
   view = { ...view, state: "waking" };
