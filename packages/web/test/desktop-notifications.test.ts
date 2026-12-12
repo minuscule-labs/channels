@@ -103,6 +103,27 @@ describe("desktop delivery", () => {
     });
   });
 
+  test("refreshes pane visibility when a queued delivery claims its message", async () => {
+    const env = environment();
+    env.doc.hasFocus.mockReturnValue(true);
+    writeDesktopMode("human", "all");
+    let covered = false;
+    env.win.addEventListener("minu-conversation-view-request", () => {
+      env.win.dispatchEvent(new CustomEvent("minu-conversation-view", {
+        detail: { conversationId: conversation.id, nearEnd: !covered },
+      }));
+    });
+    const stop = listenForDesktopNotifications("human", vi.fn());
+    try {
+      // Initial presence is visible; the pane is covered before the queued
+      // callback runs. A cached true value must not discard this unread alert.
+      env.live();
+      covered = true;
+      await env.flush();
+      expect(env.banners).toHaveLength(1);
+    } finally { stop(); }
+  });
+
   test("deduplicates live listeners and opens the originating Conversation on click", async () => {
     const env = environment();
     writeDesktopMode("human", "mentions");

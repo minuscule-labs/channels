@@ -192,6 +192,59 @@ test("live banners deduplicate across tabs, suppress reading, and open their sou
   await peer.close();
 });
 
+test("desktop banners reach unread messages covered by Search and resume suppression after closing it", async ({ context, page, request }) => {
+  await mockNotifications(context);
+  const { workspace, primary, destination } = await setup(page, request);
+  const human = primary.participants.find(({ type }) => type === "human")!;
+  const preferences = await settings(page, workspace.name);
+  await preferences.getByLabel("Desktop notifications", { exact: true }).selectOption("all");
+  await backToConversation(page);
+  const peer = await context.newPage();
+  try {
+    await peer.goto(new URL(destination, page.url()).href);
+    await expect(peer.getByLabel("Live updates live")).toBeVisible();
+    await agents(peer, workspace.name);
+    await peer.evaluate(() => {
+      Object.defineProperty(document, "hasFocus", { value: () => false, configurable: true });
+      window.dispatchEvent(new Event("blur"));
+    });
+    await page.bringToFront();
+    await page.getByRole("combobox", { name: "Conversation message", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const viewing = () => page.evaluate(({ identityId, conversationId }) => {
+      const state = JSON.parse(localStorage.getItem(`minu-channels:desktop-viewing:${identityId}`) ?? "null");
+      return Boolean(state?.ids?.includes(conversationId));
+    }, { identityId: human.id, conversationId: primary.id });
+    const count = async () => (await banners(page)).length + (await banners(peer)).length;
+    await expect.poll(viewing).toBe(true);
+    await page.getByRole("button", { name: `Search ${workspace.name}`, exact: true }).click();
+    const search = page.getByRole("dialog", { name: `Search ${workspace.name}`, exact: true });
+    await expect(search).toBeVisible();
+    // Clear cross-tab reading presence before any message arrives; relying on
+    // the covered tab's live callback would race another tab's delivery claim.
+    await expect.poll(viewing).toBe(false);
+    const response = await request.post(`${fixture}/peer-message?body=Unread%20reply%20behind%20Search`);
+    expect(response.ok()).toBe(true);
+    const { messages: [covered] } = await response.json();
+    await expect.poll(count).toBe(1);
+    const { summaries } = await (await request.get(`${api}/identities/me/inbox`, { headers: { "x-minu-actor-id": human.id } })).json();
+    const summary = summaries.find((item: { conversationId: string }) => item.conversationId === primary.id);
+    expect(summary.count).toBeGreaterThan(0);
+    expect(summary.readSequence).toBeLessThan(covered.sequence);
+    await search.getByRole("button", { name: "Close search", exact: true }).click();
+    await expect(search).toHaveCount(0);
+    await expect.poll(viewing).toBe(true);
+    const visibleResponse = await request.post(`${fixture}/peer-message?body=Visible%20reply%20after%20Search`);
+    expect(visibleResponse.ok()).toBe(true);
+    const { messages: [visible] } = await visibleResponse.json();
+    await expect(page.getByRole("log").getByText("Visible reply after Search", { exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(({ identityId, messageId }) =>
+      JSON.parse(localStorage.getItem(`minu-channels:desktop-delivered:${identityId}`) ?? "[]").includes(messageId),
+    { identityId: human.id, messageId: visible.id })).toBe(true);
+    expect(await count()).toBe(1);
+  } finally { await peer.close(); }
+});
+
 test("desktop thread banners follow pane ownership and open the exact reply in its parent", async ({ context, page, request }) => {
   await mockNotifications(context);
   const { workspace, primary } = await setup(page, request);

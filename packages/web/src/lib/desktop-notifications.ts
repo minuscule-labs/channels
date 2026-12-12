@@ -77,11 +77,14 @@ export function listenForDesktopNotifications(identityId: string, open: (convers
     else views.delete(conversationId);
     updateViewing();
   };
+  const refreshViewing = () => {
+    window.dispatchEvent(new Event("minu-conversation-view-request"));
+    updateViewing();
+  };
   const notify = (event: Event) => {
     const { conversation, message } = (event as CustomEvent<{ conversation: ConversationMetadata; message: ConversationMessage }>).detail;
     if (desktopPermission() !== "granted"
       || !wantsDesktopNotification(readDesktopMode(optionalLocalStorage, identityId), identityId, conversation, message)) return;
-    updateViewing();
     // Serialize the persisted claim so multiple tabs/foreground+background listeners
     // cannot race and create duplicate banners. Recheck preferences after waiting.
     void navigator.locks.request(`minu-channels:desktop:${identityId}`, () => {
@@ -90,6 +93,9 @@ export function listenForDesktopNotifications(identityId: string, open: (convers
       const saved: unknown = parse(deliveredKey(identityId));
       const delivered = Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
       if (delivered.includes(message.id)) return;
+      // Recheck the DOM at delivery time, including a dialog opened while this
+      // request waited for another tab's lock.
+      refreshViewing();
       const viewing = parse(viewingKey(identityId));
       const isViewing = (document.visibilityState === "visible" && document.hasFocus() && views.has(conversation.id))
         || (viewing?.expires > Date.now() && Array.isArray(viewing.ids) && viewing.ids.includes(conversation.id));
@@ -110,15 +116,19 @@ export function listenForDesktopNotifications(identityId: string, open: (convers
   };
   window.addEventListener("minu-live-message", notify);
   window.addEventListener("minu-conversation-view", viewChanged);
-  window.addEventListener("focus", updateViewing);
-  window.addEventListener("blur", updateViewing);
+  window.addEventListener("focus", refreshViewing);
+  window.addEventListener("blur", refreshViewing);
   window.addEventListener("pagehide", clearViewing);
-  document.addEventListener("visibilitychange", updateViewing);
-  const heartbeat = window.setInterval(updateViewing, 10_000);
-  updateViewing();
+  document.addEventListener("visibilitychange", refreshViewing);
+  const heartbeat = window.setInterval(refreshViewing, 10_000);
+  // Portal dialogs are body children and can cover a pane without moving focus
+  // between windows. Refresh on their mount/unmount so peers do not rely on a
+  // stale lease. Normal timeline/terminal updates and animations stay unobserved.
+  const occlusionObserver = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(refreshViewing);
+  if (document.body) occlusionObserver?.observe(document.body, { childList: true });
   // A listener can mount after a pane's initial layout event. Ask every mounted
   // pane for its actual state instead of guessing from the route or read cursor.
-  window.dispatchEvent(new Event("minu-conversation-view-request"));
+  refreshViewing();
   function clearViewing() {
     try {
       if (parse(viewingKey(identityId))?.tabId === tabId) optionalLocalStorage.removeItem(viewingKey(identityId));
@@ -127,12 +137,13 @@ export function listenForDesktopNotifications(identityId: string, open: (convers
   return () => {
     disposed = true;
     window.clearInterval(heartbeat);
+    occlusionObserver?.disconnect();
     window.removeEventListener("minu-live-message", notify);
     window.removeEventListener("minu-conversation-view", viewChanged);
-    window.removeEventListener("focus", updateViewing);
-    window.removeEventListener("blur", updateViewing);
+    window.removeEventListener("focus", refreshViewing);
+    window.removeEventListener("blur", refreshViewing);
     window.removeEventListener("pagehide", clearViewing);
-    document.removeEventListener("visibilitychange", updateViewing);
+    document.removeEventListener("visibilitychange", refreshViewing);
     clearViewing();
     for (const banner of banners) banner.close();
   };
