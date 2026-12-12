@@ -443,7 +443,7 @@ export function ConversationComposer({
       if (result.kind !== "receipt") { setSteeringNotice(lookupFeedback(result.kind)); return; }
       const unresolved = result.receipt.state === "pending" || result.receipt.state === "uncertain";
       persistSteeringAttempt(key, unresolved ? { ...attempt, receipt: result.receipt } : undefined);
-      setSteeringNotice(receiptFeedback(result.receipt, steerHandle));
+      setSteeringNotice(receiptFeedback(result.receipt));
       if (result.receipt.state !== "not_delivered") clearSentDraft(attempt.body);
     } finally {
       steeringBusyRef.current = false; setSteeringBusy(false);

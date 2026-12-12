@@ -62,21 +62,22 @@ export function lookupFeedback(kind: "not_found" | "unavailable"): SteeringFeedb
     : { tone: "warning", text: "Steering status is unavailable right now. Nothing was resent.", lookup: true };
 }
 
-/** Shared translation of a steering result into honest, non-retrying feedback. */
-export function steeringFeedback(outcome: SteeringOutcome, handle: string): SteeringFeedback {
+/** Shared translation of a steering result into honest, non-retrying feedback. Acceptance is quiet: the message status shows it. */
+export function steeringFeedback(outcome: SteeringOutcome, handle: string): SteeringFeedback | undefined {
   switch (outcome.kind) {
     case "blocked": return { tone: "status", text: steeringBlockMessage(outcome.reason, handle) };
     case "rejected": return { tone: "alert", text: outcome.message, detail: "Your text was kept." };
     case "unknown": return { tone: "warning", text: `Couldn’t confirm whether steering reached ${handle}.`, detail: "It won’t be resent. Check its status before trying again.", lookup: true };
-    case "receipt": return receiptFeedback(outcome.receipt, handle);
+    case "receipt": return receiptFeedback(outcome.receipt);
   }
 }
 
-export function receiptFeedback(receipt: SteeringReceipt, handle: string): SteeringFeedback {
+export function receiptFeedback(receipt: SteeringReceipt): SteeringFeedback | undefined {
+  if (receipt.state === "accepted") return undefined;
   const { label, detail } = receiptLabel(receipt);
   return {
     tone: receipt.state === "not_delivered" ? "alert" : receipt.state === "uncertain" ? "warning" : "status",
-    text: receipt.state === "accepted" ? `Steering for ${handle}: ${label}.` : `${label}.`,
+    text: `${label}.`,
     detail: receipt.state === "not_delivered" ? `${detail} Your text was kept.` : detail,
     lookup: receipt.state === "pending" || receipt.state === "uncertain",
   };
@@ -322,7 +323,7 @@ export function MessageDeliveryControls({ message, context, row }: { message: De
     if (result.kind === "receipt") {
       const unresolved = result.receipt.state === "pending" || result.receipt.state === "uncertain";
       setAttempt(unresolved && attempt ? { ...attempt, receipt: result.receipt } : undefined);
-      setFeedback(receiptFeedback(result.receipt, handle));
+      setFeedback(receiptFeedback(result.receipt));
       context.onMessage();
     } else setFeedback(lookupFeedback(result.kind));
   });
@@ -405,7 +406,9 @@ export function MessageDeliveryControls({ message, context, row }: { message: De
       </p>}
     </DropdownMenuContent>
   </DropdownMenu>
-    : badge ? <span data-delivery-status className={`text-[11px] ${statusTone[badge.tone]}`} title={badge.detail}>{badge.label}</span> : undefined;
+    // A steering result is announced politely by its own status; there is no separate success notice.
+    : badge ? <span data-delivery-status role={view.kind === "steering" ? "status" : undefined} aria-atomic={view.kind === "steering" ? true : undefined}
+      className={`text-[11px] ${statusTone[badge.tone]}`} title={badge.detail}>{badge.label}</span> : undefined;
 
   return row.render({
     status,

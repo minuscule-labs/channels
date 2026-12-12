@@ -2869,6 +2869,7 @@ test("opt-in idle sleep survives restart and lazy wake preserves the cursor afte
   const conversationServer = await createConversationHttpServer({ port: 0 });
   const store = new InMemoryRelayBindingStore();
   const runtime = new OwnerScopedRuntimeFake();
+  let hostTime = Date.now();
   let sleepingHost: LocalAgentHost | undefined;
   let restoredHost: LocalAgentHost | undefined;
   const events: LocalControlAuditEvent[] = [];
@@ -2900,6 +2901,7 @@ test("opt-in idle sleep survives restart and lazy wake preserves the cursor afte
       client,
       store,
       runtimes: { "managed-test": runtime },
+      now: () => new Date(hostTime),
       idleSleepTimeoutMs: 30,
       idleSleepCheckIntervalMs: 5,
       runtimeStatusTimeoutMs: 100,
@@ -2907,6 +2909,7 @@ test("opt-in idle sleep survives restart and lazy wake preserves the cursor afte
     await sleepingHost.startConversationAgent(conversation.id, agent.id, owner.id);
     const initial = (await store.listConversationBindings(conversation.id))[0]!;
     runtime.setStatus(initial.runtimeSessionId, "working");
+    hostTime += 31;
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 80));
     assert.deepEqual(runtime.suspensions, [], "a working Runtime session must never be suspended");
 
@@ -2925,6 +2928,9 @@ test("opt-in idle sleep survives restart and lazy wake preserves the cursor afte
     await waitUntil(async () => (await store.getCursor(conversation.id, agent.id)) >= firstTrigger.sequence, 5_000);
     assert.equal((await store.getBinding(initial.id))?.state, "connected");
     assert.deepEqual(runtime.suspensions, [initial.runtimeSessionId]);
+    // Only advance the idle clock after observing the completed wake. A slow
+    // assertion must not let the freshly idle Runtime sleep a second time.
+    hostTime += 31;
     await waitUntil(async () => (await store.getBinding(initial.id))?.state === "sleeping"
       && runtime.suspensions.length >= 2, 5_000);
     const beforeRestart = await store.getBinding(initial.id);

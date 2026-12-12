@@ -83,8 +83,17 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await composer.press("Control+Shift+Enter");
-  await expect(page.getByLabel("Steering status")).toContainText("Accepted by Runtime");
+  // Success is quiet: the steered message's status says it, with no duplicate notice in the composer.
+  const firstSteered = page.getByRole("log").locator("article", { hasText: "First browser steering guidance" });
+  // The compact status is itself the polite announcement.
+  const firstStatus = firstSteered.getByRole("status");
+  await expect(firstStatus).toHaveText("Accepted by Runtime");
+  await expect(firstStatus).toHaveAttribute("data-delivery-status");
+  await expect(firstStatus).toHaveAttribute("aria-atomic", "true");
+  await expect(firstStatus).not.toHaveAttribute("title");
   await expect(composer).toHaveValue("");
+  await expect(page.getByLabel("Steering status")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("steering-success.png") });
   expect((await (await request.get(`${fixture}/steering-fixture`)).json()).calls).toEqual(["@builder First browser steering guidance"]);
 
   await composer.fill("@builder Guidance for the next reviewed turn");
@@ -122,7 +131,10 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await status.getByRole("button", { name: "Check status" }).click();
-  await expect(status).toContainText("Accepted by Runtime");
+  // A lookup that resolves to accepted clears the recovery notice; the message status carries the result.
+  await expect(page.getByRole("log").locator("article", { hasText: "Guidance for the next reviewed turn" })
+    .locator("[data-delivery-status]")).toHaveText("Accepted by Runtime");
+  await expect(status).toHaveCount(0);
   expect(submissions).toBe(1);
   expect((await (await request.get(`${fixture}/steering-fixture`)).json()).calls).toHaveLength(2);
   await page.unroute("**/steering");
@@ -147,8 +159,8 @@ test("steers the reviewed turn and looks up a lost response without redispatch",
   await deliveryStatus.click();
   await expect(steerQueued).toBeEnabled();
   await steerQueued.click();
-  await expect(queuedStatus).toContainText("Accepted by Runtime");
   await expect(queuedRow.locator("[data-delivery-status]")).toHaveText("Accepted by Runtime");
+  await expect(queuedStatus).toHaveCount(0);
   await expect(queuedRow.getByRole("button", { name: /delivery options/ })).toHaveCount(0);
   await expect(page.getByRole("log").locator("article", { hasText: "Queued guidance to convert" })).toHaveCount(1);
   expect((await (await request.get(`${fixture}/steering-fixture`)).json()).calls).toEqual([

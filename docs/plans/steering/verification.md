@@ -1,5 +1,11 @@
 # Steering v1 verification
 
+## Success helper cleanup — 2026-12-11
+
+Successful steering now leaves only the compact message status, without a duplicate success notice or explanatory tooltip. Resolving an uncertain outcome to accepted also clears the recovery notice. Failure and unknown-outcome feedback remain. Opus UI verified 41 focused steering/timeline unit tests, web types and all three steering browser cases on one worker with isolated ports 59410–59414. After adding status accessibility attributes, the affected timeline file (18 tests) and first steering browser case passed again. The coordinator reviewed the diff and success screenshot. Full CI and assistive-technology testing remain outside this focused check.
+
+PR CI exposed a race in the existing idle-sleep restart test: its 30 ms idle window could elapse again before the test observed the completed wake. The test now uses the existing host clock hook and explicitly advances time before each intended sleep, preserving its state and suspend-count assertions. The control package type build and focused test pass. A temporary probe adding an 80 ms observer delay reproduced the original CI failure and passed after this change; the probe was removed. A CI rerun passed the idle-sleep case but exposed a separate relay retry-budget test failure, so full CI remains required for the updated commit.
+
 The review branch combines sol-med's backend/Runtime work and Opus UI's web implementation. Authoring checkouts and the legacy dirty checkouts remain intact. The Runtime dependency is 8bc7b75bc5bfa54d0f8d94e0fd987579bfde9340, reviewed in https://github.com/minuscule-labs/runtime/pull/37.
 
 ## Focused evidence
