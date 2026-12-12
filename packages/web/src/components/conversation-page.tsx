@@ -1,3 +1,4 @@
+import { useSessionMarkers } from "../lib/use-session-markers";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { ThreadCreationInfo } from "./thread-creation-info";
 import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
@@ -301,6 +302,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     && currentIdentity?.type === "human" && currentIdentity.status === "active" && currentMembership?.status === "active"
     && (currentMembership.accessRole === "owner" || currentMembership.accessRole === "admin");
   const canOpenDiagnostics = canViewTurnFailureNotices && canManageAgents;
+  const markerReadsEnabled = canViewTurnFailureNotices && metadata.data?.workspaceId === workspaceId && Boolean(localCapabilities.data?.features.sessionLifecycleMarkers) && messages.isSuccess;
+  const sessionUpdates = useSessionMarkers(conversationId, currentSession.data?.identityId, markerReadsEnabled,
+    messages.data?.[0]?.sequence === 1 ? 0 : messages.data?.[0]?.sequence ?? 0, messages.data?.at(-1)?.sequence ?? 0);
   const profiles = useQuery({
     queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId),
     queryFn: ({ signal }) => localControl.conversationAgentProfiles(conversationId, signal),
@@ -340,6 +344,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceConfiguration(workspaceId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.localSessionMarkers(conversationId, currentSession.data?.identityId) });
   };
   const agentRequests = useAgentActions(conversationId, currentSession.data?.identityId, Boolean(canManageAgents), refreshAgentState, () => {
     for (const queryKey of [queryKeys.localCurrentSession(), queryKeys.workspaceMembers(workspaceId), queryKeys.identities()]) {
@@ -392,6 +397,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     },
   });
+  useEffect(() => {
+    if (markerReadsEnabled) void queryClient.invalidateQueries({ queryKey: queryKeys.localSessionMarkers(conversationId, currentSession.data?.identityId) });
+  }, [agentRequests.actions, reconciliationVersion, markerReadsEnabled, conversationId, currentSession.data?.identityId, queryClient]);
   const bulkReceipt = latestBulkReceipt(agentRequests.actions);
   const bulkResultAction = bulkReceipt ? receiptBulkAction(bulkReceipt.action) : undefined;
   useEffect(() => { setBulkRetryIntents(new Map()); }, [bulkReceipt?.requestId]);
@@ -857,6 +865,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             {mutation.error.message}
           </ErrorNotice>
         ) : null)}
+        {markerReadsEnabled && (sessionUpdates.unavailable || sessionUpdates.more) ? <div role="status" className="flex items-center gap-2 border-b border-[var(--border)] px-4 py-1 text-xs text-[var(--muted)]">
+          {sessionUpdates.unavailable ? <>Session updates unavailable. <button type="button" className="underline" onClick={sessionUpdates.refresh}>Refresh session updates</button></>
+            : <button type="button" className="underline" disabled={sessionUpdates.fetching} onClick={() => void sessionUpdates.loadMore()}>Load earlier session updates</button>}
+        </div> : null}
         <div className="relative min-h-0 flex-1">
           <div
             ref={scrollRef}
@@ -913,6 +925,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               participants={participants}
               attributionParticipants={attributionParticipants}
               turnFailureNotices={turnFailures.data?.notices}
+              sessionMarkers={sessionUpdates.markers}
+              conversationId={conversationId}
               canOpenIssueDetails={canOpenDiagnostics}
               onViewIssueDetails={(identityId, trigger, notice) => {
                 issueNoticeTriggerRef.current = trigger;

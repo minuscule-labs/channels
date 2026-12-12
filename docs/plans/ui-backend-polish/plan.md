@@ -259,4 +259,12 @@ Implemented on `codex/bulk-session-actions-ui`, based on current main at `f7f6fb
 
 Focused author checks and screenshot review passed; see [UP-05 implementation](UP-05-implementation.md) and the [execution checklist](../bulk-session-actions-ui/plan.md). Independent review/required CI remain outstanding. Opus was unavailable through this session's agent tools; Codex authored this slice using the existing UI patterns. No native Notes board update or live-service change is claimed.
 
-UP-06/07 session timeline insights, UP-08–12 compaction/context occupancy/verified automatic handoff, and UP-16–18 long-history work remain separate unfinished slices. This implementation does not complete that roadmap.
+At this checkpoint, UP-06/07 session timeline insights, UP-08–12 compaction/context occupancy/verified automatic handoff, and UP-16–18 long-history work remained separate unfinished slices. This implementation does not complete that roadmap.
+
+## UP-06/07 explicit session lifecycle insights — 2026-12-11
+
+Implemented on `codex/session-lifecycle-insights`, stacked on UP-05 commit `abd0871`. A dedicated private marker store records explicit lifecycle intent, activation facts and outcomes; a bounded member-safe API projects these as quiet notes at loaded message boundaries. Restart distinguishes same-session resume from recovery replacement. Context labels reflect actual public snapshot/brief inclusion, with no claim of private working-state transfer. Bulk updates group without becoming messages or unread work.
+
+The [execution checklist and evidence](../session-lifecycle-insights/plan.md) records focused storage, host, HTTP, timeline and browser checks. Local coordination status describes only this explicit-action stage. Independent review and required CI remain outstanding; no native Notes board status or live service was changed. Opus was unavailable through this session's tools; Codex authored the UI using existing timeline patterns.
+
+UP-08–12 compaction/context occupancy/verified automatic handoff and UP-16–18 long-history work remain unfinished. Automatic startup/wake observations are also outside this stage; the API and expanded notes state that coverage limit explicitly.

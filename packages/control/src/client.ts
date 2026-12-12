@@ -1,3 +1,4 @@
+import type { LocalConversationSessionMarkers } from "./contracts.ts";
 import type { LocalConversationAgentProfiles } from "./contracts.ts";
 import type {
   ConversationMetadata,
@@ -205,6 +206,12 @@ export class LocalControlClient {
 
   async pendingAgentActions(conversationId: string, signal?: AbortSignal): Promise<{ actions: LocalAgentActionReceipt[] }> {
     return this.request(`/local/conversations/${encodeURIComponent(conversationId)}/agent-actions`, { signal });
+  }
+
+  async sessionMarkers(conversationId: string, input: { fromSequence: number; throughSequence: number; cursor?: string }, signal?: AbortSignal): Promise<LocalConversationSessionMarkers> {
+    const query = new URLSearchParams({ fromSequence: String(input.fromSequence), throughSequence: String(input.throughSequence) });
+    if (input.cursor) query.set("cursor", input.cursor);
+    return this.request<LocalConversationSessionMarkers>(`/local/conversations/${encodeURIComponent(conversationId)}/session-markers?${query}`, { signal });
   }
 
   async listConversationTurnFailures(conversationId: string, limit?: number): Promise<LocalConversationTurnFailuresResponse> {

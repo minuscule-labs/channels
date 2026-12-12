@@ -422,6 +422,7 @@ export interface LocalControlCapabilities {
     agentBulkStop: boolean;
     agentBulkReplace?: boolean;
     agentBulkFresh?: boolean;
+    sessionLifecycleMarkers?: boolean;
     steer: boolean;
     interrupt: boolean;
     reconnect: boolean;
@@ -727,3 +728,13 @@ export interface LocalBulkAgentLifecycleResponse {
 /** Private execution-host resource metadata; never public Conversation content. */
 export interface LocalSurfaceLease { epoch: number; token: string; actor: { kind: "human" | "agent"; id: string; generation?: number }; expiresAt: number }
 export interface LocalManagedBrowser { id: string; workspaceId: string; conversationId: string; host: "local"; state: "running" | "closed"; url: string; title: string; width: number; height: number; canGoBack: boolean; canGoForward: boolean; inputEpoch: number }
+
+/** Member-safe recorded transitions, separate from messages and privileged diagnostics. */
+export type { SessionMarker } from "@minu/channels-relay";
+export interface LocalConversationSessionMarkers {
+  protocolVersion: typeof LOCAL_CONTROL_PROTOCOL_VERSION;
+  conversationId: string;
+  markers: import("@minu/channels-relay").SessionMarker[];
+  nextCursor?: string;
+  coverage: { explicitActions: true; automaticTransitions: false; compaction: false; retentionLimit: number };
+}

@@ -1,4 +1,4 @@
-import type { PendingMessageBatch } from "@minu/channels-relay";
+import type { SessionMarkerRecord, PendingMessageBatch } from "@minu/channels-relay";
 import { sql } from "drizzle-orm";
 import type { AgentCredentialRecord } from "./agent-credentials.ts";
 import type { WorkspaceComposition, WorkspaceAgentConfig, AccountLibraryItem, AuthoredInvocationTarget } from "@minu/channels-relay";
@@ -360,3 +360,12 @@ export const pendingMessageBatches = sqliteTable("pending_message_batches", {
   scope: text("scope").notNull(),
   definition: text("definition", { mode: "json" }).$type<PendingMessageBatch>().notNull(),
 }, table => [primaryKey({ columns: [table.conversationId, table.participantId, table.scope] })]);
+
+/** Canonical lifecycle projection; not part of public messages or diagnostic retention. */
+export const sessionLifecycleMarkers = sqliteTable("session_lifecycle_markers", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull(),
+  afterSequence: integer("after_sequence").notNull(),
+  requestedAt: text("requested_at").notNull(),
+  definition: text("definition", { mode: "json" }).$type<SessionMarkerRecord>().notNull(),
+}, table => [index("session_lifecycle_markers_window_idx").on(table.conversationId, table.afterSequence, table.requestedAt, table.id)]);

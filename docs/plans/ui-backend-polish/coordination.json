@@ -96,18 +96,21 @@
       {
         "key": "UP-06",
         "title": "Persist safe lifecycle marker facts and restart outcomes",
-        "status": "Backlog",
+        "status": "Implemented for explicit actions — focused author checks passed; review and CI outstanding",
         "owner": "sol-med",
         "dependencies": [],
         "section": 4,
         "acceptance": "Define minimal member-safe durable lifecycle marker projection, exact conversation/participant boundaries, stable IDs, confirmed/failed/unknown outcomes, authorization and crash/reconnect reconciliation. Distinguish resume from recovery replacement and actual handoff presence. Select store/publication ownership explicitly; never expose raw diagnostics or private IDs.",
         "noteId": "note_01a2321816877262803d2e8260f789db",
-        "url": "https://notes.minusculelabs.com/notes/note_01a2321816877262803d2e8260f789db"
+        "url": "https://notes.minusculelabs.com/notes/note_01a2321816877262803d2e8260f789db",
+        "implementationAuthor": "Codex",
+        "implementation": "docs/plans/session-lifecycle-insights/plan.md",
+        "coverage": "Explicit manual/bulk lifecycle actions only; automatic transitions and native compaction unreported; verified private-state handoff deferred"
       },
       {
         "key": "UP-07",
         "title": "Render compact lifecycle insights in parent/thread timelines",
-        "status": "Backlog",
+        "status": "Implemented for explicit actions — focused author checks passed; review and CI outstanding",
         "owner": "sol-med",
         "dependencies": [
           "UP-06"
@@ -115,7 +118,10 @@
         "section": 4,
         "acceptance": "Render quiet anchored markers for confirmed restart, recovery, Fresh/context replacement, handoff and reconnect. Group bulk outcomes, expand details, deduplicate reloads and preserve scope. Exclude routine markers from unread counts, sounds, prompts and wakeups. Preserve visible-end/read guards.",
         "noteId": "note_01a232181bbd766b9c6e5579956f5f7d",
-        "url": "https://notes.minusculelabs.com/notes/note_01a232181bbd766b9c6e5579956f5f7d"
+        "url": "https://notes.minusculelabs.com/notes/note_01a232181bbd766b9c6e5579956f5f7d",
+        "implementationAuthor": "Codex; Opus unavailable in this session",
+        "implementation": "docs/plans/session-lifecycle-insights/plan.md",
+        "coverage": "Anchored explicit-action notes and public-context evidence; no native compaction or verified private-state handoff claim"
       },
       {
         "key": "UP-08",
