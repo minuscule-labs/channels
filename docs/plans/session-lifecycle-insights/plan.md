@@ -33,3 +33,17 @@ Checks passed:
 The SQLite binding tests initially needed their referenced agent configuration fixture. The new HTTP test needed its server helper import, and the retention cursor needed an explicit type. These fixture/compile corrections passed their affected checks. Final review also corrected inherited-thread recovery context reporting when no generated brief/snapshot was used, and chronological ordering for independent updates at the same boundary.
 
 Remaining: independent review, required integration CI, automatic startup/wake observations, UP-08 native compaction evidence, UP-09–12 verified handoff/context occupancy/policy, and UP-16–18 history-loading work. An explicit new session with public context is still not a private working-state handoff.
+
+## Delegated review corrections
+
+The delegated review of `0cb6060` reproduced two P2 findings: unbounded optional marker reads before Runtime shutdown, and reconnect labeling resume from stale binding state instead of the helper's actual result. The user approved the proposed fixes. Files: `packages/control/src/agent-host.ts`, `packages/control/test/agent-lifecycle-diagnostics.test.ts`, this plan and `docs/participant-recovery.md`.
+
+- [x] Bound optional lifecycle marker recording to 500 ms and at most three physically unfinished operations per host, matching bulk worker concurrency. Abort history fetches and check cancellation before later writes. Skip optional recording when occupied/unavailable; keep the slot until underlying work settles.
+- [x] If an intent insert finishes after its deadline, finalize only that record as unconfirmed. Bound completion waits too; a late completion write may retain the already-proven lifecycle outcome. Do not replay writes or claim a timeout rolled back storage.
+- [x] Use the same bounded helper for bulk boundary capture; if capture fails, skip child marker recording rather than retrying history per target. Preserve all existing lifecycle fences and atomic activation proof.
+- [x] Derive reconnect's `resumed`/`reconnected` effect from the resume helper's boolean result after successful attachment.
+- [x] Add focused regressions for stalled/late reads, late intent/completion writes, bulk capture, physical in-flight bounds and both reconnect paths. Build control/dependencies and run the affected marker/recovery cases; existing UI and storage suites remain applicable to unchanged source. Record results and review limits.
+
+Verification: `pnpm exec tsc -b packages/control` passed. The existing `session marker|bulk session replacement|recovery|restart|resume` filter passed 46 checks, including seven new regressions. Final source review preserved marker completion during host-close draining; after adding that eighth regression, the build passed again and `node --test --test-name-pattern='session marker' packages/control/dist/test/agent-lifecycle-diagnostics.test.js` passed all 14 marker cases. There are 47 distinct passing cases across the two runs. Unchanged storage/UI suites were not repeated. Documentation and `git diff --check` passed.
+
+The same delegated reviewer reviewed the fix diff and shutdown behavior read-only, confirmed both findings addressed, and reported no new actionable findings. That review did not repeat suites and is not a full-CI or real-provider acceptance claim. Required CI remains outstanding. The final helper permits completion during host close because admitted lifecycle operations retain ownership while draining; unfinished optional I/O still has the deadline and physical-slot bound.

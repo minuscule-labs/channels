@@ -1432,6 +1432,157 @@ for (const persistent of [false, true]) test(`an explicit Stop retry verifies th
 });
 
 const sessionMarkerWindow = { fromSequence: 0, throughSequence: Number.MAX_SAFE_INTEGER, limit: 100 };
+test("session marker deadline aborts stalled history before Runtime Stop and rejects late recording", async () => {
+  const f = await fixture(), held = gate(), returned = gate();
+  const list = f.client.listMessages.bind(f.client);
+  let stopping: Promise<void> | undefined, signal: AbortSignal | undefined, inserts = 0;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const put = f.store.putSessionMarker.bind(f.store);
+    f.store.putSessionMarker = async record => { inserts++; await put(record); };
+    f.client.listMessages = async (id, options = {}) => {
+      if (options.limit === 1) {
+        signal = options.signal;
+        await held.promise; // Deliberately ignores cancellation to exercise the late-result guard.
+        returned.release();
+      }
+      return list(id, { ...options, signal: undefined });
+    };
+    stopping = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    await until(() => f.runtime.forceStops.length === 1);
+    assert.equal(signal?.aborted, true);
+    await stopping;
+    assert.equal((await f.store.listConversationBindings(f.conversation.id))[0]!.state, "paused");
+    assert.equal(inserts, 0);
+    held.release(); await returned.promise;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(inserts, 0, "A late head response cannot start an insert after the deadline");
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.length, 1);
+    assert.equal(f.runtime.forceStops.length, 1);
+  } finally { held.release(); await stopping?.catch(() => {}); f.client.listMessages = list; await f.close(); }
+});
+
+test("session marker deadline lets Stop proceed while a late intent insert becomes unconfirmed", async () => {
+  const f = await fixture(), held = gate();
+  let stopping: Promise<void> | undefined;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const put = f.store.putSessionMarker.bind(f.store);
+    f.store.putSessionMarker = async record => { await held.promise; await put(record); };
+    stopping = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    await until(() => f.runtime.forceStops.length === 1);
+    await stopping;
+    assert.equal((await f.store.listConversationBindings(f.conversation.id))[0]!.state, "paused");
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.length, 1);
+    held.release();
+    await until(async () => (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.some(record => record.intent === "stop" && record.outcome === "unconfirmed"));
+    const records = (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.filter(record => record.intent === "stop");
+    assert.equal(records.length, 1); assert.equal(records[0]!.effect, undefined); assert.equal(records[0]!.activation, undefined);
+    assert.equal(f.runtime.forceStops.length, 1);
+  } finally { held.release(); await stopping?.catch(() => {}); await f.close(); }
+});
+
+test("session marker completion deadline releases lifecycle handling without replaying a late proven write", async () => {
+  const f = await fixture(), held = gate();
+  let stopping: Promise<void> | undefined, completions = 0;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const finish = f.store.finishSessionMarker.bind(f.store);
+    f.store.finishSessionMarker = async (...args) => { completions++; await held.promise; await finish(...args); };
+    stopping = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    await stopping;
+    assert.equal((await f.store.listConversationBindings(f.conversation.id))[0]!.state, "paused");
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.find(record => record.intent === "stop")!.outcome, "pending");
+    assert.equal(f.host.workSnapshot().pendingLifecycle, 0);
+    held.release();
+    await until(async () => (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.some(record => record.intent === "stop" && record.outcome === "confirmed"));
+    const record = (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.find(record => record.intent === "stop")!;
+    assert.equal(record.effect, "stopped"); assert.equal(completions, 1); assert.equal(f.runtime.forceStops.length, 1);
+  } finally { held.release(); await stopping?.catch(() => {}); await f.close(); }
+});
+
+test("session marker bulk boundary deadline skips child history retries while preserving all pause results", async () => {
+  const f = await fixture(), held = gate();
+  const list = f.client.listMessages.bind(f.client);
+  let stopping: ReturnType<LocalAgentHost["stopAllConversationAgents"]> | undefined, reads = 0;
+  try {
+    const other = await f.client.createIdentity({ type: "agent", displayName: "Other" });
+    await f.client.addWorkspaceMember(f.workspace.id, { identityId: other.id, mentionHandle: "other" });
+    await f.client.updateConversationParticipants(f.conversation.id, { actorIdentityId: f.owner.id, participantIds: [f.owner.id, f.agent.id, other.id], expectedRosterRevision: 1 });
+    await f.store.putAgentConfig({ id: "other-config", workspaceId: f.workspace.id, agentIdentityId: other.id, runtimeAdapter: "fake", status: "active", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    await f.host.startAllConversationAgents(f.conversation.id, f.owner.id);
+    f.client.listMessages = async (id, options = {}) => {
+      if (options.limit === 1) { reads++; await held.promise; }
+      return list(id, { ...options, signal: undefined });
+    };
+    stopping = f.host.stopAllConversationAgents(f.conversation.id, f.owner.id);
+    const results = await stopping;
+    assert.equal(results.length, 2); assert.ok(results.every(result => result.outcome === "stopped"));
+    assert.ok((await f.store.listConversationBindings(f.conversation.id)).every(binding => binding.state === "paused"));
+    assert.equal(reads, 1, "Missing bulk boundary must not trigger one more head read per target");
+    held.release(); await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.filter(record => record.intent === "pause").length, 0);
+  } finally { held.release(); await stopping?.catch(() => {}); f.client.listMessages = list; await f.close(); }
+});
+
+test("session marker deadlines keep unfinished observation work bounded until physical settlement", async () => {
+  const f = await fixture(), held = gate();
+  const list = f.client.listMessages.bind(f.client);
+  let reads = 0;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    f.client.listMessages = async (id, options = {}) => {
+      if (options.limit === 1) { reads++; await held.promise; }
+      return list(id, { ...options, signal: undefined });
+    };
+    for (const restart of [false, true, false, true]) await f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, restart);
+    assert.equal(reads, 3, "A timed-out read must keep its slot instead of allowing new unfinished I/O");
+    assert.equal(f.runtime.forceStops.length, 4); assert.equal(f.runtime.resumes, 2);
+    held.release(); await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal((await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.length, 1);
+    f.client.listMessages = list;
+    await f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    assert.ok((await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow)).markers.some(record => record.intent === "stop" && record.outcome === "confirmed"));
+  } finally { held.release(); f.client.listMessages = list; await f.close(); }
+});
+
+test("session marker completion remains available when host close drains an admitted Runtime Stop", async () => {
+  const f = await fixture();
+  let stopping: Promise<void> | undefined, closing: Promise<void> | undefined;
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    f.runtime.forceStopGate = gate();
+    stopping = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    await until(() => f.runtime.forceStops.length === 1);
+    closing = f.host.close();
+    f.runtime.forceStopGate.release();
+    await stopping; await closing;
+    const record = (await f.store.listSessionMarkers(f.conversation.id, sessionMarkerWindow)).records.find(record => record.intent === "stop")!;
+    assert.equal(record.outcome, "confirmed"); assert.equal(record.effect, "stopped");
+  } finally { f.runtime.forceStopGate?.release(); await stopping?.catch(() => {}); await closing?.catch(() => {}); await f.close(); }
+});
+
+for (const resumeSupported of [false, true]) {
+  test(`session marker reconnect records actual resume result (resume supported=${resumeSupported})`, async () => {
+    const f = await fixture();
+    try {
+      await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+      await f.useDiagnostics(); // Detach routing, retaining the live worker and its exact session.
+      const binding = (await f.store.listConversationBindings(f.conversation.id))[0]!, now = new Date().toISOString();
+      assert.ok(await f.store.acquireBindingLease(binding.id, "fixture-offline", now, new Date(Date.now() + 30_000).toISOString()));
+      assert.ok(await f.store.updateBindingState(binding.id, binding.generation, "fixture-offline", "offline", binding.lastVerifiedAt, now));
+      await f.store.releaseBindingLease(binding.id, binding.generation, "fixture-offline");
+      if (!resumeSupported) Object.defineProperty(f.runtime, "resume", { value: undefined, configurable: true });
+      await f.host.reconnectConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+      assert.equal(f.host.isAttached(f.conversation.id, f.agent.id), true);
+      assert.equal(f.runtime.resumes, resumeSupported ? 1 : 0); assert.equal(f.runtime.starts, 1);
+      const record = (await f.host.listConversationSessionMarkers(f.conversation.id, f.owner.id, sessionMarkerWindow)).markers.find(record => record.intent === "reconnect")!;
+      assert.equal(record.outcome, "confirmed"); assert.equal(record.effect, resumeSupported ? "resumed" : "reconnected");
+      assert.equal(f.runtime.sentInputs.length, 0);
+    } finally { await f.close(); }
+  });
+}
+
 test("session markers report only supplied public context and generated briefs, including inherited thread recovery", async () => {
   const f = await fixture();
   try {
