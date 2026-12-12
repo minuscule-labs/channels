@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createClient } from "@libsql/client";
 import { InMemoryRelayBindingStore, type WorkspaceAgentConfig } from "@minu/channels-relay";
-import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "../src/storage.ts";
+import { DrizzleLibSqlRelayStorage, defaultRelayMigrationsFolder, localRelayLibSqlUrl } from "../src/storage.ts";
 
 const config: WorkspaceAgentConfig = { id: "config-1", workspaceId: "workspace-1", agentIdentityId: "agent-1",
   personaPrompt: "Workspace instructions", runtimeAdapter: "pi", status: "active", createdAt: "now", updatedAt: "now" };
@@ -27,24 +27,30 @@ test("in-memory account skill references remain detached across config reads and
 test("agent account reference migration preserves existing configs, defaults to none, and persists copied references", async () => {
   const directory = await mkdtemp(join(tmpdir(), "minu-account-agent-migration-"));
   const url = localRelayLibSqlUrl(join(directory, "relay.db"));
-  let store = await DrizzleLibSqlRelayStorage.open({ url });
+  let store: DrizzleLibSqlRelayStorage | undefined;
   try {
-    const before = await store.putAgentConfig(config);
+    const migrationsFolder = join(directory, "old-migrations");
+    await cp(defaultRelayMigrationsFolder(), migrationsFolder, { recursive: true });
+    const journalPath = join(migrationsFolder, "meta", "_journal.json");
+    const journal = JSON.parse(await readFile(journalPath, "utf8"));
+    journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < 26);
+    await writeFile(journalPath, JSON.stringify(journal));
+    store = await DrizzleLibSqlRelayStorage.open({ url, migrationsFolder });
     await store.close();
     const client = createClient({ url });
-    await client.execute("ALTER TABLE conversation_agent_session_history DROP COLUMN native_task_tool_version");
-    await client.execute("DROP TABLE pending_message_batches");
-    await client.execute("DROP TABLE agent_credentials");
-    await client.execute("DROP TABLE workspace_compositions");
-    await client.execute("ALTER TABLE workspace_agent_configs DROP COLUMN workspace_skill_ids");
-    await client.execute("ALTER TABLE workspace_agent_configs DROP COLUMN account_skills");
-    await client.execute("DELETE FROM __drizzle_migrations WHERE created_at >= 1799539200013");
-    client.close();
+    try {
+      // Today's writer references columns this historical schema does not have.
+      await client.execute({ sql: "INSERT INTO workspace_agent_configs (id, workspace_id, agent_identity_id, persona_prompt, runtime_adapter, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        args: [config.id, config.workspaceId, config.agentIdentityId, config.personaPrompt!, config.runtimeAdapter!, config.status, config.createdAt, config.updatedAt] });
+    } finally { client.close(); }
     store = await DrizzleLibSqlRelayStorage.open({ url });
-    assert.deepEqual(await store.getAgentConfig(config.id), before);
+    const migrated = (await store.getAgentConfig(config.id))!;
+    for (const key of Object.keys(config) as Array<keyof WorkspaceAgentConfig>) assert.deepEqual(migrated[key], config[key]);
+    assert.equal(migrated.accountSkills, undefined);
+    assert.equal(migrated.workspaceSkillIds, undefined);
     const updated = await store.putAgentConfig({ ...config, accountSkills: { ownerIdentityId: "owner", skillIds: ["skill-1"] }, workspaceSkillIds: ["workspace-copy"] });
     await store.close();
     store = await DrizzleLibSqlRelayStorage.open({ url });
     assert.deepEqual(await store.getAgentConfig(config.id), updated);
-  } finally { await store.close(); await rm(directory, { recursive: true, force: true }); }
+  } finally { await store?.close(); await rm(directory, { recursive: true, force: true }); }
 });

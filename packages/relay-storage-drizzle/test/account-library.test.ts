@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createClient } from "@libsql/client";
 import { InMemoryRelayBindingStore, type AccountLibraryItem, type RelayBindingStore } from "@minu/channels-relay";
-import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "../src/storage.ts";
+import { DrizzleLibSqlRelayStorage, defaultRelayMigrationsFolder, localRelayLibSqlUrl } from "../src/storage.ts";
 
 const item: AccountLibraryItem = { id: "skill-1", ownerIdentityId: "account-1", kind: "skill", name: "Review", description: "Review changes",
   content: "Original content", version: 1, state: "active", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
@@ -72,8 +72,17 @@ test("SQLite rolls back head creation and updates when immutable version inserti
 test("account library migrates an existing relay database without changing authored content and survives reopen", async () => {
   const directory = await mkdtemp(join(tmpdir(), "minu-library-migration-"));
   const url = localRelayLibSqlUrl(join(directory, "relay.db"));
-  let store = await DrizzleLibSqlRelayStorage.open({ url });
+  let store: DrizzleLibSqlRelayStorage | undefined;
   try {
+    // Build the actual pre-library schema; never rewind a current database while
+    // leaving later migrations' tables behind.
+    const migrationsFolder = join(directory, "old-migrations");
+    await cp(defaultRelayMigrationsFolder(), migrationsFolder, { recursive: true });
+    const journalPath = join(migrationsFolder, "meta", "_journal.json");
+    const journal = JSON.parse(await readFile(journalPath, "utf8"));
+    journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < 25);
+    await writeFile(journalPath, JSON.stringify(journal));
+    store = await DrizzleLibSqlRelayStorage.open({ url, migrationsFolder });
     const document = { id: "workspace-skill", workspaceId: "workspace-1", kind: "skill" as const,
       name: "Workspace skill", description: "Workspace only", content: "Keep this private", version: 1, state: "active" as const,
       createdBy: "account-1", updatedBy: "account-1", createdAt: item.createdAt, updatedAt: item.updatedAt };
@@ -81,18 +90,6 @@ test("account library migrates an existing relay database without changing autho
     const before = await store.getAuthoredDocument(document.workspaceId, document.id);
     const revisions = await store.listAuthoredDocumentRevisions(document.workspaceId, document.id);
     await store.close();
-    // Simulate the exact pre-M1 schema/migration marker before reopening through the migrator.
-    const client = createClient({ url });
-    await client.execute("ALTER TABLE conversation_agent_session_history DROP COLUMN native_task_tool_version");
-    await client.execute("DROP TABLE pending_message_batches");
-    await client.execute("DROP TABLE agent_credentials");
-    await client.execute("DROP TABLE workspace_compositions");
-    await client.execute("ALTER TABLE workspace_agent_configs DROP COLUMN workspace_skill_ids");
-    await client.execute("ALTER TABLE workspace_agent_configs DROP COLUMN account_skills");
-    await client.execute("DROP TABLE account_library_versions");
-    await client.execute("DROP TABLE account_library_items");
-    await client.execute("DELETE FROM __drizzle_migrations WHERE created_at >= 1799539200012");
-    client.close();
     store = await DrizzleLibSqlRelayStorage.open({ url });
     assert.deepEqual(await store.getAuthoredDocument(document.workspaceId, document.id), before);
     assert.deepEqual(await store.listAuthoredDocumentRevisions(document.workspaceId, document.id), revisions);
@@ -104,5 +101,5 @@ test("account library migrates an existing relay database without changing autho
     assert.deepEqual(await store.getAccountLibraryItem(item.ownerIdentityId, item.id), updated);
     assert.deepEqual(await store.listAccountLibraryVersions(item.ownerIdentityId, item.id), [item, updated]);
     assert.deepEqual(await store.getAuthoredDocument(document.workspaceId, document.id), before);
-  } finally { await store.close(); await rm(directory, { recursive: true, force: true }); }
+  } finally { await store?.close(); await rm(directory, { recursive: true, force: true }); }
 });
