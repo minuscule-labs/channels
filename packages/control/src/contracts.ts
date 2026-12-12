@@ -435,6 +435,8 @@ export type LocalConversationAgentState =
   | "unbound"
   | "starting"
   | "idle"
+  | "sleeping"
+  | "waking"
   | "running"
   | "disconnected"
   | "offline"

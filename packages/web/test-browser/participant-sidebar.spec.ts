@@ -923,3 +923,24 @@ test("bulk session menu respects advertised modes, unavailable status and read-o
   await expect(page.getByRole("button", { name: "Open participant actions" })).toHaveCount(0);
   expect(actions.calls).toHaveLength(0);
 });
+
+test("sleeping and waking labels survive reload and refresh to verified idle", async ({ page, request }) => {
+  const data = await fixture(request);
+  let view = { ...agentView(data, "sleeping"), wakePolicy: "mentions" as const };
+  await mockAgent(page, data, () => view);
+  await launch(page, request, data);
+  await expect(page.getByTitle("Runtime: Sleeping · wakes on mention", { exact: true })).toBeVisible();
+  await expect(page.getByText("Sleeping · wakes on mention", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open participant actions", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Stop active agents (1)", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(page.getByTitle("Runtime: Sleeping · wakes on mention", { exact: true })).toBeVisible();
+  view = { ...view, state: "waking" };
+  await expect(page.getByTitle("Runtime: Waking…", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("Waking…", { exact: true })).toBeVisible();
+  view = { ...view, state: "idle" };
+  await expect(page.getByTitle("Runtime: Idle", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("Waking…", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("PRIVATE_SESSION_MUST_NOT_RENDER", { exact: false })).toHaveCount(0);
+});

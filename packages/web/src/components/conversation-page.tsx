@@ -419,7 +419,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       ? participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)
       : (localAgents.data?.agents ?? []).filter(({ state }) => action === "start"
         ? state === "unbound" || state === "stopped"
-        : state === "idle" || state === "running" || state === "disconnected" || state === "offline").map(({ identityId }) => identityId)));
+        : state === "idle" || state === "sleeping" || state === "running" || state === "disconnected" || state === "offline").map(({ identityId }) => identityId)));
     await agentRequests.submit(bulkActionRequest(action));
   };
   const startAllAgents = () => runBulkAction("start");

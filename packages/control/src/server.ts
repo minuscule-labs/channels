@@ -139,6 +139,8 @@ export interface LocalControlBindingRecord {
   state: "connected" | "sleeping" | "waking" | "offline" | "replacing" | "stopping" | "paused" | "disabled";
   wakePolicy: LocalWakePolicy;
   lastVerifiedAt?: string;
+  sleptAt?: string;
+  wakeRequestedAt?: string;
 }
 
 export interface LocalControlBindingDirectory {
@@ -518,9 +520,9 @@ export class LocalControlService {
         const agents = (await Promise.all(scopeIds.map(async (id) =>
           (await this.listConversationAgents(id)).agents.map((agent) => ({ ...agent, scopeId: id })),
         ))).flat();
-        const unsafeAgents = agents.filter(({ state }) => !["unbound", "disabled", "stopped", "idle"].includes(state));
+        const unsafeAgents = agents.filter(({ state }) => !["unbound", "disabled", "stopped", "idle", "sleeping"].includes(state));
         if (unsafeAgents.length > 0 || agents.some((agent) => {
-          if (agent.state !== "idle" || this.options.lifecycle?.isAttached?.(agent.scopeId, agent.identityId) !== true) return false;
+          if ((agent.state !== "idle" && agent.state !== "sleeping") || this.options.lifecycle?.isAttached?.(agent.scopeId, agent.identityId) !== true) return false;
           const work = this.options.lifecycle.agentWorkSnapshot?.(agent.scopeId, agent.identityId);
           return !work || work.activeTurns !== 0 || work.queuedTurns !== 0 || !work.queuedTurnsExact;
         })) {
@@ -530,7 +532,7 @@ export class LocalControlService {
             "unavailable",
           );
         }
-        for (const agent of agents.filter(({ state }) => state === "idle")) {
+        for (const agent of agents.filter(({ state }) => state === "idle" || state === "sleeping")) {
           if (!this.options.lifecycle) {
             throw new LocalConfigurationRequestError("Managed agent control is unavailable", 409, "unavailable");
           }
@@ -1355,15 +1357,22 @@ export class LocalControlService {
         },
       };
     }
-    if (binding.state === "replacing" || binding.state === "waking") {
+    if (binding.state === "replacing") {
       return { ...base, ...details, state: "uncertain", capabilities: disabledCapabilities };
+    }
+    if (binding.state === "waking") {
+      const attached = this.options.lifecycle?.isAttached?.(conversation.id, identityId) === true;
+      const work = this.options.lifecycle?.agentWorkSnapshot?.(conversation.id, identityId);
+      return { ...base, ...details,
+        state: attached && binding.wakeRequestedAt && work && !work.stopRequested ? "waking" : "uncertain",
+        capabilities: disabledCapabilities };
     }
     if (binding.state === "sleeping") {
       if (this.options.lifecycle?.isAttached?.(conversation.id, identityId) !== true) {
         return { ...base, ...details, state: "uncertain", capabilities: disabledCapabilities };
       }
       const work = this.options.lifecycle.agentWorkSnapshot?.(conversation.id, identityId);
-      if (!work || work.activeTurns !== 0 || work.queuedTurns !== 0 || !work.queuedTurnsExact) {
+      if (!binding.sleptAt || !work || work.stopRequested || work.activeTurns !== 0 || work.queuedTurns !== 0 || !work.queuedTurnsExact) {
         return {
           ...base,
           ...details,
@@ -1381,7 +1390,7 @@ export class LocalControlService {
       return {
         ...base,
         ...details,
-        state: "idle",
+        state: "sleeping",
         diagnostics: {
           connection: "connected",
           queuedTurns: 0,

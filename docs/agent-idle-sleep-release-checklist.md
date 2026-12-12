@@ -24,4 +24,5 @@ Scope: an **opt-in** Channels release. Deployment alone does not enable automati
 ## Later rollout (not an opt-in release gate)
 
 - [ ] Measure worker resource savings, wake latency, and failure rates before considering a default-on policy.
-- [ ] Consider per-agent overrides, distinct sleeping/waking UI states, and owner-scoped orphan cleanup as separate phases.
+- [x] Implement distinct sleeping/waking status and sanitized audit events, preserving uncertain transitions and stopped-agent semantics; release acceptance remains separate.
+- [ ] Consider per-agent overrides and owner-scoped orphan cleanup as separate phases.

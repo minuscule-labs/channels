@@ -568,6 +568,8 @@ export class LocalAgentHost {
         || current.runtimeOwnerId !== snapshot.runtimeOwnerId || !current.runtimeOwnerId) return;
       const wasSleeping = current.state === "sleeping" || binding.isSleeping === true;
       let durableSleeping = current.state === "sleeping";
+      let suspendAttempted = false;
+      let sleepConfirmed = false;
       if (!wasSleeping) {
         const timeoutMs = await this.effectiveIdleSleepTimeoutMs(current.workspaceId);
         if (timeoutMs === undefined) return;
@@ -611,7 +613,7 @@ export class LocalAgentHost {
                 wakeRequestedAt: null,
               },
             );
-            if (confirmed) durableSleeping = true;
+            if (confirmed) { durableSleeping = true; sleepConfirmed = true; }
           }
           return durableSleeping || wasSleeping;
         }
@@ -631,7 +633,7 @@ export class LocalAgentHost {
             timestamp,
             timestamp,
             "connected",
-            { wakeRequestedAt: null },
+            { sleptAt: null, wakeRequestedAt: null },
           );
           if (!sleeping) {
             durableSleeping = false;
@@ -640,6 +642,7 @@ export class LocalAgentHost {
         }
 
         let suspendCompleted = false;
+        suspendAttempted = true;
         try {
           await this.withTimeout(
             runtime.suspend!(latest.runtimeSessionId, latest.runtimeOwnerId!),
@@ -664,7 +667,7 @@ export class LocalAgentHost {
         }
         if (observed?.state === "suspended") {
           const confirmedAt = this.now().toISOString();
-          await this.options.store.updateBindingState(
+          const confirmed = await this.options.store.updateBindingState(
             latest.id,
             latest.generation,
             this.leaseOwner,
@@ -674,6 +677,7 @@ export class LocalAgentHost {
             "sleeping",
             { sleptAt: confirmedAt, wakeRequestedAt: null },
           );
+          sleepConfirmed = Boolean(confirmed);
           return true;
         }
         if (suspendCompleted && observed?.state === "active") {
@@ -713,6 +717,12 @@ export class LocalAgentHost {
       } else {
         await runner.relay.sleepIfIdle(current.agentIdentityId, reconcile);
       }
+      if ((sleepConfirmed && (!wasSleeping || !current.sleptAt)) || (suspendAttempted && !wasSleeping)) this.audit({
+        action: sleepConfirmed ? "agent.session.slept" : "agent.session.sleep-failed",
+        outcome: sleepConfirmed ? "accepted" : "rejected",
+        ...(!sleepConfirmed ? { reason: "uncertain" as const } : {}),
+        workspaceId: current.workspaceId, conversationId: current.conversationId, targetIdentityId: current.agentIdentityId,
+      });
     });
   }
 
@@ -3366,6 +3376,13 @@ export class LocalAgentHost {
         leaseDurationMs: this.options.bindingLeaseDurationMs,
         statusTimeoutMs: this.options.runtimeStatusTimeoutMs,
         resumeTimeoutMs: this.options.managedSessionWakeTimeoutMs,
+        onWakeTransition: (record, phase) => this.audit({
+          action: phase === "requested" ? "agent.session.wake-requested"
+            : phase === "succeeded" ? "agent.session.woken" : "agent.session.wake-failed",
+          outcome: phase === "failed" ? "rejected" : "accepted",
+          ...(phase === "failed" ? { reason: record.state === "offline" ? "unavailable" as const : "uncertain" as const } : {}),
+          workspaceId: record.workspaceId, conversationId: record.conversationId, targetIdentityId: record.agentIdentityId,
+        }),
         now: this.now,
         runtimes,
       });
