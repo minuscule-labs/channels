@@ -19,7 +19,7 @@ export const SearchTopBar = forwardRef<SearchLauncher, {
 }>(function SearchTopBar({ workspace, conversations, navigation, returnHref, lifecycle }, ref) {
   const navigate = useNavigate();
   const router = useRouter();
-  const location = useRouterState({ select: state => ({ pathname: state.location.pathname, search: state.location.search as Record<string, unknown> }) });
+  const location = useRouterState({ select: state => ({ href: state.location.href, pathname: state.location.pathname, search: state.location.search as Record<string, unknown> }) });
   const onResults = location.pathname === `/app/workspaces/${workspace.id}/search`;
   const route: MessageSearchRouteState = onResults ? messageSearchRoute(location.search) : {};
   const [open, setOpen] = useState(false);
@@ -43,8 +43,9 @@ export const SearchTopBar = forwardRef<SearchLauncher, {
     setOpen(false); setSubmitted(undefined);
     if (!onResults) { setDraft(""); setScope(undefined); setType(undefined); }
   }, [workspace.id, onResults]);
-  // Back, sidebar navigation and result links cannot leave a modal over another route.
-  useEffect(() => { setOpen(false); }, [location.pathname]);
+  // Also close for a banner/result targeting another message in the same
+  // Conversation: that changes the hash or thread selection, not the pathname.
+  useEffect(() => { navigating.current = true; setOpen(false); }, [location.href]);
   const launch = useCallback((options?: { conversationId?: string; returnFocus?: HTMLElement | null }) => {
     returnFocus.current = options?.returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     navigating.current = false;

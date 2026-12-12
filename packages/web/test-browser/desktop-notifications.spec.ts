@@ -245,6 +245,26 @@ test("desktop banners reach unread messages covered by Search and resume suppres
   } finally { await peer.close(); }
 });
 
+test("desktop banner click reveals a covered message in the same Conversation", async ({ context, page, request }) => {
+  await mockNotifications(context);
+  const { workspace, primary } = await setup(page, request);
+  const preferences = await settings(page, workspace.name);
+  await preferences.getByLabel("Desktop notifications", { exact: true }).selectOption("all");
+  await backToConversation(page);
+  await page.getByRole("button", { name: `Search ${workspace.name}`, exact: true }).click();
+  const search = page.getByRole("dialog", { name: `Search ${workspace.name}`, exact: true });
+  await expect(search).toBeVisible();
+  const response = await request.post(`${fixture}/peer-message?body=Open%20this%20covered%20message`);
+  expect(response.ok()).toBe(true);
+  const { messages: [message] } = await response.json();
+  await expect.poll(() => banners(page)).toHaveLength(1);
+  await page.evaluate(() => (window as unknown as MockWindow).__desktopBanners[0].onclick!());
+  await expect(search).toHaveCount(0);
+  await expect(page).toHaveURL(url => url.pathname === canonicalBrowserPath(`/app/workspaces/${workspace.id}/conversations/${primary.id}`)
+    && url.hash === `#message-${message.sequence}`);
+  await expect(page.getByRole("log").getByText("Open this covered message", { exact: true })).toBeVisible();
+});
+
 test("desktop thread banners follow pane ownership and open the exact reply in its parent", async ({ context, page, request }) => {
   await mockNotifications(context);
   const { workspace, primary } = await setup(page, request);
