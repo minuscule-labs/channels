@@ -81,7 +81,7 @@ for (const mobile of [false, true]) {
     await startAll(page);
     const results = page.getByRole("status").filter({ hasText: "Bulk action complete" });
     await expect(results).toContainText("not configured");
-    await expect(results.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    await expect(results.getByRole("button", { name: /^Retry / })).toBeVisible();
     await results.getByRole("button", { name: "Hide bulk results" }).click();
     await expect(results.getByRole("list")).toBeHidden();
     await expect(results.getByRole("button", { name: "Show bulk results" })).toHaveAttribute("aria-expanded", "false");

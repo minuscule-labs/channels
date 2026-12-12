@@ -13,6 +13,7 @@ import { announceLifecycleChange, snoozeRefetchInterval } from "../lib/conversat
 import { queryKeys } from "../lib/query-keys";
 import { agentStatusRequestError, pendingAgentInspection, type AgentDiagnosticsSnapshot, type PendingAgentActions, type AgentSessionAction } from "../lib/agent-diagnostics";
 import { useAgentActions } from "../lib/use-agent-actions";
+import { bulkActionRequest, bulkRetryReceipts, bulkSessionBlockReason, latestBulkReceipt, receiptBulkAction, type BulkAgentAction, type BulkRetryIntent } from "../lib/bulk-agent-actions";
 import { actionIsPending } from "../lib/agent-actions";
 import { writeReadSequence } from "../lib/conversation-notifications";
 import { useInboxQuery } from "../lib/inbox";
@@ -88,7 +89,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const restoredThreadSelectionKey = useRef<string | undefined>(undefined);
   const threadTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [unseenMessages, setUnseenMessages] = useState(0);
-  const [bulkResults, setBulkResults] = useState<readonly LocalBulkAgentLifecycleResult[]>();
+  const [bulkResults, setBulkResults] = useState<{ requestId: string; results: readonly LocalBulkAgentLifecycleResult[] }>();
+  const [bulkRetryIntents, setBulkRetryIntents] = useState<ReadonlyMap<string, BulkRetryIntent>>(new Map());
   const [bulkResultsExpanded, setBulkResultsExpanded] = useState(true);
   const [pendingBulkTargets, setPendingBulkTargets] = useState<ReadonlySet<string>>();
   const [issueDialogParticipantId, setIssueDialogParticipantId] = useState<string>();
@@ -390,25 +392,39 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     },
   });
-  const bulkReceipt = agentRequests.actions.find(action => !action.identityId);
-  const bulkResultAction = bulkReceipt?.action === "start-all" ? "start" : bulkReceipt?.action === "stop-all" ? "stop" : undefined;
+  const bulkReceipt = latestBulkReceipt(agentRequests.actions);
+  const bulkResultAction = bulkReceipt ? receiptBulkAction(bulkReceipt.action) : undefined;
+  useEffect(() => { setBulkRetryIntents(new Map()); }, [bulkReceipt?.requestId]);
   useEffect(() => {
     if (bulkReceipt?.state === "succeeded" && bulkReceipt.results) {
-      setBulkResults(bulkReceipt.results);
+      setBulkResults({ requestId: bulkReceipt.requestId, results: bulkReceipt.results });
       setBulkResultsExpanded(true);
     }
     if (bulkReceipt && !actionIsPending(bulkReceipt)) setPendingBulkTargets(undefined);
   }, [bulkReceipt]);
-  const runBulkAction = async (action: "start" | "stop") => {
+  const runBulkAction = async (action: BulkAgentAction) => {
+    if ((action === "replace" || action === "replace-fresh") && sessionActionNotice) throw new Error(sessionActionNotice);
+    setBulkRetryIntents(new Map());
     setBulkResults(undefined);
     setBulkResultsExpanded(true);
-    setPendingBulkTargets(new Set((localAgents.data?.agents ?? []).filter(({ state }) => action === "start"
-      ? state === "unbound" || state === "stopped"
-      : state === "idle" || state === "running" || state === "disconnected" || state === "offline").map(({ identityId }) => identityId)));
-    await agentRequests.submit(action === "start" ? "start-all" : "stop-all");
+    setPendingBulkTargets(new Set(action === "replace" || action === "replace-fresh"
+      ? participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)
+      : (localAgents.data?.agents ?? []).filter(({ state }) => action === "start"
+        ? state === "unbound" || state === "stopped"
+        : state === "idle" || state === "running" || state === "disconnected" || state === "offline").map(({ identityId }) => identityId)));
+    await agentRequests.submit(bulkActionRequest(action));
   };
   const startAllAgents = () => runBulkAction("start");
   const stopAllAgents = () => runBulkAction("stop");
+  const replaceAllAgents = () => runBulkAction("replace");
+  const freshAllAgents = () => runBulkAction("replace-fresh");
+  const retryBulkAgent = async (identityId: string, action: AgentSessionAction) => {
+    const previousRequestId = agentRequests.actions.find(receipt => receipt.identityId === identityId)?.requestId;
+    setBulkRetryIntents(current => new Map(current).set(identityId, { action, previousRequestId }));
+    await agentRequests.submit(action, identityId);
+  };
+  const bulkRetryActions = bulkRetryReceipts(bulkRetryIntents, agentRequests.actions);
+  const sessionActionNotice = bulkSessionBlockReason(agentRequests.actions);
   const issueDialogParticipant = participants.find(({ id }) => id === issueDialogParticipantId);
   const attributionParticipants = useMemo<Participant[]>(() => {
     const byId = new Map(participants.map((participant) => [participant.id, participant]));
@@ -458,7 +474,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       .map(action => [action.identityId!, { action: action.action as AgentSessionAction, identityId: action.identityId!, requestedAt: action.requestedAt }])),
     bulk: bulkReceipt && actionIsPending(bulkReceipt) && bulkResultAction ? {
       action: bulkResultAction, requestedAt: bulkReceipt.requestedAt,
-      identityIds: pendingBulkTargets ?? new Set(participants.filter(({ type }) => type === "agent").map(({ id }) => id)),
+      identityIds: pendingBulkTargets ?? new Set(participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)),
     } : undefined,
   };
   const participantActionErrors = new Map(agentRequests.actions.filter(action => action.identityId && action.error && !action.dismissed)
@@ -541,6 +557,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     pendingActions,
     diagnosticsSnapshot,
     bulkActionError,
+    bulkRetryActions,
+    sessionActionNotice,
+    onRetryBulkAgent: retryBulkAgent,
     participantActionErrors,
     refreshingParticipants,
     onRefreshParticipant: refreshParticipant,
@@ -781,10 +800,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               onRecoverRuntime={(identityId, restart) => agentAction.mutateAsync({ action: restart ? "restart-runtime" : "stop-runtime", identityId })}
               onStartAllAgents={localCapabilities.data?.features.agentBulkStart ? startAllAgents : undefined}
               onStopAllAgents={localCapabilities.data?.features.agentBulkStop ? stopAllAgents : undefined}
+              onReplaceAllAgents={localCapabilities.data?.features.agentBulkReplace ? replaceAllAgents : undefined}
+              onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
               bulkResultAction={bulkResultAction}
               onDismissAgentError={dismissAgentError}
               onDismissBulkError={dismissBulkError}
-              bulkResults={bulkResults}
+              bulkResults={bulkResults?.requestId === bulkReceipt?.requestId ? bulkResults?.results : undefined}
               bulkResultsExpanded={bulkResultsExpanded}
               onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
               onDismissBulkResults={() => setBulkResults(undefined)}
@@ -965,10 +986,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           onRecoverRuntime={(identityId, restart) => agentAction.mutateAsync({ action: restart ? "restart-runtime" : "stop-runtime", identityId })}
           onStartAllAgents={localCapabilities.data?.features.agentBulkStart ? startAllAgents : undefined}
           onStopAllAgents={localCapabilities.data?.features.agentBulkStop ? stopAllAgents : undefined}
+          onReplaceAllAgents={localCapabilities.data?.features.agentBulkReplace ? replaceAllAgents : undefined}
+          onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
           bulkResultAction={bulkResultAction}
           onDismissAgentError={dismissAgentError}
           onDismissBulkError={dismissBulkError}
-          bulkResults={bulkResults}
+          bulkResults={bulkResults?.requestId === bulkReceipt?.requestId ? bulkResults?.results : undefined}
           bulkResultsExpanded={bulkResultsExpanded}
           onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
           onDismissBulkResults={() => setBulkResults(undefined)}

@@ -81,7 +81,7 @@
       {
         "key": "UP-05",
         "title": "Add bulk session menu, confirmations and exact-mode retry",
-        "status": "In Progress",
+        "status": "Implemented — focused author checks passed; review and CI outstanding",
         "owner": "Opus UI",
         "dependencies": [
           "UP-04"
@@ -89,7 +89,9 @@
         "section": 3,
         "acceptance": "Expose eligible counts and one group confirmation in Participants actions. Scope to the current conversation/thread. Preserve mode in pending/results and retry only failed targets; Fresh retry must remain Fresh. Reconcile unconfirmed targets before attempting another replacement. Add representative keyboard/browser wiring and focused web state tests.",
         "noteId": "note_01a23218113371ad8b232f126e6dc0d8",
-        "url": "https://notes.minusculelabs.com/notes/note_01a23218113371ad8b232f126e6dc0d8"
+        "url": "https://notes.minusculelabs.com/notes/note_01a23218113371ad8b232f126e6dc0d8",
+        "implementationAuthor": "Codex; Opus unavailable in this session",
+        "implementation": "docs/plans/ui-backend-polish/UP-05-implementation.md"
       },
       {
         "key": "UP-06",
