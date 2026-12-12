@@ -57,7 +57,7 @@ function publicParticipant(participant: Participant): AgentInspectionParticipant
     ...(participant.type === "human" ? {} : { runtime: { state: "uncertain" as const } }) };
 }
 const states: readonly LocalConversationAgentState[] = [
-  "unbound", "starting", "idle", "running", "disconnected", "offline", "stopped", "disabled", "uncertain",
+  "unbound", "starting", "idle", "sleeping", "waking", "running", "disconnected", "offline", "stopped", "disabled", "uncertain",
 ];
 
 export interface AgentStatusInspectionOptions {

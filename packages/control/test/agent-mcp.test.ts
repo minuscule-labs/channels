@@ -186,3 +186,16 @@ test("MCP CLI EOF cancels an in-flight HTTP call and exits without protocol nois
   for (const line of stdout.trim().split("\n")) assert.equal(JSON.parse(line).jsonrpc, "2.0");
   assert.ok(!(stdout + stderr).includes(fakeKey));
 });
+
+for (const state of ["sleeping", "waking"] as const) test(`MCP preserves sanitized ${state} status from the shared projection`, async t => {
+  const snapshot = { version: 1, conversationId: "permitted", sampledAt: new Date().toISOString(),
+    participants: [{ identityId: "agent", handle: "builder", type: "agent", membershipStatus: "active", runtime: { state } }] };
+  const apiOrigin = await mockApi(t, (_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(snapshot));
+  });
+  const client = await memoryClient(t, apiOrigin);
+  const result = await invoke(client);
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(result.structuredContent, snapshot);
+});

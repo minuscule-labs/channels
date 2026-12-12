@@ -200,11 +200,9 @@ Snooze and Archive leave stopped agents paused with their current Runtime sessio
 
 ## Presentation and controls
 
-A distinct `sleeping`/`waking` presentation and Workspace controls are deferred to Phase 3. For now, the private local status projection treats attached sleeping or connected bindings as `idle` only when Relay confirms the queue is exactly empty; pending or uncertain work is not idle. Runtime details remain private. A later UI may show:
+Participant cards and Details distinguish **Sleeping · wakes on mention** (or the applicable message/muted wake policy) from ordinary **Idle**, and show **Waking…** while a committed wake request is awaiting verification. Sleeping requires an attached route, confirmed suspension, and an exactly empty Relay work snapshot. Unconfirmed suspension, pending work, lost attachment, or stop uncertainty retains the existing uncertain presentation. A failed wake invalidates its prior suspension confirmation until reconciliation verifies suspension again.
 
-- **Sleeping · wakes on mention** (or the applicable wake-policy label);
-- **Waking…** while resume is in progress;
-- last active/slept time when available.
+Snapshots come from persisted binding state through the shared local status projection, including the agent inspection API/MCP. The existing five-second status refresh picks up transitions and reload reads the current state. A fast wake can complete between refreshes; no timer artificially holds Waking on screen. This does not change sleep scheduling, wake eligibility or lifecycle controls.
 
 Do not expose Runtime session ids, transcript paths, process ids, resume descriptors, leases, or raw adapter errors.
 
@@ -233,16 +231,16 @@ Never kill a process based only on its working directory, executable name, or ab
 
 ## Observability
 
-Emit sanitized lifecycle events:
+The existing local control audit callback emits these sanitized lifecycle events (the local CLI writes them to the service log):
 
-- `agent.session.slept`
-- `agent.session.wake-requested`
-- `agent.session.woken`
-- `agent.session.sleep-failed`
-- `agent.session.wake-failed`
-- `agent.session.orphan-cleaned`
+- `agent.session.slept`: suspension verified and committed; `outcome: accepted`.
+- `agent.session.wake-requested`: the durable waking transition committed; `outcome: accepted`.
+- `agent.session.woken`: the same owned session verified idle and connected committed; `outcome: accepted`.
+- `agent.session.sleep-failed` / `agent.session.wake-failed`: the transition could not be confirmed; `outcome: rejected`, with only a bounded `uncertain` or `unavailable` reason.
 
-Useful future metrics are counts of awake/sleeping workers, wake latency, transition failures, and orphan cleanup outcomes. Phase 2 currently reports only sanitized generic errors; structured lifecycle events and metrics remain deferred. Diagnostics may include bounded reason codes such as `busy`, `lease_changed`, `resume_missing`, `runtime_timeout`, or `policy_disabled`, but not raw Runtime errors.
+Events contain public Workspace, Conversation and target identity IDs plus a timestamp. They omit Runtime/session IDs, paths, leases, credentials and native errors. Observer failures cannot affect delivery or lifecycle ownership. These events are observations, never authorization or evidence that queued work has finished. Failed wake attempts do not advance the cursor. Startup and reload use state snapshots rather than replaying historical events.
+
+This scope uses existing polling for live status and the existing audit/service log for events. It adds no Conversation messages, persistent diagnostics timeline, new event endpoint, metrics or orphan-cleanup behavior. Those remain separate work.
 
 ## Delivery sequence
 

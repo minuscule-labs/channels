@@ -7,6 +7,9 @@ export function runtimeStateLabel(agent: LocalConversationAgent): string {
       : agent.activity && agent.diagnostics?.capabilities.safeActivityEvents === "available"
         ? "Working" : "Working · activity unavailable";
     case "idle": return "Idle";
+    case "sleeping": return agent.wakePolicy === "all_messages" ? "Sleeping · wakes on message"
+      : agent.wakePolicy === "muted" ? "Sleeping · muted" : "Sleeping · wakes on mention";
+    case "waking": return "Waking…";
     case "unbound": return "Not started";
     case "starting": return "Starting…";
     case "disconnected": return "Disconnected";
@@ -22,9 +25,11 @@ export function runtimeStatusTone(agent?: LocalConversationAgent): "idle" | "wor
   switch (agent.state) {
     case "idle": return "idle";
     case "running": return agent.activity?.phase === "retrying" ? "attention" : "working";
+    case "waking":
     case "starting":
     case "disconnected":
     case "uncertain": return "attention";
+    case "sleeping":
     case "offline":
     case "stopped":
     case "disabled":
