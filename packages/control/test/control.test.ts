@@ -477,7 +477,7 @@ test("projects sleeping bindings with pending work as uncertain and blocks Conve
       },
     },
     bindings: {
-      async listConversationBindings() { return [{ ...records[0]!, state: "sleeping" as const }]; },
+      async listConversationBindings() { return [{ ...records[0]!, state: "sleeping" as const, sleptAt: "2026-08-28T00:01:00.000Z" }]; },
     },
     runtimes: {
       "pi-private-adapter": { async status() { statusCalls += 1; return "offline" as const; } },
@@ -494,7 +494,7 @@ test("projects sleeping bindings with pending work as uncertain and blocks Conve
   });
   const result = await control.listConversationAgents(conversation.id);
   const agent = result.agents.find(({ identityId }) => identityId === "agent-running");
-  assert.equal(agent?.state, "idle");
+  assert.equal(agent?.state, "sleeping");
   assert.equal(agent?.diagnostics?.connection, "connected");
   assert.equal(statusCalls, 0);
   assert.doesNotMatch(JSON.stringify(result), /runtime-session-secret|runtimeSessionId|runtimeOwnerId|managedSessionId/);
@@ -2871,6 +2871,7 @@ test("opt-in idle sleep survives restart and lazy wake preserves the cursor afte
   const runtime = new OwnerScopedRuntimeFake();
   let sleepingHost: LocalAgentHost | undefined;
   let restoredHost: LocalAgentHost | undefined;
+  const events: LocalControlAuditEvent[] = [];
   try {
     const client = new ConversationClient(conversationServer.endpoint, { serviceToken: conversationServer.serviceToken });
     const [owner, agent] = await Promise.all([
@@ -2948,6 +2949,7 @@ test("opt-in idle sleep survives restart and lazy wake preserves the cursor afte
       store,
       runtimes: { "managed-test": runtime },
       runtimeStatusTimeoutMs: 100,
+      onAudit: event => events.push(event),
     });
     await restoredHost.restore();
     assert.equal((await store.getBinding(initial.id))?.state, "sleeping");
@@ -2966,6 +2968,12 @@ test("opt-in idle sleep survives restart and lazy wake preserves the cursor afte
     assert.equal(await store.getCursor(conversation.id, agent.id), firstTrigger.sequence);
     assert.equal((await client.listMessages(conversation.id)).length, 3);
     assert.equal((await store.getBinding(initial.id))?.state, "sleeping");
+    assert.deepEqual(events.filter(event => event.action.startsWith("agent.session.wake") || event.action === "agent.session.woken")
+      .map(event => [event.action, event.outcome]), [
+        ["agent.session.wake-requested", "accepted"], ["agent.session.wake-failed", "rejected"],
+      ]);
+    assert.ok(!JSON.stringify(events).includes(initial.runtimeSessionId));
+    assert.ok(!JSON.stringify(events).includes(initial.runtimeOwnerId!));
 
     const lifecycleControl = new LocalControlService({
       withConversationMessageAdmission: conversationServer.service.withConversationMessageAdmission.bind(conversationServer.service),
@@ -5084,4 +5092,125 @@ test("daemon composes public Conversations, private Relay storage, Runtime statu
     await conversationServer.close().catch(() => undefined);
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("sleep and wake presentation follows committed transitions without waking stopped or ineligible agents", async () => {
+  const sourceDirectory = await realpath(await mkdtemp(join(tmpdir(), "minu-sleep-presentation-")));
+  const server = await createConversationHttpServer({ port: 0 });
+  const store = new InMemoryRelayBindingStore();
+  const runtime = new OwnerScopedRuntimeFake();
+  const events: LocalControlAuditEvent[] = [];
+  let host: LocalAgentHost | undefined;
+  let releaseWake: (() => void) | undefined;
+  let clock = Date.now();
+  try {
+    const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
+    const owner = await client.createIdentity({ type: "human", displayName: "Owner" });
+    const agent = await client.createIdentity({ type: "agent", displayName: "Builder" });
+    const workspace = await client.createWorkspace({ slug: "sleep-presentation", name: "Sleep Presentation" });
+    await client.addWorkspaceMember(workspace.id, { identityId: owner.id, mentionHandle: "owner", accessRole: "owner" });
+    await client.addWorkspaceMember(workspace.id, { identityId: agent.id, mentionHandle: "builder" });
+    const conversation = await client.createConversation({ workspaceId: workspace.id, name: "sleep-presentation", participantIds: [owner.id, agent.id] });
+    const configuration = new LocalAgentHostConfiguration({ client, store, runtimes: { managed: runtime } });
+    await configuration.updateWorkspaceConfiguration(workspace.id, owner.id, { rootUri: sourceDirectory });
+    await configuration.updateWorkspaceAgentConfiguration(workspace.id, agent.id, owner.id, { runtimeAdapter: "managed", modelProvider: "openai", modelId: "gpt-managed" });
+    host = new LocalAgentHost({ client, store, runtimes: { managed: runtime }, now: () => new Date(clock),
+      idleSleepTimeoutMs: 1_000, idleSleepCheckIntervalMs: 5,
+      onAudit(event) {
+        events.push(event);
+        // An unavailable observer must not prevent wake or cause replay.
+        if (event.action === "agent.session.wake-requested") throw new Error("private observer failure");
+      },
+    });
+    await host.startConversationAgent(conversation.id, agent.id, owner.id);
+    const initial = (await store.listConversationBindings(conversation.id))[0]!;
+    await waitUntil(async () => host?.agentWorkSnapshot(conversation.id, agent.id)?.queuedTurnsExact === true);
+    const control = new LocalControlService({ conversations: client, bindings: store, runtimes: { managed: runtime }, lifecycle: host,
+      withConversationMessageAdmission: server.service.withConversationMessageAdmission.bind(server.service) });
+    const state = async () => (await control.listConversationAgents(conversation.id)).agents.find(item => item.identityId === agent.id)!;
+    clock = Math.max(clock, Date.parse(initial.lastActiveAt ?? initial.updatedAt)) + 1_001;
+    await waitUntil(async () => events.some(event => event.action === "agent.session.slept"));
+    assert.equal((await state()).state, "sleeping");
+    await client.postMessage(conversation.id, { participantId: owner.id, body: "unaddressed context" });
+    await host.refreshConversationWorkSnapshot(conversation.id);
+    assert.equal((await state()).state, "sleeping");
+    assert.equal(runtime.resumes.length, 0);
+    assert.equal(events.some(event => event.action === "agent.session.wake-requested"), false);
+
+    const resume = runtime.resume.bind(runtime);
+    const wakeGate = new Promise<void>(resolve => { releaseWake = resolve; });
+    runtime.resume = async (...args) => { await wakeGate; return resume(...args); };
+    const message = await client.postMessage(conversation.id, { participantId: owner.id, body: "@builder continue" });
+    await waitUntil(async () => events.some(event => event.action === "agent.session.wake-requested"));
+    assert.equal((await state()).state, "waking");
+    assert.equal((await state()).capabilities.stop, false);
+    assert.equal(events.some(event => event.action === "agent.session.woken"), false);
+    assert.equal(await store.getCursor(conversation.id, agent.id), 0);
+    releaseWake!();
+    await waitUntil(async () => (await store.getCursor(conversation.id, agent.id)) === message.sequence);
+    assert.equal((await state()).state, "idle");
+    assert.deepEqual(events.filter(event => ["agent.session.slept", "agent.session.wake-requested", "agent.session.woken"].includes(event.action))
+      .map(event => event.action), ["agent.session.slept", "agent.session.wake-requested", "agent.session.woken"]);
+    const encoded = JSON.stringify(events);
+    for (const privateValue of [initial.runtimeSessionId, initial.runtimeOwnerId!, initial.id, sourceDirectory, "private observer failure"])
+      assert.ok(!encoded.includes(privateValue));
+
+    const suspend = runtime.suspend.bind(runtime);
+    runtime.suspend = async () => { throw new Error("PRIVATE_SUSPEND_FAILURE"); };
+    clock += 1_001;
+    await waitUntil(async () => events.some(event => event.action === "agent.session.sleep-failed"));
+    assert.equal((await state()).state, "uncertain", "a previous sleep timestamp cannot confirm a failed new suspension");
+    assert.equal((await store.getBinding(initial.id))?.sleptAt, undefined);
+    assert.equal(events.filter(event => event.action === "agent.session.slept").length, 1);
+    runtime.suspend = suspend;
+    await waitUntil(async () => events.filter(event => event.action === "agent.session.slept").length === 2);
+    assert.equal((await state()).state, "sleeping");
+    assert.ok(!JSON.stringify(events).includes("PRIVATE_SUSPEND_FAILURE"));
+    await control.updateConversationLifecycle(conversation.id, owner.id, { state: "settled" });
+    assert.equal((await state()).state, "stopped", "Archive still stops a sleeping agent without waking it");
+    await control.updateConversationLifecycle(conversation.id, owner.id, { state: "active" });
+    const eventCount = events.length;
+    await client.postMessage(conversation.id, { participantId: owner.id, body: "@builder stays stopped" });
+    await host.refreshConversationWorkSnapshot(conversation.id);
+    assert.equal((await state()).state, "stopped");
+    assert.equal(runtime.resumes.length, 1);
+    assert.equal(events.length, eventCount);
+  } finally {
+    releaseWake?.();
+    await host?.close();
+    await store.close();
+    await server.close();
+    await rm(sourceDirectory, { recursive: true, force: true });
+  }
+});
+
+test("waking projection requires a committed request and attached work; ambiguous sleep stays uncertain", async () => {
+  let binding: LocalControlBindingRecord = { ...records[0]!, state: "waking" };
+  let attached = true;
+  const work = { activeTurns: 1, queuedTurns: 1, queuedTurnsExact: true, stopRequested: false };
+  let probes = 0;
+  const control = new LocalControlService({ conversations: { async getConversation() { return conversation; } },
+    bindings: { async listConversationBindings() { return [binding]; } },
+    runtimes: { "pi-private-adapter": { async status() { probes++; return "idle"; } } },
+    lifecycle: { available: true, async startConversationAgent() {}, async replaceConversationAgent() {}, async stopConversationAgent() {}, async cancelCurrentConversationAgent() {},
+      isAttached: () => attached, agentWorkSnapshot: () => work } });
+  const state = async () => (await control.listConversationAgents(conversation.id)).agents.find(agent => agent.identityId === "agent-running")!.state;
+  assert.equal(await state(), "uncertain");
+  binding.wakeRequestedAt = "2026-12-11T10:00:00.000Z";
+  assert.equal(await state(), "waking");
+  attached = false;
+  assert.equal(await state(), "uncertain");
+  attached = true;
+  work.stopRequested = true;
+  assert.equal(await state(), "uncertain");
+  work.stopRequested = false;
+  work.activeTurns = 0;
+  work.queuedTurns = 0;
+  binding = { ...binding, state: "sleeping", wakeRequestedAt: undefined };
+  assert.equal(await state(), "uncertain");
+  binding.sleptAt = "2026-12-11T09:00:00.000Z";
+  assert.equal(await state(), "sleeping");
+  work.stopRequested = true;
+  assert.equal(await state(), "uncertain");
+  assert.equal(probes, 0, "status reads never contact or wake the suspended worker");
 });

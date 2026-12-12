@@ -1486,6 +1486,8 @@ export interface RestoreConversationBindingsOptions {
   leaseDurationMs?: number;
   statusTimeoutMs?: number;
   resumeTimeoutMs?: number;
+  /** Best-effort observation after durable wake transitions; never lifecycle authority. */
+  onWakeTransition?(binding: Pick<ConversationAgentBindingRecord, "workspaceId" | "conversationId" | "agentIdentityId" | "state">, phase: "requested" | "succeeded" | "failed"): void;
   now?: () => Date;
 }
 
@@ -2027,6 +2029,11 @@ export async function restoreConversationBindings(
           { wakeRequestedAt: latest.wakeRequestedAt ?? requestedAt },
         );
         if (!waking) throw new Error("Managed binding lease changed before wake");
+        const notify = (record: ConversationAgentBindingRecord, phase: "requested" | "succeeded" | "failed") => {
+          try { options.onWakeTransition?.({ workspaceId: record.workspaceId, conversationId: record.conversationId,
+            agentIdentityId: record.agentIdentityId, state: record.state }, phase); } catch { /* Observation cannot affect delivery. */ }
+        };
+        notify(waking, "requested");
         try {
           const owned = await withRuntimeTimeout(
             getManagedRuntimeSession(runtime, latest.runtimeSessionId, ownerId, statusTimeoutMs),
@@ -2046,6 +2053,7 @@ export async function restoreConversationBindings(
               { wakeRequestedAt: null, managedSessionMissingAt: verifiedAt },
             );
             if (!offline) throw new Error("Managed binding lease changed during missing-session recovery");
+            notify(offline, "failed");
             return "missing";
           }
           if (owned.state === "unavailable") {
@@ -2080,8 +2088,9 @@ export async function restoreConversationBindings(
             { lastActiveAt: verifiedAt, wakeRequestedAt: null },
           );
           if (!awake) throw new Error("Managed binding lease changed during wake");
+          notify(awake, "succeeded");
         } catch (error) {
-          await options.store.updateBindingState(
+          const sleeping = await options.store.updateBindingState(
             latest.id,
             latest.generation,
             options.leaseOwner,
@@ -2089,8 +2098,9 @@ export async function restoreConversationBindings(
             latest.lastVerifiedAt,
             now().toISOString(),
             "waking",
-            { wakeRequestedAt: null },
+            { sleptAt: null, wakeRequestedAt: null },
           ).catch(() => undefined);
+          if (sleeping) notify(sleeping, "failed");
           throw error;
         }
       } : undefined,

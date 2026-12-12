@@ -144,7 +144,7 @@ export function MemberRoster({
     if (participant) openDetails(participant.id, trigger);
   };
   const startEligible = agentValues.filter(({ state }) => state === "unbound" || state === "stopped").length;
-  const stopEligible = agentValues.filter(({ state }) => state === "idle" || state === "running" || state === "disconnected" || state === "offline").length;
+  const stopEligible = agentValues.filter(({ state }) => state === "idle" || state === "sleeping" || state === "running" || state === "disconnected" || state === "offline").length;
   const participantActionsMenu = !readOnly && (onStartAllAgents || onStopAllAgents) ? (
     <ParticipantActionsMenu
       startEligible={startEligible}
@@ -277,6 +277,9 @@ export function MemberRoster({
                 </button>)}
               </div>
               {!minimized && showDiagnostics && (participant.type === "agent" || participant.type === "service") ? <p className="mt-1 break-words pl-10 text-[11px] text-[var(--muted)]" title={agentProfileLabel(agentProfiles?.get(participant.id))}>{agentProfileLabel(agentProfiles?.get(participant.id))}</p> : null}
+              {!minimized && localAgent && (localAgent.state === "sleeping" || localAgent.state === "waking") ? <p aria-live="polite" className="mt-1 pl-10 text-[11px] text-[var(--muted)]">
+                {runtimeStateLabel(localAgent)}
+              </p> : null}
               {!minimized && pendingInspection ? <p aria-label="Pending participant action" className="mt-1 pl-10 text-[11px] text-[var(--muted)]">
                 Pending: {pendingInspection.label} · {elapsedLabel(new Date(pendingInspection.requestedAt).toISOString(), now)}
               </p> : null}

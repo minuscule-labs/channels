@@ -404,7 +404,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     setBulkResultsExpanded(true);
     setPendingBulkTargets(new Set((localAgents.data?.agents ?? []).filter(({ state }) => action === "start"
       ? state === "unbound" || state === "stopped"
-      : state === "idle" || state === "running" || state === "disconnected" || state === "offline").map(({ identityId }) => identityId)));
+      : state === "idle" || state === "sleeping" || state === "running" || state === "disconnected" || state === "offline").map(({ identityId }) => identityId)));
     await agentRequests.submit(action === "start" ? "start-all" : "stop-all");
   };
   const startAllAgents = () => runBulkAction("start");
