@@ -11,6 +11,7 @@ import { runBackgroundConversationsConnection } from "../lib/background-conversa
 import { sharedConversationEvents } from "../lib/shared-conversation-events";
 import { announceLifecycleChange, listenForLifecycleChanges, snoozeRefetchInterval } from "../lib/conversation-lifecycle";
 import { playNotificationSound } from "../lib/notification-sound";
+import { desktopNotificationTarget, listenForDesktopNotifications } from "../lib/desktop-notifications";
 import { readSequence, readSound, writeSound, type NotificationSound } from "../lib/conversation-notifications";
 import { inboxKey, activityKey, useInbox } from "../lib/inbox";
 import { navigationUnread, recentConversations, unreadSyncStatus } from "../lib/conversation-discovery";
@@ -156,6 +157,13 @@ export function AppShell() {
   const routeConversationId = routeParams.conversationId;
   const selectedConversationId = routeConversationId === "new" ? undefined : routeConversationId;
   const activeConversationId = /\/conversations\/[^/]+\/?$/.test(pathname) ? selectedConversationId : undefined;
+  useEffect(() => {
+    const identityId = currentSession.data?.identityId;
+    if (!identityId) return;
+    return listenForDesktopNotifications(identityId, (conversation, message) => {
+      void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", ...desktopNotificationTarget(conversation, message) });
+    });
+  }, [currentSession.data?.identityId, navigate]);
   const observedConversations = useMemo(() => {
     const byId = new Map(knownConversations.map((conversation) => [conversation.id, conversation]));
     for (const conversation of selectedConversations.data ?? []) byId.set(conversation.id, conversation);
@@ -583,7 +591,7 @@ export function AppShell() {
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
-        <NotificationPreferencesContext.Provider value={currentSession.data ? { sound, onSoundChange: changeSound } : null}>
+        <NotificationPreferencesContext.Provider value={currentSession.data ? { identityId: currentSession.data.identityId, sound, onSoundChange: changeSound } : null}>
           <SearchLifecycleContext.Provider value={conversationLifecycles}><Outlet /></SearchLifecycleContext.Provider>
         </NotificationPreferencesContext.Provider>
       </div>

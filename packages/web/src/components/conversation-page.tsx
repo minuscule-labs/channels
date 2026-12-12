@@ -644,15 +644,23 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   }, [conversationId, markRead, scrollToLatest, timelineReady]);
   useEffect(() => {
     const visible = () => markRead();
+    const reportView = (nearEnd = timelineReady && nearEndRef.current && !readBlocked) => {
+      window.dispatchEvent(new CustomEvent("minu-conversation-view", { detail: { conversationId, nearEnd } }));
+    };
+    const requestedView = () => reportView();
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("focus", visible);
     window.addEventListener("online", visible);
+    window.addEventListener("minu-conversation-view-request", requestedView);
+    reportView();
     return () => {
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("focus", visible);
       window.removeEventListener("online", visible);
+      window.removeEventListener("minu-conversation-view-request", requestedView);
+      reportView(false);
     };
-  }, [markRead]);
+  }, [markRead, conversationId, readBlocked, timelineReady]);
 
   useLayoutEffect(() => {
     if (!timelineReady || messages.isFetching || focusedHash.current === viewHash) return;
