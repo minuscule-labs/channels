@@ -4324,12 +4324,15 @@ test("agent host starts isolated Conversation sessions with private roots and pe
       participantId: owner.id,
       body: "@builder historical work must not auto-run",
     });
+    const leaseMs = 30;
+    let leaseNow = Date.now();
     host = new LocalAgentHost({
       client,
       store,
       runtimes: { "managed-test": runtime },
-      bindingLeaseDurationMs: 30,
-      runtimeStatusTimeoutMs: 100,
+      now: () => new Date(leaseNow),
+      bindingLeaseDurationMs: leaseMs,
+      runtimeStatusTimeoutMs: 5_000,
       onAudit: (event) => audit.push(event),
     });
     assert.equal(host.available, true);
@@ -4383,33 +4386,44 @@ test("agent host starts isolated Conversation sessions with private roots and pe
     await assert.rejects(host.reconnectConversationAgent(conversationA.id, agent.id, agent.id),
       (error: unknown) => error instanceof LocalConfigurationRequestError && error.status === 403);
     let releaseCatchUp!: () => void;
-    let signalCatchUp!: () => void;
     const catchUpReleased = new Promise<void>((resolve) => { releaseCatchUp = resolve; });
-    const catchUpEntered = new Promise<void>((resolve) => { signalCatchUp = resolve; });
     const originalListMessages = client.listMessages.bind(client);
-    let delayCatchUp = true;
+    let catchUpEntered = false;
     client.listMessages = async (...args) => {
-      if (delayCatchUp && args[0] === conversationA.id) {
-        delayCatchUp = false;
-        signalCatchUp();
+      // Hold the Relay's forward scan, not the earlier session marker head read.
+      if (!catchUpEntered && args[0] === conversationA.id && args[1]?.afterSequence !== undefined) {
+        catchUpEntered = true;
         await catchUpReleased;
       }
       return originalListMessages(...args);
     };
     const heldReconnectStatus = runtime.holdStatus(originalBinding.runtimeSessionId);
     const reconnecting = host.reconnectConversationAgent(conversationA.id, agent.id, owner.id);
-    await heldReconnectStatus.entered;
-    await host.stopConversationAgent(conversationB.id, agent.id, owner.id);
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 45));
-    heldReconnectStatus.release();
-    await catchUpEntered;
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 45));
-    const renewedDuringCatchUp = await store.getBinding(originalBinding.id);
-    assert.equal(renewedDuringCatchUp?.leaseOwner !== undefined, true);
-    assert.equal(Date.parse(renewedDuringCatchUp!.leaseExpiresAt!) > Date.now(), true);
-    releaseCatchUp();
-    await reconnecting;
-    client.listMessages = originalListMessages;
+    // Cross a full lease period in each phase, allowing the real renewal timer
+    // to observe each half-period even when the test runner is under load.
+    const verifyRenewal = async () => {
+      for (let step = 0; step < 2; step++) {
+        leaseNow += leaseMs / 2;
+        await waitUntil(async () => {
+          const binding = await store.getBinding(originalBinding.id);
+          return binding?.leaseOwner === originalBinding.leaseOwner
+            && binding?.leaseExpiresAt === new Date(leaseNow + leaseMs).toISOString();
+        });
+      }
+    };
+    try {
+      await heldReconnectStatus.entered;
+      await host.stopConversationAgent(conversationB.id, agent.id, owner.id);
+      await verifyRenewal();
+      heldReconnectStatus.release();
+      await waitUntil(async () => catchUpEntered);
+      await verifyRenewal();
+    } finally {
+      heldReconnectStatus.release();
+      releaseCatchUp();
+      client.listMessages = originalListMessages;
+      await reconnecting;
+    }
     await waitUntil(async () => (await client.listMessages(conversationA.id)).length === 5);
     const reconnectedBinding = (await store.listConversationBindings(conversationA.id))[0]!;
     assert.equal(reconnectedBinding.id, originalBinding.id);
