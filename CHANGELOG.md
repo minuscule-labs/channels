@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.0.61
+
+Release overview: [Session controls, lifecycle updates and desktop notifications](docs/releases/v0.0.61.md).
+
+- Add **Fresh sessions** and **New sessions with context** to Participants. Preview affected agents, confirm once and retry individual failures in the original mode.
+- Show expandable **Session update** notes for explicit lifecycle actions in Conversations and threads. Group bulk results without adding messages or unread counts.
+- Distinguish confirmed **Sleeping** and **Waking…** states on participant cards and in Details. Keep existing sleep and wake policies.
+- Use one **Accepted by Runtime** status for successful steering. Preserve failure and recovery feedback.
+- Add private Relay migration `0032_session_lifecycle_markers`. The public schema and Runtime pin are unchanged from 0.0.60.
 - Add opt-in desktop notification banners in Workspace Settings, independently of sound. Coordinate delivery across browser tabs, suppress messages in the active reading pane, and open the exact Conversation or thread reply when clicked. Banners hide message text and require MinuCrew to remain open with a live subscription.
 
 ## 0.0.60
