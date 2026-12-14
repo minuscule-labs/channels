@@ -1,16 +1,21 @@
 import { useEffect, useState } from "react";
-import { desktopPermission, desktopPreferenceChanged, readDesktopMode, writeDesktopMode, type DesktopNotificationMode } from "../lib/desktop-notifications";
+import { desktopPermission, desktopPreferenceChanged, desktopPreviewsEnabled, readDesktopMode, writeDesktopMode, writeDesktopPreviews, type DesktopNotificationMode } from "../lib/desktop-notifications";
 import { optionalLocalStorage } from "../lib/browser-storage";
 
 export function DesktopNotificationSettings({ identityId }: { identityId: string }) {
   const [mode, setMode] = useState(() => readDesktopMode(optionalLocalStorage, identityId));
+  const [preview, setPreview] = useState(() => desktopPreviewsEnabled(identityId));
   const [permission, setPermission] = useState(desktopPermission);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [testResult, setTestResult] = useState<"requested" | "failed">();
   useEffect(() => { setTestResult(undefined); }, [identityId, mode, permission]);
   useEffect(() => {
-    const refresh = () => { setMode(readDesktopMode(optionalLocalStorage, identityId)); setPermission(desktopPermission()); };
+    const refresh = () => {
+      setMode(readDesktopMode(optionalLocalStorage, identityId));
+      setPreview(desktopPreviewsEnabled(identityId));
+      setPermission(desktopPermission());
+    };
     refresh();
     window.addEventListener("storage", refresh);
     window.addEventListener(desktopPreferenceChanged, refresh);
@@ -34,6 +39,10 @@ export function DesktopNotificationSettings({ identityId }: { identityId: string
       if (next === "granted" && readDesktopMode(optionalLocalStorage, identityId) === "off") save("mentions");
     } catch { setError("Could not request notification permission. Check your browser’s site settings."); }
     finally { setPending(false); }
+  };
+  const savePreview = (enabled: boolean) => {
+    try { writeDesktopPreviews(identityId, enabled); setError(undefined); }
+    catch { setError("Could not save the message preview preference in this browser."); }
   };
   const testNotification = () => {
     try {
@@ -59,13 +68,20 @@ export function DesktopNotificationSettings({ identityId }: { identityId: string
       {pending ? "Requesting permission…" : "Enable desktop notifications"}
     </button> : null}
     {permission === "granted" && mode !== "off" ? <>
+      <label className="mt-3 flex items-center gap-2 text-xs">
+        <input type="checkbox" checked={preview} onChange={event => savePreview(event.target.checked)} />
+        Show message previews
+      </label>
+      <p className="mt-1 text-xs text-[var(--muted)]">{preview
+        ? "Message previews may appear on your lock screen and in notification history."
+        : "Message text is hidden in banners."}</p>
       <button type="button" className="button-secondary mt-3" onClick={testNotification}>Test notification</button>
       {testResult === "requested" ? <p role="status" className="mt-2 text-xs text-[var(--muted)]">Notification requested. If no banner appeared, check your system notification settings and Focus or Do Not Disturb.</p> : null}
       {testResult === "failed" ? <p role="alert" className="mt-2 text-xs text-[var(--danger)]">The browser couldn’t show a test notification. Check your browser and system notification settings.</p> : null}
     </> : null}
     {permission === "denied" ? <p role="status" className="mt-2 text-xs text-[var(--muted)]">Desktop notifications are blocked. Allow notifications in your browser’s site settings to enable them.</p> : null}
     {permission === "unavailable" ? <p role="status" className="mt-2 text-xs text-[var(--muted)]">Desktop notifications are unavailable in this browser.</p> : null}
-    <p className="mt-2 text-xs leading-5 text-[var(--muted)]">Applies to this browser and identity across Workspaces. Keep MinuCrew open and connected. Inactive conversations and closed threads may miss alerts. Message text is hidden in banners.</p>
+    <p className="mt-2 text-xs leading-5 text-[var(--muted)]">Applies to this browser and identity across Workspaces. Keep MinuCrew open and connected. Inactive conversations and closed threads may miss alerts.</p>
     {error ? <p role="alert" className="mt-2 text-xs text-[var(--danger)]">{error}</p> : null}
   </div>;
 }

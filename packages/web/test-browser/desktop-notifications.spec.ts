@@ -108,7 +108,7 @@ test("desktop native Notifications API accepts live banners on the local app ori
       const banner = (window as unknown as Window & { __nativeBanners: Notification[] }).__nativeBanners[0];
       banner.close();
       return { title: banner.title, body: banner.body };
-    })).toEqual({ title: "Builder Agent · #browser-collaboration", body: "New message in MinuCrew" });
+    })).toEqual({ title: "Builder Agent · #browser-collaboration", body: "Agent reply · Browser Test" });
   } finally { await context.close(); }
 });
 
@@ -204,6 +204,10 @@ test("an unfocused window gets a banner for the conversation still on screen", a
   const { workspace } = await setup(page, request);
   const dialog = await settings(page, workspace.name);
   await dialog.getByLabel("Desktop notifications", { exact: true }).selectOption("all");
+  const preview = dialog.getByRole("checkbox", { name: "Show message previews" });
+  await expect(preview).not.toBeChecked();
+  await preview.check();
+  await expect(dialog.getByText(/on your lock screen/)).toBeVisible();
   await backToConversation(page);
   await page.getByRole("combobox", { name: "Conversation message", exact: true }).click();
   // Headless pages can all report focus. Simulate switching to another app
@@ -215,6 +219,7 @@ test("an unfocused window gets a banner for the conversation still on screen", a
   expect((await request.post(`${fixture}/peer-message?body=Unfocused%20window`)).ok()).toBe(true);
   await expect(page.getByRole("log").getByText("Unfocused window", { exact: true })).toBeVisible();
   await expect.poll(() => banners(page)).toHaveLength(1);
+  expect((await banners(page))[0].options.body).toBe("Unfocused window · Browser Test");
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));
@@ -340,7 +345,10 @@ test("desktop thread banners follow pane ownership and open the exact reply in i
   });
   const backgroundReply = await send("Background desktop thread reply");
   await expect.poll(() => banners(page)).toHaveLength(2);
-  expect((await banners(page))[1].title).toContain("Thread");
+  expect((await banners(page))[1]).toMatchObject({
+    title: "Builder Agent · #browser-collaboration · Thread",
+    options: { body: "Thread reply · Browser Test" },
+  });
   await page.evaluate(() => (window as unknown as MockWindow).__desktopBanners[1].onclick!());
   await expect(page).toHaveURL(url => url.pathname === canonicalBrowserPath(`/app/workspaces/${workspace.id}/conversations/${primary.id}`)
     && url.searchParams.get("threadId") === thread.id && url.searchParams.get("threadMessage") === String(backgroundReply.sequence)
