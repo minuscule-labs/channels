@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.0.62
+
+See [Desktop notification fixes and message previews](docs/releases/v0.0.62.md).
+
+- Keep open Conversations and threads subscribed past five minutes in hidden tabs when desktop notifications are enabled and permitted. Visible panes retain priority.
+- Show the sender, activity type, Workspace and Conversation in banners when available. Include the parent Conversation for thread replies.
+- Add **Show message previews** for up to 140 characters of message text. Previews are off by default.
+- Add **Test notification** to check banner delivery without sending a message.
+
 ## 0.0.61
 
 Release overview: [Session controls, lifecycle updates and desktop notifications](docs/releases/v0.0.61.md).
