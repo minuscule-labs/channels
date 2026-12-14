@@ -1,4 +1,4 @@
-import type { ConversationMessage, ConversationMetadata, EffectiveConversationLifecycle } from "@minu/channels-core/types";
+import type { ConversationMessage, ConversationMetadata, EffectiveConversationLifecycle, Workspace } from "@minu/channels-core/types";
 import { useMutation, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
@@ -162,8 +162,12 @@ export function AppShell() {
     if (!identityId) return;
     return listenForDesktopNotifications(identityId, (conversation, message) => {
       void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", ...desktopNotificationTarget(conversation, message) });
-    });
-  }, [currentSession.data?.identityId, navigate]);
+    }, ({ workspaceId, thread }) => ({
+      workspaceName: queryClient.getQueryData<Workspace[]>(queryKeys.workspaces())?.find(item => item.id === workspaceId)?.name,
+      parentName: thread ? queryClient.getQueryData<ConversationMetadata[]>(queryKeys.workspaceConversations(workspaceId))
+        ?.find(item => item.id === thread.parentConversationId)?.name : undefined,
+    }));
+  }, [currentSession.data?.identityId, navigate, queryClient]);
   const observedConversations = useMemo(() => {
     const byId = new Map(knownConversations.map((conversation) => [conversation.id, conversation]));
     for (const conversation of selectedConversations.data ?? []) byId.set(conversation.id, conversation);

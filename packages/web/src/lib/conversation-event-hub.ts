@@ -15,7 +15,7 @@ export interface EventStreamOptions {
 }
 export interface EventSubscriptionOptions {
   inbox?: boolean;
-  mode?: "active" | "recent" | "observe" | "suspended";
+  mode?: "active" | "background" | "recent" | "observe" | "suspended";
   parentId?: string;
   suspendedIds?: readonly string[];
 }
@@ -78,12 +78,15 @@ export class ConversationEventHub {
     this.expiry = undefined;
     const now = Date.now();
     const suspended = this.suspended();
+    // Open hidden panes with alerts enabled outlive recent history, but yield to visible panes.
+    const foreground = new Set<string>();
     const active = new Set<string>();
     for (const subscriber of this.subscribers.values()) {
-      if (subscriber.mode && subscriber.mode !== "active") continue;
+      if (subscriber.mode && subscriber.mode !== "active" && subscriber.mode !== "background") continue;
       for (const id of subscriber.ids) {
         if (suspended.has(id) || (subscriber.parentId && suspended.has(subscriber.parentId))) continue;
         active.add(id);
+        if (subscriber.mode !== "background") foreground.add(id);
         if (!this.recent.has(id)) this.recent.set(id, { lastUsed: now, parentId: subscriber.parentId });
       }
     }
@@ -92,7 +95,8 @@ export class ConversationEventHub {
         || (!active.has(id) && now - recent.lastUsed >= RECENT_CONVERSATION_GRACE_MS)) this.recent.delete(id);
     }
     const candidates = [...this.recent.keys()].sort((a, b) =>
-      Number(active.has(b)) - Number(active.has(a))
+      Number(foreground.has(b)) - Number(foreground.has(a))
+      || Number(active.has(b)) - Number(active.has(a))
       || this.recent.get(b)!.lastUsed - this.recent.get(a)!.lastUsed
       || a.localeCompare(b));
     // Route changes can replace every port. Retain bounded recent history across
@@ -127,8 +131,9 @@ export class ConversationEventHub {
       const blocked = subscriber.mode === "suspended" || [...subscriber.ids].some((id) => suspended.has(id))
         || Boolean(subscriber.parentId && suspended.has(subscriber.parentId));
       const selected = [...subscriber.ids].some((id) => this.selected.includes(id));
+      const hidden = subscriber.mode === "recent" || subscriber.mode === "background";
       const state: Subscriber["state"] = blocked && subscriber.mode !== "observe" ? "paused"
-        : !subscriber.inbox && subscriber.mode !== "observe" && !selected ? subscriber.mode === "recent" ? "paused" : "polling"
+        : !subscriber.inbox && subscriber.mode !== "observe" && !selected ? hidden ? "paused" : "polling"
         : this.permanentFailure ? "polling"
         : (!this.selected.length && !this.inbox) || this.ready ? "ready"
         : disconnected ? "disconnected" : "connecting";

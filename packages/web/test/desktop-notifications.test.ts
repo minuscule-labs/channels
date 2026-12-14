@@ -1,6 +1,6 @@
 import type { ConversationMessage, ConversationMetadata } from "@minu/channels-core/types";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { desktopNotificationContent, desktopNotificationTarget, desktopPermission, listenForDesktopNotifications, readDesktopMode, wantsDesktopNotification, writeDesktopMode } from "../src/lib/desktop-notifications";
+import { desktopNotificationContent, desktopNotificationTarget, desktopPermission, listenForDesktopNotifications, readDesktopMode, wantsDesktopNotification, writeDesktopMode, writeDesktopPreviews } from "../src/lib/desktop-notifications";
 
 const conversation: ConversationMetadata = {
   id: "conversation", workspaceId: "workspace", name: "test", rosterRevision: 1, createdAt: "2026-01-01",
@@ -58,12 +58,38 @@ describe("desktop notification policy", () => {
   });
 
   test("keeps message text out of OS banners and identifies threads", () => {
-    expect(desktopNotificationContent(conversation, message)).toEqual({ title: "Builder · #test", options: { body: "New message in MinuCrew", tag: "minu-channels:message" } });
+    expect(desktopNotificationContent(conversation, message)).toEqual({ title: "Builder · #test", options: { body: "Agent reply", tag: "minu-channels:message" } });
     expect(desktopNotificationContent({ ...conversation, thread: { parentConversationId: "parent", rootMessageId: "root", context: [] } }, message).title).toBe("Builder · Thread");
+    expect(desktopNotificationContent(conversation, { ...message, to: ["human"] }, { identityId: "human", workspaceName: "Project" }).options.body).toBe("Mentioned you · Project");
+  });
+
+  test("limits opt-in previews to a single line and keeps Unicode characters intact", () => {
+    const content = (body: string) => desktopNotificationContent(conversation, { ...message, body }, { preview: true }).options.body;
+    expect(content("  Tests passed.\n\n Ready?  ")).toBe("Tests passed. Ready?");
+    expect(content("🧪".repeat(141))).toBe("🧪".repeat(139) + "…");
+    expect(content("  ")).toBe("Agent reply");
   });
 });
 
 describe("desktop delivery", () => {
+  test("only previews for an opted-in identity and rechecks the preference on delivery", async () => {
+    const env = environment();
+    writeDesktopMode("human", "all");
+    writeDesktopPreviews("other", true);
+    const stop = listenForDesktopNotifications("human", vi.fn());
+    try {
+      env.live();
+      await env.flush();
+      writeDesktopPreviews("human", true);
+      env.live({ ...message, id: "enabled" });
+      await env.flush();
+      env.live({ ...message, id: "queued" });
+      writeDesktopPreviews("human", false);
+      await env.flush();
+      expect(env.banners.map(banner => banner.options.body)).toEqual(["Agent reply", message.body, "Agent reply"]);
+    } finally { stop(); }
+  });
+
   test("does not initialize delivery in an unsupported or insecure browser", () => {
     const env = environment();
     env.win.isSecureContext = false;

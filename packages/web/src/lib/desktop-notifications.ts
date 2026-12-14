@@ -4,7 +4,8 @@ import { optionalLocalStorage } from "./browser-storage";
 
 export type DesktopNotificationMode = "off" | "mentions" | "all";
 export type DesktopPermission = NotificationPermission | "unavailable";
-const preferenceKey = (identityId: string) => `minu-channels:desktop:${identityId}`;
+export const desktopPreferenceKey = (identityId: string) => `minu-channels:desktop:${identityId}`;
+const previewKey = (identityId: string) => `minu-channels:desktop-preview:${identityId}`;
 const deliveredKey = (identityId: string) => `minu-channels:desktop-delivered:${identityId}`;
 const viewingKey = (identityId: string) => `minu-channels:desktop-viewing:${identityId}`;
 export const desktopPreferenceChanged = "minu-desktop-preference";
@@ -16,13 +17,22 @@ export function desktopPermission(): DesktopPermission {
 
 export function readDesktopMode(storage: Pick<Storage, "getItem">, identityId: string): DesktopNotificationMode {
   try {
-    const value = storage.getItem(preferenceKey(identityId));
+    const value = storage.getItem(desktopPreferenceKey(identityId));
     return value === "mentions" || value === "all" ? value : "off";
   } catch { return "off"; }
 }
 
 export function writeDesktopMode(identityId: string, mode: DesktopNotificationMode): void {
-  if (!optionalLocalStorage.setItem(preferenceKey(identityId), mode)) throw new Error("Desktop notification preferences could not be saved");
+  if (!optionalLocalStorage.setItem(desktopPreferenceKey(identityId), mode)) throw new Error("Desktop notification preferences could not be saved");
+  window.dispatchEvent(new Event(desktopPreferenceChanged));
+}
+
+export function desktopPreviewsEnabled(identityId: string): boolean {
+  return optionalLocalStorage.getItem(previewKey(identityId)) === "on";
+}
+
+export function writeDesktopPreviews(identityId: string, enabled: boolean): void {
+  if (!optionalLocalStorage.setItem(previewKey(identityId), enabled ? "on" : "off")) throw new Error("Could not save desktop preview preference");
   window.dispatchEvent(new Event(desktopPreferenceChanged));
 }
 
@@ -32,12 +42,30 @@ export function wantsDesktopNotification(mode: DesktopNotificationMode, identity
       || conversation.participants.some((participant) => participant.id === message.participantId && participant.type === "agent"));
 }
 
-export function desktopNotificationContent(conversation: ConversationMetadata, message: ConversationMessage) {
-  const author = participantLabel(conversation.participants.find(({ id }) => id === message.participantId), message.participantId);
+interface BannerContext {
+  workspaceName?: string;
+  parentName?: string;
+}
+
+export function desktopNotificationContent(
+  conversation: ConversationMetadata,
+  message: ConversationMessage,
+  context: BannerContext & { identityId?: string; preview?: boolean } = {},
+) {
+  const sender = conversation.participants.find(({ id }) => id === message.participantId);
+  const author = participantLabel(sender, message.participantId);
+  const channel = conversation.thread ? context.parentName : conversation.name;
+  const title = [author, channel && `#${channel}`, conversation.thread && "Thread"].filter(Boolean).join(" · ");
+  const kind = context.identityId && message.to.includes(context.identityId) ? "Mentioned you"
+    : conversation.thread ? "Thread reply" : sender?.type === "agent" ? "Agent reply"
+    : message.replyTo ? "Reply" : "New message";
+  const text = context.preview ? message.body.replace(/\s+/gu, " ").trim() : "";
+  const characters = Array.from(text);
+  const preview = characters.length > 140 ? characters.slice(0, 139).join("").trimEnd() + "…" : text;
+  const body = [preview || kind, context.workspaceName].filter(Boolean).join(" · ");
   return {
-    title: `${author} · ${conversation.thread ? "Thread" : `#${conversation.name}`}`,
-    // Avoid exposing message text in OS notification history or on a lock screen.
-    options: { body: conversation.thread ? "New thread reply in MinuCrew" : "New message in MinuCrew", tag: `minu-channels:${message.id}` },
+    title,
+    options: { body, tag: `minu-channels:${message.id}` },
   };
 }
 
@@ -51,7 +79,11 @@ export function desktopNotificationTarget(conversation: ConversationMetadata, me
 }
 
 /** Only live events enter here; snapshots and reconnect catch-up never do. */
-export function listenForDesktopNotifications(identityId: string, open: (conversation: ConversationMetadata, message: ConversationMessage) => void): () => void {
+export function listenForDesktopNotifications(
+  identityId: string,
+  open: (conversation: ConversationMetadata, message: ConversationMessage) => void,
+  getContext?: (conversation: ConversationMetadata) => BannerContext,
+): () => void {
   if (desktopPermission() === "unavailable") return () => undefined;
   const tabId = crypto.randomUUID();
   const views = new Set<string>();
@@ -102,7 +134,9 @@ export function listenForDesktopNotifications(identityId: string, open: (convers
       // Persist before displaying: failed storage must not let every tab alert.
       if (!optionalLocalStorage.setItem(deliveredKey(identityId), JSON.stringify([...delivered.slice(-999), message.id]))) return;
       if (!isViewing) {
-        const content = desktopNotificationContent(conversation, message);
+        const content = desktopNotificationContent(conversation, message, {
+          ...getContext?.(conversation), identityId, preview: desktopPreviewsEnabled(identityId),
+        });
         const banner = new Notification(content.title, content.options);
         banners.add(banner);
         banner.onclose = () => banners.delete(banner);
