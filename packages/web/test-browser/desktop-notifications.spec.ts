@@ -4,7 +4,7 @@ import type { ConversationMetadata } from "@minu/channels-core/types";
 
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
-type Banner = { title: string; options: NotificationOptions; closed: boolean; onclick?: () => void };
+type Banner = { title: string; options: NotificationOptions; closed: boolean; onclick?: () => void; onerror?: () => void };
 type MockWindow = Window & { __desktopBanners: Banner[]; __permissionRequests: number };
 
 async function mockNotifications(context: BrowserContext, permission: NotificationPermission | "unavailable" = "granted", result: NotificationPermission | "error" = "granted") {
@@ -120,6 +120,7 @@ test("desktop permission is explicit and preferences persist without configurati
   await expect(dialog.getByText(/An active Workspace owner or admin is required/)).toBeVisible();
   await expect(dialog.getByLabel("Desktop notifications", { exact: true })).toHaveValue("off");
   await expect(dialog.getByLabel("Desktop notifications", { exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Test notification" })).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as MockWindow).__permissionRequests)).toBe(0);
   await dialog.getByRole("button", { name: "Enable desktop notifications", exact: true }).click();
   await expect(dialog.getByLabel("Desktop notifications", { exact: true })).toHaveValue("mentions");
@@ -131,7 +132,13 @@ test("desktop permission is explicit and preferences persist without configurati
   await expect(dialog.getByLabel("Desktop notifications", { exact: true })).toHaveValue("all");
   await expect(dialog.getByText(/Message text is hidden in banners/)).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("desktop-settings.png") });
+  await dialog.getByRole("button", { name: "Test notification" }).click();
+  await expect(dialog.getByText(/Notification requested/)).toBeVisible();
+  expect(await banners(page)).toEqual([{ title: "MinuCrew", options: { body: "This is a test notification." }, closed: false }]);
+  await page.evaluate(() => (window as unknown as MockWindow).__desktopBanners[0]!.onerror?.());
+  await expect(dialog.getByText(/couldn’t show a test notification/)).toBeVisible();
   await dialog.getByLabel("Desktop notifications", { exact: true }).selectOption("off");
+  await expect(dialog.getByRole("button", { name: "Test notification" })).toHaveCount(0);
 });
 
 for (const state of ["denied", "unavailable", "error"] as const) {
@@ -190,6 +197,31 @@ test("live banners deduplicate across tabs, suppress reading, and open their sou
   await page.waitForTimeout(250);
   expect(await count()).toBe(before);
   await peer.close();
+});
+
+test("an unfocused window gets a banner for the conversation still on screen", async ({ context, page, request }) => {
+  await mockNotifications(context);
+  const { workspace } = await setup(page, request);
+  const dialog = await settings(page, workspace.name);
+  await dialog.getByLabel("Desktop notifications", { exact: true }).selectOption("all");
+  await backToConversation(page);
+  await page.getByRole("combobox", { name: "Conversation message", exact: true }).click();
+  // Headless pages can all report focus. Simulate switching to another app
+  // without leaving this conversation or hiding the document.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+    window.dispatchEvent(new Event("blur"));
+  });
+  expect((await request.post(`${fixture}/peer-message?body=Unfocused%20window`)).ok()).toBe(true);
+  await expect(page.getByRole("log").getByText("Unfocused window", { exact: true })).toBeVisible();
+  await expect.poll(() => banners(page)).toHaveLength(1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect((await request.post(`${fixture}/peer-message?body=Hidden%20window`)).ok()).toBe(true);
+  await expect.poll(() => banners(page)).toHaveLength(2);
+  await expect(page.getByLabel("Live updates live")).toBeVisible();
 });
 
 test("desktop banners reach unread messages covered by Search and resume suppression after closing it", async ({ context, page, request }) => {

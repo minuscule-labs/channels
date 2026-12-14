@@ -4,7 +4,7 @@ import { optionalLocalStorage } from "./browser-storage";
 
 export type DesktopNotificationMode = "off" | "mentions" | "all";
 export type DesktopPermission = NotificationPermission | "unavailable";
-const preferenceKey = (identityId: string) => `minu-channels:desktop:${identityId}`;
+export const desktopPreferenceKey = (identityId: string) => `minu-channels:desktop:${identityId}`;
 const deliveredKey = (identityId: string) => `minu-channels:desktop-delivered:${identityId}`;
 const viewingKey = (identityId: string) => `minu-channels:desktop-viewing:${identityId}`;
 export const desktopPreferenceChanged = "minu-desktop-preference";
@@ -16,13 +16,13 @@ export function desktopPermission(): DesktopPermission {
 
 export function readDesktopMode(storage: Pick<Storage, "getItem">, identityId: string): DesktopNotificationMode {
   try {
-    const value = storage.getItem(preferenceKey(identityId));
+    const value = storage.getItem(desktopPreferenceKey(identityId));
     return value === "mentions" || value === "all" ? value : "off";
   } catch { return "off"; }
 }
 
 export function writeDesktopMode(identityId: string, mode: DesktopNotificationMode): void {
-  if (!optionalLocalStorage.setItem(preferenceKey(identityId), mode)) throw new Error("Desktop notification preferences could not be saved");
+  if (!optionalLocalStorage.setItem(desktopPreferenceKey(identityId), mode)) throw new Error("Desktop notification preferences could not be saved");
   window.dispatchEvent(new Event(desktopPreferenceChanged));
 }
 

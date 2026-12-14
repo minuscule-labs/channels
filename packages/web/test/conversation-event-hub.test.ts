@@ -260,6 +260,35 @@ describe("shared physical event connection", () => {
     await vi.waitFor(() => expect(h.active()).toBe(0));
   });
 
+  it("keeps an open alerting view live past five minutes without displacing visible conversations", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    const hidden = {}, visible = {}, inbox = {};
+    const received: EventHubMessage[] = [];
+    h.hub.subscribe(inbox, [], () => undefined, { mode: "observe", inbox: true });
+    h.hub.subscribe(hidden, ["thread"], message => received.push(message), { mode: "background", parentId: "parent" });
+    await vi.advanceTimersByTimeAsync(RECENT_CONVERSATION_GRACE_MS + 1);
+    expect(h.streams.at(-1)!.ids).toEqual(["thread"]);
+    h.streams.at(-1)!.emit(event("thread"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(received.at(-1)?.type).toBe("event");
+
+    const ids = Array.from({ length: 100 }, (_, i) => `visible-${i}`);
+    h.hub.subscribe(visible, ids, () => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.streams.at(-1)!.ids).toEqual(ids.sort());
+    h.hub.unsubscribe(visible);
+    await vi.advanceTimersByTimeAsync(RECENT_CONVERSATION_GRACE_MS + 1);
+    expect(h.streams.at(-1)!.ids).toEqual(["thread"]);
+    h.hub.unsubscribe(hidden);
+    await vi.advanceTimersByTimeAsync(RECENT_CONVERSATION_GRACE_MS + 1);
+    expect(h.streams.at(-1)!.ids).toEqual([]);
+    h.hub.unsubscribe(inbox);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.peak()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("expires a hidden view without its heartbeat extending the inactivity period", async () => {
     vi.useFakeTimers();
     const h = harness();
