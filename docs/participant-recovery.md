@@ -52,6 +52,12 @@ Compact, expandable **Session update** notes appear after their loaded message b
 
 These notes are not messages: they do not add unread counts, sounds, agent prompts or wakeups. Expanding notes retains the existing visible-end, document-focus and pane-ownership rules for acknowledging real messages. Explicit-action history polls while the Conversation is open and refreshes after lifecycle reconciliation. Automatic startup/wake transitions and native compaction are not observed in this stage. Verified handoff and automatic context policy remain separate work.
 
+## Claude Code skill selection
+
+**Use Claude Code defaults** follows native skill discovery for new sessions. An explicit selection stays fixed, even if it is empty or matches every skill reported today. Existing lists are not migrated. If discovery fails, retry discovery rather than inferring that skills were removed. If Claude Code does not report selected skills, review **Manage agents → Skills** and either revise the list or explicitly switch to defaults.
+
+A saved profile change does not repair a paused session. If native creation never finished, **Start** cannot safely resume it. After confirming shutdown and saving the corrected profile, choose **New session with context**. This retains public history but does not replay pending work through the new activation boundary.
+
 ## Manual Runtime recovery
 
 Participant menus have three compact groups: **Agent**, **New session**, and **Inspect**. Under Agent, **Stop agent** shuts down the worker and **Restart agent** prefers reopening the same saved transcript, then recovers the Conversation in a replacement session when that resume fails. Their internal receipt actions remain `stop-runtime` and `restart-runtime`; the implementation detail is not part of the menu labels. When managed shutdown is unavailable, the legacy delivery-only `stop` action is labelled **Pause agent**, never displayed alongside the supported full Stop action.

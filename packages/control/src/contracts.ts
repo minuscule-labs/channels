@@ -685,13 +685,13 @@ export interface LocalTurnFailureDiagnostic {
     identityId: string;
     displayLabel: string;
   };
-  causeCategory: "turn_timeout" | "runtime_request_timeout" | "runtime_offline" | "runtime_rejected" | "response_delivery_failed" | "unknown";
+  causeCategory: "turn_timeout" | "runtime_request_timeout" | "runtime_offline" | "runtime_rejected" | "claude_skills_unavailable" | "claude_skill_discovery_failed" | "response_delivery_failed" | "unknown";
   failedAt: string;
   elapsedMs: number;
   attemptCount: number;
   deliveryOutcome: "pending" | "delivered" | "delivery_rejected" | "delivery_timed_out" | "cursor_commit_failed";
   remediation: {
-    code: "retry_or_start_new_session" | "retry_request" | "reconnect_agent" | "open_runtime_diagnostic" | "check_connection_and_retry";
+    code: "retry_or_start_new_session" | "retry_request" | "reconnect_agent" | "open_runtime_diagnostic" | "review_agent_skills" | "retry_skill_discovery" | "check_connection_and_retry";
     label: string;
   };
 }

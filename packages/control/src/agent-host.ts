@@ -226,16 +226,29 @@ async function startRuntimeSession(
   runtime: LocalManagedRuntimePort & Required<Pick<LocalManagedRuntimePort, "start">>,
   config: ManagedRuntimeStartConfig,
   ownerId: string,
+  observation?: RecordedOperation,
 ): Promise<{ session: ManagedRuntimeSession; runtimeOwnerId?: string }> {
   if (!ownerId.trim()) throw new Error("Runtime owner scope must not be empty");
-  if (runtime.startManaged) {
-    const session = await runtime.startManaged(config, ownerId);
-    if (!session.id.trim() || session.ownerId !== ownerId) {
-      throw new Error("Runtime returned a managed session outside its requested owner scope");
+  try {
+    if (runtime.startManaged) {
+      const session = await runtime.startManaged(config, ownerId);
+      if (!session.id.trim() || session.ownerId !== ownerId) {
+        throw new Error("Runtime returned a managed session outside its requested owner scope");
+      }
+      return { session, runtimeOwnerId: ownerId };
     }
-    return { session, runtimeOwnerId: ownerId };
+    return { session: await runtime.start(config) };
+  } catch (error) {
+    // Runtime is loaded dynamically. Only project its fixed codes, never the native error text.
+    if (error instanceof Error && error.name === "ClaudeCodeSkillSelectionError" && "code" in error
+      && (error.code === "claude_skills_unavailable" || error.code === "claude_skill_discovery_failed")) {
+      observation?.event("launch_requested", "failed", { reasonCode: error.code });
+      throw new LocalConfigurationRequestError(error.code === "claude_skills_unavailable"
+        ? "Claude Code did not report one or more selected skills. Review the agent’s Skills before starting a new session."
+        : "Claude Code skill discovery failed. Retry discovery before starting a new session.", 409, "unavailable");
+    }
+    throw error;
   }
-  return { session: await runtime.start(config) };
 }
 
 function supportsOpenDiagnostic(value: unknown): boolean {
@@ -259,6 +272,8 @@ function remediationLabel(code: TurnFailureDiagnosticRecord["remediationCode"]):
     case "retry_or_start_new_session": return "Retry or start a new session";
     case "retry_request": return "Retry request";
     case "reconnect_agent": return "Reconnect agent";
+    case "review_agent_skills": return "Review the agent’s Skills before starting a new session";
+    case "retry_skill_discovery": return "Retry skill discovery before starting a new session";
     case "open_runtime_diagnostic": return "Open Runtime diagnostic";
     case "check_connection_and_retry": return "Check connection and retry";
   }
@@ -997,7 +1012,7 @@ export class LocalAgentHost {
             ...(agentConfig.reasoningLevel ? { reasoningLevel: agentConfig.reasoningLevel } : {}),
             ...(agentConfig.skillIds !== undefined ? { skillIds: [...agentConfig.skillIds] } : {}),
             ...(runtime.configureHostTools && runtime.startManaged ? nativeToolOptions(runtime, !conversation.thread) : {}),
-          }, runtimeOwnerId);
+          }, runtimeOwnerId, observation);
           session = started.session;
           sessionOwnerId = started.runtimeOwnerId;
           observation?.event("launch_requested", "confirmed");
@@ -1201,7 +1216,7 @@ export class LocalAgentHost {
             ? { skillIds: [...context.agentConfig.skillIds] }
             : {}),
           ...(runtime.configureHostTools && runtime.startManaged ? nativeToolOptions(runtime, !context.conversation.thread) : {}),
-        }, runtimeOwnerId);
+        }, runtimeOwnerId, observation);
         session = started.session;
         sessionOwnerId = started.runtimeOwnerId;
         observation?.event("launch_requested", "confirmed");
@@ -1908,7 +1923,7 @@ export class LocalAgentHost {
         ...(context.agentConfig.reasoningLevel ? { reasoningLevel: context.agentConfig.reasoningLevel } : {}),
         ...(context.agentConfig.skillIds !== undefined ? { skillIds: [...context.agentConfig.skillIds] } : {}),
         ...(context.runtime.configureHostTools ? nativeToolOptions(context.runtime, !context.conversation.thread) : {}),
-      }, ownerId);
+      }, ownerId, observation);
       session = started.session;
       observation?.event("launch_requested", "confirmed");
       await assertCurrent();

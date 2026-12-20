@@ -55,6 +55,8 @@ export function launchSkillIds(
   options: Pick<LocalRuntimeOptions, "skills">,
   selected: string[] | null,
 ): string[] | undefined {
+  // Only an explicit defaults choice follows future Claude skills. Discovery can be partial.
+  if (runtimeAdapter === "claude-code") return selected ?? undefined;
   const available = options.skills.map(({ id }) => id);
   if (selected === null || available.every((id) => selected.includes(id))) {
     return runtimeAdapter === "codex" ? undefined : selected ?? available;

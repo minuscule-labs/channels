@@ -367,6 +367,56 @@ for (const legacy of [true, false]) test(`persistent ${legacy ? "SQL NULL legacy
   } finally { raw.close(); await f.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
+for (const code of ["claude_skills_unavailable", "claude_skill_discovery_failed"] as const) {
+  test(`Claude launch reports only the bounded ${code} reason before binding`, async () => {
+    const collector = new LifecycleCollector();
+    const f = await fixture(collector);
+    try {
+      f.runtime.startManaged = async () => {
+        throw Object.assign(new Error("SECRET /private/skill session-id"), { name: "ClaudeCodeSkillSelectionError", code });
+      };
+      await assert.rejects(f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id), error =>
+        error instanceof LocalConfigurationRequestError && !/SECRET|private|session-id/.test(error.message)
+          && (code === "claude_skills_unavailable" ? /Review the agent’s Skills/ : /Retry discovery/).test(error.message));
+      const op = collector.operations.find(op => op.action === "start")!;
+      assert.ok(op.events.some(([stage, result, options]) => stage === "launch_requested" && result === "failed" && options?.reasonCode === code));
+      assert.doesNotMatch(JSON.stringify(op.events), /SECRET|private|session-id/);
+      assert.deepEqual(await f.store.listConversationBindings(f.conversation.id), []);
+    } finally { await f.close(); }
+  });
+}
+
+test("correcting a stale skill profile after failed resume requires explicit replacement and never replays pending work", async () => {
+  const f = await fixture();
+  try {
+    const config = (await f.store.getAgentConfig("fixture-config"))!;
+    await f.store.putAgentConfig({ ...config, skillIds: ["gone"], handoffSummaryTokens: 0 });
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const original = (await f.store.listConversationBindings(f.conversation.id))[0]!;
+    await f.host.stopConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await f.runtime.suspend(original.runtimeSessionId, original.runtimeOwnerId!);
+    f.runtime.resumeFailure = true;
+    await assert.rejects(f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id), /not replaced/);
+    assert.equal((await f.store.getBinding(original.id))!.state, "paused");
+    const queued = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, body: "@builder queued", to: [f.agent.id] });
+    const configuration = new LocalAgentHostConfiguration({ client: f.client, store: f.store });
+    await configuration.updateWorkspaceAgentConfiguration(f.workspace.id, f.agent.id, f.owner.id, { personaPrompt: "updated" });
+    assert.deepEqual((await f.store.getAgentConfig(config.id))!.skillIds, ["gone"]);
+    await configuration.updateWorkspaceAgentConfiguration(f.workspace.id, f.agent.id, f.owner.id, { skillIds: null });
+    await f.host.replaceConversationAgent(f.conversation.id, f.agent.id, f.owner.id, "with_context");
+    const replacement = (await f.store.getBinding(original.id))!;
+    assert.equal(replacement.generation, original.generation + 1);
+    assert.notEqual(replacement.runtimeSessionId, original.runtimeSessionId);
+    assert.equal(replacement.runtimeOwnerId, original.runtimeOwnerId);
+    assert.equal(f.runtime.resumes, 1);
+    assert.equal(f.runtime.starts, 2);
+    assert.equal(f.runtime.startConfigs[1]!.skillIds, undefined);
+    assert.equal(await f.store.getCursor(f.conversation.id, f.agent.id), queued.sequence);
+    assert.deepEqual(f.runtime.sentInputs, []);
+    assert.equal((await f.store.listSessionHistory(f.conversation.id, f.agent.id)).length, 2);
+  } finally { await f.close(); }
+});
+
 for (const reason of ["session_metadata_unavailable", "session_transcript_invalid", "session_resume_failed"] as const) {
   test(`explicit resume records safe ${reason} evidence without replacing or losing the saved session`, async () => {
     const collector = new LifecycleCollector();

@@ -12,6 +12,8 @@ function failureLabel(category: LocalTurnFailureDiagnostic["causeCategory"]): st
     case "turn_timeout": return "Turn timed out";
     case "runtime_request_timeout": return "Runtime request timed out";
     case "runtime_offline": return "Runtime offline";
+    case "claude_skills_unavailable": return "Claude Code did not report one or more selected skills";
+    case "claude_skill_discovery_failed": return "Claude Code skill discovery failed";
     case "runtime_rejected": return "Runtime rejected the turn";
     case "response_delivery_failed": return "Response delivery failed";
     case "unknown": return "Unknown Runtime failure";
