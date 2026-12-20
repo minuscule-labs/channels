@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.0.63
+
+See [Claude Code skill selection and session recovery](docs/releases/v0.0.63.md).
+
+- Let new Claude Code agents use native skill defaults without saving a fixed list. Existing selections stay unchanged unless you edit them.
+- Distinguish missing selected skills from failed discovery in startup and first-turn diagnostics.
+
 ## 0.0.62
 
 See [Desktop notification fixes and message previews](docs/releases/v0.0.62.md).

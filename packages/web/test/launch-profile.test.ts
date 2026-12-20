@@ -56,11 +56,19 @@ describe("launchSkillIds", () => {
     expect(launchSkillIds("codex", { skills }, [])).toEqual([]);
   });
 
-  it("keeps saving the full list for the other harnesses", () => {
-    for (const adapter of ["pi", "claude-code"]) {
-      expect(launchSkillIds(adapter, { skills }, null)).toEqual(["a", "b"]);
-      expect(launchSkillIds(adapter, { skills }, ["b"])).toEqual(["b"]);
+  it("uses Claude defaults only by intent, never by comparing against discovery", () => {
+    const stale = ["a", "b", ...Array.from({ length: 15 }, (_, i) => `missing-${i}`)];
+    for (const available of [skills, []]) {
+      expect(launchSkillIds("claude-code", { skills: available }, null)).toBeUndefined();
+      for (const explicit of [[], ["b"], ["a", "b"], stale]) {
+        expect(launchSkillIds("claude-code", { skills: available }, explicit)).toEqual(explicit);
+      }
     }
+  });
+
+  it("keeps saving the full list for Pi", () => {
+    expect(launchSkillIds("pi", { skills }, null)).toEqual(["a", "b"]);
+    expect(launchSkillIds("pi", { skills }, ["b"])).toEqual(["b"]);
   });
 });
 

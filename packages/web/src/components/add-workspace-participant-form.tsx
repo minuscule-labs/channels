@@ -329,6 +329,13 @@ export function AddWorkspaceParticipantForm({
               {runtimeOptions.data?.reasoningLevels.map((level) => <option key={level} value={level}>{level}</option>)}
             </select>
           </label>
+          {runtimeAdapter === "claude-code" && runtimeOptions.data ? (
+            <label className={`${agentMode && activeTab !== "skills" ? "hidden " : ""}flex items-center gap-2 text-xs sm:col-span-2`}>
+              <input type="checkbox" checked={selectedSkillIds === null}
+                onChange={(event) => setSelectedSkillIds(event.target.checked ? null : runtimeOptions.data!.skills.map(({ id }) => id))} />
+              Use Claude Code defaults
+            </label>
+          ) : null}
           {runtimeOptions.data?.skills.length ? (
             <fieldset className={`${agentMode && activeTab !== "skills" ? "hidden " : ""}sm:col-span-2`}>
               <legend className="text-xs font-medium">Skills</legend>

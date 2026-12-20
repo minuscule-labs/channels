@@ -1211,6 +1211,75 @@ test("saves a Codex skill list only when the selection changes", async ({ page, 
   expect(saved.at(-1)?.skillIds).toBeNull();
 });
 
+test("Claude defaults, explicit choices and clearing a stale list survive profile edits", async ({ page, request }) => {
+  const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json() as { workspaces: Array<{ id: string }> };
+  const id = workspaces[0]!.id;
+  await launchAuthenticated(page, request, `/app/workspaces/${id}/agents`);
+  expect(await page.evaluate(async workspaceId => (await fetch(`/local/workspaces/${workspaceId}/config`, {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ rootUri: "/tmp" }),
+  })).ok, id)).toBe(true);
+  const save = async (button: string) => {
+    const pending = page.waitForResponse(response => response.request().method() === "PATCH" && /\/agents\/[^/]+\/config$/.test(response.url()));
+    await page.getByRole("button", { name: button, exact: true }).click();
+    const response = await pending;
+    expect(response.ok()).toBe(true);
+    return response.request().postDataJSON();
+  };
+  const edit = async () => {
+    await page.goto(`/app/workspaces/${id}/agents`);
+    await openAgentEditor(page, "Claude Profile Agent");
+  };
+  await page.goto(`/app/workspaces/${id}/agents/new`);
+  await page.getByLabel("Display name").fill("Claude Profile Agent");
+  await page.getByRole("tab", { name: "Runtime" }).click();
+  await page.getByLabel("Harness", { exact: true }).selectOption("claude-code");
+  await page.getByRole("tab", { name: "Skills" }).click();
+  const defaults = page.getByLabel("Use Claude Code defaults");
+  await expect(defaults).toBeChecked();
+  expect(await save("Create agent")).not.toHaveProperty("skillIds");
+
+  await edit();
+  const form = page.locator("form").filter({ hasText: "Private launch profile" });
+  const skills = form.getByRole("tab", { name: "Skills" });
+  await skills.click();
+  await expect(defaults).toBeChecked();
+  await form.getByRole("checkbox", { name: /review Review changes/ }).uncheck();
+  await form.getByRole("checkbox", { name: /handoff Prepare/ }).uncheck();
+  await expect(defaults).not.toBeChecked();
+  expect((await save("Save launch profile")).skillIds).toEqual([]);
+
+  await edit();
+  await skills.click();
+  await expect(defaults).not.toBeChecked();
+  await form.getByRole("checkbox", { name: /review Review changes/ }).check();
+  expect((await save("Save launch profile")).skillIds).toEqual(["skill:review"]);
+
+  // Simulate discovery returning no skills after the explicit selection was saved.
+  await page.route("**/local/workspaces/*/agents/*/runtime-options", async route => {
+    const response = await route.fetch({ url: `${controlBase}${new URL(route.request().url()).pathname}` });
+    await route.fulfill({ response, json: { ...await response.json(), skills: [] } });
+  });
+  await edit();
+  const remove = form.getByRole("button", { name: "Remove from selection" });
+  await expect(remove).toBeVisible();
+  await form.getByLabel("Agent instructions").fill("Changed without altering skills");
+  expect(await save("Save launch profile")).not.toHaveProperty("skillIds");
+
+  await edit();
+  await expect(remove).toBeVisible();
+  await form.getByRole("tab", { name: "Runtime" }).click();
+  await form.getByLabel("Harness", { exact: true }).selectOption("pi");
+  await form.getByLabel("Harness", { exact: true }).selectOption("claude-code");
+  await expect(remove).toBeVisible();
+  await skills.click();
+  await defaults.check();
+  await expect(remove).toHaveCount(0);
+  expect((await save("Save launch profile")).skillIds).toBeNull();
+  await edit();
+  await skills.click();
+  await expect(defaults).toBeChecked();
+});
+
 test("names a saved skill that is gone and removes it from the selection", async ({ page, request }) => {
   const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json() as {
     workspaces: Array<{ id: string }>;

@@ -1769,7 +1769,11 @@ test("a completed turn with an empty reply is delivered as finished, not failed"
   } finally { await relay.stop(); await server.close(); }
 });
 
-test("terminal Runtime failure is recorded visibly before the cursor advances", async () => {
+for (const [failureCode, remediationCode] of [
+  [undefined, "open_runtime_diagnostic"],
+  ["claude_skills_unavailable", "review_agent_skills"],
+  ["claude_skill_discovery_failed", "retry_skill_discovery"],
+] as const) test(`terminal Runtime failure is recorded visibly before the cursor advances: ${failureCode ?? "generic"}`, async () => {
   const server = await createConversationHttpServer();
   const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
   const runtime: AgentRuntimePort = {
@@ -1777,7 +1781,7 @@ test("terminal Runtime failure is recorded visibly before the cursor advances", 
     async turn() { return undefined; },
     async startTurn(_sessionId, turnId, input) {
       const timestamp = new Date().toISOString();
-      return { id: turnId, input, status: "failed", error: "provider failed", createdAt: timestamp, updatedAt: timestamp };
+      return { id: turnId, input, status: "failed", failureCode, error: "provider failed", createdAt: timestamp, updatedAt: timestamp };
     },
   };
   const conversation = await client.createConversation({ participants: [
@@ -1820,9 +1824,9 @@ test("terminal Runtime failure is recorded visibly before the cursor advances", 
       failedAt: "<time>",
       elapsedMs: "<elapsed>",
       attemptCount: 1,
-      causeCategory: "runtime_rejected",
+      causeCategory: failureCode ?? "runtime_rejected",
       deliveryOutcome: "delivered",
-      remediationCode: "open_runtime_diagnostic",
+      remediationCode,
       createdAt: "<time>",
       updatedAt: "<time>",
     });

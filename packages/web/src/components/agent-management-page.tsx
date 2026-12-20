@@ -159,7 +159,8 @@ function AgentLaunchProfileForm({
   const [handoffSummaryTokens, setHandoffSummaryTokens] = useState("4000");
   const [recentContextTokens, setRecentContextTokens] = useState("8000");
   const [recentContextMessages, setRecentContextMessages] = useState("50");
-  const [skillIds, setSkillIds] = useState<string[] | null>(null);
+  // undefined leaves the saved selection untouched; null explicitly requests native defaults.
+  const [skillDraft, setSkillIds] = useState<string[] | null>();
   const [enabledModelKeys, setEnabledModelKeys] = useState<string[] | null>(null);
   const [status, setStatus] = useState<"active" | "disabled">(
     agent.status === "disabled" ? "disabled" : "active",
@@ -215,9 +216,6 @@ function AgentLaunchProfileForm({
   useEffect(() => {
     if (configuredRuntimeOptions.data) {
       setEnabledModelKeys(configuredRuntimeOptions.data.models.filter((model) => model.enabled).map(modelKey));
-      setSkillIds(configuredRuntimeOptions.data.skillSelectionConfigured
-        ? [...configuredRuntimeOptions.data.selectedSkillIds]
-        : null);
     }
   }, [configuredRuntimeOptions.data]);
   const savedEnabledModelKeys = configuredRuntimeOptions.data?.models.filter((model) => model.enabled).map(modelKey) ?? [];
@@ -225,14 +223,19 @@ function AgentLaunchProfileForm({
     && JSON.stringify([...enabledModelKeys].sort()) !== JSON.stringify([...savedEnabledModelKeys].sort());
   const statusChanged = configurationReady
     && status !== (savedConfiguration?.status ?? (agent.status === "disabled" ? "disabled" : "active"));
-  const savedSkillIds = configuredRuntimeOptions.data?.skillSelectionConfigured
-    ? configuredRuntimeOptions.data.selectedSkillIds
-    : configuredRuntimeOptions.data?.skills.map(({ id }) => id) ?? [];
-  const skillsChanged = skillIds !== null && configuredRuntimeOptions.data !== undefined
-    && JSON.stringify([...skillIds].sort()) !== JSON.stringify([...savedSkillIds].sort());
-  const missingSkills = runtimeAdapterChanged || !configuredRuntimeOptions.data
+  const claude = runtimeAdapter === "claude-code";
+  const savedSkillIds = runtimeAdapterChanged ? null : configuredRuntimeOptions.data
+    ? (configuredRuntimeOptions.data.skillSelectionConfigured ? configuredRuntimeOptions.data.selectedSkillIds : null)
+    : savedConfiguration?.skillIds ?? null;
+  const skillIds = skillDraft === undefined ? savedSkillIds : skillDraft;
+  const availableSkillIds = runtimeOptions.data?.skills.map(({ id }) => id) ?? [];
+  const skillsChanged = !runtimeAdapterChanged && skillDraft !== undefined && (
+    (claude && (skillIds === null) !== (savedSkillIds === null))
+    || (skillIds !== null && JSON.stringify([...skillIds].sort()) !== JSON.stringify([...(savedSkillIds ?? availableSkillIds)].sort()))
+  );
+  const missingSkills = runtimeAdapterChanged || !configuredRuntimeOptions.data || !skillIds
     ? []
-    : missingSkillIds(configuredRuntimeOptions.data, skillIds ?? savedSkillIds);
+    : missingSkillIds(configuredRuntimeOptions.data, skillIds);
   const personaChanged = configurationReady && personaPrompt !== savedPersonaPrompt;
   const handoffSummaryChanged = configurationReady
     && Number(handoffSummaryTokens) !== (savedConfiguration?.handoffSummaryTokens ?? 4_000);
@@ -309,6 +312,7 @@ function AgentLaunchProfileForm({
       localControl.updateWorkspaceAgentConfiguration(workspaceId, agent.identityId, input),
     onSuccess: (next) => {
       queryClient.setQueryData(queryKeys.workspaceConfiguration(workspaceId), next);
+      setSkillIds(undefined);
       void queryClient.invalidateQueries({ queryKey: queryKeys.agentRuntimeOptions(workspaceId, agent.identityId) });
       void queryClient.invalidateQueries({
         queryKey: queryKeys.workspaceAgentConfiguration(workspaceId, agent.identityId),
@@ -338,8 +342,8 @@ function AgentLaunchProfileForm({
     if (runtimeAdapterChanged && runtimeAdapter.trim() && replacementRuntimeOptions.data) {
       const replacementSkillIds = launchSkillIds(runtimeAdapter.trim(), replacementRuntimeOptions.data, skillIds);
       if (replacementSkillIds) input.skillIds = replacementSkillIds;
-    } else if (skillsChanged && skillIds) {
-      input.skillIds = launchSkillIds(runtimeAdapter.trim(), configuredRuntimeOptions.data!, skillIds) ?? null;
+    } else if (skillsChanged) {
+      input.skillIds = skillIds === null ? null : launchSkillIds(runtimeAdapter.trim(), configuredRuntimeOptions.data!, skillIds) ?? null;
     }
     if (statusChanged || agent.status === "unconfigured") input.status = status;
     mutation.mutate(input);
@@ -368,7 +372,7 @@ function AgentLaunchProfileForm({
           <button
             type="button"
             className="button-secondary"
-            onClick={() => setSkillIds((current) => (current ?? savedSkillIds).filter((id) => !missingSkills.includes(id)))}
+            onClick={() => setSkillIds(skillIds!.filter((id) => !missingSkills.includes(id)))}
           >
             Remove from selection
           </button>
@@ -455,7 +459,7 @@ function AgentLaunchProfileForm({
                 setSelectedModelKey("");
                 setReasoningLevel("");
               }
-              setSkillIds(null);
+              setSkillIds(undefined);
             }}
             disabled={agent.configured && !configurationReady}
           />
@@ -516,6 +520,14 @@ function AgentLaunchProfileForm({
       </div> : null}
       {activeTab === "skills" ? (
         <div className="mt-4" role="tabpanel">
+        {claude && configurationReady ? (
+          <label className="mb-2 flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={skillIds === null}
+              disabled={skillIds === null && savedSkillIds === null && !runtimeOptions.data}
+              onChange={(event) => setSkillIds(event.target.checked ? null : savedSkillIds ?? availableSkillIds)} />
+            Use Claude Code defaults
+          </label>
+        ) : null}
         {runtimeOptions.data?.skills.length ? (
         <fieldset>
           <legend className="text-xs font-medium">Skills configured for new sessions</legend>
@@ -527,17 +539,13 @@ function AgentLaunchProfileForm({
                 <input
                   type="checkbox"
                   className="mt-0.5"
-                  checked={skillIds?.includes(skill.id) ?? (runtimeAdapterChanged || !configuredRuntimeOptions.data?.skillSelectionConfigured
-                    ? true
-                    : configuredRuntimeOptions.data.selectedSkillIds.includes(skill.id))}
-                  onChange={(event) => setSkillIds((current) => {
-                    const selected = current ?? (runtimeAdapterChanged
-                      ? runtimeOptions.data!.skills.map(({ id }) => id)
-                      : savedSkillIds);
-                    return event.target.checked
+                  checked={skillIds?.includes(skill.id) ?? true}
+                  onChange={(event) => {
+                    const selected = skillIds ?? availableSkillIds;
+                    setSkillIds(event.target.checked
                       ? [...new Set([...selected, skill.id])]
-                      : selected.filter((id) => id !== skill.id);
-                  })}
+                      : selected.filter((id) => id !== skill.id));
+                  }}
                 />
                 <span><span className="block font-medium">{skill.name}</span><span className="block text-[10px] leading-4 text-[var(--muted)]">{skill.description}</span></span>
               </label>
