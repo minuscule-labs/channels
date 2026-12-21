@@ -300,6 +300,33 @@ test("participant rail minimizes, keeps avatar popups usable, and remembers its 
   expect(await sidebar.evaluate((node) => node.getBoundingClientRect().width)).toBe(288);
 });
 
+test("a failed start offers a confirmed contextual replacement without replaying start", async ({ page, request }) => {
+  const data = await fixture(request);
+  const stopped = agentView(data, "stopped");
+  stopped.capabilities.start = stopped.capabilities.replace = true;
+  await mockAgent(page, data, () => stopped);
+  const actions = await mockActionRequests(page, data.primary.id, {
+    onSubmit: input => input.action === "start" ? { state: "failed", error: "Session never started" } : undefined,
+  });
+  await launch(page, request, data);
+  const row = page.locator(`[data-participant-id="${data.agent.id}"]`);
+  const recover = row.getByRole("button", { name: "New session with context" });
+  await expect(recover).toHaveCount(0);
+  await row.getByRole("button", { name: /^Open actions/ }).click();
+  await openParticipantSection(page, "Agent");
+  await page.getByRole("menuitem", { name: "Start agent" }).click();
+  await recover.click();
+  const dialog = page.getByRole("dialog", { name: /Start a new session with context/ });
+  await expect(dialog).toContainText("Pending work through the current Conversation head is discarded");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(actions.calls.map(call => call.action)).toEqual(["start"]);
+  await recover.click();
+  await dialog.getByRole("button", { name: "New session with context" }).click();
+  await expect.poll(() => actions.calls.map(call => call.action)).toEqual(["start", "replace"]);
+  expect(actions.calls[1]?.identityId).toBe(data.agent.id);
+  await expect(recover).toHaveCount(0);
+});
+
 test("a failed participant action gets an inline red issue description and viewable details", async ({ page, request }) => {
   const data = await fixture(request);
   await mockAgent(page, data, () => agentView(data, "unbound"));

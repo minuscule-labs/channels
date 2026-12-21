@@ -486,7 +486,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     } : undefined,
   };
   const participantActionErrors = new Map(agentRequests.actions.filter(action => action.identityId && action.error && !action.dismissed)
-    .map(action => [action.identityId!, { message: action.error!, unconfirmed: action.state === "unconfirmed", requestId: action.requestId }]));
+    .map(action => [action.identityId!, { message: action.error!, unconfirmed: action.state === "unconfirmed", requestId: action.requestId,
+      failedStart: action.state === "failed" && action.action === "start" }]));
   const bulkActionError = bulkReceipt?.error && !bulkReceipt.dismissed ? bulkReceipt.error : undefined;
   const dismissAgentError = (identityId: string) => {
     const error = participantActionErrors.get(identityId);
@@ -557,7 +558,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       setRosterOpen(false);
     } else focusMessage(sequence);
   };
+  const reviewAgentId = viewHash.startsWith("review-session-") ? viewHash.slice("review-session-".length) : undefined;
   const participantFeedback = {
+    reviewAgentId: agentRequests.actions.some(action => action.identityId === reviewAgentId) ? undefined : reviewAgentId,
     threadCreation: metadata.data?.thread?.createdBy,
     agentProfiles,
     diagnosticScope: canOpenDiagnostics ? { humanIdentityId: currentSession.data!.identityId, workspaceId, conversationId } : undefined,
@@ -703,15 +706,15 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       if (scrollRef.current) nearEndRef.current = isNearTimelineEnd(scrollRef.current);
       if (nearEndRef.current) setUnseenMessages(0);
       markRead();
-    } else if (viewHash.startsWith("participant-")) {
+    } else if (reviewAgentId || viewHash.startsWith("participant-")) {
       focusedHash.current = viewHash;
-      const id = viewHash.slice("participant-".length);
+      const id = reviewAgentId ?? viewHash.slice("participant-".length);
       const triggers = document.querySelectorAll<HTMLElement>(`[data-participant-id="${CSS.escape(id)}"] button[aria-label^="Open actions for"]`);
       const trigger = [...triggers].find(node => node.getClientRects().length > 0)
         ?? document.querySelector<HTMLElement>('button[aria-label="Show participants"]');
       trigger?.focus();
     } else focusedHash.current = undefined;
-  }, [viewHash, timelineReady, messages.data, messages.isFetching, markRead, readBlocked]);
+  }, [viewHash, reviewAgentId, timelineReady, messages.data, messages.isFetching, markRead, readBlocked]);
 
   if (metadata.isLoading || messages.isLoading) {
     return <div className="grid h-full place-items-center text-sm text-[var(--muted)]">Loading Conversation…</div>;
