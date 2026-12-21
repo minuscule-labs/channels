@@ -56,7 +56,9 @@ These notes are not messages: they do not add unread counts, sounds, agent promp
 
 **Use Claude Code defaults** follows native skill discovery for new sessions. An explicit selection stays fixed, even if it is empty or matches every skill reported today. Existing lists are not migrated. If discovery fails, retry discovery rather than inferring that skills were removed. If Claude Code does not report selected skills, review **Manage agents → Skills** and either revise the list or explicitly switch to defaults.
 
-A saved profile change does not repair a paused session. If native creation never finished, **Start** cannot safely resume it. After confirming shutdown and saving the corrected profile, choose **New session with context**. This retains public history but does not replay pending work through the new activation boundary.
+A missing-skills warning offers **Restore Claude Code defaults**, **Restore Codex defaults**, or **Use all available Pi skills** when Pi reports skills. Restore saves only the skill selection after checking the saved harness and selection again; it does not silently migrate profiles or start a session. **Review session** links lead to assigned Conversations without performing an agent action.
+
+A saved profile change does not repair a paused session. If native creation never finished, **Start** cannot safely resume it. After confirming shutdown and saving the corrected profile, choose **New session with context**. Guided recovery and failed-start notices offer this existing replacement action with explicit confirmation. This retains public history but does not replay pending work through the new activation boundary.
 
 ## Manual Runtime recovery
 

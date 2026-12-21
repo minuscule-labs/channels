@@ -64,6 +64,14 @@ export function launchSkillIds(
   return selected;
 }
 
+/** Match new-agent defaults, without guessing a policy for unknown adapters. */
+export function skillReset(runtimeAdapter: string, options: Pick<LocalRuntimeOptions, "skills">) {
+  const label = runtimeAdapter === "claude-code" ? "Restore Claude Code defaults"
+    : runtimeAdapter === "codex" ? "Restore Codex defaults"
+    : runtimeAdapter === "pi" && options.skills.length ? "Use all available Pi skills" : undefined;
+  return label ? { label, skillIds: launchSkillIds(runtimeAdapter, options, null) ?? null } : undefined;
+}
+
 /** Selected skills this harness no longer reports for the Workspace source folder. */
 export function missingSkillIds(options: Pick<LocalRuntimeOptions, "skills">, selected: readonly string[]): string[] {
   return selected.filter((id) => !options.skills.some((skill) => skill.id === id));
@@ -73,6 +81,9 @@ export function missingSkillIds(options: Pick<LocalRuntimeOptions, "skills">, se
 export function missingSkillsMessage(runtimeAdapter: string, ids: readonly string[]): string {
   const names = ids.filter((id) => !/^codex-skill-[a-f0-9]{64}$/.test(id)).map((id) => id.replace(/^skill:/, ""));
   const one = ids.length === 1;
+  if (runtimeAdapter === "claude-code") {
+    return `Claude Code did not report ${ids.length} saved ${one ? "skill" : "skills"}${names.length ? `: ${names.join(", ")}` : ""}. Sessions may not start with this selection.`;
+  }
   const found = `${ids.length} saved ${one ? "skill was" : "skills were"} not found in the Workspace source folder${names.length ? `: ${names.join(", ")}` : ""}.`;
   return runtimeAdapter === "pi"
     ? `${found} Sessions there start without ${one ? "it" : "them"}.`

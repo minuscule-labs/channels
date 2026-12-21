@@ -71,6 +71,7 @@ export function MemberRoster({
   onToggleBulkResults,
   onDismissBulkResults,
   participantActionErrors,
+  reviewAgentId,
   bulkActionError,
   onRefreshParticipant,
   refreshingParticipants,
@@ -115,7 +116,8 @@ export function MemberRoster({
   bulkResultsExpanded?: boolean;
   onToggleBulkResults?(): void;
   onDismissBulkResults?(): void;
-  participantActionErrors?: ReadonlyMap<string, { message: string; unconfirmed: boolean; requestId: string }>;
+  participantActionErrors?: ReadonlyMap<string, { message: string; unconfirmed: boolean; requestId: string; failedStart?: boolean }>;
+  reviewAgentId?: string;
   bulkActionError?: string;
 }) {
   const bulkResultsId = useId();
@@ -322,6 +324,9 @@ export function MemberRoster({
             return <ParticipantSessionActionsMenu
               participantName={label}
               trigger={trigger}
+              offerRecovery={!minimized && localStatus === "available" && !sessionActionNotice && !actionUnconfirmed
+                && (reviewAgentId === participant.id || participantActionErrors?.get(participant.id)?.failedStart === true)
+                && (localAgent?.state === "stopped" || localAgent?.state === "offline" || localAgent?.state === "unbound")}
               onDetails={(trigger) => openDetails(participant.id, trigger)}
               canStart={!readOnly && localAgent?.state === "unbound" && Boolean(localAgent.capabilities.start && onStartAgent)}
               canResume={!readOnly && localAgent?.state === "stopped" && Boolean(localAgent.capabilities.start && onStartAgent)}

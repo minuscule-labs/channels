@@ -1255,7 +1255,8 @@ test("Claude defaults, explicit choices and clearing a stale list survive profil
   expect((await save("Save launch profile")).skillIds).toEqual(["skill:review"]);
 
   // Simulate discovery returning no skills after the explicit selection was saved.
-  await page.route("**/local/workspaces/*/agents/*/runtime-options", async route => {
+  const discovery = "**/local/workspaces/*/agents/*/runtime-options";
+  await page.route(discovery, async route => {
     const response = await route.fetch({ url: `${controlBase}${new URL(route.request().url()).pathname}` });
     await route.fulfill({ response, json: { ...await response.json(), skills: [] } });
   });
@@ -1268,8 +1269,11 @@ test("Claude defaults, explicit choices and clearing a stale list survive profil
   await edit();
   await expect(remove).toBeVisible();
   await form.getByRole("tab", { name: "Runtime" }).click();
+  const restore = form.getByRole("button", { name: "Restore Claude Code defaults" });
   await form.getByLabel("Harness", { exact: true }).selectOption("pi");
+  await expect(restore).toHaveCount(0);
   await form.getByLabel("Harness", { exact: true }).selectOption("claude-code");
+  await expect(restore).toBeVisible();
   await expect(remove).toBeVisible();
   await skills.click();
   await defaults.check();
@@ -1278,6 +1282,61 @@ test("Claude defaults, explicit choices and clearing a stale list survive profil
   await edit();
   await skills.click();
   await expect(defaults).toBeChecked();
+
+  await page.unroute(discovery);
+  await edit();
+  await skills.click();
+  await defaults.uncheck();
+  expect((await save("Save launch profile")).skillIds).toEqual(["skill:review", "skill:handoff"]);
+  await page.route(discovery, async route => {
+    const response = await route.fetch({ url: `${controlBase}${new URL(route.request().url()).pathname}` });
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, skills: body.skills.slice(0, 1) } });
+  });
+  const { identities } = await (await request.get(`${conversationsBase}/identities`)).json() as { identities: Array<{ id: string; displayName: string }> };
+  const agentId = identities.find(identity => identity.displayName === "Claude Profile Agent")!.id;
+  const ownerId = identities.find(identity => identity.displayName === "David Kennedy")!.id;
+  const created = await request.post(`${conversationsBase}/conversations`, {
+    data: { workspaceId: id, name: "skill-recovery", participantIds: [ownerId, agentId], actorIdentityId: ownerId },
+  });
+  expect(created.ok()).toBe(true);
+  const { conversation } = await created.json();
+  const actions: string[] = [];
+  page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/agent-actions")) actions.push(req.postDataJSON().action); });
+  await page.route(`**/local/conversations/${conversation.id}/agents`, route => route.fulfill({ json: {
+    protocolVersion: 25, conversationId: conversation.id, agents: [{ workspaceId: id, conversationId: conversation.id,
+      identityId: agentId, state: "stopped", capabilities: { start: true, replace: true } }],
+  } }));
+  await edit();
+  await expect(form.getByText(/Claude Code did not report 1 saved skill: handoff/)).toBeVisible();
+  const instructions = form.getByLabel("Agent instructions");
+  await instructions.fill("Unrelated unsaved draft");
+  const config = "**/local/workspaces/*/agents/*/config";
+  let patches = 0;
+  page.on("request", req => { if (req.method() === "PATCH" && /\/agents\/[^/]+\/config$/.test(req.url())) patches++; });
+  await page.route(config, async route => {
+    const response = await route.fetch({ url: `${controlBase}${new URL(route.request().url()).pathname}` });
+    await route.fulfill({ response, json: { ...await response.json(), skillIds: [] } });
+  }, { times: 1 });
+  await restore.click();
+  await expect(form.getByText(/saved harness or skill selection changed/)).toBeVisible();
+  expect(patches).toBe(0);
+  await expect(restore).toBeVisible();
+  expect(await save("Restore Claude Code defaults")).toEqual({ skillIds: null });
+  await expect(form.getByText("Launch profile saved")).toBeVisible();
+  await expect(instructions).toHaveValue("Unrelated unsaved draft");
+  await expect(restore).toHaveCount(0);
+  expect(patches).toBe(1);
+  await form.getByRole("link", { name: "Review session in #skill-recovery" }).click();
+  const row = page.locator(`[data-participant-id="${agentId}"]`);
+  await expect(row.getByRole("button", { name: "New session with context" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Start agent" })).toHaveCount(0);
+  expect(actions).toEqual([]);
+  await edit();
+  await expect(instructions).toHaveValue("Changed without altering skills");
+  await skills.click();
+  await expect(defaults).toBeChecked();
+  await expect(remove).toHaveCount(0);
 });
 
 test("names a saved skill that is gone and removes it from the selection", async ({ page, request }) => {

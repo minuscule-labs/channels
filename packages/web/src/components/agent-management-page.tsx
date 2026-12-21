@@ -21,6 +21,7 @@ import {
   launchSkillIds,
   missingSkillIds,
   missingSkillsMessage,
+  skillReset,
 } from "../lib/launch-profile";
 import { queryKeys } from "../lib/query-keys";
 import { clearConfigurationWarning, optionalLocalStorage, readConfigurationWarning, rememberConfigurationWarning } from "../lib/browser-storage";
@@ -143,10 +144,12 @@ function AgentChannelsApproval({ workspaceId, actorIdentityId, member }: { works
 function AgentLaunchProfileForm({
   workspaceId,
   agent,
+  assignedConversations,
   onConfigurationSaved,
 }: {
   workspaceId: string;
   agent: LocalWorkspaceAgentConfigurationSummary;
+  assignedConversations: readonly { id: string; name: string }[];
   onConfigurationSaved?(): void;
 }) {
   const queryClient = useQueryClient();
@@ -198,6 +201,7 @@ function AgentLaunchProfileForm({
     staleTime: 60_000,
   });
   const runtimeOptions = runtimeAdapterChanged ? replacementRuntimeOptions : configuredRuntimeOptions;
+  // A skill-only save must not reset unsaved instructions, model or context fields.
   useEffect(() => {
     if (savedConfiguration) {
       setRuntimeAdapter(savedConfiguration.runtimeAdapter ?? "");
@@ -212,19 +216,22 @@ function AgentLaunchProfileForm({
     } else if (!agent.configured) {
       setStatus(agent.status === "disabled" ? "disabled" : "active");
     }
-  }, [agent.configured, agent.status, savedConfiguration, savedModelKey, savedPersonaPrompt]);
+  }, [agent.configured, agent.status, savedConfiguration?.identityId, savedConfiguration?.runtimeAdapter,
+    savedConfiguration?.modelProvider, savedModelKey, savedConfiguration?.reasoningLevel, savedPersonaPrompt,
+    savedConfiguration?.handoffSummaryTokens, savedConfiguration?.recentContextTokens,
+    savedConfiguration?.recentContextMessages, savedConfiguration?.status]);
   useEffect(() => {
     if (configuredRuntimeOptions.data) {
       setEnabledModelKeys(configuredRuntimeOptions.data.models.filter((model) => model.enabled).map(modelKey));
     }
-  }, [configuredRuntimeOptions.data]);
+  }, [configuredRuntimeOptions.data?.models]);
   const savedEnabledModelKeys = configuredRuntimeOptions.data?.models.filter((model) => model.enabled).map(modelKey) ?? [];
   const modelPolicyChanged = enabledModelKeys !== null
     && JSON.stringify([...enabledModelKeys].sort()) !== JSON.stringify([...savedEnabledModelKeys].sort());
   const statusChanged = configurationReady
     && status !== (savedConfiguration?.status ?? (agent.status === "disabled" ? "disabled" : "active"));
   const claude = runtimeAdapter === "claude-code";
-  const savedSkillIds = runtimeAdapterChanged ? null : configuredRuntimeOptions.data
+  const savedSkillIds = runtimeAdapterChanged ? null : configuredRuntimeOptions.isSuccess
     ? (configuredRuntimeOptions.data.skillSelectionConfigured ? configuredRuntimeOptions.data.selectedSkillIds : null)
     : savedConfiguration?.skillIds ?? null;
   const skillIds = skillDraft === undefined ? savedSkillIds : skillDraft;
@@ -233,7 +240,10 @@ function AgentLaunchProfileForm({
     (claude && (skillIds === null) !== (savedSkillIds === null))
     || (skillIds !== null && JSON.stringify([...skillIds].sort()) !== JSON.stringify([...(savedSkillIds ?? availableSkillIds)].sort()))
   );
-  const missingSkills = runtimeAdapterChanged || !configuredRuntimeOptions.data || !skillIds
+  const reset = configuredRuntimeOptions.isSuccess && agentConfiguration.isSuccess && !runtimeAdapterChanged
+    && runtimeAdapter === savedConfiguration?.runtimeAdapter && !skillsChanged
+    ? skillReset(runtimeAdapter, configuredRuntimeOptions.data) : undefined;
+  const missingSkills = runtimeAdapterChanged || !configuredRuntimeOptions.isSuccess || !skillIds
     ? []
     : missingSkillIds(configuredRuntimeOptions.data, skillIds);
   const personaChanged = configurationReady && personaPrompt !== savedPersonaPrompt;
@@ -307,16 +317,24 @@ function AgentLaunchProfileForm({
     },
   });
   const mutation = useMutation({
-
-    mutationFn: (input: UpdateLocalWorkspaceAgentConfigurationInput) =>
-      localControl.updateWorkspaceAgentConfiguration(workspaceId, agent.identityId, input),
-    onSuccess: (next) => {
+    retry: false,
+    mutationFn: async ({ input, restore }: { input: UpdateLocalWorkspaceAgentConfigurationInput; restore?: boolean }) => {
+      if (restore) {
+        // The editor and discovery rows can be cached independently or edited in another tab.
+        const current = await localControl.getWorkspaceAgentConfiguration(workspaceId, agent.identityId);
+        if (current.runtimeAdapter !== runtimeAdapter || JSON.stringify(current.skillIds) !== JSON.stringify(savedSkillIds)) {
+          throw new Error("The saved harness or skill selection changed. Reload the agent before restoring defaults.");
+        }
+      }
+      return localControl.updateWorkspaceAgentConfiguration(workspaceId, agent.identityId, input);
+    },
+    onSuccess: async (next) => {
       queryClient.setQueryData(queryKeys.workspaceConfiguration(workspaceId), next);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.agentRuntimeOptions(workspaceId, agent.identityId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.workspaceAgentConfiguration(workspaceId, agent.identityId) }),
+      ]);
       setSkillIds(undefined);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.agentRuntimeOptions(workspaceId, agent.identityId) });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.workspaceAgentConfiguration(workspaceId, agent.identityId),
-      });
       if (next.agents.find((candidate) => candidate.identityId === agent.identityId)?.runtimeConfigured) {
         onConfigurationSaved?.();
       }
@@ -346,7 +364,7 @@ function AgentLaunchProfileForm({
       input.skillIds = skillIds === null ? null : launchSkillIds(runtimeAdapter.trim(), configuredRuntimeOptions.data!, skillIds) ?? null;
     }
     if (statusChanged || agent.status === "unconfigured") input.status = status;
-    mutation.mutate(input);
+    mutation.mutate({ input });
   };
 
   return (
@@ -368,15 +386,29 @@ function AgentLaunchProfileForm({
       </dl>
       {missingSkills.length ? (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[var(--danger)]">
-          <p>{missingSkillsMessage(agent.runtimeAdapter ?? "", missingSkills)}</p>
+          <p>{missingSkillsMessage(savedConfiguration?.runtimeAdapter ?? agent.runtimeAdapter ?? "", missingSkills)}</p>
+          {reset ? <button type="button" className="button-primary"
+            disabled={mutation.isPending || configuredRuntimeOptions.isFetching || agentConfiguration.isFetching}
+            onClick={() => mutation.mutate({ input: { skillIds: reset.skillIds }, restore: true })}
+          >{reset.label}</button> : null}
           <button
             type="button"
+            disabled={mutation.isPending}
             className="button-secondary"
             onClick={() => setSkillIds(skillIds!.filter((id) => !missingSkills.includes(id)))}
           >
             Remove from selection
           </button>
         </div>
+      ) : null}
+      {mutation.isSuccess && mutation.variables.restore && !runtimeAdapterChanged && !skillsChanged
+        && agentConfiguration.isSuccess && JSON.stringify(savedConfiguration?.skillIds ?? null) === JSON.stringify(mutation.variables.input.skillIds)
+        && !missingSkills.length && assignedConversations.length > 0 ? (
+        <nav aria-label="Session recovery" className="mt-3 flex flex-wrap gap-2">
+          {assignedConversations.map(({ id, name }) => <Link key={id} className="button-secondary"
+            to="/app/workspaces/$workspaceId/conversations/$conversationId" params={{ workspaceId, conversationId: id }}
+            hash={`review-session-${agent.identityId}`}>Review session in #{name}</Link>)}
+        </nav>
       ) : null}
       <div className="mt-4 flex gap-1 border-b border-[var(--border)]" role="tablist" aria-label="Launch profile settings">
         {(["general", "skills", "runtime"] as const).map((tab) => (
@@ -461,7 +493,7 @@ function AgentLaunchProfileForm({
               }
               setSkillIds(undefined);
             }}
-            disabled={agent.configured && !configurationReady}
+            disabled={mutation.isPending || (agent.configured && !configurationReady)}
           />
         </label>
         <label className="block text-xs font-medium">
@@ -523,7 +555,7 @@ function AgentLaunchProfileForm({
         {claude && configurationReady ? (
           <label className="mb-2 flex items-center gap-2 text-xs">
             <input type="checkbox" checked={skillIds === null}
-              disabled={skillIds === null && savedSkillIds === null && !runtimeOptions.data}
+              disabled={mutation.isPending || (skillIds === null && savedSkillIds === null && !runtimeOptions.data)}
               onChange={(event) => setSkillIds(event.target.checked ? null : savedSkillIds ?? availableSkillIds)} />
             Use Claude Code defaults
           </label>
@@ -539,6 +571,7 @@ function AgentLaunchProfileForm({
                 <input
                   type="checkbox"
                   className="mt-0.5"
+                  disabled={mutation.isPending}
                   checked={skillIds?.includes(skill.id) ?? true}
                   onChange={(event) => {
                     const selected = skillIds ?? availableSkillIds;
@@ -798,6 +831,8 @@ export function AgentDetailPage() {
             <AgentIdentityForm workspaceId={workspaceId} actorIdentityId={data.session.data.identityId} identity={agent.identity} member={agent.member} />
             {agent.identity.type === "agent" ? <AgentChannelsApproval workspaceId={workspaceId} actorIdentityId={data.session.data.identityId} member={agent.member} /> : null}
             <AgentLaunchProfileForm
+              key={`${workspaceId}:${agentId}`}
+              assignedConversations={assignedConversations}
               workspaceId={workspaceId}
               agent={agent.config}
               onConfigurationSaved={() => {

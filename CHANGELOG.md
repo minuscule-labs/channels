@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.0.64
+
+See [Restore harness skill defaults](docs/releases/v0.0.64.md).
+
+- Restore Claude Code or Codex defaults directly from a missing-skills warning, or select the current Pi skills. Only the harness selection is saved.
+- Review assigned Conversations after restoring skills. Failed starts can offer a separate, confirmed new session with context. Saving a profile never starts or replaces a session.
+
 ## 0.0.63
 
 See [Claude Code skill selection and session recovery](docs/releases/v0.0.63.md).
