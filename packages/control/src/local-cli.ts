@@ -9,7 +9,7 @@ import { loadLocalRuntimes } from "./local-runtimes.ts";
 import { coordinateConversationsUpdate } from "./coordinated-update.ts";
 import { createLocalProductApp } from "./local.ts";
 import { DEFAULT_CHANNELS_PORT, DEFAULT_CONTROL_PORT, DEFAULT_WEB_PORT, localConversationsUrl } from "./local-host.ts";
-import { resolveConversationsDataDirectory } from "./local-paths.ts";
+import { assertLocalDataDirectory, resolveConversationsDataDirectory } from "./local-paths.ts";
 import { createLocalWebServer } from "./local-web-server.ts";
 import { LocalServiceLifecycle, type LocalServiceStatus } from "./service-lifecycle.ts";
 import { BoundedServiceLog } from "./service-log.ts";
@@ -254,11 +254,13 @@ Other commands:
   }
   const directoryArgumentProvided = Boolean(options.cwd ?? program.args[0]);
   const dataDirectory = resolveConversationsDataDirectory({ explicit: options.dataDir });
+  backgroundServiceMode = options.serviceMode;
+  // A failed background launch would otherwise append its error to the backup.
+  if (options.serviceMode) await assertLocalDataDirectory(dataDirectory);
   const serviceLog = options.serviceMode
     ? new BoundedServiceLog(join(dataDirectory, "logs", "service.log"))
     : undefined;
   backgroundServiceLog = serviceLog;
-  backgroundServiceMode = options.serviceMode;
   const output = (message: string): void => {
     if (serviceLog) void serviceLog.append(message).catch(() => undefined);
     else console.log(message);
