@@ -400,6 +400,8 @@ test("restored sound unlocks on pointer and keyboard interaction without changin
 
   for (const interaction of ["pointer", "keyboard"] as const) {
     await page.reload({ waitUntil: "domcontentloaded" });
+    // Storage and init-mock counters exist before the authenticated app has restored sound.
+    await expect(page.getByRole("heading", { name: "Workspace agents", exact: true })).toBeVisible();
     await expect.poll(savedSound).toBe("all");
     await expect.poll(() => page.evaluate(() => (window as unknown as { __audioContextCount: number }).__audioContextCount)).toBe(0);
     await expect.poll(() => page.evaluate(() => (window as unknown as { __soundCount: number }).__soundCount)).toBe(0);
@@ -414,6 +416,7 @@ test("restored sound unlocks on pointer and keyboard interaction without changin
 
   await changeNotificationSound(page, workspace.name, "off");
   await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Workspace agents", exact: true })).toBeVisible();
   await expect.poll(savedSound).toBe("off");
   await page.keyboard.press("Shift");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __audioContextCount: number }).__audioContextCount)).toBe(0);

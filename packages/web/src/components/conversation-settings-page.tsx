@@ -1,3 +1,4 @@
+import {hostedPage} from "../lib/hosted-scope";
 import { createResourceId } from "@minu/channels-core/ids";
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import type { ConversationSetup } from "@minu/channels-control/contracts";
@@ -72,7 +73,7 @@ function CreateConversationForm({ workspaceId, participants, humanId, initialFol
       </section>
       <section className="space-y-5 rounded-lg border border-[var(--border)] p-5">
         <h2 className="text-sm font-semibold">Participants</h2>
-        <ConversationPresetPicker workspaceId={workspaceId} onChange={setSetup} />
+        {!hostedPage() ? <ConversationPresetPicker workspaceId={workspaceId} onChange={setSetup} /> : null}
         <ParticipantChoices showHeading={false} participants={participants} selected={new Set([...(humanId ? [humanId] : []), ...setup.participants.flatMap(({ identityId }) => identityId ? [identityId] : [])])} currentHumanIdentityId={humanId} onToggle={(identityId) => setSetup((current) => {
           if (current.participants.some((entry) => entry.identityId === identityId)) return { ...current, participants: current.participants.filter((entry) => entry.identityId !== identityId) };
           const empty = current.participants.findIndex((entry) => !entry.identityId);
@@ -83,11 +84,11 @@ function CreateConversationForm({ workspaceId, participants, humanId, initialFol
         {setup.participants.some(({ identityId }) => identityId && !participants.some(({ identity, member }) => identity.id === identityId && identity.status === "active" && member.status === "active")) ? <p role="alert" className="text-xs">This preset includes an unavailable agent. Remove it below or choose another preset.</p> : null}
         {setup.participants.filter(({ identityId }) => identityId && !participants.some(({ identity, member }) => identity.id === identityId && identity.status === "active" && member.status === "active")).map((entry) => <button type="button" key={entry.identityId} className="button-secondary" onClick={() => setSetup({ ...setup, participants: setup.participants.filter((candidate) => candidate !== entry) })}>Remove unavailable {entry.role}</button>)}
       </section>
-      <section className="rounded-lg border border-[var(--border)] p-5">
+      {!hostedPage() ? <section className="rounded-lg border border-[var(--border)] p-5">
         <label className="block text-sm font-medium" htmlFor="creation-folder">Working folder</label><p className="mt-1 text-xs leading-5 text-[var(--muted)]">Use the Workspace source folder or choose a folder inside it.</p>
         <div className="mt-3 flex gap-2"><input id="creation-folder" className="settings-input min-w-0 flex-1" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="Workspace source (default)" /><button type="button" className="button-secondary" onClick={() => picker.mutate()}><FolderOpen className="h-4 w-4" />Browse</button></div>
         {picker.error ? <ErrorNotice onDismiss={picker.reset} className="mt-3">{picker.error.message}</ErrorNotice> : null}
-      </section>
+      </section> : null}
     </fieldset>
     {mutation.error ? <ErrorNotice onDismiss={mutation.reset}>{mutation.error.message} <button type="button" className="underline" onClick={() => { setId(createResourceId("conversation")); mutation.reset(); }}>Start a new draft</button></ErrorNotice> : null}
     <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border)] pt-5">{returnConversation ? <Link to="/app/workspaces/$workspaceId/conversations/$conversationId" params={{ workspaceId, conversationId: returnConversation.id }} className="button-secondary">Cancel</Link> : <Link to="/app/workspaces/$workspaceId/agents" params={{ workspaceId }} className="button-secondary">Cancel</Link>}<button type="submit" className="button-primary" disabled={!ready || busy || folders.isError}><Plus className="h-4 w-4" />{mutation.isPending ? "Creating…" : "Create Conversation"}</button></div>
@@ -125,9 +126,9 @@ export function ConversationSettingsPage() {
       {conversation.data?.workspaceId !== data.workspaceId ? <p role="alert">Conversation unavailable in this Workspace.</p> : conversation.data && data.session.data ? conversation.data.thread ? <p className="text-sm">This thread inherits its settings. <Link className="underline" to="/app/workspaces/$workspaceId/conversations/$conversationId/settings" params={{ workspaceId: data.workspaceId, conversationId: conversation.data.thread.parentConversationId }}>Edit parent Conversation settings</Link></p> : <div className="max-w-4xl space-y-6">
         <ConversationNameForm key={`${conversationId}:name`} conversation={conversation.data} actorIdentityId={data.session.data.identityId} />
         <section className="rounded-lg border border-[var(--border)] p-5"><h2 className="text-sm font-semibold">Agent autonomy</h2>
-          <p className="mt-2 text-sm text-[var(--muted)]">Approve trusted agents on the <Link className="underline" to="/app/workspaces/$workspaceId/agents" params={{ workspaceId: data.workspaceId }}>Agents page</Link> to manage Channels and run focused tasks. Approved agents need no setting in each conversation.</p></section>
+          <p className="mt-2 text-sm text-[var(--muted)]">{hostedPage() ? "Agent autonomy is configured by the server operator. Workspace availability and team access are managed in Team." : <>Approve trusted agents on the <Link className="underline" to="/app/workspaces/$workspaceId/agents" params={{ workspaceId: data.workspaceId }}>Agents page</Link> to manage Channels and run focused tasks. Approved agents need no setting in each conversation.</>}</p></section>
         <RosterForm key={`${conversationId}:roster:${conversation.data.rosterRevision}`} conversation={conversation.data} participants={data.participants} humanId={data.session.data.identityId} />
-        <ConversationWorkingFolders conversationId={conversationId} canAdminister={data.canAdminister} />
+        {!hostedPage() ? <ConversationWorkingFolders conversationId={conversationId} canAdminister={data.canAdminister} /> : <p className="text-xs text-[var(--muted)]">Server agent configuration and availability are managed by the operator and <a href="/team" className="underline">Team</a>.</p>}
       </div> : null}
     </AdministrationState>
   </SettingsPageLayout>;

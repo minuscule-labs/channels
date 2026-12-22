@@ -1,0 +1,13 @@
+[Unit]
+Description=Verify and mount existing MinuCrew data
+After=local-fs.target
+Before=minucrew.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/minucrew/check-data.sh --mount-existing
+RemainAfterExit=yes
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

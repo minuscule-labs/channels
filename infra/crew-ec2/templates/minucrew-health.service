@@ -1,0 +1,21 @@
+[Unit]
+Description=MinuCrew read-only operational diagnostics
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+WorkingDirectory=/
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=@@NODE_PATH@@ /usr/local/lib/minucrew/diagnostics.mjs
+TimeoutStartSec=20
+KillMode=control-group
+NoNewPrivileges=true
+# Preserve the data mount's actual rw flags for the existing readiness guard.
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=null

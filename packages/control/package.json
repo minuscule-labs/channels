@@ -24,22 +24,38 @@
       "types": "./dist/src/review.d.ts",
       "default": "./dist/src/review.js"
     },
+    "./hosted": {
+      "types": "./dist/src/hosted.d.ts",
+      "default": "./dist/src/hosted.js"
+    },
     "./local": {
       "types": "./dist/src/local.d.ts",
       "default": "./dist/src/local.js"
+    },
+    "./shared-execution-contracts": {
+      "types": "./dist/src/shared-execution-contracts.d.ts",
+      "default": "./dist/src/shared-execution-contracts.js"
+    },
+    "./team-access-contracts": {
+      "types": "./dist/src/team-access-contracts.d.ts",
+      "default": "./dist/src/team-access-contracts.js"
     }
   },
   "bin": {
+    "minu-crew-hosted": "./dist/src/hosted-cli.js",
     "minu-channels": "./dist/src/local-cli.js",
     "minu-channels-control": "./dist/src/cli.js",
     "minu-channels-review": "./dist/src/review-cli.js"
   },
   "dependencies": {
+    "@better-auth/core": "1.7.24",
+    "@better-auth/drizzle-adapter": "1.7.24",
     "@minu/channels-core": "workspace:*",
     "@minu/channels-relay": "workspace:*",
     "@minu/channels-relay-storage-drizzle": "workspace:*",
     "@minu/channels-storage-drizzle": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "better-auth": "1.7.24",
     "commander": "^15.0.0",
     "node-pty": "^1.1.0",
     "playwright-core": "1.62.1",

@@ -1,0 +1,28 @@
+# Hosted Crew reconciliation with current main v0.0.60
+
+Owner requested rebasing/synchronizing after updates to main. Approved scope is that reconciliation, preserving local work and current hosted behavior. Shared integration history remains stable per the existing delivery workflow: merge exact main into a fresh scoped task branch, review/CI, then merge task into hosted integration. No published-history rewrite or force push.
+
+Accepted hosted base: `4fda77556130023f02d1a0ad30157a293b2e195b`.
+Main target: `f7f6fbce1b89483ede917b4deb1052579e5c2989` (v0.0.60).
+Released Runtime target from main: `65815a2a28526dc53378b12c13c89c3c598b0062`.
+Task: `codex/crew-main-sync-v60`, `/private/tmp/channels-crew-main-sync-v60`.
+
+## Checklist / file inventory
+
+- [x] Merge exact main with no automatic source conflict selection; record actual conflicts and changed contracts. Preserve all main release changes: native read/write tools/autonomy, human focused tasks, activity/sidebar attribution and orderly shutdown/idempotent service open. Keep existing Crew account/session/role/grant/lifecycle/recovery/operations contracts.
+- [x] Resolve version/scripts (`package.json`) to main0.0.60 plus hosted/Docker scripts; adopt main `runtime-source.json` exactly, no unrelated lock/dependency updates. Use an isolated exact Runtime checkout/archive for checks; never edit/reset the dirty original Runtime or original Channels checkout.
+- [x] Preserve released main public migration SQL and journal prefix byte-for-byte, especially `0023_agent_autonomy`; move only unshipped Crew join receipts to the next public slot (`0024_team_join_receipts`) with ordered journal metadata. Private released prefix/native-task version and Crew account/auth/grant additions stay intact. Candidate files: public migration/journal/schema/storage, private journal only if conflict, historical fixture expectations/cutoffs and `team-membership.test.ts`, recovery manifest tests if numbering matters. Verify actual upgrade from released main ledger and stable reopen/receipt behavior. Do not rewrite any live database or silently adopt an old experimental preview ledger; document exact-source limitations and preserve its volume/data.
+- [x] Resolve overlapping `packages/control/src/agent-host.ts`, `server.ts`, `contracts.ts`, Core service/client/storage and web app/conversation components semantically. Native read/write callbacks must retain current shared binding/session/provenance/grant checks before effects and output. Where the private HTTP boundary cannot carry a server final-admission callback, use only a minimal trusted in-process mutation port bound to the exact registered public storage authority, with no serializable callback or new ingress. New internal native-agent endpoints must remain inaccessible through hosted ingress; no generic proxy or identity chosen by browser.
+- [x] Audit new main browser calls (workspace activity, manageChannels approval, human focused-task actions) against `hosted-app-client.ts`, `hosted-app-routes.ts`, `hosted-routes.ts`, hosted agent actions and scope guards. Preserve existing UX and bind server actor/admin authority for any necessary additive hosted counterpart; do not open unrestricted configuration/native APIs. Report any unsupported new main flow explicitly and make it gracefully unavailable instead of allowing an unauthorized path. Avoid unrelated hosted feature expansion.
+- [x] Add/update only affected existing tests for combined native turn authority, new internal-route denial, account/admin identity checks, migration upgrades and hosted UI/service shutdown contracts. No new framework or whole local browser matrix. Candidate files include `native-conversation-tools`, `native-thread-tasks`, shared-execution, hosted-server/app, team-membership and public historical migration fixtures; select cases by actual merge risk.
+- [x] Update active MC-31 operator Runtime shell example to658 while preserving historical proof pins. Write `author-summary.md`, `review.md` and references in this plan directory with exact conflict inventory, released migration immutability and Runtime/source receipts, checks and limitations. Update Notes/registry/milestone after accepted source; source merge/main landing/release/deployment remain distinct.
+
+## Verification and workflow
+
+Before checks state affected behavior and smallest useful commands. Frozen install, Control/dependency compilation and relevant web type check are justified by shared native/core/web/Runtime contracts. Run targeted persistence upgrade/reopen tests and specific combined hosted/native/role/shutdown cases. One representative hosted browser flow only if actual new wiring needs browser evidence. Required exact-source/current-base CI provides broad app/browser/Linux packaging verification; do not repeat full local suites, release:check/tag/package smoke or rebuild Docker locally. Keep the owner's Docker preview removed and its data volume preserved.
+
+Use a fresh scoped draft PR into `codex/crew-hosted-pilot`. Mark ready for all seven required jobs, investigate failures without loosening security/persistence contracts, then integrate only after checks pass. Canonical accepted checkout advances cleanly after acceptance. Main milestone #152 remains draft. No AWS apply, provider/model login, installed service restart, database migration or release/tag.
+
+## Source checkpoint
+
+All implementation/conflict checks are complete; exact-source/current-base required CI and feature integration remain pending. Main milestone152 stays draft. Author recorded34 unique focused passes plus Control/web/exact Runtime builds and one representative real browser flow. Root six critical-case reruns overlap that evidence, not additional unique tests.

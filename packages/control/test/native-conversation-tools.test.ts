@@ -1,9 +1,11 @@
+import {DrizzleLibSqlRelayStorage,localRelayLibSqlUrl} from "@minu/channels-relay-storage-drizzle";
+import {createSharedExecutionPolicy} from "../src/shared-execution.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConversationClient, createConversationHttpServer } from "@minu/channels-core";
+import { ConversationClient, ConversationService, createConversationHttpServer } from "@minu/channels-core";
 import { InMemoryRelayBindingStore, type RuntimePortTurn } from "@minu/channels-relay";
 import { LocalAgentHost, type LocalManagedRuntimePort, type ManagedRuntimeStartConfig } from "../src/agent-host.ts";
 import { NATIVE_CONVERSATION_TOOLS, nativeHostCall, nativeConversationInput } from "../src/native-conversation-tools.ts";
@@ -14,7 +16,7 @@ async function until(check: () => boolean | Promise<boolean>) {
   while (!await check()) { assert.ok(Date.now() < end, "native condition timed out"); await new Promise(resolve => setTimeout(resolve, 10)); }
 }
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
-async function fixture() {
+async function fixture(options:{shared?:boolean;nativePort?:"same"|"missing"|"foreign"}={}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "native-context-")));
   const server = await createConversationHttpServer({ port: 0 });
   const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
@@ -56,7 +58,12 @@ async function fixture() {
       turns.set(operationId, { sessionId, turn }); sessions.get(sessionId)!.status = "working"; return turn;
     },
   };
-  const host = new LocalAgentHost({ client, store, runtimes: { fake: runtime }, onError: error => errors.push(error) });
+  const privateStore=options.shared?await DrizzleLibSqlRelayStorage.open({url:localRelayLibSqlUrl(join(directory,"private.db"))}):undefined;
+  const grants=privateStore?.sharedExecution;
+  const policy=options.shared?await createSharedExecutionPolicy({client,bindingStore:store,store:grants!,resources:server.service.storage,
+    profiles:[{workspace:(await store.getWorkspaceConfig(workspace.id))!,agent:config,cwd:directory,label:"Builder"}]}):undefined;
+  const native=options.nativePort==="foreign"?new ConversationService():options.nativePort==="missing"?undefined:server.service;
+  const host = new LocalAgentHost({ client, store, runtimes: { fake: runtime }, executionPolicy:policy,nativeConversationService:native,onError: error => errors.push(error) });
   async function invoke(sessionId: string, operationId: string, toolName: string, args: Record<string, unknown>, callId = "native-read") {
     const target = targets.get(sessionId)!;
     const response = await fetch(target.origin + "/invoke", { method: "POST", headers: { authorization: `Bearer ${target.token}`, "content-type": "application/json" },
@@ -69,9 +76,9 @@ async function fixture() {
     await until(() => [...turns.values()].some(value => value.turn.id.startsWith(`conversation:${conversationId}:`)));
     return [...turns.values()].find(value => value.turn.id.startsWith(`conversation:${conversationId}:`))!;
   }
-  return { directory, client, store, owner, agent, workspace, parent, other, denied, answer, config, runtime, host, starts, sessions, turns, targets, errors, invoke, begin,
+  return { directory, client, store, grants, server, owner, agent, workspace, parent, other, denied, answer, config, runtime, host, starts, sessions, turns, targets, errors, invoke, begin,
     complete(id: string, body = "Native context complete") { const value = turns.get(id)!; value.turn.status = "completed"; value.turn.response = { role: "assistant", content: body }; sessions.get(value.sessionId)!.status = "idle"; },
-    async close() { for (const value of turns.values()) { if (value.turn.status === "running") value.turn.status = "interrupted"; } await host.close(); await server.close(); await rm(directory, { recursive: true, force: true }); },
+    async close() { for (const value of turns.values()) { if (value.turn.status === "running") value.turn.status = "interrupted"; } await host.close(); await server.close(); await privateStore?.close(); await rm(directory, { recursive: true, force: true }); },
   };
 }
 
@@ -241,4 +248,40 @@ test("approved native agent reviews and updates non-member channels, retries exa
   assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_post_message",args)).status,503);
   assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_read_messages",{conversationId:target.id})).status,503);
   f.complete(current.turn.id);
+});
+
+
+async function revokeWorkspaceExecution(f:Awaited<ReturnType<typeof fixture>>){
+  assert.equal(await f.grants!.putGrant({workspaceId:f.workspace.id,configId:f.config.id,revision:1,fingerprint:"a".repeat(64),
+    state:"revoked",actorIdentityId:f.owner.id,nativeAccess:"full-os-user",updatedAt:new Date().toISOString()},0),true);
+}
+
+test("hosted native read revalidates shared grant after final source authorization before releasing context",{timeout:15000},async t=>{
+  const f=await fixture({shared:true}),entered=deferred(),release=deferred();t.after(()=>{release.resolve();return f.close();});const current=await f.begin();
+  assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_read_messages",{conversationId:f.other.id},"approved-shared-read")).status,200);
+  const authorize=f.client.authorizeAgentContext.bind(f.client);let held=false;
+  f.client.authorizeAgentContext=async(...args)=>{const value=await authorize(...args);if(!held){held=true;entered.resolve();await release.promise;}return value;};
+  const pending=f.invoke(current.sessionId,current.turn.id,"channels_read_messages",{conversationId:f.other.id});await entered.promise;
+  await revokeWorkspaceExecution(f);release.resolve();const result=await pending;assert.equal(result.status,503);assert.doesNotMatch(JSON.stringify(result.body),/ACTUAL_HISTORY_ANSWER/);
+});
+
+test("hosted native write rechecks the shared grant at real Core precommit and persists nothing after revoke",{timeout:15000},async t=>{
+  const f=await fixture({shared:true}),entered=deferred(),release=deferred();t.after(()=>{release.resolve();return f.close();});
+  await f.client.updateWorkspaceMember(f.workspace.id,f.agent.id,{actorIdentityId:f.owner.id,manageChannels:true});const current=await f.begin();
+  assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_post_message",{conversationId:f.other.id,requestId:"shared-approved-write-0001",body:"APPROVED_SHARED_WRITE"},"approved-shared-write")).status,200);
+  assert.ok((await f.client.listMessages(f.other.id)).some(message=>message.body==="APPROVED_SHARED_WRITE" && message.participantId===f.agent.id));
+  const read=f.server.service.storage.getConversation.bind(f.server.service.storage);let held=false;
+  f.server.service.storage.getConversation=async id=>{const value=await read(id);if(id===f.other.id&&!held){held=true;entered.resolve();await release.promise;}return value;};
+  const pending=f.invoke(current.sessionId,current.turn.id,"channels_post_message",{conversationId:f.other.id,requestId:"shared-write-revoked-0001",body:"MUST_NOT_COMMIT"});await entered.promise;
+  await revokeWorkspaceExecution(f);release.resolve();assert.equal((await pending).status,503);assert.ok(!(await f.client.listMessages(f.other.id)).some(message=>message.body==="MUST_NOT_COMMIT"));
+});
+
+test("hosted native writes reject a missing or foreign Core authority port before any mutation",{timeout:15000},async t=>{
+  for(const nativePort of["missing","foreign"]as const){
+    const f=await fixture({shared:true,nativePort});try{
+      await f.client.updateWorkspaceMember(f.workspace.id,f.agent.id,{actorIdentityId:f.owner.id,manageChannels:true});const current=await f.begin();
+      assert.equal((await f.invoke(current.sessionId,current.turn.id,"channels_post_message",{conversationId:f.other.id,requestId:`shared-port-${nativePort}-0001`,body:"FOREIGN_PORT_WRITE"})).status,503);
+      assert.ok(!(await f.client.listMessages(f.other.id)).some(message=>message.body==="FOREIGN_PORT_WRITE"));
+    }finally{await f.close();}
+  }
 });

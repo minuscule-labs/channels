@@ -1,14 +1,5 @@
-import { RouterProvider } from "@tanstack/react-router";
-import { createRoot } from "react-dom/client";
-import { QueryProvider } from "./lib/query";
-import { router } from "./router";
-import { ToastProvider } from "./components/ui/toast";
 import "./styles.css";
-
-createRoot(document.getElementById("root")!).render(
-  <QueryProvider>
-    <ToastProvider>
-      <RouterProvider router={router} />
-    </ToastProvider>
-  </QueryProvider>,
-);
+import {bootstrapHostedPage} from "./lib/hosted-bootstrap";
+void bootstrapHostedPage().then(ready=>{if(ready)return import("./app");}).catch(()=>{
+  const root=document.getElementById("root");if(root){root.textContent="MinuCrew could not verify workspace access. Reload to retry, or open Team to sign in.";const link=document.createElement("a");link.href="/team";link.textContent=" Open Team";root.append(link);}
+});

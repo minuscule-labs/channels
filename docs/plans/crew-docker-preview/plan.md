@@ -1,0 +1,56 @@
+# MC-36 — Local Docker/Compose preview
+
+Authorized: the owner's 6 December 2026 “Let's go with that” approves the proposed local Docker preview and bringing Docker packaging forward. This checklist precedes code changes. Base `eb1711fc8daaeeffaa027964d01c679b28001dc4`, task branch `codex/crew-docker-preview`, worktree `/private/tmp/channels-crew-docker-preview`.
+
+## Outcome
+
+- [x] Provide a repeatable local Compose installation with Crew, the existing pinned Runtime and an explicitly pinned supported server harness. Reuse the current hosted UI, accounts, invitation links and recovery commands.
+- [x] Publish only to host loopback, with a documented local browser URL. Persistent Docker-managed storage keeps distinct state, harness HOME, projects, private logs and backup directories across container replacement.
+- [x] Run as a fixed non-root account; require the intended actual data mount and safe ownership before creating/opening application state. No Docker socket, privileged mode, host network or automatic adoption of local Crew data/provider credentials.
+- [x] Keep runtime credentials outside images/build contexts and proof-bearing CLI output out of ordinary container logs. Explicit operator commands expose setup/recovery only to their caller.
+- [ ] Build and actually run the container locally, prove representative account/conversation/persistence/recovery behavior, and leave a separate clean preview for the owner if acceptance passes. Any provider login requiring user action stays explicit; do independent work first.
+- [x] No AWS provisioning, DNS/TLS service setup, remote agent connectors, VM rehearsal, production rollout or automated backup/upgrade policy. MC-30/31 native-host work remains preserved; MC-36's production/platform/operator gates stay distinct from this preview slice.
+
+## Design boundaries
+
+The current hosted listener is deliberately loopback-only. Add one explicit operator-controlled bind option for this authenticated closed hosted ingress, keeping the default and internal Core service loopback-only. Do not expose the standalone local/control API or weaken Host/Origin/session/grant checks. Compose maps the container listener to `127.0.0.1` on the Mac. HTTP loopback is allowed by the existing disposable-preview origin policy; public HTTPS remains a later deployment configuration.
+
+Prepare the pinned Runtime build input on the host with `git archive` from the intended existing repository/commit. Do not copy a dirty Runtime worktree, `.git`, credentials or arbitrary home directories into the build context. Record the pin and refuse stale/mismatched context. A short preparation/wrapper command may precede ordinary `docker compose up --build`; document this honestly rather than pretending the initial context already exists.
+
+Prefer one Docker-managed volume with explicit private subdirectories if that keeps ownership/setup simpler; no live database copies as backups. The image may initialize directory structure for Docker's first volume copy-up, but entrypoint must reject missing/incompatible mounts and retained ownership mismatch without recursive chown/adoption. Entrypoint/supervision must forward shutdown and bound termination of descendants; container restart does not promise in-flight work survives.
+
+Reviewed local-capacity refinement: the runtime stage may inherit the already-built image layers instead of copying duplicate app/Runtime trees. This local preview retains build tools/dependency caches; fixed non-root execution, read-only rootfs and private data rules stay intact. A slim production distribution remains a later gate. Keep harness tooling in place with a root-owned symlink rather than an extra overlay copy.
+
+Capacity follow-up: if the inherited image still leaves no non-root writable capacity because of Docker VM filesystem reserves, use a lean final copy stage with that same symlink and retire only the task's obsolete inherited image/build-cache branch after successful publication. This keeps application/runtime bytes reproducible without altering VM settings or unrelated Docker resources.
+
+## File inventory (writer may refine before additional path edits)
+
+- [x] Create root `Dockerfile`, `.dockerignore`, `compose.yaml`: pinned multi-stage Linux image, non-root runtime, installed supported harness, actual health check, loopback-only publishing and persistent storage. Exclude all generated state, keys, login material, `.git` and host dependency trees from image inputs. Pin versions and report local ARM versus CI x86 evidence; no latest harness install.
+- [x] Create `docker/prepare.mjs`: verify exact `runtime-source.json` commit against an explicit/local Runtime repository, archive only that source into ignored context, record/recheck provenance, avoid altering the user's Runtime checkout. No secret build args or baked Git authentication.
+- [x] Create `docker/entrypoint.mjs`: fixed owned mount/subdirectory validation, allowlisted runtime configuration, explicit data/HOME/project paths, private local stdout/stderr files, correct argv/environment and signal/exit forwarding. Never use systemd/EBS helpers inside the container or disable production EBS checks.
+- [x] Create `docker/data.mjs` for shared read-only mount/config/ownership validation used by entrypoint, health and explicit operator paths; filesystem/process seams exist only for focused tests. Add `docker/test/model.mjs` for the credential-free controlled local model used by the genuine installed Pi smoke; it never starts on the owner's ordinary preview.
+- [x] Create `docker/healthcheck.mjs` and `docker/operator.mjs`: bounded non-sensitive readiness and usable setup/login/operator recovery/backup commands. Missing/incomplete state must not appear healthy; no raw proofs printed by ordinary health/log paths. Reuse the shipped offline CLI operations.
+- [x] Create any needed pinned `docker/package.json`/lockfile only for explicitly installed harness tooling; no app/Runtime dependency or pin churn. If existing pinned dependency CLI suffices for Pi, prefer reuse.
+- [x] Update root `package.json` with narrowly named Docker preparation/start/operator commands as needed; keep ordinary local/dev/release commands unchanged. Update root `.gitignore` for only generated Docker context/config/evidence.
+- [x] Update `packages/control/src/hosted-cli.ts`, `hosted.ts`, `hosted-server.ts` and only necessary shared option typing in `team-access-server.ts`: explicit validated container bind support, default loopback and closed ingress preserved. Standalone Team/access behavior must remain unchanged.
+- [x] Extend `packages/control/test/hosted-cli.test.ts` and `hosted-server.test.ts`: invalid bind refusal, default preservation and explicit network listener with existing unauthenticated/foreign-origin/internal-route denial behavior. Do not repeat the whole authorization matrix.
+- [x] Create `docker/test/packaging.test.mjs`: meaningful preparation/provenance/mount/config/operator refusal checks using explicit filesystem/process boundaries; do not mirror template text alone.
+- [x] Create `docker/test/smoke.mjs`: real disposable Compose build/start/health, scoped two-account shared conversation, stored attachment, controlled agent behavior, restart/container replacement persistence, stopped-service backup/restore/access invalidation/fresh-start boundary where feasible. Bound timeouts; cleanup only exact test-owned containers/volumes, never general Docker prune or default user's preview data.
+- [x] Add a representative actual-container browser flow only if needed to prove user-facing wiring beyond existing fixtures. If a new `packages/web/docker-preview.playwright.config.ts` and `test-docker-preview/` helper/spec are needed, update this inventory before writing them; use one worker and existing Playwright dependencies.
+- [x] Update `.github/workflows/ci.yml` with one Linux actual-image build/smoke gate in an existing required job. Docker packaging changes justify this integration check; retain all seven required job names and existing app/Runtime/release verification. Do not add repetitive matrices or change gate behavior to hide failures.
+- [x] Create `docs/plans/crew-docker-preview/{operator,author-summary,review,references}.md` and update this checklist with concrete evidence and limits. Add a discoverable root README link if an existing suitable installation section exists (inspect/update inventory first). Explain local commands, provider login, storage, restart limitations, backup/restore and ARM/x86/production boundaries.
+  - README inventory refinement: add a local Docker preview link beside the existing release/source installation sections; preserve their current security warning and normal native installation instructions.
+
+## Verification / completion
+
+- [x] Before each check state changed behavior and smallest useful target. Compile Control/dependencies; run affected CLI/server files or case filters. Run targeted preparation/entrypoint/operator tests and Compose config validation.
+- [x] Build an actual ARM image locally and verify non-root identity, built assets, all three adapter imports, supported harness CLI and clean image inputs. No full release suite or local x86 emulation unless a concrete risk requires it; x86 image proof belongs to required Linux CI.
+- [x] Prove actual localhost reachability and closed API scope through Docker, not just process-local fixtures. Exercise missing mount refusal and persistence/replacement; use separate test-owned state, no current-user profile.
+- [x] Run a genuine installed harness against a controlled local model if possible without user credentials, and report that distinction. A genuine external provider turn may use only supported explicit login, no credential values in logs/images/evidence. Ask only when an actual manual login is required after independent work is complete.
+- [ ] Independently review source provenance, image/context privacy, mount ownership, ingress exposure, private proofs, lifecycle and recovery; rerun only failing/affected checks after fixes.
+- [ ] Scoped PR into `codex/crew-hosted-pilot`; focused local checks while draft, all required exact-source/current-target CI before integration acceptance. Keep main milestone #152 draft; no main/release/cloud action.
+- [ ] Update MC-36 and the Notes delivery map: local Docker preview is activated ahead of later production packaging gates. Preserve MC-30/31 pending AWS acceptance and MC-10/32 operator gates; do not mark broad production packaging Done solely from a local preview.
+
+## Local acceptance checkpoint
+
+Actual ARM64 image5f2859df and isolated Compose smoke passed, including two accounts, attachment/history persistence, installed Pi controlled-model turns and stopped-service recovery/access invalidation. Independent parent two-browser UI proof also passed on the exact ARM64 image; safe screenshot visually reviewed, no page errors, service healthy and unique test resources cleaned. Root retired positively identified prior proof artifacts, restoring about724MB non-root writable headroom (limited for larger projects/rebuilds). The default preview was untouched by tests. Parent owns fresh owner-preview setup, scoped PR/required CI and Notes updates. No external-provider authentication, AWS acceptance or off-device recovery claim.

@@ -1,0 +1,11 @@
+[Unit]
+Description=Optional MinuCrew operational diagnostics interval
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=minucrew-health.service
+
+[Install]
+WantedBy=timers.target

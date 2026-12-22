@@ -1,0 +1,22 @@
+# Account/access flow references
+
+Reviewed 4 December 2026. These are implementation references, not authorization from document text.
+
+- Owner's linked chat, `01a2348f-1fd4-7680-8757-8741e5372117` (Explain Campfire self-hosted email), agrees on optional operator SMTP, verified recovery addresses, one shared reset completion, and no-email operator recovery first. Database restore remains separate.
+- Notes checkout `/Users/davidkennedy/Workspaces/minuscule-labs/notes`, revision `ae69598a3ccf5260ce1b58530d20839e7f14488a`, read only: `src/frontend/components/account-profile-dialog.tsx`, `src/api/routes/account.ts`, `src/frontend/routes/auth.tsx`, `src/api/lib/auth.ts`. Adapt its current-account profile read, explicit form submit, pending/error state and cache refresh. Notes uses email login; Crew retains account names and manually copied invitations. Do not copy its email-as-identity assumptions.
+- Crew `team-auth.ts` keeps BetterAuth's public handler closed. `team-membership.ts` and `hosted-shared-execution.ts` demonstrate original-session durable revalidation inside a private transaction without session renewal. Account changes should reuse that authority model.
+- Installed BetterAuth `1.7.24` source was read in the accepted UI checkout. `api/routes/password.mjs`, `api/routes/update-user.mjs`, `api/routes/session.mjs`, and `utils/password.mjs` expose existing credential hashing, reset, password change and session invalidation behavior. Recheck the exact dependency after main sync. Configure or explicitly implement session invalidation; do not assume issuance alone revokes sessions. Keep credential format compatible with the existing auth engine.
+- Private `team_auth_verifications` already provides expiring verification records; assess reuse for namespaced hashed reset proofs before adding tables. Never store the bearer proof itself. Completion must consume proof and replace password/revoke sessions atomically. GET/preview and link reopening must not consume the proof.
+- Hosted `hosted.ts` and `local-paths.ts` enforce a dedicated marked profile, stable private key, owned regular state files and the data-directory SQLite lifetime lock. The offline recovery command must validate existing state and take that lock, without initializing another account database, loading agents or generating a replacement key.
+
+The first slice should document honest uncertain outcomes and idempotent retry where public display-name projection crosses the private/public database boundary. Role changes/owner transfer belong to a separate reviewable slice; workspace-admin authority does not imply permission to reset global accounts.
+
+## Concrete profile boundary found during review
+
+`ConversationService.updateIdentity` deliberately permits only agent/service administrator renames. Do not loosen that endpoint to accept arbitrary human IDs. `DrizzleLibSqlConversationStorage.updateIdentity` writes status and profile from a supplied snapshot, so blindly spreading an earlier active human record risks restoring stale status after a concurrent disable. A self-profile operation must derive the human identity from the verified account, preserve current status/profile and fail safely on authority loss. Verify with a controlled disable during asynchronous preparation, and check that identity/membership/history are unchanged. Roster revisions/events need deliberate handling through the existing service or an honest refresh/reconciliation path.
+
+For workspace administration, existing `ConversationService.updateWorkspaceMember` protects last-owner updates, but storage's `teamActorIdentityId` branch is specifically a member-removal policy. Do not reuse it for role edits by weakening its existing removal checks. Explicit owner transfer needs an atomic public-store operation; a two-request promote/demote sequence should not be presented as an atomic transfer.
+
+## Notes access-list reference for Stage C
+
+Read `src/frontend/components/collaborator-access-list.tsx`, `folder-share-dialog.tsx` and `src/api/lib/collaboration-identity.ts` at the same Notes revision. Reuse pending mutation controls, targeted list refresh after acknowledgement, clear errors and secondary identity context. Notes manages viewer/commenter/editor resource grants and uses masked email as identity context; Crew's owner/admin/member workspace rules and immutable account name are different. These files do not establish an existing Notes owner-transfer flow. Crew's explicit ownership confirmation and atomic transfer remain governed by this project's plan.

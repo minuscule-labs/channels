@@ -27,6 +27,8 @@ Acceptance: fixtures deliberately reuse workspace/conversation/identity IDs on t
 
 ## R2 — Accounts, membership and reusable setup
 
+Pilot decision: account-name/password sign-in with operator-issued first-owner setup and manually shared invitation links; no email delivery/OTP or claimed recipient-email ownership. Explicit review/acceptance and current workspace authorization follow the documented Notes references. Delivery uses [the hosted-pilot integration workflow](plans/crew-hosted-pilot/plan.md); implementation on a task branch is not a shipped hosted feature.
+
 | Scope | Authority and content |
 | --- | --- |
 | Client/device | Saved connections, workspace selection and device UI preferences; private credential handling per connection |

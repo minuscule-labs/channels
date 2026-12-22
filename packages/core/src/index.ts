@@ -1,3 +1,6 @@
+export { TeamJoinError, teamJoinFingerprint, validateTeamJoin, type TeamJoinRequest, type TeamJoinResult, type TeamJoinStorage } from "./team-membership.ts";
+export { AccountBindingConflictError } from "./account-principal.ts";
+export type { ServiceIdentity, AccountBinding, AccountPrincipalStorage, VerifiedAccountSession, AccountSessionVerifier, AccountPrincipal, ResolvedAccountSession, AccountResourceReader, AccountWorkspaceAction, AccountWorkspaceAccess } from "./account-principal.ts";
 export * from "./agent-collaboration.ts";
 export { AGENT_CONTEXT_LIMITS, agentContextInput, agentConversationLink } from "./agent-context.ts";
 export type { AgentContextInput, AgentContextOperation, AgentContextResult, AgentConversationRecord, AgentConversationQuery, AgentMessageQuery, AgentMessageRecord, AgentPublicParticipant, AgentContextAdmission } from "./agent-context.ts";
@@ -49,6 +52,7 @@ export {
   type ConversationAttachmentRecord,
   type ConversationAttachmentStatus,
   type ConversationStorage,
+  type TeamWorkspaceRoleChange,
   type ConversationRosterUpdateResult,
   type IdentityUpdateResult,
   type MessageCommitResult,

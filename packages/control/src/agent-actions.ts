@@ -78,6 +78,13 @@ export class LocalAgentActions {
     const receipt = this.entries.get(this.key(conversationId, requestId))?.receipt;
     return receipt ? structuredClone(receipt) : undefined;
   }
+  readOwned(conversationId: string, actorIdentityId: string, requestId: string): LocalAgentActionReceipt | undefined {
+    const entry=this.entries.get(this.key(conversationId,requestId));
+    return entry?.actorIdentityId===actorIdentityId ? this.read(conversationId,requestId) : undefined;
+  }
+  pendingOwned(conversationId: string, actorIdentityId: string): LocalAgentActionReceipt[] {
+    return this.pending(conversationId).filter(receipt=>this.entries.get(this.key(conversationId,receipt.requestId))?.actorIdentityId===actorIdentityId);
+  }
   pending(conversationId: string): LocalAgentActionReceipt[] {
     return [...this.entries.values()].filter(({ receipt }) => receipt.conversationId === conversationId && receipt.state === "pending").map(({ receipt }) => structuredClone(receipt));
   }

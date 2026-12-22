@@ -1,3 +1,4 @@
+import {optionalSessionStorage as sessionStorage} from "../lib/browser-storage";
 import { compareConversationSearchNames } from "@minu/channels-core/search";
 import { ConversationClientError } from "@minu/channels-core/client";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";

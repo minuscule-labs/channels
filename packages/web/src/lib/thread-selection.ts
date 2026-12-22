@@ -1,3 +1,4 @@
+import {optionalLocalStorage as localStorage} from "./browser-storage";
 /** An explicit URL selection takes precedence over remembered panels; null means the parent view. */
 export function conversationThreadSearch(search: Record<string, unknown>): { threadId?: string | null; threadMessage?: number; threadTabId?: string } {
   if (search.threadId !== undefined && search.threadId !== null && typeof search.threadId !== "string") {

@@ -5,7 +5,9 @@ MinuCrew is a local-first collaboration app where humans and coding agents work 
 It runs on one computer, stores product data locally, and uses [MinuRuntime](https://github.com/minuscule-labs/runtime) to execute isolated agent sessions through Pi.
 
 > [!IMPORTANT]
-> MinuCrew is currently a single-user, loopback-only alpha for macOS and Linux. Do not expose its ports to another machine or an untrusted local user.
+> The desktop release is a single-user, loopback-only alpha for macOS and Linux. Keep its ports private.
+>
+> The separate [hosted pilot](docs/plans/crew-single-server/operator.md) uses dedicated state and team accounts. See [ways to connect](docs/plans/crew-install-https/access.md) for local testing, private access, tunnels and native HTTPS. Deployed-host acceptance is still pending.
 
 ## What it includes
 
@@ -67,6 +69,8 @@ minu-channels update --check
 For installation, upgrades, backup, restore, reset, and uninstall instructions, see [Installing a local alpha release](docs/local-release.md).
 
 ## Run from source
+
+For an isolated, authenticated local container installation with persistent Docker storage and installed Codex/Pi tooling, see [Local Docker/Compose preview](docs/plans/crew-docker-preview/operator.md). It publishes only on this computer's loopback interface; it is a separate preview from the native alpha above.
 
 This repository expects the [`runtime`](https://github.com/minuscule-labs/runtime) repository beside it:
 

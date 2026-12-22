@@ -11,7 +11,7 @@ const runtimeRoot = resolve(process.env.MINU_RUNTIME_ROOT ?? resolve(root, "../r
 const output = resolve(root, "release/package");
 const binDirectory = join(output, "dist/bin");
 const assetsDirectory = join(output, "dist/assets");
-const external = ["@libsql/client", "@libsql/client/*", "drizzle-orm", "drizzle-orm/*", "@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/*", "node-pty", "node-pty/*", "playwright-core", "playwright-core/*", "ws", "zod", "zod/*"];
+const external = ["@libsql/client", "@libsql/client/*", "drizzle-orm", "drizzle-orm/*", "@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/*", "node-pty", "node-pty/*", "playwright-core", "playwright-core/*", "ws", "zod", "zod/*", "better-auth", "better-auth/*", "@better-auth/core", "@better-auth/drizzle-adapter"];
 const execFile = promisify(execFileCallback);
 const runtimeSource = JSON.parse(await readFile(join(root, "runtime-source.json"), "utf8"));
 if (!/^[a-f0-9]{40}$/.test(runtimeSource.commit)) throw new Error("runtime-source.json has an invalid Runtime commit");
@@ -49,6 +49,10 @@ const bundle = (entryPoint, outfile) => build({
 });
 
 await Promise.all([
+  bundle(
+    resolve(root, "packages/control/dist/src/hosted-cli.js"),
+    join(binDirectory, "minu-crew-hosted.js"),
+  ),
   bundle(
     resolve(root, "packages/control/dist/src/local-cli.js"),
     join(binDirectory, "minu-channels.js"),
@@ -116,9 +120,12 @@ const manifest = {
   description: "Local collaboration for humans and coding agents",
   type: "module",
   engines: { node: ">=22.5.0" },
-  bin: { "minu-channels": "./dist/bin/minu-channels.js" },
+  bin: { "minu-channels": "./dist/bin/minu-channels.js", "minu-crew-hosted": "./dist/bin/minu-crew-hosted.js" },
   files: ["dist", "README.md", "LICENSE"],
   dependencies: {
+    "better-auth": controlPackage.dependencies["better-auth"],
+    "@better-auth/core": controlPackage.dependencies["@better-auth/core"],
+    "@better-auth/drizzle-adapter": controlPackage.dependencies["@better-auth/drizzle-adapter"],
     "@libsql/client": storagePackage.dependencies["@libsql/client"],
     "drizzle-orm": storagePackage.dependencies["drizzle-orm"],
     "@modelcontextprotocol/sdk": controlPackage.dependencies["@modelcontextprotocol/sdk"],

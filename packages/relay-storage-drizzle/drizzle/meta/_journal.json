@@ -232,6 +232,27 @@
       "when": 1799539200019,
       "tag": "0032_session_lifecycle_markers",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1799539200020,
+      "tag": "0033_account_principals",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1799539200021,
+      "tag": "0034_team_auth",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1799539200022,
+      "tag": "0035_shared_execution_grants",
+      "breakpoints": true
     }
   ]
 }

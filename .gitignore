@@ -5,3 +5,5 @@ test-results/
 playwright-report/
 release/
 .DS_Store
+.docker-context/
+.docker-evidence/

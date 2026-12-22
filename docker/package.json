@@ -1,0 +1,6 @@
+{
+  "name": "@minu/crew-docker-harnesses",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": { "@openai/codex": "0.167.0" }
+}

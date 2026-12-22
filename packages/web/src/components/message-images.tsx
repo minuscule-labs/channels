@@ -1,11 +1,11 @@
 import type { MessageAttachment } from "@minu/channels-core/types";
 import { useState } from "react";
-import { imageContentUrl } from "../lib/image-draft";
+import {useImageContent} from "../lib/image-content";
 
 function MessageImage({ attachment, conversationId }: { attachment: MessageAttachment; conversationId: string }) {
   const [failed, setFailed] = useState(false);
-  const src = imageContentUrl(conversationId, attachment.id);
-  if (!src || failed) return <span role="img" aria-label={`Image unavailable: ${attachment.filename}`} className="text-xs text-[var(--muted)]">{attachment.filename} — image unavailable</span>;
+  const {src,pending} = useImageContent(conversationId, attachment.id);
+  if (!src || failed) return <span role={pending&&!failed?"status":"img"} aria-label={`${pending&&!failed?"Loading image":"Image unavailable"}: ${attachment.filename}`} className="text-xs text-[var(--muted)]">{attachment.filename} — {pending&&!failed?"loading image…":"image unavailable"}</span>;
   return <a href={src} target="_blank" rel="noopener noreferrer" aria-label={`Open image ${attachment.filename}`} className="block w-fit max-w-full rounded focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
     <img src={src} alt={attachment.filename} loading="lazy" decoding="async" onError={() => setFailed(true)}
       className="max-h-96 max-w-full rounded border border-[var(--border)] object-contain" />

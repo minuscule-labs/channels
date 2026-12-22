@@ -1,0 +1,33 @@
+name: minucrew-preview
+services:
+  crew:
+    image: "${CREW_IMAGE:-minucrew-preview:local}"
+    build:
+      context: .
+    init: true
+    user: "10001:10001"
+    ports:
+      - "127.0.0.1:${CREW_PORT:-47415}:47415"
+    environment:
+      CREW_ORIGIN: "http://localhost:${CREW_PORT:-47415}"
+      CREW_AGENTS: '${CREW_AGENTS:-["builder=codex"]}'
+      CREW_PROJECT: "${CREW_PROJECT:-workspace}"
+      CREW_STATE: "${CREW_STATE:-state}"
+    volumes:
+      - crew-data:/var/lib/crew
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=268435456
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 120s
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
+volumes:
+  crew-data:

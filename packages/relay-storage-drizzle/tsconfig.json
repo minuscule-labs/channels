@@ -13,6 +13,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "references": [{ "path": "../relay" }],
+  "references": [{ "path": "../core" }, { "path": "../relay" }],
   "include": ["src/**/*.ts", "test/**/*.ts"]
 }

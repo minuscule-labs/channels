@@ -1,5 +1,7 @@
 # Desktop notifications
 
+These instructions apply to the local app. Hosted Crew provides Activity and unread counts. Its Settings entry opens Team, and desktop banners are disabled there pending account preferences and access checks at delivery. Neither mode sends Web Push when Crew is closed.
+
 Open **Workspace actions → Settings → General → Notifications** and choose **Enable desktop notifications**. Allow the browser permission prompt, then choose **Mentions and agent replies**, **All new messages**, or **Off**. If notification permission was already granted, choose a mode directly. Blocked permissions must be changed in the browser's site settings.
 
 Desktop banners default off and are independent of sound. Preferences apply to this browser and identity across Workspaces, including non-admin members. Own messages, messages currently being read (including the active thread pane), duplicate live deliveries, and snapshot/reconnect catch-up stay silent. Clicking a banner focuses MinuCrew and opens the exact message. Thread replies open in their parent Conversation with the thread and reply selected. Parent-message links clear remembered thread selection.
