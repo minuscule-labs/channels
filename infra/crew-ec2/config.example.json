@@ -4,5 +4,6 @@
   "availabilityZone": "us-east-1a",
   "amiId": "ami-00000000000000000",
   "instanceType": "t3a.xlarge",
+  "webAccess": "private",
   "dataVolumeGiB": 100
 }

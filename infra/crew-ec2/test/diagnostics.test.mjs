@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, rmSync, linkSync, symlinkSync, unlinkSync, statfsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -61,6 +63,29 @@ test("real loopback HTTP fixes Host and accepts only unauthenticated bounded sta
   await server((request, response) => { response.writeHead(302, { location: `https://invalid.example/${secret}` }); response.end(secret); }, async port => assert.equal(await readStatus(config.origin, { port }), "http-status"));
   await server((request, response) => response.end(secret.repeat(1000)), async port => assert.equal(await readStatus(config.origin, { port }), "http-response-too-large"));
 });
+test("native loopback probe verifies the public TLS name and trust chain", async t => {
+  const cert = join(root, "cert.pem"), key = join(root, "key.pem"), conf = join(root, "cert.cnf");
+  put(conf, "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n[dn]\nCN=crew.test\n[ext]\nsubjectAltName=DNS:crew.test\n");
+  execFileSync("openssl", ["req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", conf,
+    "-keyout", key, "-out", cert], {stdio:"pipe"});
+  const service = createHttpsServer({cert:readFileSync(cert),key:readFileSync(key)}, (req,res) => {
+    assert.equal(req.headers.host, "crew.test:8443");
+    assert.equal(req.socket.servername, "crew.test");
+    res.end(JSON.stringify({setupRequired:false,session:null}));
+  });
+  await new Promise(resolve => service.listen(0, "127.0.0.1", resolve));
+  t.after(() => service.close());
+  const port = service.address().port;
+  assert.equal(await readStatus("https://crew.test:8443", {port,tls:true}), "http-unreachable");
+  // Scope the test trust root to one throwaway process.
+  const script = `
+    import { readStatus } from ${JSON.stringify(pathToFileURL(join(bundle, "diagnostics.mjs")).href)};
+    for (const name of ["crew.test", "wrong.test"]) {
+      console.log(await readStatus("https://" + name + ":8443", {port:${port},tls:true}));
+    }`;
+  const probe = await boundedCommand(process.execPath, ["--input-type=module", "-e", script], {env:{NODE_EXTRA_CA_CERTS:cert}});
+  assert.equal(probe.value, "ok\nhttp-unreachable");
+});
 test("HTTP deadline is absolute even while response bytes keep arriving", async () => {
   await server((request, response) => { response.writeHead(200); const interval = setInterval(() => response.write(" "), 10); response.once("close", () => clearInterval(interval)); }, async port => {
     const started = Date.now(); assert.equal(await readStatus(config.origin, { port, deadlineMs: 100 }), "http-timeout"); assert.ok(Date.now() - started < 1500);
@@ -109,6 +134,25 @@ test("fixture pnpm metadata is local and symlink target validation exposes an un
   writeFileSync(options.configPath, original); controlFailures.length = 0;
   const accepted = await diagnostics(options); assert.equal(accepted.status, "healthy", JSON.stringify({ checks: accepted.checks, fixtureControlFailures: controlFailures }));
   assert.equal(commands.some(item => [pnpmPath, alias, external].includes(item.binary)), false);
+});
+test("health checks select local HTTP or verified HTTPS without probing an unconfigured proxy", async () => {
+  for (const ingress of ["external", "native", "caddy"]) {
+    const {options,commands} = installation();
+    const native = ingress === "native";
+    const origin = config.origin + (native ? ":8443" : "");
+    writeFileSync(options.configPath, JSON.stringify({...JSON.parse(readFileSync(options.configPath)), ingress, origin}));
+    if (native) {
+      put(join(dirname(options.configPath), "tls/fullchain.pem"));
+      put(join(dirname(options.configPath), "tls/privkey.pem"), secret, 0o640);
+    }
+    const calls = [];
+    const result = await diagnostics({...options, http: async (...args) => { calls.push(args); return "ok"; }});
+    safe(result);
+    assert.equal(result.status, "healthy");
+    assert.deepEqual(calls, [[origin, {tls:native}]]);
+    assert.equal(commands.some(({args}) => args.includes("caddy.service")), ingress === "caddy");
+    assert.equal(Object.hasOwn(result.checks, "proxy"), ingress === "caddy");
+  }
 });
 test("root/data low space degrade safely; guard/config/command/transport failures still report fixed useful codes", async () => {
   const { options } = installation();

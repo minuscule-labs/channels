@@ -2,6 +2,10 @@
 
 This guide follows the accepted [EC2 foundation](../crew-ec2-foundation/operator.md). It prepares one explicit Crew installation with its existing Runtime pin, persistent local SQLite/attachments and server-side harnesses. The installer does not provision AWS, change DNS, obtain certificates, start services or authenticate a provider. See [deliberate upgrades and restore-based rollback](../crew-safe-upgrades/operator.md) for compatible maintenance-contract hosts; MC32 owns broader operations/upgrades; MC10 owns backup scheduling/policy; MC33 owns deployed multiplayer/reconnect acceptance.
 
+## Choose access before installation
+
+Follow the [connection guide](access.md) to choose the origin, installation mode and firewall rules together. New bundles default to `--ingress external`, which listens only on loopback for an operator-managed tunnel or proxy. Choose `native` for direct HTTPS on 8443 or `caddy` for the optional Caddy configuration. Older installed layouts remain pinned to their reviewed files. Changing those files or switching modes requires a planned host migration.
+
 ## Prepare a reviewable local bundle
 
 From `infra/crew-ec2`, choose an exact accepted Crew source commit and read its `runtime-source.json`. The renderer requires the existing Runtime pin of the checkout containing the renderer; it does not silently upgrade it. For example, this base's Runtime is `71f3db32c0b1d9ee8534ebd0278d31d3b56521f9`. Supply the intended public origin before the first startup; Crew binds its hosted profile to that origin.
@@ -10,6 +14,7 @@ From `infra/crew-ec2`, choose an exact accepted Crew source commit and read its 
 crew_commit=REPLACE_WITH_ACCEPTED_40_HEX_COMMIT
 runtime_commit=71f3db32c0b1d9ee8534ebd0278d31d3b56521f9
 pnpm install:render \
+  --ingress external \
   --origin https://crew.example.com \
   --crew-commit "$crew_commit" \
   --runtime-commit "$runtime_commit" \
@@ -28,9 +33,9 @@ Local source checks are `pnpm check:shell`, `pnpm check:install`, and `node --te
 
 Actual installation waits for the approved MC30 host, account/region/size, hostname/DNS and intended harness choices. Connect through the chosen SSM operator session. Keep the reviewed bundle under a root-controlled path such as `/root/crew-install-bundle`, not a world-writable `/tmp` ancestry, and make its files root-owned. Do not paste setup/recovery links or private logs into shared output.
 
-The host needs an explicitly installed **Node 22.17.1 or newer within Node 22**, pnpm **8.15.5**, Git, tar, `runuser`, `useradd`, Python/build tooling needed by native dependencies, Caddy and logrotate. Use reviewed packages/binaries and record their versions. Node and pnpm paths and their resolved targets must be root-controlled. The selected Node directory is placed first in the service/build PATH so `env node` harnesses use that installation. Avoid a user-writable nvm/pnpm binary for a root installation.
+The host needs an explicitly installed **Node 22.17.1 or newer within Node 22**, pnpm **8.15.5**, Git, tar, `runuser`, `useradd`, Python/build tooling needed by native dependencies and logrotate. Use reviewed packages/binaries and record their versions. Node and pnpm paths and their resolved targets must be root-controlled. The selected Node directory is placed first in the service/build PATH so `env node` harnesses use that installation. Avoid a user-writable nvm/pnpm binary for a root installation.
 
-Package preparation itself can start distribution services; on the fresh approved host, keep `caddy.service` masked while installing its package and unmask it only when deliberately activating the reviewed configuration. This task does not perform those host operations. The installer writes a Caddy drop-in selecting `/etc/minucrew/Caddyfile`, preserving the distribution's original Caddyfile, and never restarts Caddy.
+Only the optional Caddy mode needs the Caddy package. Follow the [Caddy steps](access.md#caddy) before installing it.
 
 Complete MC30's explicit new-volume initialization or retained ext4 mount first. Before installing, verify the exact EBS ID and the existing private `state`, `home`, `projects` and `backups` directories. Retained UID/GID mismatches must be resolved explicitly; the installer/readiness guard never recursively changes existing data ownership. Clone the intended working project as `crew` into `/srv/minucrew/projects/demo` before the first launch. This working repository is separate from the immutable Crew/Runtime source releases.
 
@@ -70,19 +75,17 @@ The installer does not enable or start anything. This installer is for first pub
 
 Install only the intended, explicitly chosen harness versions under the service account, for example binaries under `/srv/minucrew/home/.local/bin`. Use that account's normal supported provider login/configuration flow, with HOME `/srv/minucrew/home` and PATH beginning with the reviewed Node directory. Crew collects no provider password in its browser. Server harnesses have the `crew` OS user's file/command permissions; the project directory is not a sandbox. Do not place unrelated credentials/repositories under that account.
 
-After DNS points the intended hostname at the approved EIP and the reviewed binaries/project/harnesses are ready, activate explicitly:
+When the project, binaries, harnesses and any required certificate files are ready, start Crew. Complete the [chosen connection steps](access.md) before sharing the URL.
 
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now minucrew-data.service
 sudo systemctl enable --now minucrew.service
-sudo systemctl unmask caddy.service
-sudo systemctl enable --now caddy.service
 ```
 
 The boot data service waits at most 30 seconds for the exact EBS by-id device, uses only MC30's **existing-volume** mount operation, and verifies an already-mounted disk instead of trying to initialize it again. It never formats storage. The app unit depends on this service and runs a fast read-only check before startup; the launcher independently checks readiness too. Missing/wrong/read-only storage, symlinks, serial/source/type mismatches or retained ownership problems block startup rather than creating state on the root filesystem. Readiness uses unprivileged `lsblk`/`findmnt` information, not raw device opens or disk-group membership for `crew`.
 
-Caddy forwards only the approved hostname to loopback `127.0.0.1:47415`. It preserves the Host, Origin, cookies and response cookies and flushes SSE immediately. No access log is enabled; HTTP request-error logging is excluded so invitation URLs do not spill into ordinary proxy logs. Actual DNS, certificate issuance and HTTPS-cookie behavior still require target acceptance.
+Run the [end-to-end checks](access.md#verify-access) through the intended browser URL. Local health checks cover the application and only the components managed by the installation.
 
 ## First owner, teammates and recovery
 

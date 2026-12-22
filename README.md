@@ -5,7 +5,9 @@ MinuCrew is a local-first collaboration app where humans and coding agents work 
 It runs on one computer, stores product data locally, and uses [MinuRuntime](https://github.com/minuscule-labs/runtime) to execute isolated agent sessions through Pi.
 
 > [!IMPORTANT]
-> MinuCrew is currently a single-user, loopback-only alpha for macOS and Linux. Do not expose its ports to another machine or an untrusted local user.
+> The desktop release is a single-user, loopback-only alpha for macOS and Linux. Keep its ports private.
+>
+> The separate [hosted pilot](docs/plans/crew-single-server/operator.md) uses dedicated state and team accounts. See [ways to connect](docs/plans/crew-install-https/access.md) for local testing, private access, tunnels and native HTTPS. Deployed-host acceptance is still pending.
 
 ## What it includes
 

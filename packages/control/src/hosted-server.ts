@@ -3,7 +3,8 @@ import {join} from "node:path";
 import {isBrowserNavigation} from "@minu/channels-core/browser-urls";
 import { HostedAgentActions } from "./hosted-agent-actions.ts";
 import { HostedSharedExecution } from "./hosted-shared-execution.ts";
-import { createServer } from "node:http";
+import { createServer, type RequestListener } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import type { ConversationService } from "@minu/channels-core";
 import { HostedAuthorization } from "./hosted-authorization.ts";
@@ -19,6 +20,7 @@ export function hostedBindAddress(value: unknown = "127.0.0.1"): HostedBindAddre
 }
 export interface HostedServerOptions extends Omit<TeamAccessServerOptions, "host"> {
   host?: HostedBindAddress;
+  tls?: { cert: Buffer; key: Buffer };
   service: ConversationService;
   sharedExecution?: HostedSharedExecution;
   agentActions?: HostedAgentActions;
@@ -27,7 +29,7 @@ export interface HostedServerOptions extends Omit<TeamAccessServerOptions, "host
   maxQueuedBytes?: number;
 }
 /** Explicit authenticated application ingress; no internal/local proxy. Defaults to loopback. */
-export async function createHostedServer(options: HostedServerOptions) {
+export async function createHostedServer({ tls, ...options }: HostedServerOptions) {
   const bind = hostedBindAddress(options.host);
   if (options.auth.options.publicStorage !== options.service.storage || options.membership.auth !== options.auth
     || options.auth.origin !== options.origin) throw new Error("Hosted composition mismatch");
@@ -45,7 +47,7 @@ export async function createHostedServer(options: HostedServerOptions) {
   const streams = new Set<HostedEventStream>();
   let closing = false, shutdown: Promise<void> | undefined;
   const team = createTeamAccessHandler(options), routes = createHostedRoutes({ ...options, policy, streams });
-  const server = createServer(async (request, response) => {
+  const handle: RequestListener = async (request, response) => {
     securityHeaders(response);
     const deadline = setTimeout(() => response.destroy(), 15_000); deadline.unref();
     const clearDeadline = () => clearTimeout(deadline);
@@ -59,14 +61,16 @@ export async function createHostedServer(options: HostedServerOptions) {
         response.writeHead(200,{"content-type":"text/html; charset=utf-8"});response.end(request.method==="HEAD"?undefined:data);
       }else await team(request,response);
     } catch (error) { sendError(response, error); }
-  });
+  };
+  if (tls && new URL(options.origin).protocol !== "https:") throw new Error("Native TLS requires an HTTPS origin");
+  const server = tls ? createHttpsServer(tls, handle) : createServer(handle);
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject); server.listen(options.port ?? 0, bind, () => { server.off("error", reject); resolve(); });
   });
   const address = server.address() as AddressInfo;
   return {
-    endpoint: `http://${address.family === "IPv6" ? "[::1]" : "127.0.0.1"}:${address.port}`,
+    endpoint: `${tls ? "https" : "http"}://${address.family === "IPv6" ? "[::1]" : "127.0.0.1"}:${address.port}`,
     close(): Promise<void> {
       if (shutdown) return shutdown;
       closing = true; for (const stream of streams) stream.close();

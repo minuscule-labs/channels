@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync, lstatSync, chmodSync, symlinkSync, unlinkSync, realpathSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { readInstallConfig } from "./install-config.mjs";
+import { hostFiles, readInstallConfig } from "./install-config.mjs";
 import { builderIO, prepareRelease, entryExists } from "./release-builder.mjs";
 import { writeHostContract, bundleHostFingerprint } from "./host-contract.mjs";
 
@@ -18,8 +18,13 @@ export function installCrew({ bundleDirectory, crewSource, runtimeSource }, supp
   for(const path of [layout.config,layout.helpers,layout.units])directory(path);
   // Fence a partial first publication; never overwrite it with a blind retry.
   writeFileSync(join(layout.config, "install-incomplete"), "Inspect the first-install files before retrying.\n", { flag: "wx", mode: 0o600 });
-  const copies = [["install-config.mjs", join(layout.helpers, "install-config.mjs"), 0o644], ["start.mjs", join(layout.helpers, "start.mjs"), 0o644], ["diagnostics.mjs", join(layout.helpers, "diagnostics.mjs"), 0o644], ...["release-builder.mjs","host-contract.mjs","maintenance.mjs"].map(name=>[name,join(layout.helpers,name),0o644]),["maintenance.sh",join(layout.helpers,"maintenance.sh"),0o755], ["check-data.sh", join(layout.helpers, "check-data.sh"), 0o755], ["minucrew-data.service", join(layout.units, "minucrew-data.service"), 0o644], ["minucrew.service", join(layout.units, "minucrew.service"), 0o644], ["minucrew-health.service", join(layout.units, "minucrew-health.service"), 0o644], ["minucrew-health.timer", join(layout.units, "minucrew-health.timer"), 0o644], ["Caddyfile", join(layout.config, "Caddyfile"), 0o644], ["minucrew-logrotate", layout.logrotate, 0o644], ["caddy-minucrew.conf", join(layout.units, "caddy.service.d/minucrew.conf"), 0o644]];
-  for (const [name, path, mode] of copies) { directory(dirname(path)); writeFileSync(path, readFileSync(join(bundle, name)), { flag: "wx", mode }); chmodSync(path, mode); }
+  for (const [name, [area, relative]] of Object.entries(hostFiles(config))) {
+    const path = relative ? join(layout[area], relative) : layout[area];
+    const mode = name.endsWith(".sh") ? 0o755 : 0o644;
+    directory(dirname(path));
+    writeFileSync(path, readFileSync(join(bundle, name)), { flag: "wx", mode });
+    chmodSync(path, mode);
+  }
   const gid = Number(io.run("id", ["-g", "crew"]));
   writeFileSync(join(layout.config, "app.json"), JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 0o640 }); io.own(join(layout.config, "app.json"), 0, gid); chmodSync(join(layout.config, "app.json"), 0o640);
   mkdirSync(layout.logs, { mode: 0o700 }); writeFileSync(join(layout.logs, "private.log"), "", { flag: "wx", mode: 0o600 });

@@ -14,7 +14,7 @@ sudo /path/to/reviewed/node /usr/local/lib/minucrew/diagnostics.mjs
 
 The command accepts no flags/environment configuration. It reads the fixed installation `/etc/minucrew/app.json`, immutable release selector/receipt/assets, existing data-readiness guard and private log metadata. It executes only `/usr/local/lib/minucrew/check-data.sh` without mount/initialization flags and two fixed `/usr/bin/systemctl is-active --quiet` commands. Before invoking a fixed command, the probe verifies root control of its path/ancestors and any allowed symlink target, and requires a regular executable target. A failed ownership/permissions check refuses execution and reports the existing safe failure code; systemctl is verified once per probe. Each command has a three-second timeout, 8 KiB capture limit, clean fixed environment and cwd `/`. The current Node executable must match the reviewed installation and receipt. `buildPnpmVersion` comes from the validated immutable build receipt; monitoring never invokes pnpm/Corepack or any harness/package-manager/provider.
 
-The helper makes one credential-free HTTP GET to `127.0.0.1:47415/team/api/status` with the approved Host, no cookies, no redirect following, a two-second absolute deadline and 8 KiB maximum body. Only the expected boolean setup flag and null unauthenticated session shape are accepted. The body/setup flag/session data are discarded. It does not test public DNS, certificates, external access, model authentication or task execution. An active Caddy process does not prove working public HTTPS.
+The helper checks `/team/api/status` on loopback with the approved Host. Tunnel and proxy installs use HTTP on 47415. Native HTTPS uses 8443 with TLS verification against the public hostname and Node’s trusted roots. The request sends no credentials, follows no redirects and has a two-second deadline and an 8 KiB body limit. The probe accepts only a boolean setup flag and null session and discards the body. Verify public DNS, tunnel or proxy delivery, browser login and agent execution separately.
 
 One JSON record uses schema 1:
 
@@ -22,7 +22,7 @@ One JSON record uses schema 1:
 | --- | --- |
 | `status` | `healthy`, `degraded` for only low disk warnings, or `unhealthy` for any other check failure. Exit 0 only when healthy; warning/failure exits 1. |
 | `checks.configuration` / `checks.installation` | Validated root-controlled config and immutable Crew/Runtime/Node/build receipt/assets; failures use fixed codes. |
-| `checks.data`, `checks.service`, `checks.proxy`, `checks.http` | Current EBS readiness, Crew/Caddy active status and closed hosted HTTP readiness. Failure does not trigger repair. |
+| `checks.data`, `checks.service`, `checks.proxy`, `checks.http` | EBS readiness, Crew service status and local app readiness. Only installations using the bundled Caddy configuration report `checks.proxy`. Failures do not trigger repair. |
 | `checks.privateLogs` | Root-owned0700 log directory and root-owned 0600 regular single-link private files. No contents are read. |
 | `checks.rootDisk` / `checks.dataDisk` | `ok`, `root_disk_low` / `data_disk_low`, or fixed unavailable/not-checked codes. Data space is unchecked when the EBS guard fails, preventing root-filesystem fallback. Root space is still checked. |
 | `disks.root` / `disks.data` | Finite `totalBytes`, `availableBytes` and `availablePercent`. Available space excludes blocks reserved from ordinary service users. Warning below 1 GiB **or**5%. |

@@ -24,6 +24,12 @@ test("rendered install validates authority inputs and refuses existing output", 
     for (const delta of [{ origin: "http://crew.example.com" }, { origin: "https://crew.example.com/path" }, { origin: "https://crew.example.com:8443" }, { project: "../escape" }, { agents: ["same=codex", "same=pi"] }, { nodePath: "/bin/node;echo" }, { providerKey: "never serialize" }]) assert.throws(() => validateInstallConfig({ ...configuration, ...delta }));
     assert.throws(() => renderInstall({ ...configuration, runtimeCommit: "f".repeat(40) }, join(root, "bad")));
     renderInstall(configuration, join(root, "bundle"));
+    assert.equal(JSON.parse(readFileSync(join(root, "bundle/app.json"))).ingress, "external");
+    assert.equal(existsSync(join(root, "bundle/Caddyfile")), false);
+    assert.equal(existsSync(join(root, "bundle/caddy-minucrew.conf")), false);
+    assert.throws(() => renderInstall({ ...configuration, ingress: "unknown" }, join(root,"unknown")));
+    assert.throws(() => renderInstall({ ...configuration, ingress: "native" }, join(root,"missing-port")));
+    assert.throws(() => renderInstall({ ...configuration, ingress: "native", origin: configuration.origin + ":47415" }, join(root,"http-port")));
     assert.throws(() => renderInstall(configuration, join(root, "bundle")));
     assert.equal(lstatSync(join(root, "bundle/app.json")).mode & 0o777, 0o600);
     assert.ok(readFileSync(join(root, "bundle/minucrew.service"), "utf8").includes(process.execPath));
@@ -62,6 +68,21 @@ test("launcher validates receipt/data/assets and preserves exact argv, environme
     const launch = prepareLaunch(options);
     assert.deepEqual(launch.args.slice(-4), ["--agent", "builder=codex", "--agent", "reviewer=claude-code"]);
     assert.equal(launch.args[launch.args.indexOf("--port") + 1], "47415");
+    assert.equal(launch.args[launch.args.indexOf("--host") + 1], "127.0.0.1");
+    assert.ok(!launch.args.includes("--tls-key"));
+    const native = join(root, "native");
+    renderInstall({ ...configuration, ingress: "native", origin: configuration.origin + ":8443" }, native);
+    assert.equal(existsSync(join(native, "Caddyfile")), false);
+    const nativeOptions = { ...options, configPath: join(native, "app.json") };
+    assert.throws(() => prepareLaunch(nativeOptions), /ENOENT/);
+    const cert = join(native, "tls/fullchain.pem"), key = join(native, "tls/privkey.pem");
+    put(cert); put(key, "PRIVATE_PEM"); chmodSync(key, 0o644);
+    assert.throws(() => prepareLaunch(nativeOptions), /permissions/);
+    chmodSync(key, 0o640);
+    const https = prepareLaunch(nativeOptions);
+    const offset = https.args.indexOf("--host");
+    assert.deepEqual(https.args.slice(offset, offset+8), ["--host", "0.0.0.0", "--port", "8443", "--tls-cert", cert, "--tls-key", key]);
+    assert.ok(!JSON.stringify(https).includes("PRIVATE_PEM"));
     assert.equal(launch.options.env.HOME, join(data, "home"));
     assert.equal(launch.options.env.PATH.split(":")[0], dirname(process.execPath));
     assert.deepEqual(Object.keys(launch.options.env).sort(), ["HOME", "MINU_RUNTIME_ROOT", "NODE_ENV", "PATH"]);
@@ -78,7 +99,7 @@ test("launcher validates receipt/data/assets and preserves exact argv, environme
   } finally { clean(root); }
 });
 
-async function installation(scenario) {
+async function installation(scenario, ingress = "external") {
   const root = fixture();
   try {
     const runtimeSource = join(root, "source-runtime"), crewSource = join(root, "source-crew");
@@ -86,8 +107,8 @@ async function installation(scenario) {
     const crewFiles={ "runtime-source.json": JSON.stringify({ commit: runtimeCommit }), "package.json": '{"name":"crew-fixture"}',"infra/crew-ec2/scripts/install-config.mjs":readFileSync(new URL("../scripts/install-config.mjs",import.meta.url),"utf8") };
     for(const name of readdirSync(new URL("../templates/",import.meta.url)))crewFiles[`infra/crew-ec2/templates/${name}`]=readFileSync(new URL(`../templates/${name}`,import.meta.url),"utf8");
     const crewCommit = repository(crewSource, crewFiles);
-    const bundle = join(root, "bundle"); renderInstall({ ...configuration, crewCommit }, bundle);
-    writeFileSync(join(bundle, "app.json"), JSON.stringify({ ...configuration, crewCommit, runtimeCommit }));
+    const bundle = join(root, "bundle"); renderInstall({ ...configuration, crewCommit, ingress }, bundle);
+    writeFileSync(join(bundle, "app.json"), JSON.stringify({ ...configuration, crewCommit, runtimeCommit, ingress }));
     const { installCrew } = await import(pathToFileURL(join(bundle, "installer.mjs")));
     const { requiredAssets } = await import(pathToFileURL(join(bundle, "start.mjs")));
     const layout = { install: join(root, "host/opt"), config: join(root, "host/etc"), helpers: join(root, "host/helpers"), units: join(root, "host/units"), logs: join(root, "host/logs"), logrotate: join(root, "host/logrotate/minucrew") };
@@ -146,9 +167,10 @@ test("successful first publication uses isolated builds, checked source pins and
     let result;
     try { result = installCrew({ bundleDirectory: bundle, crewSource, runtimeSource }, io); } finally { process.umask(priorUmask); }
     assert.equal(result.activation, "not-started"); assert.equal(realpathSync(join(layout.install, "current")), result.release);
-    for (const path of [layout.install, join(layout.install, "releases"), layout.config, layout.helpers, layout.units, join(layout.units, "caddy.service.d")]) assert.equal(lstatSync(path).mode & 0o777, 0o755, path);
+    for (const path of [layout.install, join(layout.install, "releases"), layout.config, layout.helpers, layout.units]) assert.equal(lstatSync(path).mode & 0o777, 0o755, path);
     assert.equal(lstatSync(join(layout.config, "app.json")).mode & 0o777, 0o640);
-    assert.equal(lstatSync(join(layout.config, "Caddyfile")).mode & 0o777, 0o644);
+    assert.equal(existsSync(join(layout.config, "Caddyfile")), false);
+    assert.equal(existsSync(join(layout.units, "caddy.service.d")), false);
     assert.equal(lstatSync(join(layout.helpers, "check-data.sh")).mode & 0o777, 0o755);
     assert.equal(lstatSync(join(layout.helpers, "start.mjs")).mode & 0o777, 0o644);
     assert.equal(lstatSync(join(layout.helpers, "diagnostics.mjs")).mode & 0o777, 0o644);
@@ -158,6 +180,8 @@ test("successful first publication uses isolated builds, checked source pins and
     assert.equal(lstatSync(join(layout.logs, "private.log")).mode & 0o777, 0o600);
     assert.equal(lstatSync(join(result.release, "crew/runtime-source.json")).mode & 0o222, 0);
     const hostContract=JSON.parse(readFileSync(join(layout.config,"host-contract.json")));
+    assert.equal(hostContract.configuration.ingress, "external");
+    assert.equal(Object.hasOwn(hostContract.files, "Caddyfile"), false);
     assert.equal(lstatSync(join(layout.config,"host-contract.json")).mode&0o777,0o640);
     assert.deepEqual(JSON.parse(readFileSync(join(result.release, "release.json"))), { crewCommit, runtimeCommit, nodeVersion: process.version, pnpmVersion: "8.15.5",maintenanceContract:1,hostFingerprint:hostContract.fingerprint,upgradeFrom:null });
     const build = commands.filter(item => item.command === "runuser");
@@ -178,6 +202,21 @@ test("successful first publication uses isolated builds, checked source pins and
     assert.equal(existsSync(join(result.release, "crew/.git")), false);
     assert.throws(() => installCrew({ bundleDirectory: bundle, crewSource, runtimeSource }, io), /destination exists/);
   });
+});
+test("opt-in Caddy publishes both files and verifies them on subsequent starts", async () => {
+  await installation(async ({ crewSource, runtimeSource, installCrew, bundle, layout, io }) => {
+    installCrew({ bundleDirectory: bundle, crewSource, runtimeSource }, io);
+    const config = JSON.parse(readFileSync(join(layout.config, "app.json")));
+    const { assertHostContract } = await import(pathToFileURL(join(bundle,"host-contract.mjs")));
+    const path = join(layout.config, "Caddyfile");
+    assert.equal(lstatSync(path).mode & 0o777, 0o644);
+    assert.equal(lstatSync(join(layout.units, "caddy.service.d/minucrew.conf")).mode & 0o777, 0o644);
+    assert.match(readFileSync(path, "utf8"), /crew\.example\.com/);
+    assertHostContract(config, layout, io.checkControl);
+    assert.throws(() => assertHostContract({...config, ingress:"external"}, layout, io.checkControl), /migration/);
+    writeFileSync(path, "unreviewed change");
+    assert.throws(() => assertHostContract(config, layout, io.checkControl), /migration/);
+  }, "caddy");
 });
 test("prepare proves real Git forward history and unchanged host sources without selecting; changed host bytes refuse before builds",async()=>{
   await installation(async({crewSource,runtimeSource,installCrew,bundle,layout,crewCommit,runtimeCommit,io,commands})=>{

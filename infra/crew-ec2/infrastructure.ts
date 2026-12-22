@@ -1,7 +1,8 @@
 import * as aws from "@pulumi/aws";
-import { renderBootstrap } from "./scripts/config.mjs";
+import { renderBootstrap, webPorts } from "./scripts/config.mjs";
 
 export interface CrewConfig {
+  webAccess?: "private" | "native" | "proxy";
   accountId: string; region: string; availabilityZone: string; amiId: string; instanceType: string; dataVolumeGiB: number;
 }
 
@@ -13,7 +14,7 @@ export function createCrewInfrastructure(config: CrewConfig, stage: string) {
   const subnet = new aws.ec2.Subnet("CrewSubnet", { vpcId: vpc.id, availabilityZone: config.availabilityZone, cidrBlock: "10.71.1.0/24", tags });
   const routes = new aws.ec2.RouteTable("CrewRoutes", { vpcId: vpc.id, routes: [{ cidrBlock: "0.0.0.0/0", gatewayId: gateway.id }], tags });
   const association = new aws.ec2.RouteTableAssociation("CrewSubnetRoutes", { subnetId: subnet.id, routeTableId: routes.id });
-  const security = new aws.ec2.SecurityGroup("CrewIngress", { vpcId: vpc.id, description: "Future direct HTTPS and ACME; administration through SSM", ingress: [80, 443].map(port => ({ protocol: "tcp", fromPort: port, toPort: port, cidrBlocks: ["0.0.0.0/0"] })), egress: [{ protocol: "-1", fromPort: 0, toPort: 0, cidrBlocks: ["0.0.0.0/0"] }], tags });
+  const security = new aws.ec2.SecurityGroup("CrewIngress", { vpcId: vpc.id, description: "Future direct HTTPS and ACME; administration through SSM", ingress: webPorts(config.webAccess).map(port => ({ protocol: "tcp", fromPort: port, toPort: port, cidrBlocks: ["0.0.0.0/0"] })), egress: [{ protocol: "-1", fromPort: 0, toPort: 0, cidrBlocks: ["0.0.0.0/0"] }], tags });
   const data = new aws.ebs.Volume("CrewData", { availabilityZone: config.availabilityZone, encrypted: true, type: "gp3", size: config.dataVolumeGiB, tags }, retained);
   const backup = new aws.s3.Bucket("CrewBackups", { forceDestroy: false, tags }, retained);
   new aws.s3.BucketPublicAccessBlock("CrewBackupsPrivate", { bucket: backup.id, blockPublicAcls: true, blockPublicPolicy: true, ignorePublicAcls: true, restrictPublicBuckets: true }, retained);

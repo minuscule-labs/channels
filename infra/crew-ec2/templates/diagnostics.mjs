@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, realpathSync, statfsSync } from "node:fs";
 import { request } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assertRootControlled, readInstallConfig } from "./install-config.mjs";
+import { assertRootControlled, readInstallConfig, usesCaddy } from "./install-config.mjs";
 import { prepareLaunch } from "./start.mjs";
 
 // Captured output stays internal; the report consumes only fixed-command exit
@@ -13,12 +14,15 @@ export function boundedCommand(command, args, { timeout = 3000, maxBuffer = 8192
     resolveResult({ ok: !error, exit: error && Number.isInteger(error.code) ? error.code : error ? null : 0, value: !error ? stdout.trim() : "" });
   }));
 }
-export function readStatus(origin, { port = 47415, deadlineMs = 2000, maxBytes = 8192 } = {}) {
+export function readStatus(origin, { tls = false, port = tls ? 8443 : 47415, deadlineMs = 2000, maxBytes = 8192 } = {}) {
   return new Promise(resolveResult => {
     let finished = false, bytes = 0, text = "";
     const finish = code => { if (!finished) { finished = true; resolveResult(code); } };
     const signal = AbortSignal.timeout(deadlineMs);
-    const call = request({ hostname: "127.0.0.1", port, path: "/team/api/status", method: "GET", headers: { Host: new URL(origin).host }, signal }, response => {
+    const url = new URL(origin);
+    const send = tls ? httpsRequest : request;
+    const call = send({ hostname: "127.0.0.1", port, path: "/team/api/status", method: "GET", headers: { Host: url.host }, signal,
+      ...(tls ? { servername: url.hostname, rejectUnauthorized: true } : {}) }, response => {
       if (response.statusCode !== 200) { finish("http-status"); response.destroy(); return; }
       response.on("data", chunk => {
         bytes += chunk.length;
@@ -83,11 +87,11 @@ export async function diagnostics({ configPath = "/etc/minucrew/app.json", insta
   const [data, service, proxy] = await Promise.all([
     safeCommand("/usr/local/lib/minucrew/check-data.sh", []),
     safeCommand("/usr/bin/systemctl", ["is-active", "--quiet", "minucrew.service"]),
-    safeCommand("/usr/bin/systemctl", ["is-active", "--quiet", "caddy.service"]),
+    config && usesCaddy(config) ? safeCommand("/usr/bin/systemctl", ["is-active", "--quiet", "caddy.service"]) : undefined,
   ]);
   checks.data = data.ok ? "ok" : "data-not-ready";
   checks.service = service.ok ? "ok" : service.exit === 3 ? "service-inactive" : "service-unavailable";
-  checks.proxy = proxy.ok ? "ok" : proxy.exit === 3 ? "proxy-inactive" : "proxy-unavailable";
+  if (proxy) checks.proxy = proxy.ok ? "ok" : proxy.exit === 3 ? "proxy-inactive" : "proxy-unavailable";
   try { checkControl(logRoot); inventory.privateLogFiles = privateLogPermissions(logRoot, logUid); checks.privateLogs = "ok"; } catch { checks.privateLogs = "private-log-permissions"; }
   output.disks = {};
   try { output.disks.root = diskInventory(filesystem("/", { bigint: true })); checks.rootDisk = output.disks.root.availableBytes < 1024 ** 3 || output.disks.root.availablePercent < 5 ? "root_disk_low" : "ok"; } catch { checks.rootDisk = "root-disk-unavailable"; }
@@ -108,7 +112,7 @@ export async function diagnostics({ configPath = "/etc/minucrew/app.json", insta
       Object.assign(inventory, { crewCommit: config.crewCommit, runtimeCommit: config.runtimeCommit, nodeVersion, buildPnpmVersion: "8.15.5" });
       checks.installation = "ok";
     } catch { checks.installation = "installation-invalid"; }
-    try { checks.http = await http(config.origin); } catch { checks.http = "http-unreachable"; }
+    try { checks.http = await http(config.origin, { tls: config.ingress === "native" }); } catch { checks.http = "http-unreachable"; }
     // A custom/test transport must not smuggle output into the structured report.
     if (!["ok", "http-status", "http-invalid", "http-timeout", "http-unreachable", "http-response-too-large"].includes(checks.http)) checks.http = "http-invalid";
   } else { checks.installation = "installation-not-checked"; checks.http = "http-not-checked"; }

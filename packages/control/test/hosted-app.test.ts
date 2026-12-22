@@ -2,11 +2,13 @@ import {HostedAgentActions} from "../src/hosted-agent-actions.ts";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import {createServer} from "node:net";
+import {execFileSync} from "node:child_process";
+import {request as httpsRequest} from "node:https";
 import type {AddressInfo} from "node:net";
 import {mkdir,mkdtemp,readFile,rm,stat,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {randomUUID} from "node:crypto";
+import {generateKeyPairSync,randomUUID} from "node:crypto";
 import {createRequire,syncBuiltinESMExports} from "node:module";
 import {createResourceId,ConversationService} from "@minu/channels-core";
 import {DrizzleLibSqlRelayStorage,localRelayLibSqlUrl} from "@minu/channels-relay-storage-drizzle";
@@ -31,7 +33,7 @@ async function fixture(t:TestContext){
     async turn(){return undefined;},async startTurn(_session,id,input){dispatches++;const now=new Date().toISOString();return{id,input,status:"completed",response:{role:"assistant",content:"Hosted configured result"},createdAt:now,updatedAt:now};}};
   const options:HostedProductOptions={dataDirectory:data,origin,workspaceRoot:root,webDirectory:web,port,agents:[{key:"builder",label:"Builder",adapter:"fake"}],runtimes:{fake:runtime},onDiagnostic:event=>events.push(event)};
   const apps=new Set<Awaited<ReturnType<typeof createHostedProductApp>>>();
-  const open=async()=>{const app=await createHostedProductApp(options);apps.add(app);return app;};
+  const open=async(overrides:Partial<HostedProductOptions>={})=>{const app=await createHostedProductApp({...options,...overrides});apps.add(app);return app;};
   t.after(async()=>{for(const app of apps)await app.close();await rm(directory,{recursive:true,force:true});});
   const call=(path:string,body?:unknown,headers:Record<string,string>={})=>fetch(origin+path,{method:body===undefined?"GET":"POST",headers:{origin,"content-type":"application/json",...headers},body:body===undefined?undefined:JSON.stringify(body)});
   const cookie=(response:Response)=>response.headers.getSetCookie().map(value=>value.split(";",1)[0]).join("; ");
@@ -45,6 +47,47 @@ async function fixture(t:TestContext){
   };
   return{directory,data,root,web,origin,options,open,call,bootstrap,cookie,scope,action,sessions,events,counts:()=>({starts,dispatches})};
 }
+
+test("native HTTPS validates its identity before opening state, serves Team and keeps the approved Host and Origin checks", async t => {
+  const f = await fixture(t);
+  const cert = join(f.directory, "chain.pem"), key = join(f.directory, "key.pem");
+  const config = join(f.directory, "cert.cnf");
+  await writeFile(config, "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n[dn]\nCN=crew.test\n[ext]\nsubjectAltName=DNS:crew.test\n");
+  execFileSync("openssl", ["req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", config,
+    "-keyout", key, "-out", cert], {stdio:"pipe"});
+  const origin = `https://crew.test:${f.options.port}`;
+  const otherKey = join(f.directory, "other.pem");
+  await writeFile(otherKey, generateKeyPairSync("ec", {namedCurve:"prime256v1"}).privateKey.export({type:"pkcs8",format:"pem"}));
+  Object.assign(f.options, { origin, tlsCert: cert, tlsKey: key });
+  for (const invalid of [{tlsKey:undefined}, {tlsCert:undefined}, {tlsKey:cert}, {tlsKey:otherKey}, {origin:f.origin}, {origin:"https://other.test"}]) {
+    await assert.rejects(f.open(invalid), error => {
+      const failure = hostedStartupFailure(error);
+      assert.equal(failure.code, "invalid-tls");
+      assert.ok(!failure.message.includes(f.directory));
+      return true;
+    });
+  }
+  await assert.rejects(stat(f.data), {code:"ENOENT"});
+  const app = await f.open(), ca = await readFile(cert);
+  assert.equal(app.endpoint, f.origin.replace("http:", "https:"));
+  assert.equal(new URL(app.setupUrl!).origin, origin);
+  const proof = new URLSearchParams(new URL(app.setupUrl!).hash.slice(1)).get("setup");
+  const send = (host: string, postOrigin?:string) => new Promise<{status?:number;cookies:string[]}>((resolve,reject) => {
+    const req = httpsRequest({hostname:"127.0.0.1", port:f.options.port, servername:"crew.test", ca, agent:false,
+      path:postOrigin ? "/team/api/setup" : "/team/api/status", method:postOrigin ? "POST" : "GET",
+      headers:postOrigin ? {host,origin:postOrigin,"content-type":"application/json"} : {host}},
+      response => {response.resume();resolve({status:response.statusCode,cookies:response.headers["set-cookie"] ?? []});});
+    req.on("error",reject);
+    req.end(postOrigin ? JSON.stringify({proof,accountName:"owner",password:"hosted owner password 123",displayName:"Owner",workspaceName:"Hosted team"}) : undefined);
+  });
+  const host = new URL(origin).host;
+  assert.equal((await send(host)).status,200);
+  assert.equal((await send("evil.test")).status,403);
+  assert.equal((await send(host,"https://evil.test")).status,403);
+  const setup = await send(host,origin);
+  assert.equal(setup.status,200);
+  assert.ok(setup.cookies.some(value => /; Secure/i.test(value) && /; HttpOnly/i.test(value)));
+});
 
 test("persistent hosted app bootstraps once, gives members configured start/stop and reuses account/native ownership after restart",async t=>{
   const f=await fixture(t),app=await f.open();const owner=await f.bootstrap(app);

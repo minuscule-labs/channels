@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { resolve, join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { renderInstall } from "../scripts/render-install.mjs";
-import { assertRootControlled, inside } from "../scripts/install-config.mjs";
+import { assertRootControlled, hostFiles, inside } from "../scripts/install-config.mjs";
 export const beforeCommit="a".repeat(40),afterCommit="b".repeat(40);
 export function put(path,value="fixture",mode=0o644){mkdirSync(dirname(path),{recursive:true,mode:0o755});writeFileSync(path,value,{mode});chmodSync(path,mode);}
 export function clean(path){if(!lstatSync(path).isSymbolicLink()){if(lstatSync(path).isDirectory()){chmodSync(path,0o700);for(const name of readdirSync(path))clean(join(path,name));}else chmodSync(path,0o600);}rmSync(path,{recursive:true,force:true});}
@@ -14,12 +14,12 @@ export async function maintenanceFixture(t) {
   const layout={install:join(root,"opt"),config:join(root,"etc"),helpers:join(root,"helpers"),units:join(root,"units"),logs:join(root,"logs"),logrotate:join(root,"rotation/minucrew"),data:join(root,"data")};
   const pnpmPath=join(root,"bin/pnpm");put(pnpmPath,"#!/bin/sh\nexit 99\n",0o755);
   const pin=JSON.parse(readFileSync(new URL("../../../runtime-source.json",import.meta.url))).commit;
-  const config={origin:"https://crew.example.com",crewCommit:beforeCommit,runtimeCommit:pin,project:"workspace",agents:["builder=codex"],nodePath:process.execPath,pnpmPath};
+  const config={ingress:"external",origin:"https://crew.example.com",crewCommit:beforeCommit,runtimeCommit:pin,project:"workspace",agents:["builder=codex"],nodePath:process.execPath,pnpmPath};
   const bundle=join(root,"bundle");renderInstall(config,bundle);
   const modules=await import(pathToFileURL(join(bundle,"maintenance.mjs"))),host=await import(pathToFileURL(join(bundle,"host-contract.mjs"))),launch=await import(pathToFileURL(join(bundle,"start.mjs")));
   for(const value of [layout.install,join(layout.install,"releases"),layout.config,layout.helpers,layout.units,layout.data])mkdirSync(value,{recursive:true,mode:0o755});
   for(const name of ["home","state","backups","projects","projects/workspace"])mkdirSync(join(layout.data,name),{recursive:true,mode:0o700});
-  for(const[name,[area,relative]]of Object.entries(host.hostFiles)){const destination=relative?resolve(layout[area],relative):layout[area];put(destination,readFileSync(join(bundle,name)),name.endsWith(".sh")?0o755:0o644);}
+  for(const[name,[area,relative]]of Object.entries(hostFiles(config))){const destination=relative?resolve(layout[area],relative):layout[area];put(destination,readFileSync(join(bundle,name)),name.endsWith(".sh")?0o755:0o644);}
   put(join(layout.config,"app.json"),JSON.stringify(config),0o640);
   const events=[],effects={};
   const checkControl=(path,settings={})=>{
