@@ -167,6 +167,7 @@ const fixtureRuntimes = {
   "pi-private-browser": fixtureRuntime,
   pi: fixtureRuntime,
   codex: fixtureRuntime,
+  "claude-code": fixtureRuntime,
 };
 // Disposable credential storage: real admin routes and SQLite persistence, never production data.
 const credentialDirectory = await mkdtemp(join(tmpdir(), "channels-browser-credentials-"));

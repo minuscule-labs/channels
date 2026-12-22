@@ -26,6 +26,7 @@ export interface RuntimePortTurn {
   input: string;
   response?: RuntimePortMessage;
   error?: string;
+  failureCode?: "claude_skills_unavailable" | "claude_skill_discovery_failed";
   createdAt: string;
   updatedAt: string;
 }
@@ -86,6 +87,8 @@ export type TurnFailureCauseCategory =
   | "runtime_request_timeout"
   | "runtime_offline"
   | "runtime_rejected"
+  | "claude_skills_unavailable"
+  | "claude_skill_discovery_failed"
   | "response_delivery_failed"
   | "unknown";
 
@@ -99,6 +102,8 @@ export type TurnFailureRemediationCode =
   | "retry_request"
   | "reconnect_agent"
   | "open_runtime_diagnostic"
+  | "review_agent_skills"
+  | "retry_skill_discovery"
   | "check_connection_and_retry";
 
 export interface TurnFailureDiagnosticInput {
@@ -225,6 +230,9 @@ export interface ConversationRuntimeRelayOptions {
 const EMPTY_REPLY_NOTICE = "Finished without a written reply.";
 class PermanentTurnError extends Error {}
 export class RuntimeRejectedError extends Error {}
+class ClaudeSkillFailure extends RuntimeRejectedError {
+  constructor(readonly code: NonNullable<RuntimePortTurn["failureCode"]>) { super(code); }
+}
 export class RuntimeOfflineError extends Error {}
 export class RuntimeRequestTimeoutError extends Error {}
 export class ResponseDeliveryFailedError extends Error {}
@@ -242,6 +250,8 @@ const FAILURE_CLASSIFICATION_PRECEDENCE: readonly TurnFailureCauseCategory[] = [
   "turn_timeout",
   "runtime_request_timeout",
   "runtime_offline",
+  "claude_skills_unavailable",
+  "claude_skill_discovery_failed",
   "runtime_rejected",
   "unknown",
 ];
@@ -257,7 +267,8 @@ export function classifyTerminalFailure(error: unknown): TurnFailureCauseCategor
     if (candidate instanceof TurnTimeoutError) found.add("turn_timeout");
     if (candidate instanceof RuntimeRequestTimeoutError) found.add("runtime_request_timeout");
     if (candidate instanceof RuntimeOfflineError) found.add("runtime_offline");
-    if (candidate instanceof RuntimeRejectedError) found.add("runtime_rejected");
+    if (candidate instanceof ClaudeSkillFailure) found.add(candidate.code);
+    else if (candidate instanceof RuntimeRejectedError) found.add("runtime_rejected");
     if (candidate instanceof AggregateError) candidate.errors.forEach(visit);
     if (candidate instanceof Error && "cause" in candidate) visit(candidate.cause);
   };
@@ -270,6 +281,8 @@ function safeTurnOperatorError(error: unknown): Error {
     case "turn_timeout": return new Error("Timed out waiting for agent turn");
     case "runtime_request_timeout": return new Error("Runtime request timed out");
     case "runtime_offline": return new Error("Agent Runtime is offline");
+    case "claude_skills_unavailable": return new Error("Claude Code did not report one or more selected skills");
+    case "claude_skill_discovery_failed": return new Error("Claude Code skill discovery failed");
     case "runtime_rejected": return new Error("Runtime turn was rejected");
     case "response_delivery_failed": return new Error("Conversation response delivery unavailable");
     case "unknown": return new Error("Relay turn attempt unavailable");
@@ -284,6 +297,8 @@ export function remediationForFailure(
     case "runtime_request_timeout": return "retry_request";
     case "runtime_offline": return "reconnect_agent";
     case "response_delivery_failed": return "check_connection_and_retry";
+    case "claude_skills_unavailable": return "review_agent_skills";
+    case "claude_skill_discovery_failed": return "retry_skill_discovery";
     case "runtime_rejected":
     case "unknown": return "open_runtime_diagnostic";
   }
@@ -2142,6 +2157,9 @@ export class ConversationRuntimeRelay {
       }
       if (turn.status === "failed") {
         state.delivery?.event("runtime_failed");
+        if (turn.failureCode === "claude_skills_unavailable" || turn.failureCode === "claude_skill_discovery_failed") {
+          throw new ClaudeSkillFailure(turn.failureCode);
+        }
         throw new RuntimeRejectedError(`Agent ${binding.participantId} turn was rejected`);
       }
       if (turn.status === "interrupted") { state.delivery?.event("runtime_interrupted"); state.interruptedTriggerId = trigger.id; }

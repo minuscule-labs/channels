@@ -144,10 +144,11 @@ export function queuedSteerMessage(reason: SteeringBlock, handle: string): strin
   }
 }
 
-export function receiptLabel(receipt: SteeringReceipt): { label: string; detail: string; tone: "muted" | "accent" | "warning" | "danger" } {
+export function receiptLabel(receipt: SteeringReceipt): { label: string; detail?: string; tone: "muted" | "accent" | "warning" | "danger" } {
   switch (receipt.state) {
     case "pending": return { label: "Steering pending", detail: "Waiting for the Runtime to respond. It won’t be resent.", tone: "muted" };
-    case "accepted": return { label: "Accepted by Runtime", detail: "The Runtime accepted this guidance for the current turn. The agent decides how to apply it.", tone: "accent" };
+    // Success speaks for itself; only unresolved or failed states explain recovery.
+    case "accepted": return { label: "Accepted by Runtime", tone: "accent" };
     case "uncertain": return { label: "Outcome unknown", detail: "MinuCrew couldn’t confirm delivery and won’t resend it automatically.", tone: "warning" };
     case "not_delivered": return { label: "Not delivered", detail: `Not delivered: ${notDeliveredText[receipt.notDeliveredReason]}.`, tone: "danger" };
   }

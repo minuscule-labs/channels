@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DrizzleLibSqlRelayStorage, defaultRelayMigrationsFolder, localRelayLibSqlUrl } from "../src/storage.ts";
 
-test("0034 upgrades 0033, preserves configuration and durable revision/revocation/session provenance on reopen", async t => {
+test("0035 upgrades 0034, preserves configuration and durable revision/revocation/session provenance on reopen", async t => {
   const directory = await mkdtemp(join(tmpdir(), "crew-execution-storage-"));
   const stores = new Set<DrizzleLibSqlRelayStorage>();
   t.after(async () => { for (const store of stores) await store.close(); await rm(directory, { recursive: true, force: true }); });
   const migrations = defaultRelayMigrationsFolder(), oldMigrations = join(directory, "old");
   await mkdir(join(oldMigrations, "meta"), { recursive: true });
   const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ idx: number; tag: string }>; [key: string]: unknown };
-  const entries = journal.entries.filter(entry => entry.idx <= 33);
+  const entries = journal.entries.filter(entry => entry.idx <= 34);
   for (const entry of entries) await copyFile(join(migrations, entry.tag + ".sql"), join(oldMigrations, entry.tag + ".sql"));
   await writeFile(join(oldMigrations, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
   const open = async (migrationsFolder?: string) => { const store = await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(join(directory, "private.db")), migrationsFolder }); stores.add(store); return store; };

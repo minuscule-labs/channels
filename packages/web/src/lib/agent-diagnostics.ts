@@ -1,11 +1,12 @@
 import { LocalControlClientError } from "@minu/channels-control/client";
+import { bulkActionLabel, type BulkAgentAction } from "./bulk-agent-actions";
 
 export type AgentSessionAction = "start" | "start-fresh" | "reconnect" | "replace" | "replace-fresh" | "stop" | "stop-runtime" | "restart-runtime" | "cancel";
 
 /** Pending lifecycle requests, kept separate from observed Runtime activity. */
 export interface PendingAgentActions {
   individuals?: ReadonlyMap<string, { action: AgentSessionAction; identityId: string; requestedAt: number }>;
-  bulk?: { action: "start" | "stop"; requestedAt: number; identityIds: ReadonlySet<string> };
+  bulk?: { action: BulkAgentAction; requestedAt: number; identityIds: ReadonlySet<string> };
 }
 
 export interface PendingAgentInspection {
@@ -42,7 +43,7 @@ export function pendingAgentInspection(identityId: string, pending: PendingAgent
   }
   if (pending.bulk?.identityIds.has(identityId)) {
     return {
-      label: pending.bulk.action === "start" ? "Bulk Start eligible agents" : "Bulk Stop active agents",
+      label: `Bulk ${bulkActionLabel(pending.bulk.action)}`,
       requestedAt: pending.bulk.requestedAt,
     };
   }

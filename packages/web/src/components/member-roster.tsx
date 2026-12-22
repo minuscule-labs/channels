@@ -4,6 +4,7 @@ import { ThreadCreationDetails } from "./thread-creation-info";
 import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
 import { agentProfileLabel } from "../lib/agent-profile";
 import type {
+  LocalAgentActionReceipt,
   LocalBulkAgentLifecycleResult,
   LocalConversationAgent,
   LocalSessionContextMode,
@@ -16,6 +17,8 @@ import { participantDiagnosticsHref, participantLabel } from "../lib/participant
 import { pendingAgentInspection, type AgentDiagnosticsSnapshot, type PendingAgentActions } from "../lib/agent-diagnostics";
 import { shortId } from "../lib/messages";
 import { queuedTurnsSummary } from "./conversation-activity-strip";
+import { bulkActionLabel, bulkRetryAction, bulkResultLabel, bulkSessionTargets, type BulkAgentAction } from "../lib/bulk-agent-actions";
+import type { AgentSessionAction } from "../lib/agent-diagnostics";
 import { ParticipantActionsMenu } from "./participant-actions-menu";
 import { ParticipantSessionActionsMenu } from "./participant-session-actions-menu";
 import { ParticipantDetailsDialog } from "./participant-details-dialog";
@@ -24,6 +27,7 @@ import type { DiagnosticBrowserScope } from "../lib/operation-diagnostics";
 
 function bulkReasonLabel(reason: LocalBulkAgentLifecycleResult["reason"]): string | undefined {
   switch (reason) {
+    case "busy": return "busy";
     case "already_running": return "already running";
     case "already_idle": return "already idle";
     case "unconfigured": return "not configured";
@@ -54,6 +58,11 @@ export function MemberRoster({
   onRecoverRuntime,
   onStartAllAgents,
   onStopAllAgents,
+  onReplaceAllAgents,
+  onFreshAllAgents,
+  onRetryBulkAgent,
+  bulkRetryActions,
+  sessionActionNotice,
   onDismissAgentError,
   onDismissBulkError,
   pendingActions = {},
@@ -64,6 +73,7 @@ export function MemberRoster({
   onToggleBulkResults,
   onDismissBulkResults,
   participantActionErrors,
+  reviewAgentId,
   bulkActionError,
   onRefreshParticipant,
   refreshingParticipants,
@@ -91,6 +101,11 @@ export function MemberRoster({
   onRecoverRuntime?(identityId: string, restart: boolean): void | Promise<unknown>;
   onStartAllAgents?(): void | Promise<void>;
   onStopAllAgents?(): Promise<void>;
+  onReplaceAllAgents?(): Promise<void>;
+  onFreshAllAgents?(): Promise<void>;
+  onRetryBulkAgent?(identityId: string, action: AgentSessionAction): Promise<void>;
+  bulkRetryActions?: ReadonlyMap<string, LocalAgentActionReceipt>;
+  sessionActionNotice?: string;
   onDismissAgentError?(identityId: string): void;
   onRefreshParticipant?(identityId: string): void | Promise<void>;
   refreshingParticipants?: ReadonlySet<string>;
@@ -98,12 +113,13 @@ export function MemberRoster({
   onDismissBulkError?(): void;
   pendingActions?: PendingAgentActions;
   diagnosticsSnapshot?: AgentDiagnosticsSnapshot;
-  bulkResultAction?: "start" | "stop";
+  bulkResultAction?: BulkAgentAction;
   bulkResults?: readonly LocalBulkAgentLifecycleResult[];
   bulkResultsExpanded?: boolean;
   onToggleBulkResults?(): void;
   onDismissBulkResults?(): void;
-  participantActionErrors?: ReadonlyMap<string, { message: string; unconfirmed: boolean; requestId: string }>;
+  participantActionErrors?: ReadonlyMap<string, { message: string; unconfirmed: boolean; requestId: string; failedStart?: boolean }>;
+  reviewAgentId?: string;
   bulkActionError?: string;
 }) {
   const bulkResultsId = useId();
@@ -134,28 +150,33 @@ export function MemberRoster({
   }, [selectedParticipant]);
   const actionErrorFor = (identityId: string) => participantActionErrors?.has(identityId)
     ? participantActionErrors.get(identityId)!.message
-    : bulkResults?.some((result) => result.identityId === identityId && result.outcome === "failed")
-      ? `Bulk ${bulkResultAction ?? "agent"} action failed.` : undefined;
+    : !bulkRetryActions?.has(identityId) && bulkResults?.some((result) => result.identityId === identityId && result.outcome === "failed")
+      ? `Bulk ${bulkResultAction ? bulkActionLabel(bulkResultAction) : "agent action"} failed.` : undefined;
   const [now, setNow] = useState(() => Date.now());
   const agentValues = [...(localAgents?.values() ?? [])];
   const hasActivity = agentValues.some((agent) => agent.activity);
   const hasPendingAction = Boolean(pendingActions.individuals?.size || pendingActions.bulk);
   const openBulkDiagnostics = (trigger: HTMLElement | null) => {
     const participant = visibleParticipants.find(({ id }) => pendingActions.bulk?.identityIds.has(id))
-      ?? visibleParticipants.find(({ type }) => type === "agent");
+      ?? visibleParticipants.find(({ type }) => type === "agent" || type === "service");
     if (participant) openDetails(participant.id, trigger);
   };
+  const sessionTargets = bulkSessionTargets(participants, localAgents, localStatus === "available");
   const startEligible = agentValues.filter(({ state }) => state === "unbound" || state === "stopped").length;
-  const stopEligible = agentValues.filter(({ state }) => state === "idle" || state === "running" || state === "disconnected" || state === "offline").length;
-  const participantActionsMenu = !readOnly && (onStartAllAgents || onStopAllAgents) ? (
+  const stopEligible = agentValues.filter(({ state }) => state === "idle" || state === "sleeping" || state === "running" || state === "disconnected" || state === "offline").length;
+  const participantActionsMenu = !readOnly && (onStartAllAgents || onStopAllAgents || onReplaceAllAgents || onFreshAllAgents) ? (
     <ParticipantActionsMenu
       startEligible={startEligible}
       stopEligible={stopEligible}
+      sessionTargets={sessionTargets}
+      sessionActionNotice={sessionActionNotice}
       pendingAction={pendingActions.bulk?.action}
       disabled={Boolean(pendingActions.individuals?.size)}
-      onViewDiagnostics={visibleParticipants.some(({ type }) => type === "agent") ? openBulkDiagnostics : undefined}
+      onViewDiagnostics={visibleParticipants.some(({ type }) => type === "agent" || type === "service") ? openBulkDiagnostics : undefined}
       onStart={onStartAllAgents}
       onStop={onStopAllAgents}
+      onReplace={onReplaceAllAgents}
+      onFresh={onFreshAllAgents}
       onDismissError={onDismissBulkError}
     />
   ) : null;
@@ -196,13 +217,13 @@ export function MemberRoster({
           setRosterMinimized(false);
           if (!bulkResultsExpanded) onToggleBulkResults?.();
         }}>
-          {bulkResults.some(({ outcome }) => outcome === "failed") ? <AlertCircle className="h-4 w-4 text-[var(--danger)]" /> : <CheckCircle className="h-4 w-4 text-[var(--success)]" />}
+          {bulkResults.some(result => result.outcome === "failed" && bulkRetryActions?.get(result.identityId)?.state !== "succeeded") ? <AlertCircle className="h-4 w-4 text-[var(--danger)]" /> : <CheckCircle className="h-4 w-4 text-[var(--success)]" />}
         </button>
       ) : null}
       {bulkResults && !minimized ? (
         <div role="status" className="border-b border-[var(--border)] px-4 py-2 text-[11px] text-[var(--muted)]">
           <div className="flex items-center justify-between gap-2">
-            <p className="font-medium text-[var(--text)]">Bulk action complete</p>
+            <p className="font-medium text-[var(--text)]">Bulk action complete{bulkResultAction ? ` · ${bulkActionLabel(bulkResultAction)}` : ""}</p>
             <div className="flex shrink-0 items-center gap-1">
               {onToggleBulkResults ? (
                 <button
@@ -226,22 +247,20 @@ export function MemberRoster({
           <ul id={bulkResultsId} hidden={!bulkResultsExpanded} className="mt-1 space-y-0.5">
             {bulkResults.map((result) => {
               const participant = participants.find(({ id }) => id === result.identityId);
+              const retry = bulkRetryActions?.get(result.identityId);
+              const retryAction = bulkResultAction && bulkRetryAction(bulkResultAction, result,
+                sessionTargets.find(target => target.participant.id === result.identityId), localAgents?.get(result.identityId), retry);
               return (
                 <li key={result.identityId}>
-                  {participant ? participantLabel(participant, participant.id) : shortId(result.identityId)}: {result.outcome}
-                  {result.reason ? ` (${bulkReasonLabel(result.reason)})` : ""}
-                  {!readOnly && result.outcome === "failed" && bulkResultAction ? (
+                  {participant ? participantLabel(participant, participant.id) : shortId(result.identityId)}: {bulkResultLabel(result, retry)}
+                  {result.reason && (!retry || retry.state === "failed") ? ` (${bulkReasonLabel(result.reason)})` : ""}
+                  {!readOnly && retryAction && onRetryBulkAgent ? (
                     <button
                       type="button"
-                      className="ml-1 underline underline-offset-2 hover:text-[var(--text)]"
-                      onClick={() => {
-                        const retry = bulkResultAction === "stop"
-                          ? onStopAgent?.(result.identityId)
-                          : localAgents?.get(result.identityId)?.state === "disabled"
-                            ? onReplaceAgent?.(result.identityId, "with_context")
-                            : onStartAgent?.(result.identityId, "with_context");
-                        void Promise.resolve(retry).catch(() => undefined);
-                      }}
+                      className="ml-1 underline underline-offset-2 hover:text-[var(--text)] disabled:opacity-50"
+                      disabled={Boolean(pendingActions.bulk || pendingActions.individuals?.has(result.identityId))}
+                      aria-label={`Retry ${bulkActionLabel(bulkResultAction!)} for ${participant ? participantLabel(participant, participant.id) : shortId(result.identityId)}`}
+                      onClick={() => { void onRetryBulkAgent(result.identityId, retryAction).catch(() => undefined); }}
                     >
                       Retry
                     </button>
@@ -279,6 +298,9 @@ export function MemberRoster({
                 </button>)}
               </div>
               {!minimized && showDiagnostics && (participant.type === "agent" || participant.type === "service") ? <p className="mt-1 break-words pl-10 text-[11px] text-[var(--muted)]" title={agentProfileLabel(agentProfiles?.get(participant.id))}>{agentProfileLabel(agentProfiles?.get(participant.id))}</p> : null}
+              {!minimized && localAgent && (localAgent.state === "sleeping" || localAgent.state === "waking") ? <p aria-live="polite" className="mt-1 pl-10 text-[11px] text-[var(--muted)]">
+                {runtimeStateLabel(localAgent)}
+              </p> : null}
               {!minimized && pendingInspection ? <p aria-label="Pending participant action" className="mt-1 pl-10 text-[11px] text-[var(--muted)]">
                 Pending: {pendingInspection.label} · {elapsedLabel(new Date(pendingInspection.requestedAt).toISOString(), now)}
               </p> : null}
@@ -304,6 +326,9 @@ export function MemberRoster({
             return <ParticipantSessionActionsMenu
               participantName={label}
               trigger={trigger}
+              offerRecovery={!minimized && localStatus === "available" && !sessionActionNotice && !actionUnconfirmed
+                && (reviewAgentId === participant.id || participantActionErrors?.get(participant.id)?.failedStart === true)
+                && (localAgent?.state === "stopped" || localAgent?.state === "offline" || localAgent?.state === "unbound")}
               onDetails={(trigger) => openDetails(participant.id, trigger)}
               canStart={!readOnly && localAgent?.state === "unbound" && Boolean(localAgent.capabilities.start && onStartAgent)}
               canResume={!readOnly && localAgent?.state === "stopped" && Boolean(localAgent.capabilities.start && onStartAgent)}

@@ -45,7 +45,7 @@ setInterval(() => {
     const validId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 256 && !id.includes("\0");
     if (!Array.isArray(ids) || (!ids.length && data.inbox !== true) || ids.length > 1_000 || !ids.every(validId)
       || (data.inbox !== undefined && typeof data.inbox !== "boolean")
-      || (data.mode !== undefined && !["active", "recent", "observe", "suspended"].includes(data.mode))
+      || (data.mode !== undefined && !["active", "background", "recent", "observe", "suspended"].includes(data.mode))
       || (data.parentId !== undefined && !validId(data.parentId))
       || (data.suspendedIds !== undefined && (!Array.isArray(data.suspendedIds) || data.suspendedIds.length > 1_000 || !data.suspendedIds.every(validId)))) {
       port.postMessage({ type: "unavailable" });

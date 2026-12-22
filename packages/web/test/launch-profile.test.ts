@@ -9,6 +9,7 @@ import {
   launchSkillIds,
   missingSkillIds,
   missingSkillsMessage,
+  skillReset,
 } from "../src/lib/launch-profile";
 
 const options: LocalRuntimeOptions = {
@@ -45,6 +46,14 @@ describe("Conversations launch preferences", () => {
 describe("launchSkillIds", () => {
   const skills = ["a", "b"].map((id) => ({ id, name: id, description: "" }));
 
+  it("restores the configured harness policy without guessing for unknown harnesses", () => {
+    expect(skillReset("claude-code", { skills: [] })).toEqual({ label: "Restore Claude Code defaults", skillIds: null });
+    expect(skillReset("codex", { skills })).toEqual({ label: "Restore Codex defaults", skillIds: null });
+    expect(skillReset("pi", { skills })?.skillIds).toEqual(["a", "b"]);
+    expect(skillReset("pi", { skills: [] })).toBeUndefined();
+    expect(skillReset("custom", { skills })).toBeUndefined();
+  });
+
   it("saves no list for a Codex agent that keeps every skill", () => {
     expect(launchSkillIds("codex", { skills }, null)).toBeUndefined();
     expect(launchSkillIds("codex", { skills }, ["b", "a"])).toBeUndefined();
@@ -56,11 +65,19 @@ describe("launchSkillIds", () => {
     expect(launchSkillIds("codex", { skills }, [])).toEqual([]);
   });
 
-  it("keeps saving the full list for the other harnesses", () => {
-    for (const adapter of ["pi", "claude-code"]) {
-      expect(launchSkillIds(adapter, { skills }, null)).toEqual(["a", "b"]);
-      expect(launchSkillIds(adapter, { skills }, ["b"])).toEqual(["b"]);
+  it("uses Claude defaults only by intent, never by comparing against discovery", () => {
+    const stale = ["a", "b", ...Array.from({ length: 15 }, (_, i) => `missing-${i}`)];
+    for (const available of [skills, []]) {
+      expect(launchSkillIds("claude-code", { skills: available }, null)).toBeUndefined();
+      for (const explicit of [[], ["b"], ["a", "b"], stale]) {
+        expect(launchSkillIds("claude-code", { skills: available }, explicit)).toEqual(explicit);
+      }
     }
+  });
+
+  it("keeps saving the full list for Pi", () => {
+    expect(launchSkillIds("pi", { skills }, null)).toEqual(["a", "b"]);
+    expect(launchSkillIds("pi", { skills }, ["b"])).toEqual(["b"]);
   });
 });
 
@@ -72,7 +89,7 @@ describe("missing skills", () => {
     expect(missingSkillsMessage("pi", ["skill:gone"]))
       .toBe("1 saved skill was not found in the Workspace source folder: gone. Sessions there start without it.");
     expect(missingSkillsMessage("claude-code", ["gone", "deploy"]))
-      .toBe("2 saved skills were not found in the Workspace source folder: gone, deploy. Sessions may not start until they are removed.");
+      .toBe("Claude Code did not report 2 saved skills: gone, deploy. Sessions may not start with this selection.");
     expect(missingSkillsMessage("codex", [`codex-skill-${"a".repeat(64)}`]))
       .toBe("1 saved skill was not found in the Workspace source folder. Sessions may not start until it is removed.");
   });

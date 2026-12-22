@@ -1,6 +1,8 @@
 import {hostedPage} from "./hosted-scope";
 import {conversations} from "./api";
 import type { ConversationEvent } from "@minu/channels-core/types";
+import { optionalLocalStorage } from "./browser-storage";
+import { desktopPermission, desktopPreferenceChanged, desktopPreferenceKey, readDesktopMode } from "./desktop-notifications";
 import type { EventHubMessage, EventSubscriptionOptions } from "./conversation-event-hub";
 
 export interface SharedEventOptions extends EventSubscriptionOptions {
@@ -52,11 +54,25 @@ export async function* sharedConversationEvents(
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let polling: ReturnType<typeof setInterval> | undefined;
   let startup: ReturnType<typeof setTimeout> | undefined;
-  const visibility = () => worker?.port.postMessage({
-    type: "subscribe", ids: [...ids], inbox: options.inbox,
-    mode: options.mode ?? (typeof document !== "undefined" && document.visibilityState === "hidden" ? "recent" : "active"),
-    parentId: options.parentId, suspendedIds: options.suspendedIds,
-  });
+  let subscribedMode: EventSubscriptionOptions["mode"];
+  const paneMode = () => {
+    if (typeof document === "undefined" || document.visibilityState !== "hidden") return "active";
+    return desktopPermission() === "granted" && readDesktopMode(optionalLocalStorage, identityId) !== "off"
+      ? "background" : "recent";
+  };
+  const updateSubscription = () => {
+    const mode = options.mode ?? paneMode();
+    // Rechecking permission must never extend the five-minute grace period.
+    if (mode === subscribedMode) return;
+    subscribedMode = mode;
+    worker?.port.postMessage({
+      type: "subscribe", ids: [...ids], inbox: options.inbox, mode,
+      parentId: options.parentId, suspendedIds: options.suspendedIds,
+    });
+  };
+  const storageChanged = (event: StorageEvent) => {
+    if (event.key === null || event.key === desktopPreferenceKey(identityId)) updateSubscription();
+  };
   const fallback = () => { unavailable = true; wake?.(); };
   try {
     if (!unavailable) {
@@ -102,9 +118,16 @@ export async function* sharedConversationEvents(
           else fallback();
         };
         worker.port.start();
-        visibility();
-        if (!options.mode && typeof document !== "undefined") document.addEventListener("visibilitychange", visibility);
-        heartbeat = setInterval(() => worker!.port.postMessage({ type: "ping" }), 30_000);
+        updateSubscription();
+        if (!options.mode && typeof document !== "undefined") {
+          document.addEventListener("visibilitychange", updateSubscription);
+          window.addEventListener(desktopPreferenceChanged, updateSubscription);
+          window.addEventListener("storage", storageChanged);
+        }
+        heartbeat = setInterval(() => {
+          updateSubscription();
+          worker!.port.postMessage({ type: "ping" });
+        }, 30_000);
         startup = setTimeout(fallback, 10_000);
       } catch { fallback(); }
     }
@@ -116,7 +139,9 @@ export async function* sharedConversationEvents(
     clearInterval(heartbeat);
     clearInterval(polling);
     clearTimeout(startup);
-    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visibility);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", updateSubscription);
+    window.removeEventListener(desktopPreferenceChanged, updateSubscription);
+    window.removeEventListener("storage", storageChanged);
     options.signal.removeEventListener("abort", abort);
     window.removeEventListener("pagehide", detach);
     if (worker) {

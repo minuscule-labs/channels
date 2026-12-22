@@ -41,6 +41,8 @@ The active read pane's focused, visible timeline at its end acknowledges through
 
 Reading Activity, changing lifecycle or dropping a subscription does not acknowledge messages. Each thread has its own cursor. A parent Conversation's navigation badge combines its unread parent messages and unread replies across its threads. Its accessible label and tooltip break down parent messages versus thread replies; the numeric badge remains the combined total. Workspace/document totals include each scope once. Reading a parent can therefore leave its badge nonzero until its unread threads are read. Reading a parent does not clear its threads, or vice versa.
 
+[Session updates](participant-recovery.md#session-updates-in-the-timeline) are separate lifecycle records, never persisted messages or Activity items. Loading or expanding them does not advance a cursor or add unread counts/sounds. When expanded updates fill the visible timeline end, the same guarded acknowledgement still identifies the last real message; marker IDs and boundaries are not additional unread work.
+
 ## Delivery and access
 
 The existing principal-scoped SharedWorker/SSE connection carries an optional body-free `inbox.updated` hint alongside its bounded Conversation topics. Inbox hints consume no Conversation slots. With no viewed/recent Conversations, one inbox-only stream remains while a tab is open; closing all consumers closes it. Unsupported workers retain snapshot polling rather than opening per-tab streams.

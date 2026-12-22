@@ -307,6 +307,10 @@ describe("Message delivery controls", () => {
     const accepted = row({ ...base, delivery: { revision: 3, kind: "steering", state: "sealed", editable: false,
       receipt: { requestId: "r", messageId: "queued", participantId: builder.id, state: "accepted" } } });
     expect(accepted).toContain("Accepted by Runtime");
-    expect(accepted).toContain("The agent decides how to apply it.");
+    // Success is just the compact status: no explanatory tooltip.
+    expect(accepted).toContain('role="status" aria-atomic="true" class="text-[11px] text-[var(--accent)]">Accepted by Runtime</span>');
+    expect(accepted).not.toContain("title=");
+    // Ordinary queued and canceled statuses stay plain text.
+    expect(canceled).not.toContain('role="status"');
   });
 });

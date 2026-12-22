@@ -19,7 +19,7 @@ async function fixture(t: TestContext) {
 
 const alice = { providerId: "verified-email", subject: "opaque-alice", identityId: "human-alice" };
 
-test("0032 upgrades released 0031 private state and persists account/service identity across restart", async t => {
+test("0033 upgrades released 0032 private state and persists account/service identity across restart", async t => {
   const { directory, open } = await fixture(t);
   const oldMigrations = join(directory, "old-migrations");
   await mkdir(join(oldMigrations, "meta"), { recursive: true });
@@ -27,11 +27,17 @@ test("0032 upgrades released 0031 private state and persists account/service ide
   const journal = JSON.parse(await readFile(join(migrations, "meta/_journal.json"), "utf8")) as {
     entries: Array<{ idx: number; tag: string }>; [key: string]: unknown;
   };
-  const oldEntries = journal.entries.filter(entry => entry.idx <= 31);
+  const oldEntries = journal.entries.filter(entry => entry.idx <= 32);
   for (const entry of oldEntries) await copyFile(join(migrations, `${entry.tag}.sql`), join(oldMigrations, `${entry.tag}.sql`));
   await writeFile(join(oldMigrations, "meta/_journal.json"), JSON.stringify({ ...journal, entries: oldEntries }));
   let store = await open("upgrade.db", oldMigrations);
   const configuration = { workspaceId: "workspace-existing", rootUri: "file:///tmp", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" };
+  const marker = {
+    id: "2e97fcbf-b35a-4dc9-b8ff-7b8f38f01da3", workspaceId: configuration.workspaceId,
+    conversationId: "existing", participantId: "builder", actorIdentityId: "human", epoch: "old-writer",
+    intent: "resume", afterSequence: 1, outcome: "pending", requestedAt: configuration.createdAt, updatedAt: configuration.createdAt,
+  } as const;
+  await store.putSessionMarker(marker);
   await store.putWorkspaceConfig(configuration);
   const persisted = await store.getWorkspaceConfig(configuration.workspaceId);
   const runtimeOwner = await store.getOrCreateRuntimeOwnerId();
@@ -47,6 +53,7 @@ test("0032 upgrades released 0031 private state and persists account/service ide
   assert.deepEqual(await store.accountPrincipals.getAccount(alice.providerId, alice.subject), account);
   assert.equal(await store.getOrCreateRuntimeOwnerId(), runtimeOwner);
   assert.deepEqual(await store.getWorkspaceConfig(configuration.workspaceId), persisted);
+  assert.deepEqual((await store.listSessionMarkers(marker.conversationId, { fromSequence: 0, throughSequence: 1, limit: 1 })).records, [marker]);
   const fresh = await open("independent.db");
   assert.notEqual((await fresh.accountPrincipals.getServiceIdentity()).serviceId, authority.serviceId);
   assert.equal(await fresh.accountPrincipals.getAccount(alice.providerId, alice.subject), undefined);

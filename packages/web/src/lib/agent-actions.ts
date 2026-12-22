@@ -4,6 +4,8 @@ import { LOCAL_CONTROL_PROTOCOL_VERSION, type LocalAgentActionInput, type LocalA
 export type BrowserAgentAction = LocalAgentActionReceipt & { dismissed?: boolean };
 type ActionApi = Pick<LocalControlClient, "submitAgentAction" | "agentAction" | "pendingAgentActions">;
 export const actionIsPending = (action: LocalAgentActionReceipt) => action.state === "pending" || (action.state === "unconfirmed" && action.completedAt === undefined);
+export const actionHasUnknownOutcome = (action: LocalAgentActionReceipt) => action.state === "unconfirmed" || action.results?.some(result => result.reason === "uncertain") === true;
+export const UNCONFIRMED_BULK_SESSION_NOTICE = "A participant action outcome is unconfirmed. Inspect the affected sessions before starting another bulk session action.";
 const accessLost = (error: unknown) => error instanceof LocalControlClientError && (error.status === 401 || error.status === 403);
 
 /** Owns only browser request receipts. Never replays a mutation, infers completion
@@ -39,6 +41,9 @@ export class ParticipantActionRequests {
     if (this.disposed) throw new Error("Participant controls unavailable");
     if ([...this.actions.values()].some(receipt => actionIsPending(receipt) && (!identityId || !receipt.identityId || receipt.identityId === identityId))) {
       throw new Error("Participant action already pending");
+    }
+    if ((action === "replace-all" || action === "replace-all-fresh") && [...this.actions.values()].some(actionHasUnknownOutcome)) {
+      throw new Error(UNCONFIRMED_BULK_SESSION_NOTICE);
     }
     // A deliberate new intent clears old local feedback for that target only.
     for (const [id, receipt] of this.actions) if (receipt.identityId === identityId && !actionIsPending(receipt)) this.actions.delete(id);

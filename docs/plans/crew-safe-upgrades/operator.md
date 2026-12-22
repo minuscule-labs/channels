@@ -1,5 +1,7 @@
 # Deliberate native upgrades and restore-based rollback
 
+**Pilot compatibility.** Earlier preview databases with private migration `0032_account_principals` require their matching source and backup tools. Current main uses that slot for session lifecycle markers. Preserve the old database and backup separately. Do not apply this release over that preview, edit its migration history or point this release at its Docker volume.
+
 Use this workflow only on a first installation that includes host maintenance contract 1, its installed helper/unit fingerprint and the matching supported application CLI. Older MC-31 hosts, unsupported releases and experimental migration ledgers require a separate reviewed migration. Do not rerun the first installer or copy new helpers/units over an existing host. Maintenance commands do not provision AWS, update host tooling, authenticate a harness, stop/start Crew or resume agents. The guide includes separate explicit operator stop/start commands.
 
 ## Prepare an immutable application candidate

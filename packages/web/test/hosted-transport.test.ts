@@ -9,7 +9,7 @@ describe("hosted existing-app adapter",()=>{
     await control("/local/conversations/conversation-a/agent-actions",{method:"POST",body:JSON.stringify({requestId:"fixed",action:"start",identityId:"agent-a"}),headers:{"x-minu-team-account":"hostile",authorization:"Bearer hostile"}});
     const [url,init]=send.mock.calls[0] as unknown as [string,RequestInit];expect(url).toBe("https://crew.example/api/crew/conversations/conversation-a/agent-actions");
     expect(new Headers(init.headers).get("x-minu-team-account")).toBe("account-a");expect(new Headers(init.headers).has("authorization")).toBe(false);expect(init.credentials).toBe("same-origin");expect(init.redirect).toBe("error");
-    for(const path of["/local/workspaces/a/config","/local/conversations/a/terminals","/local/account/library"]){await expect(control(path,{})).rejects.toMatchObject({status:404});}
+    for(const path of["/local/workspaces/a/config","/local/conversations/a/terminals","/local/conversations/a/session-markers","/local/account/library"]){await expect(control(path,{})).rejects.toMatchObject({status:404});}
     await expect(control("/local/conversations/a/agent-actions",{method:"POST",body:JSON.stringify({action:"replace",identityId:"agent-a"})})).rejects.toMatchObject({status:404});
     await expect(core("/conversations/events?inbox=1",{})).rejects.toMatchObject({status:404});
     await expect(core("/internal/conversations/a",{})).rejects.toMatchObject({status:404});

@@ -1,3 +1,4 @@
+import { useSessionMarkers } from "../lib/use-session-markers";
 import {hostedPage} from "../lib/hosted-scope";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { ThreadCreationInfo } from "./thread-creation-info";
@@ -14,6 +15,7 @@ import { announceLifecycleChange, snoozeRefetchInterval } from "../lib/conversat
 import { queryKeys } from "../lib/query-keys";
 import { agentStatusRequestError, pendingAgentInspection, type AgentDiagnosticsSnapshot, type PendingAgentActions, type AgentSessionAction } from "../lib/agent-diagnostics";
 import { useAgentActions } from "../lib/use-agent-actions";
+import { bulkActionRequest, bulkRetryReceipts, bulkSessionBlockReason, latestBulkReceipt, receiptBulkAction, type BulkAgentAction, type BulkRetryIntent } from "../lib/bulk-agent-actions";
 import { actionIsPending } from "../lib/agent-actions";
 import { writeReadSequence } from "../lib/conversation-notifications";
 import { useInboxQuery } from "../lib/inbox";
@@ -89,7 +91,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const restoredThreadSelectionKey = useRef<string | undefined>(undefined);
   const threadTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [unseenMessages, setUnseenMessages] = useState(0);
-  const [bulkResults, setBulkResults] = useState<readonly LocalBulkAgentLifecycleResult[]>();
+  const [bulkResults, setBulkResults] = useState<{ requestId: string; results: readonly LocalBulkAgentLifecycleResult[] }>();
+  const [bulkRetryIntents, setBulkRetryIntents] = useState<ReadonlyMap<string, BulkRetryIntent>>(new Map());
   const [bulkResultsExpanded, setBulkResultsExpanded] = useState(true);
   const [pendingBulkTargets, setPendingBulkTargets] = useState<ReadonlySet<string>>();
   const [issueDialogParticipantId, setIssueDialogParticipantId] = useState<string>();
@@ -301,6 +304,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     && (currentMembership.accessRole === "owner" || currentMembership.accessRole === "admin");
   const canUseAgents = hostedPage() ? canViewTurnFailureNotices : canManageAgents;
   const canOpenDiagnostics = !hostedPage() && canViewTurnFailureNotices && canManageAgents;
+  const markerReadsEnabled = canViewTurnFailureNotices && metadata.data?.workspaceId === workspaceId && Boolean(localCapabilities.data?.features.sessionLifecycleMarkers) && messages.isSuccess;
+  const sessionUpdates = useSessionMarkers(conversationId, currentSession.data?.identityId, markerReadsEnabled,
+    messages.data?.[0]?.sequence === 1 ? 0 : messages.data?.[0]?.sequence ?? 0, messages.data?.at(-1)?.sequence ?? 0);
   const profiles = useQuery({
     queryKey: queryKeys.localConversationAgentProfiles(conversationId, currentSession.data?.identityId),
     queryFn: ({ signal }) => localControl.conversationAgentProfiles(conversationId, signal),
@@ -340,6 +346,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.conversationMessages(conversationId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceConfiguration(workspaceId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.localSessionMarkers(conversationId, currentSession.data?.identityId) });
   };
   const agentRequests = useAgentActions(conversationId, currentSession.data?.identityId, Boolean(canUseAgents), refreshAgentState, () => {
     for (const queryKey of [queryKeys.localCurrentSession(), queryKeys.workspaceMembers(workspaceId), queryKeys.identities()]) {
@@ -392,25 +399,42 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     },
   });
-  const bulkReceipt = agentRequests.actions.find(action => !action.identityId);
-  const bulkResultAction = bulkReceipt?.action === "start-all" ? "start" : bulkReceipt?.action === "stop-all" ? "stop" : undefined;
+  useEffect(() => {
+    if (markerReadsEnabled) void queryClient.invalidateQueries({ queryKey: queryKeys.localSessionMarkers(conversationId, currentSession.data?.identityId) });
+  }, [agentRequests.actions, reconciliationVersion, markerReadsEnabled, conversationId, currentSession.data?.identityId, queryClient]);
+  const bulkReceipt = latestBulkReceipt(agentRequests.actions);
+  const bulkResultAction = bulkReceipt ? receiptBulkAction(bulkReceipt.action) : undefined;
+  useEffect(() => { setBulkRetryIntents(new Map()); }, [bulkReceipt?.requestId]);
   useEffect(() => {
     if (bulkReceipt?.state === "succeeded" && bulkReceipt.results) {
-      setBulkResults(bulkReceipt.results);
+      setBulkResults({ requestId: bulkReceipt.requestId, results: bulkReceipt.results });
       setBulkResultsExpanded(true);
     }
     if (bulkReceipt && !actionIsPending(bulkReceipt)) setPendingBulkTargets(undefined);
   }, [bulkReceipt]);
-  const runBulkAction = async (action: "start" | "stop") => {
+  const runBulkAction = async (action: BulkAgentAction) => {
+    if ((action === "replace" || action === "replace-fresh") && sessionActionNotice) throw new Error(sessionActionNotice);
+    setBulkRetryIntents(new Map());
     setBulkResults(undefined);
     setBulkResultsExpanded(true);
-    setPendingBulkTargets(new Set((localAgents.data?.agents ?? []).filter(({ state }) => action === "start"
-      ? state === "unbound" || state === "stopped"
-      : state === "idle" || state === "running" || state === "disconnected" || state === "offline").map(({ identityId }) => identityId)));
-    await agentRequests.submit(action === "start" ? "start-all" : "stop-all");
+    setPendingBulkTargets(new Set(action === "replace" || action === "replace-fresh"
+      ? participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)
+      : (localAgents.data?.agents ?? []).filter(({ state }) => action === "start"
+        ? state === "unbound" || state === "stopped"
+        : state === "idle" || state === "sleeping" || state === "running" || state === "disconnected" || state === "offline").map(({ identityId }) => identityId)));
+    await agentRequests.submit(bulkActionRequest(action));
   };
   const startAllAgents = () => runBulkAction("start");
   const stopAllAgents = () => runBulkAction("stop");
+  const replaceAllAgents = () => runBulkAction("replace");
+  const freshAllAgents = () => runBulkAction("replace-fresh");
+  const retryBulkAgent = async (identityId: string, action: AgentSessionAction) => {
+    const previousRequestId = agentRequests.actions.find(receipt => receipt.identityId === identityId)?.requestId;
+    setBulkRetryIntents(current => new Map(current).set(identityId, { action, previousRequestId }));
+    await agentRequests.submit(action, identityId);
+  };
+  const bulkRetryActions = bulkRetryReceipts(bulkRetryIntents, agentRequests.actions);
+  const sessionActionNotice = bulkSessionBlockReason(agentRequests.actions);
   const issueDialogParticipant = participants.find(({ id }) => id === issueDialogParticipantId);
   const attributionParticipants = useMemo<Participant[]>(() => {
     const byId = new Map(participants.map((participant) => [participant.id, participant]));
@@ -460,11 +484,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       .map(action => [action.identityId!, { action: action.action as AgentSessionAction, identityId: action.identityId!, requestedAt: action.requestedAt }])),
     bulk: bulkReceipt && actionIsPending(bulkReceipt) && bulkResultAction ? {
       action: bulkResultAction, requestedAt: bulkReceipt.requestedAt,
-      identityIds: pendingBulkTargets ?? new Set(participants.filter(({ type }) => type === "agent").map(({ id }) => id)),
+      identityIds: pendingBulkTargets ?? new Set(participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)),
     } : undefined,
   };
   const participantActionErrors = new Map(agentRequests.actions.filter(action => action.identityId && action.error && !action.dismissed)
-    .map(action => [action.identityId!, { message: action.error!, unconfirmed: action.state === "unconfirmed", requestId: action.requestId }]));
+    .map(action => [action.identityId!, { message: action.error!, unconfirmed: action.state === "unconfirmed", requestId: action.requestId,
+      failedStart: action.state === "failed" && action.action === "start" }]));
   const bulkActionError = bulkReceipt?.error && !bulkReceipt.dismissed ? bulkReceipt.error : undefined;
   const dismissAgentError = (identityId: string) => {
     const error = participantActionErrors.get(identityId);
@@ -535,7 +560,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       setRosterOpen(false);
     } else focusMessage(sequence);
   };
+  const reviewAgentId = viewHash.startsWith("review-session-") ? viewHash.slice("review-session-".length) : undefined;
   const participantFeedback = {
+    reviewAgentId: agentRequests.actions.some(action => action.identityId === reviewAgentId) ? undefined : reviewAgentId,
     threadCreation: metadata.data?.thread?.createdBy,
     agentProfiles,
     diagnosticScope: canOpenDiagnostics ? { humanIdentityId: currentSession.data!.identityId, workspaceId, conversationId } : undefined,
@@ -543,6 +570,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     pendingActions,
     diagnosticsSnapshot,
     bulkActionError,
+    bulkRetryActions,
+    sessionActionNotice,
+    onRetryBulkAgent: retryBulkAgent,
     participantActionErrors,
     refreshingParticipants,
     onRefreshParticipant: refreshParticipant,
@@ -557,6 +587,30 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       : undefined;
 
   const timelineReady = !metadata.isLoading && !messages.isLoading && !metadata.error && !messages.error && Boolean(metadata.data);
+  const isTimelineEndVisible = useCallback(() => {
+    const scroll = scrollRef.current;
+    // Consumers check focus at read/delivery time. Keep exposed geometry valid
+    // across a refocus that does not cause a React render.
+    if (!timelineReady || readBlocked || !scroll || !nearEndRef.current) return false;
+    const sequence = messages.data?.at(-1)?.sequence;
+    const viewport = scroll.getBoundingClientRect();
+    // Use the same physical visibility for read acknowledgements and alerts.
+    // A modal can cover a focused timeline without changing its scroll position.
+    // The end marker also covers empty threads and notices after the last message.
+    return [sequence === undefined ? null : scroll.querySelector<HTMLElement>(`[data-message-sequence="${sequence}"]`),
+      scroll.querySelector<HTMLElement>("[data-timeline-end]")].some(element => {
+      if (!element) return false;
+      const rect = element.getBoundingClientRect();
+      const top = Math.max(rect.top, viewport.top, 0), bottom = Math.min(rect.bottom, viewport.bottom, window.innerHeight);
+      if (bottom <= top || rect.width <= 0) return false;
+      const hit = document.elementFromPoint(Math.min(rect.right, window.innerWidth) - Math.min(rect.width / 2, 20), (top + bottom) / 2);
+      return Boolean(hit && element.contains(hit));
+    });
+  }, [messages.data, readBlocked, timelineReady]);
+  const reportView = useCallback((nearEnd = isTimelineEndVisible()) => {
+    window.dispatchEvent(new CustomEvent("minu-conversation-view", { detail: { conversationId, nearEnd } }));
+    return nearEnd;
+  }, [conversationId, isTimelineEndVisible]);
   const searchLauncher = useSearchLauncher();
   // Search always scopes to the parent Conversation, including from a thread.
   const searchScopeId = metadata.data?.thread?.parentConversationId ?? conversationId;
@@ -578,39 +632,21 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     nearEndRef.current = !/^#?message-\d+$/.test(viewHash);
     previousMessageCountRef.current = undefined;
     setUnseenMessages(0);
-    window.dispatchEvent(new CustomEvent("minu-conversation-view", {
-      detail: { conversationId, nearEnd: nearEndRef.current && !readBlocked },
-    }));
+    reportView();
   }, [conversationId]);
 
   const markRead = useCallback(() => {
-    window.dispatchEvent(new CustomEvent("minu-conversation-view", {
-      detail: { conversationId, nearEnd: nearEndRef.current && !readBlocked },
-    }));
+    const viewingEnd = reportView();
     const identityId = currentSession.data?.identityId;
     const sequence = messages.data?.at(-1)?.sequence;
-    if (readBlocked || !scrollRef.current || !identityId || sequence === undefined || document.visibilityState !== "visible"
-      || !document.hasFocus() || !nearEndRef.current || sequence <= requestedReadSequence.current) return;
-    const scroll = scrollRef.current;
-    const viewport = scroll.getBoundingClientRect();
-    // Failure notices can follow the latest message and push it above the
-    // viewport. Seeing the timeline's end also acknowledges that message.
-    const visibleEnd = [scroll.querySelector<HTMLElement>(`[data-message-sequence="${sequence}"]`),
-      scroll.querySelector<HTMLElement>("[data-timeline-end]")].some(element => {
-      if (!element) return false;
-      const rect = element.getBoundingClientRect();
-      const top = Math.max(rect.top, viewport.top, 0), bottom = Math.min(rect.bottom, viewport.bottom, window.innerHeight);
-      if (bottom <= top || rect.width <= 0) return false;
-      const hit = document.elementFromPoint(Math.min(rect.right, window.innerWidth) - Math.min(rect.width / 2, 20), (top + bottom) / 2);
-      return Boolean(hit && element.contains(hit));
-    });
-    if (!visibleEnd) return;
+    if (!viewingEnd || !identityId || sequence === undefined || document.visibilityState !== "visible"
+      || !document.hasFocus() || sequence <= requestedReadSequence.current) return;
     requestedReadSequence.current = sequence;
     void conversations.acknowledgeRead(conversationId, sequence).then(acknowledged => {
       writeReadSequence(optionalLocalStorage, identityId, conversationId, acknowledged);
       window.dispatchEvent(new Event("minu-read-state"));
     }).catch(() => { if (requestedReadSequence.current === sequence) requestedReadSequence.current = 0; });
-  }, [conversationId, currentSession.data?.identityId, messages.data, readBlocked]);
+  }, [conversationId, currentSession.data?.identityId, messages.data, reportView]);
 
   useEffect(() => {
     if (timelineReady && reconciliationVersion > 0) markRead();
@@ -646,15 +682,20 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   }, [conversationId, markRead, scrollToLatest, timelineReady]);
   useEffect(() => {
     const visible = () => markRead();
+    const requestedView = () => reportView();
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("focus", visible);
     window.addEventListener("online", visible);
+    window.addEventListener("minu-conversation-view-request", requestedView);
+    reportView();
     return () => {
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("focus", visible);
       window.removeEventListener("online", visible);
+      window.removeEventListener("minu-conversation-view-request", requestedView);
+      reportView(false);
     };
-  }, [markRead]);
+  }, [markRead, reportView]);
 
   useLayoutEffect(() => {
     if (!timelineReady || messages.isFetching || focusedHash.current === viewHash) return;
@@ -667,15 +708,15 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       if (scrollRef.current) nearEndRef.current = isNearTimelineEnd(scrollRef.current);
       if (nearEndRef.current) setUnseenMessages(0);
       markRead();
-    } else if (viewHash.startsWith("participant-")) {
+    } else if (reviewAgentId || viewHash.startsWith("participant-")) {
       focusedHash.current = viewHash;
-      const id = viewHash.slice("participant-".length);
+      const id = reviewAgentId ?? viewHash.slice("participant-".length);
       const triggers = document.querySelectorAll<HTMLElement>(`[data-participant-id="${CSS.escape(id)}"] button[aria-label^="Open actions for"]`);
       const trigger = [...triggers].find(node => node.getClientRects().length > 0)
         ?? document.querySelector<HTMLElement>('button[aria-label="Show participants"]');
       trigger?.focus();
     } else focusedHash.current = undefined;
-  }, [viewHash, timelineReady, messages.data, messages.isFetching, markRead, readBlocked]);
+  }, [viewHash, reviewAgentId, timelineReady, messages.data, messages.isFetching, markRead, readBlocked]);
 
   if (metadata.isLoading || messages.isLoading) {
     return <div className="grid h-full place-items-center text-sm text-[var(--muted)]">Loading Conversation…</div>;
@@ -772,10 +813,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               onRecoverRuntime={(identityId, restart) => agentAction.mutateAsync({ action: restart ? "restart-runtime" : "stop-runtime", identityId })}
               onStartAllAgents={localCapabilities.data?.features.agentBulkStart ? startAllAgents : undefined}
               onStopAllAgents={localCapabilities.data?.features.agentBulkStop ? stopAllAgents : undefined}
+              onReplaceAllAgents={localCapabilities.data?.features.agentBulkReplace ? replaceAllAgents : undefined}
+              onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
               bulkResultAction={bulkResultAction}
               onDismissAgentError={dismissAgentError}
               onDismissBulkError={dismissBulkError}
-              bulkResults={bulkResults}
+              bulkResults={bulkResults?.requestId === bulkReceipt?.requestId ? bulkResults?.results : undefined}
               bulkResultsExpanded={bulkResultsExpanded}
               onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
               onDismissBulkResults={() => setBulkResults(undefined)}
@@ -827,6 +870,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             {mutation.error.message}
           </ErrorNotice>
         ) : null)}
+        {markerReadsEnabled && (sessionUpdates.unavailable || sessionUpdates.more) ? <div role="status" className="flex items-center gap-2 border-b border-[var(--border)] px-4 py-1 text-xs text-[var(--muted)]">
+          {sessionUpdates.unavailable ? <>Session updates unavailable. <button type="button" className="underline" onClick={sessionUpdates.refresh}>Refresh session updates</button></>
+            : <button type="button" className="underline" disabled={sessionUpdates.fetching} onClick={() => void sessionUpdates.loadMore()}>Load earlier session updates</button>}
+        </div> : null}
         <div className="relative min-h-0 flex-1">
           <div
             ref={scrollRef}
@@ -840,13 +887,10 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               if (nearEndRef.current && layoutChanged) scrollToLatest(scroll);
               else nearEndRef.current = isNearTimelineEnd(scroll);
               scrollLayoutRef.current = { scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight };
-              window.dispatchEvent(new CustomEvent("minu-conversation-view", {
-                detail: { conversationId, nearEnd: nearEndRef.current && !readBlocked },
-              }));
               if (nearEndRef.current) {
                 setUnseenMessages(0);
                 markRead();
-              }
+              } else reportView(false);
             }}
           >
             <div>
@@ -886,6 +930,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               participants={participants}
               attributionParticipants={attributionParticipants}
               turnFailureNotices={turnFailures.data?.notices}
+              sessionMarkers={sessionUpdates.markers}
+              conversationId={conversationId}
               canOpenIssueDetails={canOpenDiagnostics}
               onViewIssueDetails={(identityId, trigger, notice) => {
                 issueNoticeTriggerRef.current = trigger;
@@ -959,10 +1005,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           onRecoverRuntime={(identityId, restart) => agentAction.mutateAsync({ action: restart ? "restart-runtime" : "stop-runtime", identityId })}
           onStartAllAgents={localCapabilities.data?.features.agentBulkStart ? startAllAgents : undefined}
           onStopAllAgents={localCapabilities.data?.features.agentBulkStop ? stopAllAgents : undefined}
+          onReplaceAllAgents={localCapabilities.data?.features.agentBulkReplace ? replaceAllAgents : undefined}
+          onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
           bulkResultAction={bulkResultAction}
           onDismissAgentError={dismissAgentError}
           onDismissBulkError={dismissBulkError}
-          bulkResults={bulkResults}
+          bulkResults={bulkResults?.requestId === bulkReceipt?.requestId ? bulkResults?.results : undefined}
           bulkResultsExpanded={bulkResultsExpanded}
           onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
           onDismissBulkResults={() => setBulkResults(undefined)}
