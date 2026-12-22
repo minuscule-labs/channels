@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 export interface ConversationsDataDirectoryOptions {
   explicit?: string;
@@ -41,7 +41,39 @@ export function resolveConversationsDataDirectory(
     : join(homeDirectory, ".minu", "channels");
 }
 
-export async function prepareConversationsDataDirectory(path: string): Promise<void> {
+async function hasMarker(directory: string, name: string): Promise<boolean> {
+  try { await lstat(join(directory, name)); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+// Backup verification checks the exact file inventory. Even creating run/ would
+// invalidate the operator's copy, so reject it before preparing the directory.
+export async function assertNotHostedBackup(directory: string): Promise<void> {
+  if (await hasMarker(directory, "backup-incomplete.json") ||
+      (basename(directory) === "data" && await hasMarker(dirname(directory), "backup-incomplete.json"))) {
+    throw new Error("Backup capture is incomplete. Use a separate data directory.");
+  }
+  if (await hasMarker(directory, "backup-payload.json")) {
+    throw new Error("A backup payload cannot run as application state. Restore it into a new destination first.");
+  }
+  if (await hasMarker(directory, "manifest.json") && await hasMarker(directory, "data/backup-payload.json")) {
+    throw new Error("A backup directory cannot run as application state. Restore it into a new destination first.");
+  }
+}
+
+export async function assertLocalDataDirectory(directory: string): Promise<void> {
+  await assertNotHostedBackup(directory);
+  for (const marker of ["hosted-profile.json", "hosted-auth.key", "restore-incomplete.json", "restore-complete.json"]) {
+    if (await hasMarker(directory, marker)) throw new Error("Hosted state cannot be opened as local data. Use a separate data directory.");
+  }
+}
+
+export async function prepareConversationsDataDirectory(path: string, mode: "local" | "hosted" = "local"): Promise<void> {
+  if (mode === "local") await assertLocalDataDirectory(path);
+  else await assertNotHostedBackup(path);
   await mkdir(path, { recursive: true, mode: 0o700 });
   await chmod(path, 0o700);
   const runDirectory = join(path, "run");

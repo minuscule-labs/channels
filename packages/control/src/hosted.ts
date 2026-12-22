@@ -33,6 +33,7 @@ export function hostedStartupFailure(error:unknown):{code:string;message:string}
   if(code==="EACCES"||code==="EPERM")return{code:"permission-denied",message:"The service OS user cannot access a required file or port."};
   if(code==="ENOENT")return{code:"missing-input",message:"A configured workspace, built asset or Runtime module is missing."};
   if(message.includes("already using data directory"))return{code:"data-in-use",message:"Another MinuCrew process owns this data directory."};
+  if(/backup (capture|directory|payload)/i.test(message))return{code:"wrong-data-directory",message:"A backup cannot be used as live data. Restore a completed backup into a new directory first."};
   if(/dedicated|local or preview|without a hosted profile/.test(message))return{code:"wrong-data-directory",message:"Use a dedicated hosted directory; local, preview and unmarked databases cannot be adopted."};
   if(/profile|authority|mapping|assignment|authentication key/.test(message))return{code:"state-mismatch",message:"Hosted state, key or execution assignment does not match. Preserve existing state and review the operator configuration."};
   if(/Runtime|adapter|module/.test(message))return{code:"runtime-unavailable",message:"An installed Runtime module or configured adapter is unavailable."};
@@ -107,7 +108,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
   if(new Set(specs.map(item=>item.key)).size!==specs.length || specs.some(item=>!options.runtimes[item.adapter]))throw new Error("Hosted agents require unique keys and installed Runtime adapters");
   await mkdir(directory,{recursive:true,mode:0o700});const metadata=await lstat(directory);
   if(!metadata.isDirectory() || metadata.isSymbolicLink() || (process.getuid && metadata.uid!==process.getuid()))throw new Error("Hosted data directory must be owned by the service user");
-  await prepareConversationsDataDirectory(directory);const lock=await acquireConversationsDataDirectoryLock(directory);
+  await prepareConversationsDataDirectory(directory, "hosted");const lock=await acquireConversationsDataDirectoryLock(directory);
   let publicStore:DrizzleLibSqlConversationStorage|undefined,privateStore:DrizzleLibSqlRelayStorage|undefined,internal:ConversationHttpServer|undefined;
   let reconciliation=Promise.resolve(),closed=false;
   let host:LocalAgentHost|undefined,server:Awaited<ReturnType<typeof createHostedServer>>|undefined;

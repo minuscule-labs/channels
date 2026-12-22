@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
-import { acquireConversationsDataDirectoryLock } from "./local-paths.ts";
+import { join, resolve } from "node:path";
+import { acquireConversationsDataDirectoryLock, assertNotHostedBackup } from "./local-paths.ts";
 
 export interface HostedProfile {
   kind: "minucrew-hosted"; version: 1; origin: string; workspaceRoot: string;
@@ -46,8 +46,7 @@ export async function hostedProfile(directory: string): Promise<HostedProfile> {
   return profile;
 }
 export async function assertHostedRestoreComplete(directory: string) {
-  if (basename(directory) === "data" && await exists(join(dirname(directory), "backup-incomplete.json"))) throw new Error("Backup capture is incomplete; its payload cannot run as hosted state");
-  if (await exists(join(directory, "backup-payload.json"))) throw new Error("A backup payload cannot run as hosted state; restore it into a new destination first");
+  await assertNotHostedBackup(directory);
   if (await exists(join(directory, "restore-incomplete.json"))) throw new Error("Hosted restore is incomplete; preserve this directory and restore into a new destination");
   if (await exists(join(directory, "restore-complete.json"))) {
     const marker = JSON.parse((await privateBytes(join(directory, "restore-complete.json"))).toString("utf8"));

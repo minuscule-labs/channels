@@ -28,6 +28,7 @@ import { createLocalControlDaemon, type LocalControlDaemon } from "./daemon.ts";
 import { DEFAULT_CHANNELS_PORT, DEFAULT_CONTROL_PORT, DEFAULT_WEB_PORT, localConversationsUrl } from "./local-host.ts";
 import {
   acquireConversationsDataDirectoryLock,
+  assertLocalDataDirectory,
   prepareConversationsDataDirectory,
   resolveConversationsDataDirectory,
 } from "./local-paths.ts";
@@ -439,6 +440,8 @@ export async function createLocalProductApp(
 
   let storage: DrizzleLibSqlConversationStorage;
   try {
+    // Another startup could have initialized this directory before we got the lock.
+    await assertLocalDataDirectory(dataDirectory);
     await backupDatabasesBeforeMigration({
       dataDirectory,
       conversationsDatabasePath,

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { createServer, type AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,8 +12,9 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ConversationService, createResourceId } from "@minu/channels-core";
 import { DrizzleLibSqlConversationStorage, localLibSqlUrl } from "@minu/channels-storage-drizzle";
-import { createHostedProductApp, type HostedProductOptions } from "../src/hosted.ts";
-import { backupHostedData, restoreHostedData } from "../src/hosted-data-recovery.ts";
+import { createHostedProductApp, hostedStartupFailure, type HostedProductOptions } from "../src/hosted.ts";
+import { backupHostedData, restoreHostedData, verifyHostedBackup } from "../src/hosted-data-recovery.ts";
+import { createLocalProductApp } from "../src/local.ts";
 import { recoverHostedAccount } from "../src/hosted-account-recovery.ts";
 import type { LocalManagedRuntimePort } from "../src/agent-host.ts";
 import type { TeamSession } from "../src/team-access-contracts.ts";
@@ -50,6 +53,32 @@ async function fixture(t: TestContext) {
   assert.equal((await call(path + "/messages", { body: "Saved history", to: [], attachmentIds: [attachment.id] }, { ...headers, "idempotency-key": randomUUID() })).status, 201);
   return { directory, data, root, replacement, app, open, call, owner, headers, profile, agent, conversation, path, attachment, calls };
 }
+
+test("mistaken hosted and local startup leave the backup root and payload verifiable", async t => {
+  const f = await fixture(t), backup = join(f.directory, "backup");
+  await f.app.close();
+  await backupHostedData(f.data, backup);
+  const original = await verifyHostedBackup(backup);
+  const local = async (dataDirectory: string) => {
+    const app = await createLocalProductApp({
+      dataDirectory, runtimeAdapter: "fake", runtime: { async status() { return "offline"; } }, conversationsPort: 0, controlPort: 0,
+    });
+    await app.close();
+  };
+  for (const dataDirectory of [backup, join(backup, "data")]) {
+    await assert.rejects(f.open({ dataDirectory }), error => hostedStartupFailure(error).code === "wrong-data-directory");
+    assert.deepEqual(await verifyHostedBackup(backup), original);
+    await assert.rejects(local(dataDirectory), /backup/i);
+    assert.deepEqual(await verifyHostedBackup(backup), original);
+  }
+  const cli = fileURLToPath(new URL("../src/local-cli.js", import.meta.url));
+  const service = spawnSync(process.execPath, [cli, "--service-mode", "--data-dir", backup], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(service.status, 0); // No supervisor restart loop.
+  assert.match(service.stderr, /backup directory/i);
+  assert.deepEqual(await verifyHostedBackup(backup), original);
+  await assert.rejects(local(f.data), /hosted/i);
+  await restoreHostedData(backup, join(f.directory, "restore"), f.replacement);
+});
 
 test("offline backup and new-directory restore preserve history while revoking authority and require explicit fresh execution", { timeout: 30_000 }, async t => {
   const f = await fixture(t), bundle = join(f.directory, "bundle"), restored = join(f.directory, "restored");
@@ -142,7 +171,12 @@ test("backup accepts deletion tombstones and upload leftovers, but refuses overl
     const result = await originalMkdir(...args); if (String(args[0]) === join(bundle, "data")) { entered(); await proceed; } return result;
   }); syncBuiltinESMExports();
   const capture = backupHostedData(f.data, bundle);
-  try { await payloadCreated; await assert.rejects(f.open({ dataDirectory: join(bundle, "data") }), /Backup capture is incomplete/); }
+  try {
+    await payloadCreated;
+    for (const dataDirectory of [bundle, join(bundle, "data")]) {
+      await assert.rejects(f.open({ dataDirectory }), /Backup capture is incomplete/);
+    }
+  }
   finally { release(); }
   try { await capture; } finally { held.mock.restore(); syncBuiltinESMExports(); }
   await assert.rejects(f.open({ dataDirectory: join(bundle, "data") }), /backup payload cannot run/); assert.equal(f.calls.length, 0);
