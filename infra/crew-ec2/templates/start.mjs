@@ -35,7 +35,20 @@ export function prepareLaunch({ configPath = "/etc/minucrew/app.json", installRo
   if (!inside(projects, project) || !statSync(project).isDirectory()) throw new Error("Project escapes persistent projects");
   const state=resolve(dataRoot,config.state??"state");
   if(config.state!==undefined){const info=lstatSync(state),owner=statSync(resolve(dataRoot,"home"));if(!info.isDirectory()||info.isSymbolicLink()||realpathSync(state)!==state||!inside(realpathSync(dataRoot),state)||info.uid!==owner.uid||info.gid!==owner.gid||(info.mode&0o777)!==0o700)throw new Error("Restored state must be a private real service-owned directory");}
-  return { command: execPath, args: [resolve(release, "crew/packages/control/dist/src/hosted-cli.js"), "--data-dir", state, "--origin", config.origin, "--cwd", project, "--port", "47415", ...config.agents.flatMap(agent => ["--agent", agent])], options: { cwd: resolve(release, "crew"), env: { HOME: resolve(dataRoot, "home"), PATH: `${dirname(config.nodePath)}:${resolve(dataRoot, "home/.local/bin")}:/usr/local/bin:/usr/bin:/bin`, NODE_ENV: "production", MINU_RUNTIME_ROOT: resolve(release, "runtime") }, stdio: "inherit" } };
+  let listen = ["--host", "127.0.0.1", "--port", "47415"];
+  if (config.ingress === "native") {
+    const cert = resolve(dirname(configPath), "tls/fullchain.pem");
+    const key = resolve(dirname(configPath), "tls/privkey.pem");
+    for (const path of [cert, key]) {
+      checkControl(path);
+      const info = lstatSync(path);
+      if (!info.isFile() || info.nlink !== 1 || !info.size || info.size > 65536) throw new Error("Invalid TLS input");
+      if (path === key && ((info.mode & 0o777) !== 0o640 || info.gid !== lstatSync(configPath).gid)) throw new Error("Check TLS private key permissions");
+    }
+    // Keep the service and its child processes unprivileged.
+    listen = ["--host", "0.0.0.0", "--port", new URL(config.origin).port, "--tls-cert", cert, "--tls-key", key];
+  }
+  return { command: execPath, args: [resolve(release, "crew/packages/control/dist/src/hosted-cli.js"), "--data-dir", state, "--origin", config.origin, "--cwd", project, ...listen, ...config.agents.flatMap(agent => ["--agent", agent])], options: { cwd: resolve(release, "crew"), env: { HOME: resolve(dataRoot, "home"), PATH: `${dirname(config.nodePath)}:${resolve(dataRoot, "home/.local/bin")}:/usr/local/bin:/usr/bin:/bin`, NODE_ENV: "production", MINU_RUNTIME_ROOT: resolve(release, "runtime") }, stdio: "inherit" } };
 }
 export function startCrew(launch, { spawnChild = spawn, signals = process, exit = code => process.exit(code) } = {}) {
   const child = spawnChild(launch.command, launch.args, launch.options);

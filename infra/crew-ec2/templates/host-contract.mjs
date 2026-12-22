@@ -1,16 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, openSync, closeSync, fsyncSync, fchmodSync, fchownSync, lstatSync, realpathSync, renameSync, unlinkSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { assertRootControlled, validateInstallConfig } from "./install-config.mjs";
+import { assertRootControlled, validateInstallConfig, hostFiles } from "./install-config.mjs";
 
 export const HOST_CONTRACT = 1;
 export const hostLayout = { install:"/opt/minucrew", config:"/etc/minucrew", helpers:"/usr/local/lib/minucrew", units:"/etc/systemd/system", logs:"/var/log/minucrew", logrotate:"/etc/logrotate.d/minucrew", data:"/srv/minucrew" };
-export const hostFiles = {
-  "install-config.mjs":["helpers","install-config.mjs"], "start.mjs":["helpers","start.mjs"], "diagnostics.mjs":["helpers","diagnostics.mjs"],
-  "release-builder.mjs":["helpers","release-builder.mjs"], "host-contract.mjs":["helpers","host-contract.mjs"], "maintenance.mjs":["helpers","maintenance.mjs"], "maintenance.sh":["helpers","maintenance.sh"], "check-data.sh":["helpers","check-data.sh"],
-  "minucrew-data.service":["units","minucrew-data.service"], "minucrew.service":["units","minucrew.service"], "minucrew-health.service":["units","minucrew-health.service"], "minucrew-health.timer":["units","minucrew-health.timer"],
-  "Caddyfile":["config","Caddyfile"], "caddy-minucrew.conf":["units","caddy.service.d/minucrew.conf"], "minucrew-logrotate":["logrotate",""]
-};
 export const digest = value => createHash("sha256").update(value).digest("hex");
 export const configDigest = config => digest(JSON.stringify(validateInstallConfig(config)));
 export function staticConfig(config) { const {crewCommit,runtimeCommit,state,...fixed}=validateInstallConfig(config); return fixed; }
@@ -31,7 +25,7 @@ export function replaceJson(path,value,options={}) {
 }
 export function contractSnapshot(config,layout=hostLayout,check=assertRootControlled) {
   const files={};
-  for(const[name,[area,relative]]of Object.entries(hostFiles)) {
+  for(const[name,[area,relative]]of Object.entries(hostFiles(config))) {
     const path=relative?resolve(layout[area],relative):layout[area];check(path);
     const info=lstatSync(path);if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size>1024*1024)throw new Error("Invalid host contract file");
     files[name]=digest(readFileSync(path));
@@ -40,7 +34,7 @@ export function contractSnapshot(config,layout=hostLayout,check=assertRootContro
 }
 export function sourceHostFingerprint(config,crewRoot) {
   const files={},values={ORIGIN_HOST:new URL(config.origin).hostname,NODE_PATH:config.nodePath,NODE_DIR:dirname(config.nodePath)};
-  for(const name of Object.keys(hostFiles)){
+  for(const name of Object.keys(hostFiles(config))){
     const path=resolve(crewRoot,"infra/crew-ec2",name==="install-config.mjs"?"scripts":"templates",name),info=lstatSync(path);
     if(!info.isFile()||info.isSymbolicLink()||info.size>1024*1024)throw new Error("Candidate host source is incomplete or redirected");
     const rendered=readFileSync(path,"utf8").replace(/@@([A-Z_]+)@@/g,(_,key)=>{if(!(key in values))throw new Error("Unknown host placeholder");return values[key];});
@@ -49,7 +43,7 @@ export function sourceHostFingerprint(config,crewRoot) {
   return digest(JSON.stringify({version:HOST_CONTRACT,configuration:staticConfig(config),files}));
 }
 export function bundleHostFingerprint(config,bundle,check) {
-  const files={};for(const name of Object.keys(hostFiles)){const path=resolve(bundle,name);check(path);const info=lstatSync(path);if(!info.isFile()||info.isSymbolicLink())throw new Error("Invalid host bundle source");files[name]=digest(readFileSync(path));}
+  const files={};for(const name of Object.keys(hostFiles(config))){const path=resolve(bundle,name);check(path);const info=lstatSync(path);if(!info.isFile()||info.isSymbolicLink())throw new Error("Invalid host bundle source");files[name]=digest(readFileSync(path));}
   return digest(JSON.stringify({version:HOST_CONTRACT,configuration:staticConfig(config),files}));
 }
 export function writeHostContract(config,layout,io) {

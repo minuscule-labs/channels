@@ -14,7 +14,7 @@ test("Linux validates rendered systemd units and the actual Caddy configuration 
   try {
     const bundle = join(root, "bundle"), image = join(root, "root");
     const runtimeCommit = JSON.parse(readFileSync(new URL("../../../runtime-source.json", import.meta.url))).commit;
-    renderInstall({ origin: "https://crew.example.com", crewCommit: "1".repeat(40), runtimeCommit, project: "demo", agents: ["builder=codex"], nodePath: process.execPath, pnpmPath: "/usr/bin/env" }, bundle);
+    renderInstall({ ingress: "caddy", origin: "https://crew.example.com", crewCommit: "1".repeat(40), runtimeCommit, project: "demo", agents: ["builder=codex"], nodePath: process.execPath, pnpmPath: "/usr/bin/env" }, bundle);
     const units = join(image, "etc/systemd/system"); mkdirSync(units, { recursive: true });
     for (const name of ["minucrew.service", "minucrew-data.service", "minucrew-health.service", "minucrew-health.timer"]) cpSync(join(bundle, name), join(units, name));
     put(join(units, "caddy.service"), "[Unit]\nDescription=Package-service validation stand-in\n[Service]\nExecStart=/usr/bin/caddy run\n");

@@ -1,7 +1,9 @@
 import { assertHostedRestoreComplete } from "./hosted-state.ts";
 import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createPrivateKey, randomUUID, X509Certificate } from "node:crypto";
+import { isIP } from "node:net";
+import { createSecureContext } from "node:tls";
 import { ConversationClient, ConversationService, FilesystemAttachmentContentStore, createConversationHttpServer, createResourceId, type ConversationHttpServer } from "@minu/channels-core";
 import { DrizzleLibSqlConversationStorage, localLibSqlUrl } from "@minu/channels-storage-drizzle";
 import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "@minu/channels-relay-storage-drizzle";
@@ -26,6 +28,7 @@ export interface HostedDiagnostic {
 }
 export function hostedStartupFailure(error:unknown):{code:string;message:string}{
   const code=(error as NodeJS.ErrnoException)?.code,message=error instanceof Error?error.message:"";
+  if(error instanceof HostedTlsError)return{code:"invalid-tls",message:"Native HTTPS requires an HTTPS origin, a current PEM certificate for that hostname and its matching private key. Check both file paths and permissions."};
   if(code==="EADDRINUSE")return{code:"port-in-use",message:"The configured hosted listen port is already in use."};
   if(code==="EACCES"||code==="EPERM")return{code:"permission-denied",message:"The service OS user cannot access a required file or port."};
   if(code==="ENOENT")return{code:"missing-input",message:"A configured workspace, built asset or Runtime module is missing."};
@@ -44,6 +47,8 @@ export interface HostedProductOptions {
   agents:readonly HostedAgentSpec[];
   runtimes:Readonly<Record<string,LocalManagedRuntimePort>>;
   host?:HostedBindAddress;
+  tlsCert?:string;
+  tlsKey?:string;
   port?:number;
   conversationsMigrationsFolder?:string;
   relayMigrationsFolder?:string;
@@ -60,6 +65,29 @@ function specification(value:HostedAgentSpec):HostedAgentSpec {
     || /[\u0000-\u001f\u007f]/.test(value.label) || typeof value.adapter!=="string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(value.adapter))throw new Error("Invalid hosted agent specification");
   return {key:value.key,label:value.label.trim(),adapter:value.adapter};
 }
+class HostedTlsError extends Error {}
+
+// Reject unusable credentials before creating state or recovering any agent work.
+async function loadHostedTls(origin: URL, certFile?: string, keyFile?: string) {
+  if (certFile === undefined && keyFile === undefined) return undefined;
+  try {
+    if (!certFile || !keyFile || origin.protocol !== "https:") throw new Error();
+    const [cert, key] = await Promise.all([readFile(certFile), readFile(keyFile)]);
+    const leaf = new X509Certificate(cert);
+    const name = origin.hostname.replace(/^\[|\]$/g, "");
+    const matches = isIP(name) ? leaf.checkIP(name) : leaf.checkHost(name, { subject: "never" });
+    const now = Date.now();
+    if (!matches || now < leaf.validFromDate.getTime() || now >= leaf.validToDate.getTime()) throw new Error();
+    // A TLS context can hold a certificate and an unrelated key of another
+    // algorithm. Check ownership explicitly before preflighting the listener.
+    if (!leaf.checkPrivateKey(createPrivateKey(key))) throw new Error();
+    createSecureContext({cert, key});
+    return { cert, key };
+  } catch {
+    throw new HostedTlsError("Invalid native HTTPS configuration");
+  }
+}
+
 /** Persistent same-server composition. Foreground process only; no installed-service mutation. */
 export async function createHostedProductApp(options:HostedProductOptions){
   hostedBindAddress(options.host);
@@ -68,6 +96,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
   const approved=new URL(options.origin);
   if(approved.origin!==options.origin || approved.username || approved.password || (approved.protocol!=="https:" && !(approved.protocol==="http:" && ["127.0.0.1","localhost","[::1]"].includes(approved.hostname))))throw new Error("Hosted mode requires an approved HTTPS or loopback origin");
   if(options.port!==undefined && (!Number.isSafeInteger(options.port)||options.port<0||options.port>65535))throw new Error("Invalid hosted port");
+  const tls=await loadHostedTls(approved,options.tlsCert,options.tlsKey);
   if(!(await stat(join(options.webDirectory,"team.html"))).isFile())throw new Error("Built Team assets are required");
   if(!options.dataDirectory.trim())throw new Error("A dedicated hosted data directory is required");
   const directory=resolve(options.dataDirectory);
@@ -162,7 +191,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
     };
     await reconcile();await host.restore();
     server=await createHostedServer({service,auth,membership:new TeamMembership(auth),sharedExecution:sharing,agentActions:actions,origin:options.origin,
-      webDirectory:options.webDirectory,host:options.host,port:options.port,afterSetup:async()=>{await reconcile();}});
+      webDirectory:options.webDirectory,host:options.host,port:options.port,tls,afterSetup:async()=>{await reconcile();}});
     const setupUrl=!(await privateStore.teamAuth.bootstrap())?.complete?`${options.origin}/team/setup#setup=${(await auth.issueSetupProof()).token}`:undefined;
     emit({category:"hosted",outcome:"ready"});
     return {

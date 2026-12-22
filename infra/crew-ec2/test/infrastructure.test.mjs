@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as pulumi from "@pulumi/pulumi";
 
-test("the actual foundation graph retains state, isolates administration and waits for boot dependencies", async () => {
+test("the private foundation graph retains state, closes inbound ports and waits for boot dependencies", async () => {
   const resources = [], options = new Map();
   pulumi.runtime.setMocks({
     newResource(args) {
@@ -16,7 +16,7 @@ test("the actual foundation graph retains state, isolates administration and wai
   await pulumi.runtime.runInPulumiStack(async () => {
     pulumi.runtime.registerStackTransformation(args => { options.set(args.name, args.opts); return undefined; });
     const { createCrewInfrastructure } = await import("../infrastructure.ts");
-    outputs = createCrewInfrastructure({ accountId: "123456789012", region: "us-east-1", availabilityZone: "us-east-1a", amiId: "ami-0123456789abcdef0", instanceType: "t3a.xlarge", dataVolumeGiB: 100 }, "foundation");
+    outputs = createCrewInfrastructure({ webAccess: "private", accountId: "123456789012", region: "us-east-1", availabilityZone: "us-east-1a", amiId: "ami-0123456789abcdef0", instanceType: "t3a.xlarge", dataVolumeGiB: 100 }, "foundation");
     await pulumi.output(outputs).promise();
   });
   const byName = name => { const result = resources.find(resource => resource.name === name); assert.ok(result, name); return result.inputs; };
@@ -54,5 +54,5 @@ test("the actual foundation graph retains state, isolates administration and wai
   assert.equal(byName("CrewSsmAccess").policyArn, "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore");
   const trust = JSON.parse(byName("CrewInstanceRole").assumeRolePolicy);
   assert.deepEqual(trust.Statement[0].Principal, { Service: "ec2.amazonaws.com" });
-  assert.deepEqual(byName("CrewIngress").ingress.map(rule => [rule.protocol, rule.fromPort, rule.toPort]), [["tcp", 80, 80], ["tcp", 443, 443]]);
+  assert.deepEqual(byName("CrewIngress").ingress, []);
 });

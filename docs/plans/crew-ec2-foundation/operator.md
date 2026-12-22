@@ -1,6 +1,6 @@
 # MC30 — SST-managed EC2 foundations
 
-This slice prepares infrastructure for Crew alone. It installs no Crew/Runtime build, harness, web server, application service, email or log collector. TCP 80/443 are reserved for later HTTPS setup but have no application listener. MC31 adds installation/HTTPS; MC32 adds operations; MC33 proves deployed multiplayer. [Delivery map](https://notes.minusculelabs.com/notes/note_01a246aa1d4a756da90e95899424ec33).
+This slice prepares infrastructure for Crew alone. It installs no Crew/Runtime build, harness, web server, application service, email or log collector. The example uses `"webAccess": "private"` and opens no inbound ports. For [direct HTTPS or a public proxy](../crew-install-https/access.md), choose `native` (TCP 8443) or `proxy` (TCP 80 and 443). Omitting this field preserves the earlier public 80/443 rules for existing configurations. Check the rules before applying changes. MC31 adds installation/HTTPS; MC32 adds operations; MC33 proves deployed multiplayer. [Delivery map](https://notes.minusculelabs.com/notes/note_01a246aa1d4a756da90e95899424ec33).
 
 The subsequent [MC31 installation guide](../crew-install-https/operator.md) adds explicit exact-source installation and guarded existing-volume mounting on boot. This does not change MC30's historical no-automount/no-application boundary or establish actual-host acceptance.
 

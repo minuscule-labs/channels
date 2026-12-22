@@ -2,9 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { validateConfig, renderBootstrap, checkUserDataSize } from "../scripts/config.mjs";
+import { validateConfig, renderBootstrap, checkUserDataSize, webPorts } from "../scripts/config.mjs";
 
 const example = JSON.parse(readFileSync(new URL("../config.example.json", import.meta.url), "utf8"));
+test("tunnel deployments require no inbound port and legacy public ports remain explicit", () => {
+  assert.deepEqual(webPorts(validateConfig(example).webAccess), []);
+  assert.deepEqual(webPorts("native"), [8443]);
+  assert.deepEqual(webPorts("proxy"), [80, 443]);
+  assert.deepEqual(webPorts(undefined), [80, 443]);
+  for (const webAccess of [null, "public", 47415]) assert.throws(() => validateConfig({ ...example, webAccess }));
+});
 test("configuration rejects ambiguous targets and shell-bearing input", () => {
   assert.equal(validateConfig(example).dataVolumeGiB, 100);
   for (const delta of [{ accountId: "123" }, { region: "us-east-1; echo secret" }, { availabilityZone: "us-west-2a" }, { amiId: "latest" }, { instanceType: "t4g.xlarge" }, { dataVolumeGiB: 2.5 }, { dataVolumeGiB: 0 }, { providerPassword: "never persist this" }]) assert.throws(() => validateConfig({ ...example, ...delta }));

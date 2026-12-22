@@ -1,8 +1,16 @@
 import { readFileSync } from "node:fs";
 
 const keys = ["accountId", "region", "availabilityZone", "amiId", "instanceType", "dataVolumeGiB"];
+// Preserve the existing public HTTP/HTTPS rules for pre-option configurations.
+export function webPorts(webAccess = "proxy") {
+  if (webAccess === "private") return [];
+  if (webAccess === "native") return [8443];
+  if (webAccess === "proxy") return [80, 443];
+  throw new Error("Choose private, native or proxy web access");
+}
 export function validateConfig(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error("Unexpected Crew infrastructure configuration");
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key) && key !== "webAccess")) throw new Error("Unexpected Crew infrastructure configuration");
+  webPorts(value.webAccess);
   for (const key of keys.filter(key => key !== "dataVolumeGiB")) if (typeof value[key] !== "string") throw new Error(`Missing configuration: ${key}`);
   if (!/^\d{12}$/.test(value.accountId)) throw new Error("Set the expected 12-digit AWS account ID");
   if (!/^[a-z]{2}(?:-[a-z]+)+-\d$/.test(value.region) || !new RegExp(`^${value.region}[a-z]$`).test(value.availabilityZone)) throw new Error("Region and availability zone must match");
