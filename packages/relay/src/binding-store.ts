@@ -1,3 +1,4 @@
+import { MemorySessionMarkers, type SessionMarkerActivation, type SessionMarkerStore } from "./session-markers.ts";
 import type { PendingMessageBatch } from "./message-batches.ts";
 import { createResourceId, type ConversationClient } from "@minu/channels-core";
 import { randomUUID } from "node:crypto";
@@ -128,6 +129,7 @@ export type RuntimeSessionCleanupErrorCategory =
   | "operation_failed";
 
 export interface RuntimeSessionActivation {
+  sessionMarker?: SessionMarkerActivation;
   /** Native delegation declarations are fixed at Runtime session creation. */
   nativeTaskToolVersion?: number;
   origin?: RuntimeSessionHistoryOrigin;
@@ -222,7 +224,7 @@ export interface ConversationWorkingFolder {
   primary: boolean;
 }
 
-export interface RelayBindingStore extends RelayCursorStore {
+export interface RelayBindingStore extends RelayCursorStore, SessionMarkerStore {
   reserveWorkspaceComposition(record: WorkspaceComposition): Promise<WorkspaceComposition>;
   getWorkspaceComposition(owner: string, requestId: string): Promise<WorkspaceComposition | undefined>;
   listWorkspaceCompositions(owner: string): Promise<WorkspaceComposition[]>;
@@ -538,6 +540,11 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
   private readonly conversationWorkingFolders = new Map<string, ConversationWorkingFolder[]>();
   private readonly agentConfigs = new Map<string, WorkspaceAgentConfig>();
   private readonly bindings = new Map<string, ConversationAgentBindingRecord>();
+  private readonly sessionMarkers = new MemorySessionMarkers();
+  putSessionMarker: SessionMarkerStore["putSessionMarker"] = record => this.sessionMarkers.putSessionMarker(record);
+  finishSessionMarker: SessionMarkerStore["finishSessionMarker"] = (id, epoch, finish) => this.sessionMarkers.finishSessionMarker(id, epoch, finish);
+  listSessionMarkers: SessionMarkerStore["listSessionMarkers"] = (id, query) => this.sessionMarkers.listSessionMarkers(id, query);
+  deleteSessionMarkers: SessionMarkerStore["deleteSessionMarkers"] = id => this.sessionMarkers.deleteSessionMarkers(id);
   private readonly sessionHistory = new Map<string, RuntimeSessionHistoryRecord>();
   private runtimeOwnerId: string | undefined;
   private readonly cursors = new Map<string, number>();
@@ -729,6 +736,7 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
     );
     if (sessionOwner) throw new Error("Runtime session is already bound");
     this.assertManagedSessionReusable(binding);
+    if (activation?.sessionMarker) this.sessionMarkers.activate(activation.sessionMarker, binding, activation.conversationSequence ?? 0);
     this.bindings.set(binding.id, copyBinding(binding));
     this.createSessionActivation(binding, activation);
     return copyBinding(binding);
@@ -991,6 +999,8 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
       runtimeSessionId,
       runtimeOwnerId,
     });
+    if (activation?.sessionMarker) this.sessionMarkers.activate(activation.sessionMarker,
+      { ...binding, generation: expectedGeneration + 1 }, activation.conversationSequence ?? 0);
     this.retireSessionActivation(binding, updatedAt, "replaced");
     binding.runtimeAdapter = runtimeAdapter;
     binding.runtimeSessionId = runtimeSessionId;
@@ -1368,6 +1378,7 @@ export class LocalRelayDirectory {
   }
 
   async bindAgent(input: {
+    sessionMarker?: SessionMarkerActivation;
     nativeTaskToolVersion?: number;
     conversationId: string;
     agentIdentityId: string;
@@ -1421,10 +1432,12 @@ export class LocalRelayDirectory {
       contextMode: input.contextMode,
       authoredContext: input.authoredContext,
       nativeTaskToolVersion: input.nativeTaskToolVersion,
+      sessionMarker: input.sessionMarker,
     });
   }
 
   async replaceSession(input: {
+    sessionMarker?: SessionMarkerActivation;
     nativeTaskToolVersion?: number;
     bindingId: string;
     expectedGeneration: number;
@@ -1450,6 +1463,7 @@ export class LocalRelayDirectory {
         contextMode: input.contextMode,
         authoredContext: input.authoredContext,
         nativeTaskToolVersion: input.nativeTaskToolVersion,
+      sessionMarker: input.sessionMarker,
       },
       input.recoveryLeaseOwner,
     );
@@ -1490,6 +1504,8 @@ export interface RestoreConversationBindingsOptions {
   leaseDurationMs?: number;
   statusTimeoutMs?: number;
   resumeTimeoutMs?: number;
+  /** Best-effort observation after durable wake transitions; never lifecycle authority. */
+  onWakeTransition?(binding: Pick<ConversationAgentBindingRecord, "workspaceId" | "conversationId" | "agentIdentityId" | "state">, phase: "requested" | "succeeded" | "failed"): void;
   now?: () => Date;
 }
 
@@ -1886,7 +1902,7 @@ export async function restoreConversationBindings(
             leased.lastVerifiedAt,
             now().toISOString(),
             "waking",
-            { wakeRequestedAt: null },
+            { sleptAt: null, wakeRequestedAt: null },
           );
           if (!sleeping) {
             outcomes.set(leased.id, "runtime_uncertain");
@@ -1933,7 +1949,7 @@ export async function restoreConversationBindings(
         leased.lastVerifiedAt,
         verifiedAt,
         "waking",
-        { wakeRequestedAt: null },
+        { sleptAt: null, wakeRequestedAt: null },
       );
       if (!sleeping) {
         outcomes.set(leased.id, "runtime_uncertain");
@@ -2032,9 +2048,15 @@ export async function restoreConversationBindings(
           latest.lastVerifiedAt,
           requestedAt,
           latest.state,
-          { wakeRequestedAt: latest.wakeRequestedAt ?? requestedAt },
+          // A prior suspend no longer proves the session is asleep once wake starts.
+          { sleptAt: null, wakeRequestedAt: latest.wakeRequestedAt ?? requestedAt },
         );
         if (!waking) throw new Error("Managed binding lease changed before wake");
+        const notify = (record: ConversationAgentBindingRecord, phase: "requested" | "succeeded" | "failed") => {
+          try { options.onWakeTransition?.({ workspaceId: record.workspaceId, conversationId: record.conversationId,
+            agentIdentityId: record.agentIdentityId, state: record.state }, phase); } catch { /* Observation cannot affect delivery. */ }
+        };
+        notify(waking, "requested");
         try {
           const owned = await withRuntimeTimeout(
             getManagedRuntimeSession(runtime, latest.runtimeSessionId, ownerId, statusTimeoutMs),
@@ -2054,6 +2076,7 @@ export async function restoreConversationBindings(
               { wakeRequestedAt: null, managedSessionMissingAt: verifiedAt },
             );
             if (!offline) throw new Error("Managed binding lease changed during missing-session recovery");
+            notify(offline, "failed");
             return "missing";
           }
           if (owned.state === "unavailable") {
@@ -2089,8 +2112,9 @@ export async function restoreConversationBindings(
             { lastActiveAt: verifiedAt, wakeRequestedAt: null },
           );
           if (!awake) throw new Error("Managed binding lease changed during wake");
+          notify(awake, "succeeded");
         } catch (error) {
-          await options.store.updateBindingState(
+          const sleeping = await options.store.updateBindingState(
             latest.id,
             latest.generation,
             options.leaseOwner,
@@ -2098,8 +2122,9 @@ export async function restoreConversationBindings(
             latest.lastVerifiedAt,
             now().toISOString(),
             "waking",
-            { wakeRequestedAt: null },
+            { sleptAt: null, wakeRequestedAt: null },
           ).catch(() => undefined);
+          if (sleeping) notify(sleeping, "failed");
           throw error;
         }
       } : undefined,

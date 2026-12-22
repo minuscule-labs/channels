@@ -1,4 +1,6 @@
-import type { LocalTurnFailureNotice } from "@minu/channels-control/contracts";
+import { SessionMarkerRow } from "./session-marker";
+import { groupSessionMarkers, type SessionMarkerGroup } from "../lib/session-markers";
+import type { SessionMarker, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import { hasChannelMentionCollision } from "@minu/channels-core/mentions";
 import { AlertCircle, ChevronDown, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
@@ -312,6 +314,8 @@ export function ConversationTimeline({
   participants,
   attributionParticipants = participants,
   turnFailureNotices = [],
+  sessionMarkers = [],
+  conversationId = messages[0]?.conversationId ?? "",
   canOpenIssueDetails = false,
   onViewIssueDetails,
   threads = [],
@@ -336,10 +340,13 @@ export function ConversationTimeline({
   participants: Participant[];
   attributionParticipants?: Participant[];
   turnFailureNotices?: LocalTurnFailureNotice[];
+  sessionMarkers?: readonly SessionMarker[];
+  conversationId?: string;
   canOpenIssueDetails?: boolean;
   onViewIssueDetails?(identityId: string, trigger: HTMLButtonElement, notice: LocalTurnFailureNotice): void;
 }) {
   const rows = useMemo(() => projectTimeline(messages), [messages]);
+  const sessionGroups = useMemo(() => groupSessionMarkers(conversationId, messages, sessionMarkers), [conversationId, messages, sessionMarkers]);
   const threadsByRoot = useMemo(() => {
     const byRoot = new Map<string, ConversationThread[]>();
     for (const thread of threads) {
@@ -362,12 +369,15 @@ export function ConversationTimeline({
   const timelineItems = useMemo(() => {
     const items: Array<
       | { kind: "row"; row: TimelineRow }
+      | { kind: "session"; group: SessionMarkerGroup }
       | { kind: "issue"; notice: LocalTurnFailureNotice }
       | { kind: "issue-group"; messageId: string; notices: LocalTurnFailureNotice[] }
     > = [];
+    for (const group of sessionGroups) if (group.afterSequence === 0) items.push({ kind: "session", group });
     for (const row of rows) {
       items.push({ kind: "row", row });
       if (row.kind !== "message") continue;
+      for (const group of sessionGroups) if (group.afterSequence === row.message.sequence) items.push({ kind: "session", group });
       const group = noticesByTrigger.get(row.message.sequence);
       if (!group?.length) continue;
       items.push(group.length === 1
@@ -375,9 +385,9 @@ export function ConversationTimeline({
         : { kind: "issue-group", messageId: row.message.id, notices: group });
     }
     return items;
-  }, [noticesByTrigger, rows]);
+  }, [noticesByTrigger, rows, sessionGroups]);
 
-  const hasNotices = noticesByTrigger.size > 0;
+  const hasNotices = noticesByTrigger.size > 0 || sessionGroups.length > 0;
   if (hideEmptyState && !rows.length && !hasNotices) return null;
   if (!rows.length && !hasNotices) {
     return (
@@ -398,6 +408,7 @@ export function ConversationTimeline({
           threads={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
           threadUnread={threadUnread}
           onOpenThread={onOpenThread} onCopy={onCopy} onStartFocusedTask={onStartFocusedTask} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />
+        : item.kind === "session" ? <SessionMarkerRow key={`session:${item.group.id}`} group={item.group} participants={attributionParticipants} />
         : item.kind === "issue" ? <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}
           notice={item.notice}

@@ -32,6 +32,7 @@ export function ParticipantSessionActionsMenu({
   refreshing = false,
   diagnosticsHref,
   hasError = false,
+  offerRecovery = false,
   trigger,
 }: {
   participantName: string;
@@ -56,6 +57,7 @@ export function ParticipantSessionActionsMenu({
   refreshing?: boolean;
   diagnosticsHref?: string;
   hasError?: boolean;
+  offerRecovery?: boolean;
   trigger?: ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -206,6 +208,15 @@ export function ParticipantSessionActionsMenu({
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
+      {offerRecovery && hasNewSession ? (
+        <button type="button" className="mt-1 ml-10 text-left text-xs underline" disabled={blocked}
+          onClick={() => {
+            if (canStart && onStart) invoke(() => onStart("with_context"));
+            else if (canReplace && onReplace) requestConfirmation("replace");
+          }}>
+          {canStart ? "Start agent" : "New session with context"}
+        </button>
+      ) : null}
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content
@@ -253,7 +264,7 @@ export function ParticipantSessionActionsMenu({
                   ? "border-[var(--border)] text-[var(--text)] hover:bg-[var(--hover)]"
                   : "border-[var(--danger)] text-[var(--danger)] hover:bg-[var(--danger)]/10"
               }`}
-              disabled={blocked}
+              disabled={blocked || (confirmedAction === "replace" && !(canReplace && onReplace))}
               onClick={() => void confirm()}
             >
               {pending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null}

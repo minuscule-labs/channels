@@ -5,7 +5,10 @@ const json=async(response:Response)=>{assert.ok(response.ok,`${response.status}:
 test("rich app facade derives private reads and safe folder/lifecycle settings from the real account",async t=>{
   const f=await hostedFixture(t),workspace=f.owner.value.workspace.id;
   assert.equal((await json(await f.call("/api/crew/session"))).identityId,f.ownerId);
-  assert.equal((await json(await f.call("/api/crew/capabilities"))).features.conversationWorkingFolders,false);
+  const features=(await json(await f.call("/api/crew/capabilities"))).features;
+  assert.equal(features.conversationWorkingFolders,false);
+  for(const feature of ["agentBulkReplace","agentBulkFresh","sessionLifecycleMarkers"]) assert.equal(Boolean(features[feature]),false,feature);
+  assert.equal((await f.call(`${f.api}/session-markers?fromSequence=0&throughSequence=1`)).status,404);
   assert.equal((await json(await f.call(`/api/crew/workspaces/${workspace}`))).workspace.status,"active");
   assert.ok((await json(await f.call(`/api/crew/workspaces/${workspace}/members`))).members.some((item:any)=>item.identityId===f.ownerId));
   const identities=(await json(await f.call("/api/crew/identities"))).identities;assert.ok(identities.some((item:any)=>item.id===f.ownerId));assert.ok(identities.every((item:any)=>!("publicProfile"in item)));

@@ -41,6 +41,43 @@ describe("browser shared event subscription", () => {
     expect(worker.sent.at(-1)).toEqual({ type: "close" });
   });
 
+  it("keeps hidden panes subscribed only for the identity with permitted desktop alerts", async () => {
+    vi.useFakeTimers();
+    const storage = new Map<string, string>();
+    const win = Object.assign(new EventTarget(), { isSecureContext: true, localStorage: { getItem: (key: string) => storage.get(key) ?? null } });
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("navigator", { locks: {} });
+    const notifications = { permission: "granted" };
+    vi.stubGlobal("Notification", notifications);
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "hidden" }));
+    vi.stubGlobal("SharedWorker", WorkerMock);
+    const controller = new AbortController();
+    storage.set("minu-channels:desktop:other", "all");
+    const pending = sharedConversationEvents("owner", ["thread"], {
+      signal: controller.signal, onReady: vi.fn(), parentId: "parent",
+    })[Symbol.asyncIterator]().next();
+    const worker = WorkerMock.instances[0]!;
+    expect(worker.sent.at(-1)).toMatchObject({ mode: "recent" });
+    worker.emit({ type: "ready" });
+    storage.set("minu-channels:desktop:owner", "all");
+    win.dispatchEvent(Object.assign(new Event("storage"), { key: "minu-channels:desktop:owner" }));
+    expect(worker.sent.at(-1)).toMatchObject({ mode: "background", parentId: "parent" });
+    notifications.permission = "denied";
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(worker.sent.slice(2)).toMatchObject([{ mode: "recent" }, { type: "ping" }, { type: "ping" }]);
+    notifications.permission = "granted";
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(worker.sent.at(-2)).toMatchObject({ mode: "background" });
+    storage.set("minu-channels:desktop:owner", "off");
+    win.dispatchEvent(new Event("minu-desktop-preference"));
+    expect(worker.sent.at(-1)).toMatchObject({ mode: "recent" });
+    controller.abort();
+    await pending;
+    storage.set("minu-channels:desktop:owner", "all");
+    win.dispatchEvent(new Event("minu-desktop-preference"));
+    expect(worker.sent.at(-1)).toEqual({ type: "close" });
+  });
+
   it("polls an overflow view, stops on pause, and reconciles when promoted back to live", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", new EventTarget());

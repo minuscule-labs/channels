@@ -45,8 +45,8 @@ describe("per-person recipient selection", () => {
   });
   it("persists an explicit no-recipient choice and draft overrides across reloads", () => {
     const values = new Map<string, string>();
-    vi.stubGlobal("localStorage", { getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) });
+    vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
     expect(readRecipient("user")).toBeUndefined();
     writeRecipient("user", ""); expect(readRecipient("user")).toBe("");
     writeRecipientOverride("draft", "@alpha old text", ["b"]);

@@ -10,6 +10,8 @@ function agent(state: LocalConversationAgent["state"]): LocalConversationAgent {
 describe("participant Runtime status", () => {
   it.each([
     ["idle", "idle", "Idle"],
+    ["sleeping", "inactive", "Sleeping · wakes on mention"],
+    ["waking", "attention", "Waking…"],
     ["running", "working", "Working · activity unavailable"],
     ["starting", "attention", "Starting…"],
     ["disconnected", "attention", "Disconnected"],
@@ -21,6 +23,14 @@ describe("participant Runtime status", () => {
   ] as const)("maps %s without inferring an error", (state, tone, label) => {
     expect(runtimeStatusTone(agent(state))).toBe(tone);
     expect(runtimeStateLabel(agent(state))).toBe(label);
+  });
+
+  it.each([
+    ["all_messages", "Sleeping · wakes on message"],
+    ["muted", "Sleeping · muted"],
+    ["direct_mentions", "Sleeping · wakes on mention"],
+  ] as const)("uses the configured %s wake policy", (wakePolicy, label) => {
+    expect(runtimeStateLabel({ ...agent("sleeping"), wakePolicy })).toBe(label);
   });
 
   it("treats a missing Runtime observation as unverified, not healthy or failed", () => {

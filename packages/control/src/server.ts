@@ -1,3 +1,5 @@
+import { validateSessionMarkerQuery, type SessionMarkerQuery } from "@minu/channels-relay";
+import type { LocalConversationSessionMarkers } from "./contracts.ts";
 import { handleSurfaceHttp, type WorkSurfaceHost } from "./browser-http.ts";
 import { createSurfaceSockets } from "./terminal-websocket.ts";
 import { AGENT_THREAD_CREATE_PATH, type AgentThreadCreates } from "./agent-threads.ts";
@@ -137,6 +139,8 @@ export interface LocalControlBindingRecord {
   state: "connected" | "sleeping" | "waking" | "offline" | "replacing" | "stopping" | "paused" | "disabled";
   wakePolicy: LocalWakePolicy;
   lastVerifiedAt?: string;
+  sleptAt?: string;
+  wakeRequestedAt?: string;
 }
 
 export interface LocalControlBindingDirectory {
@@ -229,6 +233,7 @@ export interface LocalControlAgentLifecyclePort {
     agentIdentityId: string,
     actorIdentityId: string,
   ): Promise<void>;
+  listConversationSessionMarkers?(conversationId: string, actorIdentityId: string, query: SessionMarkerQuery): Promise<LocalConversationSessionMarkers>;
   listConversationTurnFailures?(
     conversationId: string,
     actorIdentityId: string,
@@ -515,9 +520,9 @@ export class LocalControlService {
         const agents = (await Promise.all(scopeIds.map(async (id) =>
           (await this.listConversationAgents(id)).agents.map((agent) => ({ ...agent, scopeId: id })),
         ))).flat();
-        const unsafeAgents = agents.filter(({ state }) => !["unbound", "disabled", "stopped", "idle"].includes(state));
+        const unsafeAgents = agents.filter(({ state }) => !["unbound", "disabled", "stopped", "idle", "sleeping"].includes(state));
         if (unsafeAgents.length > 0 || agents.some((agent) => {
-          if (agent.state !== "idle" || this.options.lifecycle?.isAttached?.(agent.scopeId, agent.identityId) !== true) return false;
+          if ((agent.state !== "idle" && agent.state !== "sleeping") || this.options.lifecycle?.isAttached?.(agent.scopeId, agent.identityId) !== true) return false;
           const work = this.options.lifecycle.agentWorkSnapshot?.(agent.scopeId, agent.identityId);
           return !work || work.activeTurns !== 0 || work.queuedTurns !== 0 || !work.queuedTurnsExact;
         })) {
@@ -527,7 +532,7 @@ export class LocalControlService {
             "unavailable",
           );
         }
-        for (const agent of agents.filter(({ state }) => state === "idle")) {
+        for (const agent of agents.filter(({ state }) => state === "idle" || state === "sleeping")) {
           if (!this.options.lifecycle) {
             throw new LocalConfigurationRequestError("Managed agent control is unavailable", 409, "unavailable");
           }
@@ -587,6 +592,7 @@ export class LocalControlService {
         agentBulkStop: Boolean(this.options.lifecycle?.available && this.options.lifecycle.stopAllConversationAgents),
         agentBulkReplace: Boolean(this.options.lifecycle?.available && this.options.lifecycle.replaceAllConversationAgents),
         agentBulkFresh: Boolean(this.options.lifecycle?.available && this.options.lifecycle.replaceAllConversationAgents),
+        sessionLifecycleMarkers: Boolean(this.options.lifecycle?.listConversationSessionMarkers),
         steer: false,
         interrupt: Boolean(this.options.lifecycle?.available),
         reconnect: Boolean(this.options.lifecycle?.available && this.options.lifecycle.reconnectConversationAgent),
@@ -1071,6 +1077,11 @@ export class LocalControlService {
     return this.conversationAgent(conversationId, identityId);
   }
 
+  async listConversationSessionMarkers(conversationId: string, actorIdentityId: string, query: SessionMarkerQuery): Promise<LocalConversationSessionMarkers> {
+    if (!this.options.lifecycle?.listConversationSessionMarkers) throw new LocalConfigurationRequestError("Session updates unavailable", 404, "unavailable");
+    return this.options.lifecycle.listConversationSessionMarkers(conversationId, actorIdentityId, query);
+  }
+
   async listConversationTurnFailures(
     conversationId: string,
     actorIdentityId: string,
@@ -1346,15 +1357,22 @@ export class LocalControlService {
         },
       };
     }
-    if (binding.state === "replacing" || binding.state === "waking") {
+    if (binding.state === "replacing") {
       return { ...base, ...details, state: "uncertain", capabilities: disabledCapabilities };
+    }
+    if (binding.state === "waking") {
+      const attached = this.options.lifecycle?.isAttached?.(conversation.id, identityId) === true;
+      const work = this.options.lifecycle?.agentWorkSnapshot?.(conversation.id, identityId);
+      return { ...base, ...details,
+        state: attached && binding.wakeRequestedAt && work && !work.stopRequested ? "waking" : "uncertain",
+        capabilities: disabledCapabilities };
     }
     if (binding.state === "sleeping") {
       if (this.options.lifecycle?.isAttached?.(conversation.id, identityId) !== true) {
         return { ...base, ...details, state: "uncertain", capabilities: disabledCapabilities };
       }
       const work = this.options.lifecycle.agentWorkSnapshot?.(conversation.id, identityId);
-      if (!work || work.activeTurns !== 0 || work.queuedTurns !== 0 || !work.queuedTurnsExact) {
+      if (!binding.sleptAt || !work || work.stopRequested || work.activeTurns !== 0 || work.queuedTurns !== 0 || !work.queuedTurnsExact) {
         return {
           ...base,
           ...details,
@@ -1372,7 +1390,7 @@ export class LocalControlService {
       return {
         ...base,
         ...details,
-        state: "idle",
+        state: "sleeping",
         diagnostics: {
           connection: "connected",
           queuedTurns: 0,
@@ -1979,6 +1997,30 @@ export async function createLocalControlHttpServer(
         if (!fresh || fresh.scope !== browserSession.scope || fresh.identityId !== browserSession.identityId) {
           json(response, 401, { error: "Local browser session required" }, origin);
           return;
+        }
+        json(response, 200, value, origin);
+        return;
+      }
+      const sessionMarkersMatch = path.match(/^\/local\/conversations\/([^/]+)\/session-markers$/);
+      if (sessionMarkersMatch && browserSession && request.method === "GET") {
+        let query: SessionMarkerQuery;
+        try {
+          const number = (key: string, fallback: number) => {
+            const value = url.searchParams.get(key);
+            return value === null ? fallback : /^\d{1,16}$/.test(value) ? Number(value) : NaN;
+          };
+          if ([...url.searchParams.keys()].some(key => !["fromSequence", "throughSequence", "limit", "cursor"].includes(key)
+            || url.searchParams.getAll(key).length > 1)) throw new Error();
+          const cursor = url.searchParams.get("cursor");
+          if (cursor !== null && (cursor.length === 0 || cursor.length > 256)) throw new Error();
+          query = { fromSequence: number("fromSequence", 0), throughSequence: number("throughSequence", Number.MAX_SAFE_INTEGER),
+            limit: number("limit", 100), before: cursor ? JSON.parse(cursor) : undefined };
+          validateSessionMarkerQuery(query);
+        } catch { json(response, 400, { error: "Invalid session update window" }, origin); return; }
+        const value = await options.service.listConversationSessionMarkers(decodeURIComponent(sessionMarkersMatch[1]!), browserSession.identityId, query);
+        const fresh = options.browserSessions?.authenticate(request.headers.cookie);
+        if (!fresh || fresh.scope !== browserSession.scope || fresh.identityId !== browserSession.identityId) {
+          json(response, 401, { error: "Local browser session required" }, origin); return;
         }
         json(response, 200, value, origin);
         return;

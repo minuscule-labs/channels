@@ -1,5 +1,5 @@
 export * from "./team-auth-schema.ts";
-import type { PendingMessageBatch } from "@minu/channels-relay";
+import type { SessionMarkerRecord, PendingMessageBatch } from "@minu/channels-relay";
 import { sql } from "drizzle-orm";
 import type { AgentCredentialRecord } from "./agent-credentials.ts";
 import type { WorkspaceComposition, WorkspaceAgentConfig, AccountLibraryItem, AuthoredInvocationTarget } from "@minu/channels-relay";
@@ -205,6 +205,8 @@ export const turnFailureDiagnostics = sqliteTable("turn_failure_diagnostics", {
       "runtime_request_timeout",
       "runtime_offline",
       "runtime_rejected",
+      "claude_skills_unavailable",
+      "claude_skill_discovery_failed",
       "response_delivery_failed",
       "unknown",
     ],
@@ -218,6 +220,8 @@ export const turnFailureDiagnostics = sqliteTable("turn_failure_diagnostics", {
       "retry_request",
       "reconnect_agent",
       "open_runtime_diagnostic",
+      "review_agent_skills",
+      "retry_skill_discovery",
       "check_connection_and_retry",
     ],
   }).notNull(),
@@ -361,6 +365,15 @@ export const pendingMessageBatches = sqliteTable("pending_message_batches", {
   scope: text("scope").notNull(),
   definition: text("definition", { mode: "json" }).$type<PendingMessageBatch>().notNull(),
 }, table => [primaryKey({ columns: [table.conversationId, table.participantId, table.scope] })]);
+
+/** Canonical lifecycle projection; not part of public messages or diagnostic retention. */
+export const sessionLifecycleMarkers = sqliteTable("session_lifecycle_markers", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull(),
+  afterSequence: integer("after_sequence").notNull(),
+  requestedAt: text("requested_at").notNull(),
+  definition: text("definition", { mode: "json" }).$type<SessionMarkerRecord>().notNull(),
+}, table => [index("session_lifecycle_markers_window_idx").on(table.conversationId, table.afterSequence, table.requestedAt, table.id)]);
 
 // Account authority lives in private Relay state, separately from public identities and credentials.
 export const serviceIdentity = sqliteTable("service_identity", {

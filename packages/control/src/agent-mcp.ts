@@ -24,7 +24,7 @@ const snapshotSchema = z.strictObject({
     displayName: z.string().max(200).optional(), type: z.enum(["human", "agent", "service"]),
     membershipStatus: z.enum(["active", "disabled"]),
     runtime: z.strictObject({
-      state: z.enum(["unbound", "starting", "idle", "running", "disconnected", "offline", "stopped", "disabled", "uncertain"]),
+      state: z.enum(["unbound", "starting", "idle", "sleeping", "waking", "running", "disconnected", "offline", "stopped", "disabled", "uncertain"]),
       lastVerifiedAt: z.iso.datetime().optional(),
     }).optional(),
   })).max(AGENT_INSPECTION_BOUNDS.participants),

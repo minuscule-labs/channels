@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { createLocalProductApp } from "../src/local.ts";
 import { ConversationClient } from "@minu/channels-core";
 
-const { snapshotDevelopmentData } = await import(pathToFileURL(resolve("scripts/snapshot-dev-data.mjs")).href);
+const snapshotScript = resolve("scripts/snapshot-dev-data.mjs");
+const { snapshotDevelopmentData } = await import(pathToFileURL(snapshotScript).href);
 
 test("online preview snapshot includes committed WAL, refuses overwrite and excludes credentials and runtime files", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "channels-preview-copy-")));
@@ -54,7 +57,9 @@ test("copied app runs beside source with no Runtime access, and refuses accident
     conversationsPort: 0, controlPort: 0, runtimeAdapter: "pi", runtime: { async status() { return "offline"; } } });
   let preview;
   try {
-    await snapshotDevelopmentData({ source, destination });
+    // Match dev:snapshot. Keep node:sqlite in a separate process so closing its
+    // connections cannot release the live libSQL app's process-scoped WAL locks.
+    await promisify(execFile)(process.execPath, [snapshotScript, "--source", source, "--destination", destination]);
     const runtime = new Proxy({}, { get() { throw new Error("Preview touched a real Runtime adapter"); } }) as never;
     await assert.rejects(createLocalProductApp({ dataDirectory: source, uiPreview: true, runtimeAdapter: "pi", runtime }), /requires data created/);
     await assert.rejects(createLocalProductApp({ dataDirectory: destination, runtimeAdapter: "pi", runtime }), /must be opened with pnpm dev:preview/);

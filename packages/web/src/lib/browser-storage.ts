@@ -37,7 +37,7 @@ export function optionalStorage(resolve: () => Pick<Storage, "getItem" | "setIte
   };
 }
 
-export const optionalLocalStorage = optionalStorage(() => globalThis.localStorage, privateStorageKey);
+export const optionalLocalStorage = optionalStorage(() => typeof window === "undefined" ? undefined : window.localStorage, privateStorageKey);
 export const optionalSessionStorage = optionalStorage(() => globalThis.sessionStorage, privateStorageKey);
 
 /** Parses stored JSON and accepts it only when `accept` returns a value; otherwise `fallback`. */

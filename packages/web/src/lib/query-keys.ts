@@ -34,6 +34,7 @@ export const queryKeys = {
   /** Prefixes covering every viewer/participant variant, for invalidation only. */
   steeringEligibilityAll: (conversationId: string) => ["local", "conversation", conversationId, "steering-eligibility"] as const,
   messageDeliveriesAll: (conversationId: string) => ["local", "conversation", conversationId, "message-deliveries"] as const,
+  localSessionMarkers: (conversationId: string, identityId?: string) => ["local", "conversation", conversationId, "session-markers", identityId] as const,
   localConversationTurnFailures: (conversationId: string, identityId?: string) => ["local", "conversation", conversationId, "turn-failures", identityId] as const,
   localConversationLifecycle: (conversationId: string) => ["local", "conversation", conversationId, "lifecycle"] as const,
   conversationWorkingFolders: (conversationId: string) => ["local", "conversation", conversationId, "working-folders"] as const,

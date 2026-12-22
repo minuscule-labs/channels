@@ -422,6 +422,7 @@ export interface LocalControlCapabilities {
     agentBulkStop: boolean;
     agentBulkReplace?: boolean;
     agentBulkFresh?: boolean;
+    sessionLifecycleMarkers?: boolean;
     steer: boolean;
     interrupt: boolean;
     reconnect: boolean;
@@ -434,6 +435,8 @@ export type LocalConversationAgentState =
   | "unbound"
   | "starting"
   | "idle"
+  | "sleeping"
+  | "waking"
   | "running"
   | "disconnected"
   | "offline"
@@ -682,13 +685,13 @@ export interface LocalTurnFailureDiagnostic {
     identityId: string;
     displayLabel: string;
   };
-  causeCategory: "turn_timeout" | "runtime_request_timeout" | "runtime_offline" | "runtime_rejected" | "response_delivery_failed" | "unknown";
+  causeCategory: "turn_timeout" | "runtime_request_timeout" | "runtime_offline" | "runtime_rejected" | "claude_skills_unavailable" | "claude_skill_discovery_failed" | "response_delivery_failed" | "unknown";
   failedAt: string;
   elapsedMs: number;
   attemptCount: number;
   deliveryOutcome: "pending" | "delivered" | "delivery_rejected" | "delivery_timed_out" | "cursor_commit_failed";
   remediation: {
-    code: "retry_or_start_new_session" | "retry_request" | "reconnect_agent" | "open_runtime_diagnostic" | "check_connection_and_retry";
+    code: "retry_or_start_new_session" | "retry_request" | "reconnect_agent" | "open_runtime_diagnostic" | "review_agent_skills" | "retry_skill_discovery" | "check_connection_and_retry";
     label: string;
   };
 }
@@ -727,3 +730,13 @@ export interface LocalBulkAgentLifecycleResponse {
 /** Private execution-host resource metadata; never public Conversation content. */
 export interface LocalSurfaceLease { epoch: number; token: string; actor: { kind: "human" | "agent"; id: string; generation?: number }; expiresAt: number }
 export interface LocalManagedBrowser { id: string; workspaceId: string; conversationId: string; host: "local"; state: "running" | "closed"; url: string; title: string; width: number; height: number; canGoBack: boolean; canGoForward: boolean; inputEpoch: number }
+
+/** Member-safe recorded transitions, separate from messages and privileged diagnostics. */
+export type { SessionMarker } from "@minu/channels-relay";
+export interface LocalConversationSessionMarkers {
+  protocolVersion: typeof LOCAL_CONTROL_PROTOCOL_VERSION;
+  conversationId: string;
+  markers: import("@minu/channels-relay").SessionMarker[];
+  nextCursor?: string;
+  coverage: { explicitActions: true; automaticTransitions: false; compaction: false; retentionLimit: number };
+}

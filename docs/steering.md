@@ -21,6 +21,8 @@ The server issues an opaque target token for the reviewed turn. It reauthorizes 
 
 Each submission has a stable request id and durable receipt. After a lost response the client looks up that receipt. Reusing the same id cannot dispatch another Runtime call; using it with a different payload conflicts. A process restart or unresolved dispatch claim does not make replay safe.
 
+Successful steering is confirmed by the message's compact Accepted by Runtime status. The composer and message body do not repeat a success notice or explanatory helper text. Failures and unconfirmed outcomes retain their feedback and recovery actions.
+
 Steering is not an emergency stop. An in-flight tool may finish, and completed external side effects are not undone. Existing Start/Stop controls keep their separate meaning.
 
 ## Pending message actions

@@ -21,7 +21,8 @@ function agent(id: string, type: "agent" | "service" = "agent"): Participant {
 }
 function binding(id: string, state: LocalControlBindingRecord["state"] = "connected"): LocalControlBindingRecord {
   return { agentIdentityId: id, runtimeAdapter: "runtime-private-adapter", runtimeSessionId: `private-session-${id}`,
-    runtimeOwnerId: "private-owner", state, wakePolicy: "mentions", lastVerifiedAt: verifiedAt };
+    runtimeOwnerId: "private-owner", state, wakePolicy: "mentions", lastVerifiedAt: verifiedAt,
+    ...(state === "sleeping" ? { sleptAt: verifiedAt } : state === "waking" ? { wakeRequestedAt: verifiedAt } : {}) };
 }
 function fixture(participants: Participant[], records: LocalControlBindingRecord[] = [], runtimes: Record<string, LocalControlRuntimePort> = {},
   lifecycle?: LocalControlAgentLifecyclePort) {
@@ -52,7 +53,7 @@ function unavailable(error: unknown) {
   return error instanceof AgentCredentialError && error.status === 503 && error.code === "inspection_unavailable";
 }
 
-test("status inspection reuses all nine UI states, services and membership semantics without capability/lifecycle I/O", async () => {
+test("status inspection reuses all UI states, services and membership semantics without capability/lifecycle I/O", async () => {
   let capabilityCalls = 0;
   let sideEffects = 0;
   const forbidden = async () => { sideEffects++; throw new Error("must not mutate"); };
@@ -63,10 +64,10 @@ test("status inspection reuses all nine UI states, services and membership seman
     agentWorkSnapshot: () => ({ activeTurns: 0, queuedTurns: 0, queuedTurnsExact: true }),
     activity: (_conversation, id) => id === "activity" ? { phase: "responding", triggerMessageId: "private-trigger",
       triggerSequence: 9, startedAt: verifiedAt, queuedTurns: 0, queuedTurnsExact: true } : undefined };
-  const ids = ["running", "idle", "unbound", "starting", "stopped", "disabled", "disconnected", "offline", "uncertain", "activity"];
+  const ids = ["running", "idle", "sleeping", "waking", "unbound", "starting", "stopped", "disabled", "disconnected", "offline", "uncertain", "activity"];
   const participants: Participant[] = [{ id: "human", handle: "human", type: "human" }, ...ids.map(id => agent(id)),
     { ...agent("membership-disabled"), status: "disabled" }, agent("service", "service")];
-  const records = ids.filter(id => id !== "unbound").map(id => binding(id, id === "stopped" ? "paused" : id === "disabled" ? "disabled" : "connected"));
+  const records = ids.filter(id => id !== "unbound").map(id => binding(id, id === "stopped" ? "paused" : id === "disabled" ? "disabled" : id === "sleeping" ? "sleeping" : id === "waking" ? "waking" : "connected"));
   records.push(binding("membership-disabled"), binding("service"), binding("removed-agent"));
   const runtime: LocalControlRuntimePort = {
     async status(sessionId) {

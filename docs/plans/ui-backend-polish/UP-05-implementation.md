@@ -1,0 +1,11 @@
+# UP-05: bulk participant session UI
+
+Implemented by Codex on `codex/bulk-session-actions-ui`, base `f7f6fbc` (2026-12-11). Uses UP-04's merged backend contract. Opus was not available through this session's agent tools. Source is ready for review; independent acceptance and required CI remain outstanding.
+
+The Participants menu now offers **Fresh sessions** and **New sessions with context** when advertised. A single confirmation lists current eligible agents/services and known exclusions, explains discarded pending work and context scope, and submits one existing bulk action. Humans and disabled membership are excluded from execution. The host still validates configuration, capabilities, membership, busy state and binding generation per target.
+
+Pending inspection and partial results retain the exact mode. Explicit failed-target retry uses replacement for a bound/paused session and matching-mode start for an unbound target. Successful, skipped and unconfirmed targets do not get retry actions. Results remain visible through individual retries; request identity prevents stale successes or another tab's bulk action from relabeling those results. The existing GET-only reconciliation handles lost acceptance. A whole-group replacement stays blocked in the current browser view while any observed target outcome remains unknown; safe failed-target retries and inspection remain available.
+
+Changed application files: `packages/web/src/lib/bulk-agent-actions.ts` (new), `lib/agent-actions.ts`, `lib/agent-diagnostics.ts`, `components/participant-actions-menu.tsx`, `member-roster.tsx`, and `conversation-page.tsx`. Focused helper/receipt tests and participant-sidebar browser cases cover the new behavior; one existing feedback locator now uses its participant-specific Retry accessible name. No backend, Runtime, API, migration or dependency changes.
+
+Verification, corrections and limits are recorded in the [execution checklist](../bulk-session-actions-ui/plan.md). The desktop/mobile confirmations were visually reviewed. Full CI and real-provider/installed-app acceptance have not been run; no live session was changed. Lifecycle markers, compaction observations and automatic handoff remain future slices.

@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+## 0.0.64
+
+See [Restore harness skill defaults](docs/releases/v0.0.64.md).
+
+- Restore Claude Code or Codex defaults directly from a missing-skills warning, or select the current Pi skills. Only the harness selection is saved.
+- Review assigned Conversations after restoring skills. Failed starts can offer a separate, confirmed new session with context. Saving a profile never starts or replaces a session.
+
+## 0.0.63
+
+See [Claude Code skill selection and session recovery](docs/releases/v0.0.63.md).
+
+- Let new Claude Code agents use native skill defaults without saving a fixed list. Existing selections stay unchanged unless you edit them.
+- Distinguish missing selected skills from failed discovery in startup and first-turn diagnostics.
+
+## 0.0.62
+
+See [Desktop notification fixes and message previews](docs/releases/v0.0.62.md).
+
+- Keep open Conversations and threads subscribed past five minutes in hidden tabs when desktop notifications are enabled and permitted. Visible panes retain priority.
+- Show the sender, activity type, Workspace and Conversation in banners when available. Include the parent Conversation for thread replies.
+- Add **Show message previews** for up to 140 characters of message text. Previews are off by default.
+- Add **Test notification** to check banner delivery without sending a message.
+
+## 0.0.61
+
+Release overview: [Session controls, lifecycle updates and desktop notifications](docs/releases/v0.0.61.md).
+
+- Add **Fresh sessions** and **New sessions with context** to Participants. Preview affected agents, confirm once and retry individual failures in the original mode.
+- Show expandable **Session update** notes for explicit lifecycle actions in Conversations and threads. Group bulk results without adding messages or unread counts.
+- Distinguish confirmed **Sleeping** and **Waking…** states on participant cards and in Details. Keep existing sleep and wake policies.
+- Use one **Accepted by Runtime** status for successful steering. Preserve failure and recovery feedback.
+- Add private Relay migration `0032_session_lifecycle_markers`. The public schema and Runtime pin are unchanged from 0.0.60.
+- Add opt-in desktop notification banners in Workspace Settings, independently of sound. Coordinate delivery across browser tabs, suppress messages in the active reading pane, and open the exact Conversation or thread reply when clicked. Banners hide message text and require MinuCrew to remain open with a live subscription.
+
 ## 0.0.60
 
 Release overview: [Reliable service lifecycle and optional agent autonomy](docs/releases/v0.0.60.md).
