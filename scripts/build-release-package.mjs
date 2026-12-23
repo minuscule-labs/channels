@@ -2,7 +2,7 @@ import { execFile as execFileCallback } from "node:child_process";
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
@@ -140,6 +140,11 @@ const manifest = {
     runtimeCommit,
   },
 };
+// The hosted installer restores just this workspace importer from the frozen lock.
+const hosted = JSON.parse(await readFile(resolve(root, "packages/hosted-app/package.json"), "utf8"));
+if (!isDeepStrictEqual(hosted.dependencies, manifest.dependencies)) {
+  throw new Error("Sync packages/hosted-app/package.json with release dependencies and refresh pnpm-lock.yaml");
+}
 await writeFile(join(output, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 
 async function releaseFiles(directory) {

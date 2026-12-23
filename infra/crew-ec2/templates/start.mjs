@@ -5,11 +5,35 @@ import { spawn, spawnSync } from "node:child_process";
 import { assertRootControlled, readInstallConfig, inside } from "./install-config.mjs";
 import { assertNoFence, assertHostContract } from "./host-contract.mjs";
 
+const sourceCli = "crew/packages/control/dist/src/hosted-cli.js";
+const sourceAdapters = ["pi", "codex", "claude-code"].map(name => `runtime/packages/${name}/dist/src/index.js`);
 export const requiredAssets = [
-  "crew/packages/control/dist/src/hosted-cli.js", "crew/packages/web/dist/hosted.html",
+  sourceCli, "crew/packages/web/dist/hosted.html",
   "crew/packages/storage-drizzle/drizzle/meta/_journal.json", "crew/packages/relay-storage-drizzle/drizzle/meta/_journal.json",
-  "runtime/packages/pi/dist/src/index.js", "runtime/packages/codex/dist/src/index.js", "runtime/packages/claude-code/dist/src/index.js",
+  ...sourceAdapters,
 ];
+export const packageRoot = "crew/packages/hosted-app/package";
+const packageCli = `${packageRoot}/dist/bin/minu-crew-hosted.js`;
+const packageAdapters = ["runtime-pi.js", "codex/runtime-codex.js", "claude-code/runtime-claude-code.js"]
+  .map(name => `${packageRoot}/dist/bin/${name}`);
+const packageAssets = [
+  packageCli, ...packageAdapters,
+  ...["package.json", "dist/release.json", "dist/assets/web/hosted.html",
+    "dist/assets/migrations/channels/meta/_journal.json", "dist/assets/migrations/agent-host/meta/_journal.json",
+    "dist/bin/owned-worker.js", "dist/bin/host-tools-extension.js", "dist/bin/codex/owned-worker.js",
+    "dist/bin/claude-code/worker-entry.js", "dist/bin/diagnostics-worker.js",
+  ].map(name => `${packageRoot}/${name}`),
+];
+
+// Startup, maintenance and pre-publication probes must use the same release.
+// Older source receipts have no package digest. Never guess from files on disk.
+export function releaseLayout(receipt) {
+  if (!Object.hasOwn(receipt, "packageSha256")) {
+    return { cli: sourceCli, adapters: sourceAdapters, assets: requiredAssets, cwd: "crew", packaged: false };
+  }
+  if (typeof receipt.packageSha256 !== "string" || !/^[a-f0-9]{64}$/.test(receipt.packageSha256)) throw new Error("Invalid package digest");
+  return { cli: packageCli, adapters: packageAdapters, assets: packageAssets, cwd: packageRoot, packaged: true };
+}
 export function prepareLaunch({ configPath = "/etc/minucrew/app.json", installRoot = "/opt/minucrew", dataRoot = "/srv/minucrew", contractLayout, checkControl = assertRootControlled, execPath = process.execPath, nodeVersion = process.version, checkData = () => { if (spawnSync("/usr/local/lib/minucrew/check-data.sh", [], { stdio: "pipe" }).status !== 0) throw new Error("Persistent data readiness failed"); } } = {}) {
   assertNoFence(dirname(configPath));
   checkData();
@@ -29,7 +53,8 @@ export function prepareLaunch({ configPath = "/etc/minucrew/app.json", installRo
   const pinPath = resolve(release, "crew/runtime-source.json"); checkControl(pinPath);
   const pin = JSON.parse(readFileSync(pinPath, "utf8"));
   if (receipt.crewCommit !== config.crewCommit || receipt.runtimeCommit !== config.runtimeCommit || pin.commit !== config.runtimeCommit || receipt.nodeVersion !== nodeVersion) throw new Error("Crew/Runtime/Node installation receipt differs from the approved configuration");
-  for (const path of requiredAssets) { const asset = resolve(release, path); checkControl(asset); if (!statSync(asset).isFile()) throw new Error("Required installation asset is missing"); }
+  const layout = releaseLayout(receipt);
+  for (const path of layout.assets) { const asset = resolve(release, path); checkControl(asset); if (!statSync(asset).isFile()) throw new Error("Required installation asset is missing"); }
   const projects = realpathSync(resolve(dataRoot, "projects"));
   const project = realpathSync(resolve(projects, config.project));
   if (!inside(projects, project) || !statSync(project).isDirectory()) throw new Error("Project escapes persistent projects");
@@ -48,7 +73,17 @@ export function prepareLaunch({ configPath = "/etc/minucrew/app.json", installRo
     // Keep the service and its child processes unprivileged.
     listen = ["--host", "0.0.0.0", "--port", new URL(config.origin).port, "--tls-cert", cert, "--tls-key", key];
   }
-  return { command: execPath, args: [resolve(release, "crew/packages/control/dist/src/hosted-cli.js"), "--data-dir", state, "--origin", config.origin, "--cwd", project, ...listen, ...config.agents.flatMap(agent => ["--agent", agent])], options: { cwd: resolve(release, "crew"), env: { HOME: resolve(dataRoot, "home"), PATH: `${dirname(config.nodePath)}:${resolve(dataRoot, "home/.local/bin")}:/usr/local/bin:/usr/bin:/bin`, NODE_ENV: "production", MINU_RUNTIME_ROOT: resolve(release, "runtime") }, stdio: "inherit" } };
+  const env = {
+    HOME: resolve(dataRoot, "home"),
+    PATH: `${dirname(config.nodePath)}:${resolve(dataRoot, "home/.local/bin")}:/usr/local/bin:/usr/bin:/bin`,
+    NODE_ENV: "production",
+  };
+  if (!layout.packaged) env.MINU_RUNTIME_ROOT = resolve(release, "runtime");
+  return {
+    command: execPath,
+    args: [resolve(release, layout.cli), "--data-dir", state, "--origin", config.origin, "--cwd", project, ...listen, ...config.agents.flatMap(agent => ["--agent", agent])],
+    options: { cwd: resolve(release, layout.cwd), env, stdio: "inherit" },
+  };
 }
 export function startCrew(launch, { spawnChild = spawn, signals = process, exit = code => process.exit(code) } = {}) {
   const child = spawnChild(launch.command, launch.args, launch.options);

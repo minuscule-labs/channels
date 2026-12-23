@@ -6,7 +6,21 @@ Use this workflow only on a first installation that includes host maintenance co
 
 ## Prepare an immutable application candidate
 
-Use root-owned clean standalone Crew/Runtime clones, exact commits and the reviewed Node/pnpm already installed. Full Crew history must prove the current commit is an ancestor of the distinct target; shallow/missing history fails without fetching. The Runtime commit must match that Crew source's pin.
+Use a root-owned clean standalone Crew clone, exact commits and the reviewed Node/pnpm already installed. Full Crew history must prove the current commit is an ancestor of the distinct target. Shallow or missing history fails without fetching. The Runtime commit must match that Crew source's pin.
+
+On hosts installed with the package-aware helpers, use the [same verified archive and checksum procedure as first install](../crew-install-https/operator.md#install-a-prebuilt-package). The application package can follow either a source or packaged release. Older helpers require an explicit host migration before they can accept this option.
+
+```bash
+sudo /usr/local/lib/minucrew/maintenance.sh prepare \
+  --expected-current "$current_commit" \
+  --crew-commit "$candidate_commit" \
+  --runtime-commit "$runtime_commit" \
+  --crew-source /root/reviewed-crew-source \
+  --package /root/crew-sources/crew.tgz \
+  --package-sha256 "$approved_sha256"
+```
+
+For a source build, supply a second clean, standalone, root-owned Runtime clone in place of the two package options.
 
 ```bash
 sudo /usr/local/lib/minucrew/maintenance.sh prepare \
@@ -17,7 +31,7 @@ sudo /usr/local/lib/minucrew/maintenance.sh prepare \
   --runtime-source /root/reviewed-runtime-source
 ```
 
-Preparation archives the exact Git objects and builds under a separate unprivileged `crew-build` identity with private HOME/store and frozen dependencies. All adapters, web/migrations and compiled CLI capabilities are checked. It copies and freezes the published tree, avoiding writable-store hard links. Preparation does not change the active config/selector, state, helpers or units. Build output is explicit operator diagnostics: use a trusted private terminal, not ordinary journal/central log shipping.
+Preparation archives the exact Git objects and runs package extraction or source compilation under a separate unprivileged `crew-build` identity with private HOME/store and frozen dependencies. All adapters, web/migrations and compiled CLI capabilities are checked. It copies and freezes the published tree, avoiding writable-store hard links. Preparation leaves the active config/selector, state, helpers and units unchanged. Keep build output in a trusted private terminal.
 
 The candidate's rendered host helper/unit bytes must exactly match the installed host fingerprint. Node, origin, project, agents, helper/units and tooling changes are migrations, not application upgrades. A CLI capability response alone is insufficient. Missing supported CLI commands, changed host bytes, shallow/nonancestor source, existing candidate directories or dirty/pin-mismatched sources refuse. Partial build/publication artifacts remain for diagnosis.
 
@@ -81,7 +95,7 @@ The matching previous release verifies its old backup and restores into an absen
 
 Only after the fresh restored state and old code are paired durably does the exact fence clear. Reconcile can finish a receipt-bound interrupted restore/promotion; unknown preexisting or unsafe paths refuse. Failed staging, the original state, project files, HOME and old backups remain intact.
 
-Restoration invalidates account access/sessions, rotates the key and leaves agents disabled. Issue offline account-reset links explicitly against the **new selected state** using matching old code, then start Crew and set passwords:
+Restoration invalidates account access/sessions, rotates the key and leaves agents disabled. Issue offline account-reset links explicitly against the **new selected state** using matching old code, then start Crew and set passwords. The example uses a restored **source** release. If the selected `/opt/minucrew/current/release.json` records `packageSha256`, use `/opt/minucrew/current/crew/packages/hosted-app/package/dist/bin/minu-crew-hosted.js` instead.
 
 ```bash
 cd /

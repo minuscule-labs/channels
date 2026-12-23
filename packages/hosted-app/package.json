@@ -1,0 +1,17 @@
+{
+  "name": "@minu/channels-hosted-app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "better-auth": "1.7.24",
+    "@better-auth/core": "1.7.24",
+    "@better-auth/drizzle-adapter": "1.7.24",
+    "@libsql/client": "^0.17.4",
+    "drizzle-orm": "^0.45.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "node-pty": "^1.1.0",
+    "playwright-core": "1.62.1",
+    "ws": "8.23.0",
+    "zod": "4.6.7"
+  }
+}
