@@ -1,309 +1,400 @@
-import {hostedPage} from "../lib/hosted-scope";
-import {optionalSessionStorage as sessionStorage} from "../lib/browser-storage";
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { ConversationMetadata } from "@minu/channels-core/types";
-import type { LocalTerminalSession, LocalTerminalSupport, LocalManagedBrowser } from "@minu/channels-control/contracts";
-import { ArrowRight, ExternalLink, Globe, MessageSquare, Monitor, Pin, PinOff, Plus, RefreshCw, Square, Terminal as TerminalIcon, X } from "lucide-react";
-import { localControl } from "../lib/api";
-import { adjacentWorkTab, closeWorkTab, MAX_WORK_TABS, openWorkTab, previewSandbox, reconcileWorkTabs, restoreWorkTabs, selectWorkTab, SessionListRequests, validatePreviewUrl, workTabTitle,
-  mergePinnedThreadTabs, type ThreadWorkTab, type PreviewWorkTab, type WorkTab, type WorkTabsState } from "../lib/work-surfaces";
-import { MAX_PINNED_THREADS, readThreadPins, subscribeThreadPins, threadPinsKey, writeThreadPin } from "../lib/thread-tab-pins";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import type { ConversationMetadata, ConversationThread } from "@minu/channels-core/types";
+import { Check, ChevronDown, Columns2, Globe, Hash, MessageSquare, PanelLeft, PanelRight, Pin, PinOff, Square, Terminal, X } from "lucide-react";
+import { conversations } from "../lib/api";
+import { optionalSessionStorage as storage } from "../lib/browser-storage";
+import { conversationSplitKey } from "../lib/conversation-split";
+import { hostedPage } from "../lib/hosted-scope";
 import { useInboxQuery } from "../lib/inbox";
-import { ThreadWorkTabContent, ThreadWorkTabLabel } from "./thread-work-tab";
-import { ErrorNotice } from "./ui/error-notice";
+import { queryKeys } from "../lib/query-keys";
+import { readThreadSelection, threadSelectionStorageKey } from "../lib/thread-selection";
+import { MAX_PINNED_THREADS, readThreadPins, subscribeThreadPins, threadPinsKey, writeThreadPin } from "../lib/thread-tab-pins";
+import { adjacentWorkTab, decodeThreadWorkTab, MAX_WORK_TABS, restoreWorkTabs, type ThreadWorkTab } from "../lib/work-surfaces";
+import { addTabs, chatTab, dismissTab, matchesOwner, ownerId, recentTabs, restoreWorkspaceTabs, saveWorkspaceTabs, showTab, tabTitle,
+  workspaceTabsKey, type ToolTab, type WorkspaceTab, type WorkspaceTabs } from "../lib/workspace-tabs";
+import { ConversationSplit } from "./conversation-split";
+import { ConversationTools } from "./conversation-tools";
+import { WorkspaceHeaderContext } from "./search-top-bar";
+import { ThreadTabStatus } from "./thread-work-tab";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { ErrorNotice } from "./ui/error-notice";
 
-const ConversationBrowser = lazy(() => import("./conversation-browser").then(module => ({ default: module.ConversationBrowser })));
-const ConversationTerminal = lazy(() => import("./conversation-terminal").then(module => ({ default: module.ConversationTerminal })));
+const route = "/app/workspaces/$workspaceId/conversations/$conversationId";
+export interface ChatViewProps {
+  workspaceId: string;
+  conversationId: string;
+  visible: boolean;
+  split: boolean;
+  readActive: boolean;
+  viewHash: string;
+  selectedThreadId?: string;
+  parentName?: string;
+  threadTabActions?: ReactNode;
+  onReadInteraction(): void;
+  onOpenThread(thread: ConversationThread, trigger: HTMLButtonElement | null): void;
+  onOpenBeside?(thread: ConversationThread): void;
+  onCloseThread?(): void;
+  onParent(sequence?: number): void;
+  onReady(pane: HTMLElement): void;
+}
 
-export function ConversationWorkPane({ workspaceId, identityId, conversationId, onClose, threadToOpen, onThreadRequestHandled, onActiveThreadChange, renderThread, onOpenThreadInMain }: {
-  workspaceId: string; identityId: string; conversationId: string; onClose(): void;
-  threadToOpen?: { tab: ThreadWorkTab; requestId: string };
-  onThreadRequestHandled(requestId: string): void;
-  onActiveThreadChange(threadId: string | null): void;
-  renderThread(thread: ConversationMetadata, active: boolean, close: () => void, actions: ReactNode): ReactNode;
-  onOpenThreadInMain(threadId: string): void;
+function TabIcon({ tab }: { tab: WorkspaceTab }) {
+  const Icon = tab.kind === "thread" ? MessageSquare : tab.kind === "conversation" ? Hash : tab.kind === "terminal" ? Terminal : Globe;
+  return <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />;
+}
+
+// Defer restored tabs until first shown. Keep visited composers, uploads and
+// scroll containers mounted when switching tabs or changing split positions.
+function RetainedView({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(visible);
+  useLayoutEffect(() => { if (visible) setVisited(true); }, [visible]);
+  return visible || visited ? children : null;
+}
+
+export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
+  workspaceId: string; identityId: string; renderChat(props: ChatViewProps): ReactNode;
 }) {
-  const nativeSurfaces = !hostedPage();
+  const { conversationId } = useParams({ from: route });
+  const { threadId, threadTabId, threadMessage, workTab } = useSearch({ from: route });
+  const location = useLocation();
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const native = !hostedPage();
   const pinKey = threadPinsKey(workspaceId, identityId);
+  const storageKey = workspaceTabsKey(workspaceId, identityId);
   const [pins, setPins] = useState(() => readThreadPins(pinKey));
-  const storageKey = `minu.work-tabs.v2.${workspaceId}.${identityId}.${conversationId}`;
-  const [work, setWork] = useState<WorkTabsState>(() => {
-    let restored: WorkTabsState = { tabs: [] };
-    try { restored = restoreWorkTabs(sessionStorage.getItem(storageKey), window.location.hostname); } catch {}
-    if (!nativeSurfaces) {
-      const tabs = restored.tabs.filter(tab => tab.kind === "thread");
-      restored = { tabs, activeId: tabs.some(tab => tab.id === restored.activeId) ? restored.activeId : tabs[0]?.id };
+  const [work, setWork] = useState<WorkspaceTabs>(() => {
+    const raw = storage.getItem(storageKey);
+    const state = restoreWorkspaceTabs(raw, window.location.hostname, native);
+    if (!raw) {
+      // Import the previous one-conversation layout as background tabs. An
+      // old selection must never take focus from the requested URL.
+      const previous = readThreadSelection(threadSelectionStorageKey(workspaceId, conversationId, identityId));
+      const remembered = decodeThreadWorkTab({ kind: "thread", threadId: previous, parentConversationId: conversationId });
+      if (remembered) state.tabs.push(remembered);
+      const legacy = restoreWorkTabs(storage.getItem(`minu.work-tabs.v2.${workspaceId}.${identityId}.${conversationId}`), window.location.hostname);
+      for (const tab of legacy.tabs) {
+        if (tab.kind === "thread") state.tabs.push(tab);
+        else if (native && tab.id.startsWith(`${tab.kind}:`)) state.tabs.push({ ...tab, conversationId });
+      }
     }
-    return mergePinnedThreadTabs(restored, readThreadPins(pinKey), conversationId);
+    return addTabs(state, pins);
   });
-  const inbox = useInboxQuery(identityId);
-  const unread = new Map((inbox.data ?? []).map(item => [item.conversationId, item.count]));
-  const [support, setSupport] = useState<LocalTerminalSupport>();
-  const [sessions, setSessions] = useState<LocalTerminalSession[]>([]);
-  const [browsers, setBrowsers] = useState<LocalManagedBrowser[]>([]);
-  const [browserSupport, setBrowserSupport] = useState<LocalTerminalSupport>();
-  const [loaded, setLoaded] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [available, setAvailable] = useState(false);
+  const setWorkspaceHeader = useContext(WorkspaceHeaderContext);
+  const [stripLayout, setStripLayout] = useState<"compact" | "overflow" | "normal">("normal");
+  const strip = useRef<HTMLDivElement>(null);
+  const listButton = useRef<HTMLButtonElement>(null);
+  const menuSelection = useRef<string | undefined>(undefined);
+  const [launcher, setLauncher] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string>();
   const prefix = useId();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
-  const addButton = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef<string | undefined>(undefined);
-  const sessionLists = useRef(new SessionListRequests());
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    sessionLists.current.setActive(true);
-    return () => { alive.current = false; sessionLists.current.setActive(false); };
-  }, []);
-  const full = work.tabs.length >= MAX_WORK_TABS;
-  const activeThreadId = work.tabs.find(tab => tab.id === work.activeId && tab.kind === "thread") as ThreadWorkTab | undefined;
-  useEffect(() => { onActiveThreadChange(activeThreadId?.threadId ?? null); }, [activeThreadId?.threadId, onActiveThreadChange]);
-  useEffect(() => () => onActiveThreadChange(null), [onActiveThreadChange]);
-  useEffect(() => subscribeThreadPins(pinKey, next => { setPins(next); setWork(current => mergePinnedThreadTabs(current, next, conversationId)); }), [pinKey, conversationId]);
-  useEffect(() => {
-    if (!threadToOpen || threadToOpen.tab.threadId === conversationId) return;
-    if (work.tabs.length >= MAX_WORK_TABS && !work.tabs.some(tab => tab.id === threadToOpen.tab.id)) setError(`Up to ${MAX_WORK_TABS} open tabs. Close a tab and try again.`);
-    else { focusTarget.current = threadToOpen.tab.id; setWork(current => openWorkTab(current, threadToOpen.tab)); }
-    onThreadRequestHandled(threadToOpen.requestId);
-  }, [threadToOpen?.requestId, conversationId, onThreadRequestHandled]);
-  const reopenable = sessions.filter(session => (session.state === "running" || (session.persistent && session.state !== "stopped")) && !work.tabs.some(tab => tab.kind === "terminal" && tab.sessionId === session.id));
-
-  useEffect(() => {
-    try { sessionStorage.setItem(storageKey, JSON.stringify(work)); } catch { /* Storage-disabled sessions still work in memory. */ }
-  }, [storageKey, work]);
-  useEffect(() => {
-    const target = focusTarget.current;
-    focusTarget.current = undefined;
-    if (!target) return;
-    const frame = requestAnimationFrame(() => {
-      const button = target === "add" ? addButton.current : buttons.current.get(target);
-      button?.focus();
-      button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const returnTriggers = useRef(new Map<string, HTMLButtonElement>());
+  const returnTo = useRef<{ id: string; trigger?: HTMLButtonElement; sequence?: number } | undefined>(undefined);
+  const inbox = useInboxQuery(identityId);
+  const unread = new Map((inbox.isError ? [] : inbox.data ?? []).map(item => [item.conversationId, item.count]));
+  const list = useQuery({ queryKey: queryKeys.workspaceConversations(workspaceId), queryFn: () => conversations.listWorkspaceConversations(workspaceId) });
+  const workspaceChats = (list.data ?? []).filter(item => item.workspaceId === workspaceId && !item.thread);
+  const ids = [...new Set([conversationId, ...work.tabs.map(ownerId)])];
+  const queries = useQueries({ queries: ids.map(id => ({
+    queryKey: queryKeys.conversation(id), queryFn: () => conversations.getConversation(id), retry: false,
+  })) });
+  const metadata = new Map(ids.map((id, index) => [id, queries[index]]));
+  const direct = queries[0];
+  const validRoute = direct.isSuccess && direct.data.id === conversationId && direct.data.workspaceId === workspaceId;
+  const linkedId = threadId || threadTabId;
+  const threads = useQuery({
+    queryKey: queryKeys.conversationThreads(conversationId),
+    queryFn: () => conversations.listThreads(conversationId),
+    enabled: validRoute && !direct.data?.thread && (!workTab || Boolean(linkedId)),
+  });
+  const linked = linkedId && !direct.data?.thread && threads.isSuccess ? threads.data.find(thread =>
+    thread.id === linkedId && thread.workspaceId === workspaceId && thread.thread.parentConversationId === conversationId) : undefined;
+  const directTab = validRoute ? chatTab(direct.data!) : undefined;
+  const tool = native && workTab ? work.tabs.find(tab => tab.id === workTab && ownerId(tab) === conversationId) : undefined;
+  const target = linkedId ? (linked ? chatTab(linked) : undefined) : tool ?? directTab;
+  const applied = useRef<string | undefined>(undefined);
+  // Params and search commit together. The pending history key can change earlier.
+  const navigation = JSON.stringify([conversationId, threadId, threadTabId, threadMessage, workTab]);
+  // The URL owns navigation, including Back, search and notification links.
+  // Never activate the parent while a linked reply is resolving.
+  useLayoutEffect(() => {
+    if (applied.current === navigation || !directTab || !target) return;
+    applied.current = navigation;
+    setWork(current => {
+      const withParent = linked && !current.tabs.some(tab => tab.id === target.id) ? addTabs(current, [directTab]) : current;
+      return showTab(withParent, target);
     });
-    return () => cancelAnimationFrame(frame);
+  }, [navigation, directTab, target, linked]);
+  useEffect(() => subscribeThreadPins(pinKey, next => {
+    setPins(next);
+    setWork(current => addTabs(current, next));
+  }), [pinKey]);
+  useEffect(() => { storage.setItem(storageKey, saveWorkspaceTabs(work)); }, [storageKey, work]);
+  function focusTab(id: string) {
+    const button = buttons.current.get(id);
+    (button?.offsetWidth ? button : listButton.current)?.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    const row = strip.current!;
+    const area = row.parentElement!;
+    const button = work.activeId ? buttons.current.get(work.activeId) : undefined;
+    if (work.activeId && focusTarget.current === work.activeId) {
+      focusTarget.current = undefined;
+      focusTab(work.activeId);
+    }
+    const measure = () => {
+      // Reserve a readable label for each tab. Use the space before the
+      // switcher to decide when it can go away, so it can't hide itself.
+      const minTab = 168;
+      setStripLayout(!row.clientWidth ? "compact" : work.tabs.length * minTab > area.clientWidth ? "overflow" : "normal");
+      row.style.setProperty("--tab-slots", String(Math.max(1, Math.floor(row.clientWidth / minTab))));
+      button?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    observer.observe(row);
+    return () => observer.disconnect();
   }, [work.activeId, work.tabs.length]);
 
-  const refreshSessions = useCallback(() => nativeSurfaces ? sessionLists.current.load(
-    () => localControl.listTerminalSessions(conversationId),
-    result => {
-      setSessions(result.sessions);
-      setSupport(result.support);
-      setLoaded(true);
-      setWork(current => reconcileWorkTabs(current, result.sessions));
-    },
-    cause => setError(cause instanceof Error ? cause.message : "Terminals unavailable"),
-  ) : undefined, [conversationId, nativeSurfaces]);
-  const browserLists = useRef(new SessionListRequests());
-  useEffect(() => { browserLists.current.setActive(true); return () => browserLists.current.setActive(false); }, []);
-  const refresh = useCallback(() => {
-    if (!nativeSurfaces) return;
-    void refreshSessions();
-    void browserLists.current.load(() => localControl.browserRequest<{ sessions: LocalManagedBrowser[]; support: LocalTerminalSupport }>(conversationId, { operation: "list" }),
-      result => { setBrowsers(result.sessions); setBrowserSupport(result.support); }, () => undefined);
-  }, [refreshSessions, conversationId, nativeSurfaces]);
-  useEffect(refresh, [refresh]);
-  const updateSession = useCallback((next: LocalTerminalSession) => {
-    sessionLists.current.invalidate();
-    setSessions(current => current.some(session => session.id === next.id)
-      ? current.map(session => session.id === next.id ? next : session) : [next, ...current]);
-  }, []);
-
-  function activate(id: string) {
-    const tab = work.tabs.find(tab => tab.id === id);
-    onActiveThreadChange(tab?.kind === "thread" ? tab.threadId : null);
-    focusTarget.current = id;
-    setWork(current => selectWorkTab(current, id));
+  const ready = validRoute && Boolean(target);
+  const split = available && ready ? work.split : undefined;
+  const visible = (id: string) => ready && (split ? split.includes(id) : work.activeId === id);
+  const active = work.tabs.find(tab => tab.id === work.activeId);
+  function valid(tab: WorkspaceTab) {
+    const query = metadata.get(ownerId(tab));
+    return !!query?.isSuccess && matchesOwner(tab, workspaceId, query.data);
   }
-  function open(tab: WorkTab) {
-    focusTarget.current = tab.id;
-    setWork(current => openWorkTab(current, tab));
+  function title(tab: WorkspaceTab) {
+    const query = metadata.get(ownerId(tab));
+    if (!valid(tab)) {
+      const type = tab.kind === "thread" ? "Thread" : tab.kind === "conversation" ? "Conversation" : "Tool";
+      return query?.isPending ? type : `${type} unavailable`;
+    }
+    return tab.kind === "thread" || tab.kind === "conversation" ? chatTab(query!.data!).title : tabTitle(tab);
   }
-  function close(id: string) {
-    const tab = work.tabs.find(tab => tab.id === id);
-    if (tab?.kind === "thread" && pins.some(pin => pin.threadId === tab.threadId)) writeThreadPin(pinKey, tab, false);
-    const next = closeWorkTab(work, id);
-    const active = next.tabs.find(tab => tab.id === next.activeId);
-    onActiveThreadChange(active?.kind === "thread" ? active.threadId : null);
-    focusTarget.current = next.activeId ?? "add";
+  function ownerName(tab: WorkspaceTab) {
+    if (tab.kind === "conversation" || !valid(tab)) return;
+    if (tab.kind === "thread") return workspaceChats.find(item => item.id === tab.parentConversationId)?.name;
+    return chatTab(metadata.get(tab.conversationId)!.data!).title;
+  }
+  function unreadCount(tab: WorkspaceTab) {
+    return (tab.kind === "thread" || tab.kind === "conversation") && valid(tab) ? unread.get(ownerId(tab)) : undefined;
+  }
+  function menuLabel(tab: WorkspaceTab) {
+    const owner = ownerName(tab);
+    const count = unreadCount(tab);
+    return <><TabIcon tab={tab} /><span className="min-w-0 flex-1">
+      <span className="block [overflow-wrap:anywhere]">{opened.has(tab.id) ? title(tab) : tab.title}</span>
+      {owner ? <span aria-hidden="true" className="block truncate text-xs text-[var(--muted)]">{owner}</span> : null}
+    </span>
+    {pins.some(pin => pin.id === tab.id) ? <Pin aria-hidden="true" className="h-3 w-3 shrink-0 text-[var(--muted)]" /> : null}
+    {count ? <span className="tab-unread" aria-hidden="true">{count}</span> : null}</>;
+  }
+  function description(tab: WorkspaceTab) {
+    const count = unreadCount(tab);
+    return [ownerName(tab), pins.some(pin => pin.id === tab.id) && "Pinned", count && `${count} unread`].filter(Boolean).join(", ") || undefined;
+  }
+  function go(tab: WorkspaceTab, replace = false, hash = "") {
+    const isThread = tab.kind === "thread";
+    void navigate({ to: route, params: { workspaceId, conversationId: isThread ? tab.parentConversationId : ownerId(tab) },
+      search: isThread ? { threadId: tab.threadId } : tab.kind === "conversation" ? {} : { workTab: tab.id },
+      hash, replace, resetScroll: false });
+  }
+  function open(tab: WorkspaceTab, beside?: string, focus = true, sequence?: number) {
+    if (!beside && !sequence && tab.id === work.activeId && tab.id === target?.id) return;
+    if (focus) focusTarget.current = tab.id;
+    setWork(current => showTab(current, tab, beside));
+    const thread = tab.kind === "thread" ? metadata.get(tab.threadId)?.data?.thread : undefined;
+    const root = thread?.context.find(message => message.id === thread.rootMessageId);
+    go(tab, false, sequence || root ? `message-${sequence ?? root?.sequence}` : "");
+  }
+  function interact(tab: WorkspaceTab) {
+    if (tab.id === work.activeId || !visible(tab.id)) return;
+    setWork(current => showTab(current, tab));
+    go(tab, true);
+  }
+  function close(tab: WorkspaceTab, restoreFocus = false) {
+    if (tab.kind === "thread" && pins.some(pin => pin.id === tab.id)) writeThreadPin(pinKey, tab, false);
+    const next = dismissTab(work, tab.id);
+    const selected = next.tabs.find(item => item.id === next.activeId);
+    const trigger = returnTriggers.current.get(tab.id);
+    returnTriggers.current.delete(tab.id);
+    if (restoreFocus && tab.kind === "thread" && selected?.kind === "conversation" && selected.conversationId === tab.parentConversationId) {
+      const thread = metadata.get(tab.threadId)?.data?.thread;
+      returnTo.current = { id: selected.id, trigger, sequence: thread?.context.find(message => message.id === thread.rootMessageId)?.sequence };
+    } else focusTarget.current = next.activeId;
     setWork(next);
+    if (selected && selected.id !== work.activeId) {
+      // On a cold link there is no parent scroll position yet. Restore its
+      // anchor before the timeline can acknowledge an unseen end.
+      const anchor = tab.kind === "thread" && selected.kind === "conversation"
+        && selected.conversationId === tab.parentConversationId && !trigger && linkedId === tab.threadId ? location.hash : "";
+      go(selected, true, anchor);
+    }
+    if (!selected) void navigate({ to: "/app/workspaces/$workspaceId/activity", params: { workspaceId }, replace: true });
   }
-  const updateThreadTitle = useCallback((id: string, title: string) => setWork(current => current.tabs.some(tab => tab.id === id && tab.title !== title)
-    ? { ...current, tabs: current.tabs.map(tab => tab.id === id ? { ...tab, title } : tab) } : current), []);
-  function pin(tab: ThreadWorkTab) {
-    const pinned = pins.some(pin => pin.threadId === tab.threadId);
-    if (!pinned && pins.length >= MAX_PINNED_THREADS) { setError(`Up to ${MAX_PINNED_THREADS} pinned threads.`); return; }
-    if (!writeThreadPin(pinKey, tab, !pinned)) setError("Pinned tabs work for this session, but browser storage is unavailable for saving them.");
-  }
-  function terminalTitle(session: LocalTerminalSession) {
-    const ordered = [...sessions.filter(item => item.id !== session.id), session].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-    return `Terminal ${ordered.findIndex(item => item.id === session.id) + 1}`;
-  }
-  function openTerminal(session: LocalTerminalSession) {
-    open({ kind: "terminal", id: `terminal:${session.id}`, sessionId: session.id, title: terminalTitle(session) });
-  }
-  async function createTerminal(persistent = false) {
-    if (!nativeSurfaces || pending || full || !loaded || support?.state === "unavailable") return;
-    setPending(true); setError(undefined);
-    sessionLists.current.invalidate();
-    try {
-      const session = await localControl.createTerminalSession(conversationId, { cols: 80, rows: 24, persistent });
-      if (alive.current) { updateSession(session); openTerminal(session); }
-    } catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : "Terminal could not be created"); }
-    finally { if (alive.current) setPending(false); }
-  }
-  const updateBrowser = useCallback((next: LocalManagedBrowser) => {
-    browserLists.current.invalidate();
-    const title = next.url.startsWith("http") ? `Browser · ${new URL(next.url).host}` : "Browser";
-    setWork(current => current.tabs.some(tab => tab.kind === "browser" && tab.sessionId === next.id && tab.title !== title)
-      ? { ...current, tabs: current.tabs.map(tab => tab.kind === "browser" && tab.sessionId === next.id ? { ...tab, title } : tab) } : current);
-    setBrowsers(current => current.some(session => session.id === next.id && session.state === next.state) ? current : [...current.filter(session => session.id !== next.id), next]);
-  }, []);
-  function openBrowser(session: LocalManagedBrowser) { open({ kind: "browser", id: `browser:${session.id}`, sessionId: session.id, title: "Browser" }); }
-  async function createBrowser() {
-    if (!nativeSurfaces || pending || full) return;
-    setPending(true); setError(undefined); browserLists.current.invalidate();
-    try {
-      const result = await localControl.browserRequest<{ session: LocalManagedBrowser }>(conversationId, { operation: "create" });
-      if (alive.current) { setBrowsers(current => [...current, result.session]); openBrowser(result.session); }
-    } catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : "Managed browser unavailable"); }
-    finally { if (alive.current) setPending(false); }
-  }
-  function createPreview() {
-    if (!nativeSurfaces) return;
-    let number = 1;
-    while (work.tabs.some(tab => tab.kind === "preview" && tab.title === `Preview ${number}`)) number++;
-    open({ kind: "preview", id: `preview:${crypto.randomUUID()}`, title: `Preview ${number}`, input: "http://localhost:3000", reload: 0 });
-  }
-  function updatePreview(next: PreviewWorkTab) {
-    setWork(current => ({ ...current, tabs: current.tabs.map(tab => tab.id === next.id ? next : tab) }));
+  function pinButton(tab: ThreadWorkTab) {
+    const pinned = pins.some(item => item.id === tab.id);
+    const label = pinned ? "Unpin thread across conversations" : "Pin thread across conversations";
+    return <button data-thread-navigation type="button" className="work-chrome-button" aria-pressed={pinned}
+      aria-label={label} title={label} onClick={() => {
+        if (!pinned && pins.length >= MAX_PINNED_THREADS) { setError(`Up to ${MAX_PINNED_THREADS} pinned threads.`); return; }
+        if (!writeThreadPin(pinKey, tab, !pinned)) setError("Pinned tabs work for this session, but browser storage is unavailable for saving them.");
+      }}>{pinned ? <PinOff /> : <Pin />}</button>;
   }
 
-  return <aside className="work-pane" aria-label="Conversation work pane">
-    <header className="work-tabs-header pane-header">
-      <div className="work-tab-strip" role="tablist" aria-label="Work tabs" aria-orientation="horizontal">
-        {work.tabs.map(tab => {
-          const selected = tab.id === work.activeId;
-          const title = workTabTitle(tab);
-          return <div key={tab.id} role="presentation" className="work-tab" data-selected={selected}>
-            <button type="button" role="tab" id={`${prefix}-tab-${tab.id}`} aria-controls={`${prefix}-panel-${tab.id}`}
-              aria-selected={selected} aria-label={title} tabIndex={selected ? 0 : -1} title={title}
-              ref={node => { if (node) buttons.current.set(tab.id, node); else buttons.current.delete(tab.id); }}
-              className="work-tab-select" onClick={() => activate(tab.id)} onKeyDown={event => {
-                const next = adjacentWorkTab(work, event.key);
-                if (next) { event.preventDefault(); activate(next); }
-                else if (event.key === "Delete") { event.preventDefault(); close(tab.id); }
-              }}>
-              {tab.kind === "terminal" ? <TerminalIcon aria-hidden="true" /> : tab.kind === "thread" ? <MessageSquare aria-hidden="true" /> : <Globe aria-hidden="true" />}
-              {tab.kind === "thread" ? <ThreadWorkTabLabel tab={tab} workspaceId={workspaceId} unread={unread.get(tab.threadId)} onTitle={updateThreadTitle} /> : <span>{title}</span>}
-              {tab.kind === "thread" && pins.some(pin => pin.threadId === tab.threadId) ? <Pin aria-label="Pinned thread" className="!h-3 !w-3" /> : null}
-            </button>
-            <button type="button" className="work-tab-close" aria-label={`Close ${title}`} title="Close tab (Delete)"
-              tabIndex={selected ? 0 : -1} onClick={() => close(tab.id)}><X aria-hidden="true" /></button>
-          </div>;
-        })}
-      </div>
-      {nativeSurfaces || pins.some(pin => !work.tabs.some(tab => tab.id === pin.id) && pin.threadId !== conversationId) ? <DropdownMenu onOpenChange={opened => { if (opened) refresh(); }}>
-        <DropdownMenuTrigger asChild><button ref={addButton} type="button" className="work-chrome-button" aria-label="Add work tab" title="Add work tab"><Plus aria-hidden="true" /></button></DropdownMenuTrigger>
-        <DropdownMenuContent align="end" aria-label="Add work tab">
-          {nativeSurfaces ? <><DropdownMenuItem disabled={pending || full || !loaded || support?.state === "unavailable"} onSelect={() => void createTerminal()}><TerminalIcon className="h-4 w-4" />New terminal</DropdownMenuItem>
-          <DropdownMenuItem disabled={pending || full || !support?.persistence || support.state === "unavailable"} onSelect={() => void createTerminal(true)}><TerminalIcon className="h-4 w-4" />New persistent terminal</DropdownMenuItem>
-          <DropdownMenuItem disabled={pending || full || browserSupport?.state === "unavailable"} onSelect={() => void createBrowser()}><Globe className="h-4 w-4" />New browser</DropdownMenuItem>
-          <DropdownMenuItem disabled={full || pending} onSelect={createPreview}><Globe className="h-4 w-4" />New preview</DropdownMenuItem></> : null}
-          {pins.filter(pin => !work.tabs.some(tab => tab.id === pin.id) && pin.threadId !== conversationId).map(pin => <DropdownMenuItem key={pin.id} disabled={full} onSelect={() => open(pin)}><MessageSquare className="h-4 w-4" />Reopen pinned thread</DropdownMenuItem>)}
-          {browsers.filter(session => session.state === "running" && !work.tabs.some(tab => tab.kind === "browser" && tab.sessionId === session.id)).map(session => <DropdownMenuItem key={session.id} disabled={pending || full} onSelect={() => openBrowser(session)}>Reopen browser {session.id.slice(-4)}</DropdownMenuItem>)}
-          {browserSupport?.state === "unavailable" ? <p className="px-3 py-2 text-xs text-[var(--muted)]">{browserSupport.message}</p> : null}
-          {full ? <p className="px-3 py-2 text-xs text-[var(--muted)]">Up to {MAX_WORK_TABS} open tabs.</p> : null}
-          {reopenable.length ? <>
-            <DropdownMenuSeparator />
-            <p className="px-3 py-1 text-xs text-[var(--muted)]">Reopen running terminals</p>
-            {reopenable.map(session => <DropdownMenuItem key={session.id} aria-label={`Reopen ${terminalTitle(session)}`} disabled={full || pending} onSelect={() => openTerminal(session)}>
-              <TerminalIcon className="h-4 w-4" />Reopen {terminalTitle(session)}
-              <span className="ml-auto text-xs text-[var(--muted)]">{new Date(session.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+  const tools = work.tabs.filter((tab): tab is ToolTab => tab.kind !== "thread" && tab.kind !== "conversation" && valid(tab));
+  const currentOwner = ready && active && valid(active) ? ownerId(active) : undefined;
+  const toolOwners = new Set(tools.map(ownerId));
+  if (currentOwner) toolOwners.add(currentOwner);
+  function panel(tab: WorkspaceTab, content: ReactNode) {
+    const shown = visible(tab.id);
+    const side = split ? (tab.id === split[1] ? "right" : "left") : undefined;
+    const tool = tab.kind !== "conversation" && tab.kind !== "thread";
+    return <section key={tab.id} role="tabpanel" id={`${prefix}-panel-${tab.id}`} aria-labelledby={`${prefix}-tab-${tab.id}`}
+      hidden={!shown} className="work-tab-panel" data-side={side} data-tool={tool || undefined} data-active={work.activeId === tab.id}
+      onPointerDownCapture={tool ? () => interact(tab) : undefined} onFocusCapture={tool ? () => interact(tab) : undefined}>
+      <RetainedView visible={shown}>{content}</RetainedView>
+    </section>;
+  }
+  const opened = new Set(work.tabs.map(tab => tab.id));
+  const menuTabs = recentTabs(work);
+  const choices = [
+    { label: "Open tabs", tabs: menuTabs.filter(tab => tab.id !== work.activeId && valid(tab)) },
+    { label: "Threads", tabs: (threads.data ?? []).filter(thread => thread.workspaceId === workspaceId
+      && thread.thread.parentConversationId === conversationId).map(chatTab).filter(tab => !opened.has(tab.id)) },
+    { label: "Conversations", tabs: workspaceChats.map(chatTab).filter(tab => !opened.has(tab.id)) },
+  ].filter(group => group.tabs.length);
+  const unavailable = validRoute && linkedId && !linked && (direct.data?.thread || (threads.isSuccess && !threads.isFetching));
+  return <main className="work-pane" aria-label="Conversation work pane">
+    <header ref={setWorkspaceHeader} className="work-tabs-header pane-header">
+      <div className="work-tab-area">
+        <div ref={strip} className="work-tab-strip" data-layout={stripLayout} role="tablist" aria-label="Work tabs" aria-orientation="horizontal">
+          {work.tabs.map(tab => {
+            const selected = tab.id === work.activeId;
+            const name = title(tab);
+            const owner = ownerName(tab);
+            const count = unreadCount(tab);
+            return <div key={tab.id} role="presentation" className="work-tab" data-selected={selected} data-visible={visible(tab.id)}>
+              <button type="button" role="tab" id={`${prefix}-tab-${tab.id}`} aria-controls={`${prefix}-panel-${tab.id}`}
+                aria-selected={selected} aria-label={name} aria-description={description(tab)} tabIndex={selected ? 0 : -1} title={owner ? `${name} · ${owner}` : name}
+                ref={node => { if (node) buttons.current.set(tab.id, node); else buttons.current.delete(tab.id); }}
+                className="work-tab-select" onClick={() => open(tab)} onKeyDown={event => {
+                  const next = adjacentWorkTab(work, event.key);
+                  if (next) { event.preventDefault(); open(work.tabs.find(item => item.id === next)!); }
+                  else if (event.key === "Delete") { event.preventDefault(); close(tab); }
+                }}>
+                <TabIcon tab={tab} /><span>{name}</span>
+                {tab.kind === "thread" && valid(tab) ? <ThreadTabStatus thread={metadata.get(tab.threadId)!.data!} /> : null}
+                {count ? <span className="tab-unread" aria-label={`${count} unread`}>{count}</span> : null}
+                {pins.some(pin => pin.id === tab.id) ? <Pin aria-label="Pinned thread" className="!h-3 !w-3" /> : null}
+                {split?.includes(tab.id) ? (split[0] === tab.id ? <PanelLeft aria-label="Left pane" /> : <PanelRight aria-label="Right pane" />) : null}
+              </button>
+              <button type="button" className="work-tab-close" aria-label={`Close ${name}`} title="Close tab (Delete)"
+                tabIndex={selected ? 0 : -1} onClick={() => close(tab)}><X aria-hidden="true" /></button>
+            </div>;
+          })}
+        </div>
+        {stripLayout !== "normal" && work.tabs.length > 0 ? <DropdownMenu>
+          <DropdownMenuTrigger asChild><button type="button" ref={listButton} className="work-chrome-button work-tab-list"
+            aria-label="List open tabs" title="List open tabs">
+            {work.tabs.length} {work.tabs.length === 1 ? "tab" : "tabs"} <ChevronDown aria-hidden="true" />
+          </button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" aria-label="Open tabs" className="w-80" onCloseAutoFocus={event => {
+            const id = menuSelection.current;
+            menuSelection.current = undefined;
+            if (!id) return;
+            event.preventDefault();
+            focusTab(id);
+          }}>
+            {menuTabs.map(tab => <DropdownMenuItem key={tab.id} aria-description={description(tab)} onSelect={() => {
+              menuSelection.current = tab.id;
+              open(tab);
+            }} aria-current={tab.id === work.activeId}>
+              {menuLabel(tab)}
+              {tab.id === work.activeId ? <Check className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
             </DropdownMenuItem>)}
-          </> : null}
-        </DropdownMenuContent>
-      </DropdownMenu> : null}
-      <button type="button" className="work-chrome-button" aria-label="Close work pane" title="Hide work pane" onClick={onClose}><X aria-hidden="true" /></button>
-    </header>
-    {error ? <ErrorNotice className="border-b border-[var(--border)] px-3 py-2" dismissLabel="Dismiss work pane error" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
-    {support?.state === "unavailable" ? <p role="status" className="px-3 py-2 text-xs text-[var(--muted)]">{support.message}</p> : null}
-    {!work.tabs.length ? <div className="work-empty">
-      <Monitor aria-hidden="true" className="h-7 w-7" /><p>Work beside this Conversation</p>
-      <span>{nativeSurfaces ? "Open a thread in a tab, or use + for a browser, terminal or app preview." : "Open a thread in a tab from this Conversation."}</span>
-      {nativeSurfaces ? <span>Closing a terminal tab leaves it running. Reopen it from +.</span> : null}
-    </div> : null}
-    {work.tabs.map(tab => <section key={tab.id} role="tabpanel" id={`${prefix}-panel-${tab.id}`} aria-labelledby={`${prefix}-tab-${tab.id}`}
-      hidden={work.activeId !== tab.id} className="work-tab-panel">
-      {tab.kind === "thread" ? <ThreadWorkTabContent tab={tab} workspaceId={workspaceId} active={tab.id === work.activeId}
-        render={(thread, active) => renderThread(thread, active, () => close(tab.id), <>
-          <button data-thread-navigation type="button" className="work-chrome-button" aria-pressed={pins.some(pin => pin.threadId === tab.threadId)}
-            aria-label={pins.some(pin => pin.threadId === tab.threadId) ? "Unpin thread across conversations" : "Pin thread across conversations"}
-            title={pins.some(pin => pin.threadId === tab.threadId) ? "Unpin thread" : "Pin thread across conversations"} onClick={() => pin(tab)}>{pins.some(pin => pin.threadId === tab.threadId) ? <PinOff /> : <Pin />}</button>
-          <button data-thread-navigation type="button" className="work-chrome-button" aria-label="Open in main view" title="Open in main view" onClick={() => onOpenThreadInMain(tab.threadId)}><ExternalLink /></button>
-        </>)} /> : tab.kind === "browser" ? <Suspense fallback={<p>Loading managed browser…</p>}><ConversationBrowser conversationId={conversationId} sessionId={tab.sessionId} active={tab.id === work.activeId} onSession={updateBrowser} /></Suspense>
-        : tab.kind === "preview" ? <PreviewTab tab={tab} onChange={updatePreview} />
-        : <TerminalTab conversationId={conversationId} session={sessions.find(session => session.id === tab.sessionId)}
-          active={tab.id === work.activeId} loaded={loaded} onSession={updateSession} />}
-    </section>)}
-  </aside>;
-}
-
-function TerminalTab({ conversationId, session, active, loaded, onSession }: {
-  conversationId: string; session?: LocalTerminalSession; active: boolean; loaded: boolean; onSession(session: LocalTerminalSession): void;
-}) {
-  const [pending, setPending] = useState(false);
-  const [gap, setGap] = useState(false);
-  const [error, setError] = useState<string>();
-  const onGap = useCallback(() => setGap(true), []);
-  const onError = useCallback((message: string) => setError(message), []);
-  async function stop() {
-    if (!session || pending) return;
-    setPending(true); setError(undefined);
-    try { onSession(await localControl.stopTerminalSession(conversationId, session.id)); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Terminal could not be stopped"); }
-    finally { setPending(false); }
-  }
-  return <>
-    <div className="work-toolbar">
-      <span className="work-host"><Monitor aria-hidden="true" />Local host</span>
-      <span className="work-session-state" role="status" data-state={session?.state}>{session?.state ?? (loaded ? "Unavailable" : "Connecting…")}</span>
-      <button type="button" className="work-stop" disabled={pending || !session || (session.state !== "running" && !(session.persistent && session.state !== "stopped"))} onClick={() => void stop()}><Square aria-hidden="true" />Stop</button>
-    </div>
-    {error ? <ErrorNotice className="px-3 py-2" dismissLabel="Dismiss terminal error" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
-    {gap ? <p role="status" className="px-3 py-2 text-xs text-[var(--warning)]">Earlier terminal output is no longer available.</p> : null}
-    <div className="min-h-0 flex-1">
-      {session ? <Suspense fallback={<p className="p-4 text-sm text-[var(--muted)]">Loading terminal…</p>}>
-        <ConversationTerminal conversationId={conversationId} session={session} active={active} onSession={onSession} onGap={onGap} onError={onError} />
-      </Suspense> : <p className="p-4 text-sm text-[var(--muted)]">{loaded ? "This session is unavailable. Choose a running terminal from +." : "Connecting to the local host…"}</p>}
-    </div>
-    <p className="work-footnote">Closing this tab detaches. Use Stop to end the process.</p>
-  </>;
-}
-
-function PreviewTab({ tab, onChange }: { tab: PreviewWorkTab; onChange(tab: PreviewWorkTab): void }) {
-  const supported = "credentialless" in HTMLIFrameElement.prototype;
-  const validation = validatePreviewUrl(tab.input, window.location.hostname);
-  const admitted = tab.url ? validatePreviewUrl(tab.url, window.location.hostname).url : undefined;
-  function navigate() {
-    if (supported && validation.url) onChange({ ...tab, url: validation.url, reload: tab.reload + 1 });
-  }
-  return <>
-    <form className="work-toolbar" onSubmit={event => { event.preventDefault(); navigate(); }}>
-      <div className="work-address"><Globe aria-hidden="true" /><input aria-label="Preview URL" maxLength={4_096} value={tab.input}
-        onChange={event => onChange({ ...tab, input: event.target.value })} autoComplete="off" spellCheck={false} />
-        <button type="submit" className="work-chrome-button" aria-label="Open preview" disabled={!validation.url || !supported}><ArrowRight aria-hidden="true" /></button>
+            {stripLayout === "compact" && active ? <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => close(active)}>
+                <X aria-hidden="true" className="h-4 w-4" />Close current tab
+              </DropdownMenuItem>
+            </> : null}
+          </DropdownMenuContent>
+        </DropdownMenu> : null}
       </div>
-      <button type="button" className="work-chrome-button" aria-label="Reload preview" disabled={!admitted || !supported} onClick={() => onChange({ ...tab, reload: tab.reload + 1 })}><RefreshCw aria-hidden="true" /></button>
-      <button type="button" className="work-chrome-button" aria-label="Open preview externally" disabled={!validation.url}
-        onClick={() => validation.url && window.open(validation.url, "_blank", "noopener,noreferrer")}><ExternalLink aria-hidden="true" /></button>
-    </form>
-    {validation.error ? <p role="alert" className="px-3 py-2 text-xs text-[var(--danger)]">{validation.error}</p> : null}
-    <p role="status" className="work-footnote">{supported ? "Embedded preview · separate cookies and temporary storage. Browser HTTP authentication may still apply. Some sites require external open."
-      : "Embedded preview requires credentialless frames. Use Open preview externally."}</p>
-    {admitted && supported ? <iframe {...{ credentialless: "" }} key={`${admitted}:${tab.reload}`} title={`App preview: ${workTabTitle(tab)}`} src={admitted}
-      sandbox={previewSandbox(admitted, window.location.hostname)} referrerPolicy="no-referrer" className="min-h-0 flex-1 border-0 bg-white" />
-      : <div className="work-empty"><Globe aria-hidden="true" className="h-7 w-7" /><p>Open a page</p><span>Enter an HTTPS site or a loopback app URL. Sites that refuse framing may need external open.</span></div>}
-  </>;
+      <div ref={setLauncher} className="flex shrink-0" />
+      {split ? <button type="button" className="split-button" aria-label="Exit split view" title="Keep only the focused view visible"
+        onClick={() => setWork(current => ({ ...current, split: undefined }))}><Square aria-hidden="true" />Single view</button>
+        : available && active ? <DropdownMenu>
+          <DropdownMenuTrigger asChild><button type="button" className="split-button" disabled={!choices.length} title={choices.length ? "Choose a view to open beside this one" : "Open another tab to split this view"}><Columns2 aria-hidden="true" />Split view</button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" aria-label="Open beside" className="w-80">
+            {choices.map(group => <div key={group.label} role="group" aria-label={group.label}>
+              <p className="px-3 py-1.5 text-xs text-[var(--muted)]">{group.label}</p>
+              {group.tabs.map(tab => <DropdownMenuItem key={tab.id} aria-description={description(tab)} onSelect={() => open(tab, active.id)}>
+                {menuLabel(tab)}
+              </DropdownMenuItem>)}
+            </div>)}
+          </DropdownMenuContent>
+        </DropdownMenu> : null}
+    </header>
+    {error ? <ErrorNotice className="border-b border-[var(--border)] px-3 py-2" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
+    {direct.isPending && !linkedId ? <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading Conversation…</p> : null}
+    {linkedId && !linked && !unavailable && !threads.isError && !direct.isError ? <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading thread…</p> : null}
+    {directTab && (unavailable || (linkedId && threads.isError)) ? <ErrorNotice className="p-4" dismissLabel="Close thread" onDismiss={() => go(directTab, true)}>
+      {threads.isError ? <button onClick={() => void threads.refetch()}>Retry threads</button> : "Thread is unavailable."}
+    </ErrorNotice> : null}
+    {!validRoute && !direct.isPending ? <ErrorNotice className="p-4" dismissLabel="Retry Conversation" onDismiss={() => void direct.refetch()}>Unable to open Conversation</ErrorNotice> : null}
+    <ConversationSplit storageKey={conversationSplitKey(workspaceId, identityId)} enabled={Boolean(split)} onAvailable={setAvailable}>
+      {work.tabs.map(tab => {
+        const query = metadata.get(ownerId(tab))!;
+        if (!valid(tab)) return panel(tab, query.isPending ? <p className="p-4 text-sm">Loading…</p> :
+          <ErrorNotice className="p-4" dismissLabel="Retry tab" onDismiss={() => void query.refetch()}>{title(tab)}. It may have been deleted or access may have changed.</ErrorNotice>);
+        if (tab.kind !== "thread" && tab.kind !== "conversation") return null;
+        const focused = target?.id === tab.id && work.activeId === tab.id && ready;
+        const openThread = (thread: ConversationThread, trigger: HTMLButtonElement | null, beside?: string) => {
+          if (!visible(tab.id) || thread.workspaceId !== workspaceId || thread.thread.parentConversationId !== ownerId(tab)) return;
+          const item = chatTab(thread);
+          if (trigger) returnTriggers.current.set(item.id, trigger);
+          client.setQueryData<ConversationThread[]>(queryKeys.conversationThreads(ownerId(tab)), previous =>
+            previous?.some(value => value.id === thread.id) ? previous : [...previous ?? [], thread]);
+          open(item, beside, false, thread.thread.context.find(message => message.id === thread.thread.rootMessageId)?.sequence);
+        };
+        const peer = work.tabs.find(item => item.id !== tab.id && visible(item.id));
+        return panel(tab, renderChat({
+          workspaceId, conversationId: ownerId(tab), visible: visible(tab.id), readActive: focused, split: Boolean(split),
+          viewHash: !focused ? "" : linkedId ? (threadMessage ? `message-${threadMessage}` : "") : location.hash,
+          onReadInteraction: () => interact(tab),
+          onOpenThread: openThread,
+          onOpenBeside: available ? thread => openThread(thread, null, tab.id) : undefined,
+          selectedThreadId: peer?.kind === "thread" ? peer.threadId : undefined,
+          onCloseThread: tab.kind === "thread" ? () => close(tab, true) : undefined,
+          threadTabActions: tab.kind === "thread" ? pinButton(tab) : undefined,
+          parentName: ownerName(tab),
+          onParent: sequence => {
+            if (tab.kind === "thread") void navigate({ to: route, params: { workspaceId, conversationId: tab.parentConversationId },
+              search: { threadId: null }, hash: sequence ? `message-${sequence}` : "", resetScroll: false });
+          },
+          onReady: pane => {
+            const restore = returnTo.current;
+            if (restore?.id !== tab.id) return;
+            returnTo.current = undefined;
+            const trigger = restore.trigger?.isConnected ? restore.trigger : pane.querySelector<HTMLButtonElement>(`button[aria-label="Open actions for message ${restore.sequence}"]`);
+            if (trigger) trigger.focus();
+            else focusTab(tab.id);
+          },
+        }));
+      })}
+      {native ? [...toolOwners].map(id => <ConversationTools key={id} conversationId={id} tabs={tools.filter(tab => tab.conversationId === id)}
+        ownerName={chatTab(metadata.get(id)!.data!).title} launcher={id === currentOwner ? launcher : null} full={tools.length >= MAX_WORK_TABS}
+        openTool={open} visible={visible} renderPanel={panel}
+        update={next => setWork(current => ({ ...current, tabs: current.tabs.map(tab => tab.id === next.id ? next : tab) }))} />) : null}
+    </ConversationSplit>
+  </main>;
 }

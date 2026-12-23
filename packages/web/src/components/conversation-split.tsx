@@ -5,7 +5,7 @@ import { clampSideWidth, decodeSplitRatio, MIN_CONVERSATION_WIDTH, MIN_SIDE_WIDT
 type Preference = { key?: string; ratio?: number };
 type Drag = { pointerId: number; x: number; side: number; before: Preference; latest: Preference };
 
-export function ConversationSplit({ storageKey, enabled, children }: { storageKey?: string; enabled: boolean; children: ReactNode }) {
+export function ConversationSplit({ storageKey, enabled, onAvailable, children }: { storageKey?: string; enabled: boolean; onAvailable(available: boolean): void; children: ReactNode }) {
   const read = (key?: string): Preference => ({ key, ratio: key ? decodeSplitRatio(optionalLocalStorage.getItem(key)) : undefined });
   const [preference, setPreference] = useState(() => read(storageKey));
   const [width, setWidth] = useState(0);
@@ -27,12 +27,13 @@ export function ConversationSplit({ storageKey, enabled, children }: { storageKe
     const measure = () => {
       const next = element.getBoundingClientRect().width;
       if (next < SPLIT_MIN_WIDTH) finish(false);
+      onAvailable(next >= SPLIT_MIN_WIDTH);
       setWidth(next);
     };
     measure();
     const observer = new ResizeObserver(measure); observer.observe(element);
     return () => { observer.disconnect(); drag.current = undefined; };
-  }, []);
+  }, [onAvailable]);
   useEffect(() => { finish(false); setPreference(read(storageKey)); }, [storageKey]);
   useEffect(() => { if (!enabled) finish(false); }, [enabled]);
   function resize(next: number, save: boolean) {
@@ -54,7 +55,7 @@ export function ConversationSplit({ storageKey, enabled, children }: { storageKe
       <span id={help} className="sr-only">Drag or use Left and Right arrow keys to resize. Enter or double-click resets the split. Escape cancels a drag.</span>
       <div role="separator" aria-label="Resize conversation panes" aria-orientation="vertical" aria-describedby={help}
         aria-valuemin={Math.round(MIN_CONVERSATION_WIDTH / width * 100)} aria-valuemax={Math.round((width - MIN_SIDE_WIDTH) / width * 100)}
-        aria-valuenow={Math.round((width - side) / width * 100)} aria-valuetext={`Conversation ${Math.round((width - side) / width * 100)}%, side pane ${Math.round(side / width * 100)}%`}
+        aria-valuenow={Math.round((width - side) / width * 100)} aria-valuetext={`Left pane ${Math.round((width - side) / width * 100)}%, right pane ${Math.round(side / width * 100)}%`}
         tabIndex={0} data-thread-navigation className="conversation-split-handle" style={{ left: `calc(100% - ${side}px - 4px)` }}
         title="Drag to resize · double-click to reset"
         onDoubleClick={reset}

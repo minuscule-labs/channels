@@ -1,4 +1,3 @@
-// Keep the split threshold in sync with the conversation-layout container query.
 export const SPLIT_MIN_WIDTH = 900;
 export const MIN_CONVERSATION_WIDTH = 400;
 export const MIN_SIDE_WIDTH = 360;
@@ -17,6 +16,6 @@ export function clampSideWidth(total: number, side: number): number {
 
 export function sidePaneWidth(total: number, ratio?: number): number | undefined {
   if (!Number.isFinite(total) || total < SPLIT_MIN_WIDTH) return;
-  const preferred = ratio === undefined ? Math.min(768, total * 0.6) : total * ratio;
+  const preferred = ratio === undefined ? total / 2 : total * ratio;
   return clampSideWidth(total, preferred);
 }

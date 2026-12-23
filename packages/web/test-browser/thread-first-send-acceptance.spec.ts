@@ -18,7 +18,7 @@ const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const webOrigin = `http://minu-channels.localhost:${process.env.MINU_TEST_WEB_PORT ?? 58412}`;
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
 const serviceToken = "browser-fixture-service-token";
-const panel = (page: Page) => page.getByRole("dialog", { name: "Thread", exact: true });
+const panel = (page: Page) => page.getByRole("region", { name: "Thread", exact: true });
 const composer = (page: Page) => panel(page).getByRole("combobox", { name: "Thread reply", exact: true });
 
 type Agent = "alpha" | "beta";
@@ -142,7 +142,7 @@ async function application(page: Page, context: BrowserContext) {
         await row.getByRole("button", { name: new RegExp(`^Open (?:message )?actions for message ${root.sequence}$`) }).click();
         await page.getByRole("menuitem", { name: /^(Start|Open) thread$/ }).click();
         await expect(panel(page)).toBeVisible();
-        await expect(panel(page).getByRole("article", { name: "Thread root", exact: true })).toContainText(root.body);
+        await expect(panel(page).getByRole("heading", { name: root.body, level: 1, exact: true })).toBeVisible();
         const thread = (await client.listThreads(parent.id)).find(({ thread }) => thread.rootMessageId === root.id);
         expect(thread).toBeTruthy();
         return thread!;

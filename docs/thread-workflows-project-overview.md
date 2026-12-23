@@ -79,7 +79,7 @@ flowchart LR
     D --> E[Open task slot released]
 ```
 
-Completion and Close are separate. A completed task stays available for review and still occupies an agent-created task slot until a human closes it. Close rejects active or queued work; any additional agents in the task must be stopped first. Closing the thread side panel is only a UI action and does not close the task.
+Completion and Close are separate. A completed task stays available for review and still occupies an agent-created task slot until a human closes it. Close rejects active or queued work; any additional agents in the task must be stopped first. Closing the thread tab leaves the task running.
 
 ## System and code areas
 

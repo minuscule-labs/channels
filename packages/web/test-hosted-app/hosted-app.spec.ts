@@ -38,7 +38,7 @@ test("real account rich app creates shared work, starts configured agent, stream
     const rootMessage=messages.find((item:{participantId:string})=>item.participantId===member.principal.identityId);
     expect((await page.request.post(`/api/crew/conversations/${conversation.id}/threads`,{headers:{origin:new URL(conversationUrl).origin,...headers(owner)},data:{rootMessageId:rootMessage.id}})).status()).toBe(201);
     await page.reload();await page.getByRole("button",{name:/^Threads,/}).click();
-    await page.getByRole("button",{name:/^Open .* in tab$/}).click();
+    await page.getByRole("button",{name:/implement the shared plan.*repl/}).click();
     const workPane=page.getByLabel("Conversation work pane",{exact:true});
     await expect(workPane.getByRole("tab",{name:/implement the shared plan/})).toBeVisible();
     await expect(workPane.getByRole("combobox",{name:"Thread reply",exact:true})).toBeVisible();

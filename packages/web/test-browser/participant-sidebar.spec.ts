@@ -897,7 +897,7 @@ test("bulk context in a mobile thread reconciles lost acceptance and replaces a 
   const destination = canonicalBrowserPath(`/app/workspaces/${data.workspaceId}/conversations/${thread.id}`);
   const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("article", { name: "Thread root", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Thread", exact: true }).getByRole("button", { name: /^Go to parent conversation/ })).toBeVisible();
   await page.getByRole("button", { name: "Show participants" }).click();
   await page.getByRole("button", { name: "Open participant actions" }).click();
   await page.getByRole("menuitem", { name: "New sessions with context (2)", exact: true }).click();

@@ -49,7 +49,6 @@ test("human and agent share managed page and terminal, control takeover fences s
     }).toBe(true);
     return snapshot;
   };
-  await page.getByRole("button", { name: "Show work pane" }).click();
   const pane = page.getByLabel("Conversation work pane");
   const add = async (name: string) => { await pane.getByRole("button", { name: "Add work tab", exact: true }).click(); await page.getByRole("menuitem", { name, exact: true }).click(); };
   await add("New browser");

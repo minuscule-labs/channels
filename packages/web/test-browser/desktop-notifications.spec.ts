@@ -318,7 +318,7 @@ test("desktop thread banners follow pane ownership and open the exact reply in i
   const { thread } = await response.json();
   await page.getByRole("button", { name: `Open actions for message ${root.sequence}`, exact: true }).click();
   await page.getByRole("menuitem", { name: "Open thread", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+  const panel = page.getByRole("region", { name: "Thread", exact: true });
   await expect(panel.getByLabel("Live updates live")).toBeVisible();
   await panel.getByRole("combobox", { name: "Thread reply", exact: true }).click();
   const send = async (body: string) => {
@@ -330,6 +330,8 @@ test("desktop thread banners follow pane ownership and open the exact reply in i
   await expect(panel.getByRole("log").getByText("Thread currently being read", { exact: true })).toBeVisible();
   expect(await banners(page)).toHaveLength(0);
   // A visible thread can still be unread when the person is using its parent pane.
+  await page.getByRole("button", { name: "Split view", exact: true }).click();
+  await page.getByRole("menuitem", { name: primary.name, exact: true }).click();
   await page.getByRole("combobox", { name: "Conversation message", exact: true }).click();
   await send("Reply in the inactive thread pane");
   await expect.poll(() => banners(page)).toHaveLength(1);

@@ -118,7 +118,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
     });
     const painted = () => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await page.goto(launchUrl);
-    const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+    const panel = page.getByRole("region", { name: "Thread", exact: true });
     const parentLog = page.getByRole("log").filter({ hasText: "PANE_PARENT_ROOT" });
     const threadLog = panel.getByRole("log");
     const threadComposer = panel.getByRole("combobox", { name: "Thread reply", exact: true });
@@ -127,6 +127,8 @@ test("split-view read ownership follows parent/thread interaction without acknow
     expect((await summary(parent.id))?.count).toBe(1);
     expect(reads.filter(read => read.id === parent.id)).toEqual([]);
 
+    await page.getByRole("button", { name: "Split view", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Pane read state", exact: true }).click();
     // This is the reported failure: the parent is fully visible at its end, but a thread remains open.
     await parentLog.getByText("PANE_PARENT_UNREAD", { exact: true }).click();
     await expect.poll(async () => (await summary(parent.id))?.readSequence).toBe(firstUnread.sequence);
@@ -182,7 +184,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
 
     // Clicking/focusing a thread-navigation control must not acknowledge its contextual parent first.
     await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
-    await expect(panel.getByRole("article", { name: "Thread root", exact: true })).toContainText("PANE_SECOND_ROOT");
+    await expect(panel.getByRole("heading", { name: "PANE_SECOND_ROOT", level: 1, exact: true })).toBeVisible();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
     expect((await summary(parent.id))?.count).toBe(1);
     expect(reads.filter(read => read.id === parent.id && read.sequence >= lastParent.sequence)).toEqual([]);
@@ -206,6 +208,8 @@ test("split-view read ownership follows parent/thread interaction without acknow
     expect((await summary(second.id))?.count, "closing an inactive thread is navigation, not reading its pending reply").toBe(1);
     await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
+    await page.getByRole("button", { name: "Split view", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Pane read state", exact: true }).click();
     await threadComposer.click();
     await parentLog.evaluate(element => { const scroll = element.closest<HTMLElement>(".minu-scroll")!; scroll.scrollTop = scroll.scrollHeight; });
     const parentBox = await parentLog.boundingBox();
@@ -222,6 +226,8 @@ test("split-view read ownership follows parent/thread interaction without acknow
     expect((await summary(second.id))?.count).toBe(1);
     await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
+    await page.getByRole("button", { name: "Split view", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Pane read state", exact: true }).click();
     await threadComposer.click();
     // Opening the earlier thread root can scroll the parent away from its end once badges add height.
     await parentLog.evaluate(element => { const scroll = element.closest<HTMLElement>(".minu-scroll")!; scroll.scrollTop = scroll.scrollHeight; });

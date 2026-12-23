@@ -134,7 +134,7 @@ test("Activity receives unsubscribed thread replies, keeps full unread counts, a
     await row.getByRole("link").click();
     await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}\\?.*#message-${root.sequence}$`));
     expect(new URL(page.url()).searchParams.get("threadId")).toBe(thread.id);
-    await expect(page.getByRole("dialog", { name: "Thread", exact: true }).getByRole("log").locator('[data-message-sequence="1"]')).toBeFocused();
+    await expect(page.getByRole("region", { name: "Thread", exact: true }).getByRole("log").locator('[data-message-sequence="1"]')).toBeFocused();
     await expect(page.getByText("Activity arrived without a thread subscription", { exact: true })).toBeVisible();
     await expect.poll(() => count(thread.id)).toBe(0);
     expect(await count(conversation.id)).toBe(101);
@@ -244,7 +244,7 @@ test("Activity badge counts only unread notifications, works on mobile, and hide
   await page.locator(`[data-activity-id="${reply.id}"]`).getByRole("link").click();
   await expect(page.getByText("A mentioned thread reply counts once", { exact: true })).toBeVisible();
   await expect(badge()).toHaveText("1");
-  await page.getByRole("dialog", { name: "Thread", exact: true }).getByRole("button", { name: "Close thread", exact: true }).click();
+  await page.getByRole("region", { name: "Thread", exact: true }).getByRole("button", { name: "Close thread", exact: true }).click();
   await page.getByRole("log").evaluate(log => {
     const scroll = log.closest<HTMLElement>(".minu-scroll")!;
     scroll.scrollTop = scroll.scrollHeight;
@@ -291,7 +291,7 @@ test("a side thread opened from a parent Activity link ignores the parent's mess
   expect(await threadUnread()).toBe(1);
   await page.getByRole("button", { name: `Open actions for message ${root.sequence}`, exact: true }).click();
   await page.getByRole("menuitem", { name: "Open thread", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+  const panel = page.getByRole("region", { name: "Thread", exact: true });
   await expect(panel.getByText("The visible side-thread reply", { exact: true })).toBeInViewport();
   await panel.getByRole("combobox", { name: "Thread reply", exact: true }).focus();
   await expect.poll(threadUnread).toBe(0);

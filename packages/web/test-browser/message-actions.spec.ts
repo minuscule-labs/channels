@@ -32,7 +32,7 @@ test('human message menus copy text and exact message links in main and threads'
   await page.goto(mainLink);
   await expect(page.getByRole('article',{name:/Message 1 from/})).toBeFocused();
   await rootActions.click();await page.getByRole('menuitem',{name:'Start thread',exact:true}).click();
-  const panel=page.getByRole('dialog',{name:'Thread',exact:true});await expect(panel).toBeVisible();
+  const panel=page.getByRole('region',{name:'Thread',exact:true});await expect(panel).toBeVisible();
   const {threads}=await(await request.get(`${api}/conversations/${conversation.id}/threads`,{headers})).json();
   expect(threads).toHaveLength(1);
   await request.post(`${api}/conversations/${threads[0].id}/messages`,{headers,data:{participantId:owner.identityId,body:'Earlier reply',to:[]}});
@@ -49,7 +49,7 @@ test('human message menus copy text and exact message links in main and threads'
   expect(url.pathname).toBe(destination);expect(url.searchParams.get('threadId')).toBe(threads[0].id);
   expect(url.searchParams.get('threadMessage')).toBe('2');expect(url.hash).toBe('');
   await page.goto(threadLink);
-  await expect(page.getByRole('dialog',{name:'Thread',exact:true}).getByRole('article',{name:/Message 2 from/})).toBeFocused();
+  await expect(page.getByRole('region',{name:'Thread',exact:true}).getByRole('article',{name:/Message 2 from/})).toBeFocused();
   const {messages}=await(await request.get(`${api}/conversations/${conversation.id}/messages`,{headers})).json();
   expect(messages).toHaveLength(1);
 });

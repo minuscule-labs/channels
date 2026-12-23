@@ -273,7 +273,7 @@ test("keeps pending thread edits and unavailable steering in the thread pane", a
   const threadData = await threadResponse.json();
   const threadId = threadData.thread?.id ?? threadData.conversation?.id;
   expect(threadId).toBeTruthy();
-  // Open as the thread pane beside the parent, where Escape would otherwise dismiss the pane.
+  // Open a thread tab where Escape would otherwise dismiss the view.
   await page.goto(`/app/workspaces/${data.workspaceId}/conversations/${data.conversationId}?threadId=${threadId}`);
   const reply = page.getByRole("combobox", { name: "Thread reply", exact: true });
   // Escape in a thread's inline editor ends the edit without closing the thread pane.
@@ -282,7 +282,7 @@ test("keeps pending thread edits and unavailable steering in the thread pane", a
   });
   expect(threadQueued.ok()).toBe(true);
   const threadSequence = (await threadQueued.json()).message.sequence as number;
-  const threadPane = page.getByRole("dialog", { name: "Thread", exact: true });
+  const threadPane = page.getByRole("region", { name: "Thread", exact: true });
   const threadRow = threadPane.locator(`article[data-message-sequence="${threadSequence}"]`);
   await expect(threadRow.getByText("Queued", { exact: true })).toBeVisible();
   await reply.click();
