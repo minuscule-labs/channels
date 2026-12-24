@@ -1,7 +1,8 @@
+import { AccountForm, type AccountSubmission } from "./team-account-form";
 import { AccountSettings, ResetAccount } from "./team-account-settings";
 import { WorkspaceAgentAccess } from "./shared-agent-access";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { TeamCredentials, TeamInvitation, TeamInvitationCreated, TeamInvitationPreview, TeamMember, TeamSession, TeamStatus, TeamWorkspace } from "@minu/channels-control/team-access-contracts";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { TeamInvitation, TeamInvitationCreated, TeamInvitationPreview, TeamMember, TeamSession, TeamStatus, TeamWorkspace } from "@minu/channels-control/team-access-contracts";
 import { loadTeamInvitation, scopedTeamAccess, TeamInvitationCreation, teamAccessApi as api, TeamAccessError, type ScopedTeamAccess, type TeamAccessProof } from "../lib/team-access";
 
 const roleLabel = { owner: "Owner", admin: "Admin", member: "Member" };
@@ -103,19 +104,19 @@ export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: 
     });
   }
 
-  const authenticate = async (mode: "setup" | "register" | "sign-in", values: TeamCredentials & { displayName: string; workspaceName: string }) => {
-    const credentials = { accountName: values.accountName, password: values.password };
-    if (mode === "setup" && proof?.kind === "setup") return action("authenticate", () => api.setup({ ...credentials, displayName: values.displayName, workspaceName: values.workspaceName, proof: proof.token }), result => {
+  const authenticate = async (submission: AccountSubmission) => {
+    if (submission.mode === "sign-in") return action("authenticate", () => api.signIn(submission.input), result => authenticated(result.session));
+    if (submission.mode === "setup" && proof?.kind === "setup") return action("authenticate", () => api.setup({ ...submission.input, proof: proof.token }), result => {
       authenticated(result.session); setProof(undefined); setIntent(undefined); setSelectedWorkspace(result.workspace.id); window.history.replaceState(null, "", "/team");
     });
-    if (mode === "register" && proof?.kind === "invite") return action("authenticate", () => api.register({ ...credentials, displayName: values.displayName, token: proof.token }), result => authenticated(result.session));
-    return action("authenticate", () => api.signIn(credentials), result => authenticated(result.session));
+    if (submission.mode === "register" && proof?.kind === "invite") return action("authenticate", () => api.register({ ...submission.input, token: proof.token }), result => authenticated(result.session));
+    return false;
   };
 
   const unauthorized = () => { void refresh(true); };
   let content: ReactNode;
   if (!current) content = <Card><h1 className="text-xl font-semibold">MinuCrew</h1>{error ? <div className="mt-4 space-y-4"><ErrorNotice>{error}</ErrorNotice><button className="button-secondary" onClick={() => void refresh(true)}>Retry</button></div> : <p role="status" className="mt-3 text-[var(--muted)]">Checking your account…</p>}</Card>;
-  else if (current.setupRequired) content = <Card>{proof?.kind === "setup" ? <AccountForm mode="setup" busy={Boolean(busy)} error={error} onSubmit={authenticate} /> : <><h1 className="text-xl font-semibold">Set up your team</h1><p className="mt-3 text-[var(--muted)]">Open the setup link provided by the person running MinuCrew to create the first account.</p></>}</Card>;
+  else if (current.setupRequired) content = <Card>{proof?.kind === "setup" ? <AccountForm key="setup" mode="setup" busy={Boolean(busy)} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={authenticate} /> : <><h1 className="text-xl font-semibold">Set up your team</h1><p className="mt-3 text-[var(--muted)]">Open the private setup link from the person running MinuCrew. It expires after 10 minutes. If it expired, ask for a fresh link.</p></>}</Card>;
   else if (intent === "reset" || proof?.kind === "reset") content = <Card><ResetAccount token={proof?.kind === "reset" ? proof.token : undefined} accountName={current.session?.account.accountName} onReset={() => { setProof(undefined); void refresh(); channel.current?.postMessage("changed"); }} onSignOut={signOut} onComplete={() => {
     setProof(undefined); setIntent(undefined); window.history.replaceState(null, "", "/team/sign-in");
     void refresh(true);
@@ -124,38 +125,10 @@ export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: 
     setProof(undefined); setIntent(undefined); setSelectedWorkspace(result.workspace.id); window.history.replaceState(null, "", "/team");
   }) : Promise.resolve(false)} />;
   else if (intent === "invite" && !proof) content = <Card><h1 className="text-xl font-semibold">Invitation unavailable</h1><p className="mt-3 text-sm text-[var(--muted)]">Reopen the complete invitation link shared with you to continue.</p><button className="button-secondary mt-4" onClick={() => { setIntent(undefined); window.history.replaceState(null, "", "/team"); }}>Go to sign in</button></Card>;
-  else if (!current.session) content = <Card><AccountForm mode="sign-in" busy={Boolean(busy)} error={error} onSubmit={authenticate} /></Card>;
+  else if (!current.session) content = <Card><AccountForm mode="sign-in" busy={Boolean(busy)} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={authenticate} /></Card>;
   else content = <TeamDashboard key={accountKey(current.session)} session={current.session} selectedWorkspace={selectedWorkspace} onSelect={setSelectedWorkspace} onSignOut={signOut} signOutBusy={Boolean(busy)} rootError={error} onUnauthorized={unauthorized} onAccountChanged={() => { void refresh(); channel.current?.postMessage("changed"); }} />;
 
   return <main className="flex h-full min-h-0 flex-col overflow-auto bg-[var(--bg)]" aria-label="MinuCrew team access"><div className="m-auto flex w-full justify-center p-4 sm:p-8">{content}</div></main>;
-}
-
-function AccountForm({ mode, busy, error, onSubmit, embedded = false }: {
-  mode: "setup" | "register" | "sign-in"; busy: boolean; error: string; embedded?: boolean;
-  onSubmit(mode: "setup" | "register" | "sign-in", input: TeamCredentials & { displayName: string; workspaceName: string }): Promise<boolean>;
-}) {
-  const Heading = embedded ? "h2" : "h1";
-  const creating = mode !== "sign-in";
-  const title = mode === "setup" ? "Set up MinuCrew" : mode === "register" ? "Create your account" : "Sign in";
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget, input = new FormData(form);
-    const done = await onSubmit(mode, { accountName: String(input.get("accountName") ?? "").trim(), password: String(input.get("password") ?? ""), displayName: String(input.get("displayName") ?? "").trim(), workspaceName: String(input.get("workspaceName") ?? "").trim() });
-    if (done) form.reset();
-  }
-  return <><Heading className="text-xl font-semibold">{title}</Heading><p className="mt-2 text-sm text-[var(--muted)]">{mode === "setup" ? "Create your account and the first workspace." : mode === "register" ? "Choose an account name and password. You’ll review the invitation before joining." : "Use your MinuCrew account name and password."}</p>
-    <form className="mt-5 space-y-4" onSubmit={submit}>
-      {creating && <label className="grid gap-1 text-sm">Display name<input className="settings-input" name="displayName" autoComplete="name" required maxLength={80} disabled={busy} /></label>}
-      <label className="grid gap-1 text-sm">Account name<input className="settings-input" name="accountName" autoComplete="username" autoCapitalize="none" spellCheck={false} required minLength={creating ? 3 : undefined} maxLength={30} pattern={creating ? "[A-Za-z][A-Za-z0-9_-]{2,29}" : undefined} title="Start with a letter; use 3–30 letters, numbers, hyphens or underscores" disabled={busy} /></label>
-      <label className="grid gap-1 text-sm">Password<input className="settings-input" name="password" type="password" autoComplete={creating ? "new-password" : "current-password"} required minLength={creating ? 12 : undefined} maxLength={128} disabled={busy} /></label>
-      {creating && <p className="text-xs text-[var(--muted)]">Use at least 12 characters.</p>}
-      {mode === "setup" && <p className="text-xs text-[var(--muted)]">Administrator-installed agents run with the service OS user’s file and command access. Their working directory is not a sandbox.</p>}
-      {mode === "setup" && <label className="grid gap-1 text-sm">Workspace name<input className="settings-input" name="workspaceName" required maxLength={80} disabled={busy} /></label>}
-      {error && <ErrorNotice>{error}</ErrorNotice>}
-      <button className="button-primary w-full" type="submit" disabled={busy}>{busy ? "Please wait…" : mode === "setup" ? "Create team" : mode === "register" ? "Create account" : "Sign in"}</button>
-    </form>
-    {mode === "sign-in" && <p className="mt-4 text-sm text-[var(--muted)]">Forgot your password? Ask the person running this MinuCrew server for a reset link. Email recovery is not configured.</p>}
-  </>;
 }
 
 function InvitationGate({ token, session, busy, error, onAuthenticate, onSignOut, onUnauthorized, onAccept }: {
@@ -177,9 +150,9 @@ function InvitationGate({ token, session, busy, error, onAuthenticate, onSignOut
     return () => { active = false; controller.abort(); };
   }, [token, attempt, session?.principal.serviceId, session?.principal.accountId]);
   return <Card><h1 className="text-xl font-semibold">{previewError ? "Invitation unavailable" : invitation?.status === "accepted" ? "Invitation already accepted" : invitation?.status === "joining" ? "Finish joining" : "You’re invited"}</h1>
-    {previewError ? <div className="mt-4 space-y-4"><ErrorNotice>{previewError}</ErrorNotice><button className="button-secondary" disabled={busy} onClick={() => setAttempt(value => value + 1)}>Check again</button>{session ? <div className="space-y-3 border-t border-[var(--border)] pt-4"><p className="text-sm">Signed in as <strong>@{session.account.accountName}</strong></p><button className="button-secondary" disabled={busy} onClick={() => void onSignOut()}>Use another account</button></div> : <div className="border-t border-[var(--border)] pt-4"><p className="mb-4 text-sm text-[var(--muted)]">Already started joining? Sign in to check your access.</p><AccountForm mode="sign-in" embedded busy={busy} error={error} onSubmit={onAuthenticate} /></div>}</div> : !invitation ? <p role="status" className="mt-3 text-[var(--muted)]">Checking invitation…</p> : <>
+    {previewError ? <div className="mt-4 space-y-4"><ErrorNotice>{previewError}</ErrorNotice><button className="button-secondary" disabled={busy} onClick={() => setAttempt(value => value + 1)}>Check again</button>{session ? <div className="space-y-3 border-t border-[var(--border)] pt-4"><p className="text-sm">Signed in as <strong>@{session.account.accountName}</strong></p><button className="button-secondary" disabled={busy} onClick={() => void onSignOut()}>Use another account</button></div> : <div className="border-t border-[var(--border)] pt-4"><p className="mb-4 text-sm text-[var(--muted)]">Already started joining? Sign in to check your access.</p><AccountForm mode="sign-in" embedded busy={busy} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={onAuthenticate} /></div>}</div> : !invitation ? <p role="status" className="mt-3 text-[var(--muted)]">Checking invitation…</p> : <>
       <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4"><p className="font-medium">{invitation.workspace.name}</p><p className="mt-1 text-sm text-[var(--muted)]">Join as {roleLabel[invitation.role]}</p><p className="mt-1 text-xs text-[var(--muted)]">Expires {expires(invitation.expiresAt)}</p></div>
-      {session ? <div className="mt-5 space-y-3"><p className="text-sm">Signed in as <strong>@{session.account.accountName}</strong></p>{error && <ErrorNotice>{error}</ErrorNotice>}<div className="flex flex-wrap gap-2"><button className="button-primary" disabled={busy} onClick={() => void onAccept()}>{busy ? "Please wait…" : invitation.status === "accepted" ? "Open team" : invitation.status === "joining" ? "Finish joining" : "Accept invitation"}</button><button className="button-secondary" disabled={busy} onClick={() => void onSignOut()}>Use another account</button></div></div> : <div className="mt-5 border-t border-[var(--border)] pt-5"><AccountForm key={register ? "register" : "sign-in"} mode={register ? "register" : "sign-in"} embedded busy={busy} error={error} onSubmit={onAuthenticate} />
+      {session ? <div className="mt-5 space-y-3"><p className="text-sm">Signed in as <strong>@{session.account.accountName}</strong></p>{error && <ErrorNotice>{error}</ErrorNotice>}<div className="flex flex-wrap gap-2"><button className="button-primary" disabled={busy} onClick={() => void onAccept()}>{busy ? "Please wait…" : invitation.status === "accepted" ? "Open team" : invitation.status === "joining" ? "Finish joining" : "Accept invitation"}</button><button className="button-secondary" disabled={busy} onClick={() => void onSignOut()}>Use another account</button></div></div> : <div className="mt-5 border-t border-[var(--border)] pt-5"><AccountForm key={register ? "register" : "sign-in"} mode={register ? "register" : "sign-in"} embedded busy={busy} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={onAuthenticate} />
         {invitation.status === "available" && <button className="mt-4 text-sm text-[var(--accent)] underline" disabled={busy} onClick={() => setRegister(value => !value)}>{register ? "Already have an account? Sign in" : "New here? Create account"}</button>}
         {invitation.status !== "available" && <p className="mt-4 text-sm text-[var(--muted)]">{invitation.status === "accepted" ? "Sign in with the account that accepted this invitation." : "Sign in with the account that started joining this workspace."}</p>}
       </div>}

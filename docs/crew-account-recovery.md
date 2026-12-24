@@ -1,6 +1,14 @@
-# Account settings and no-email recovery
+# Account setup, settings and recovery
 
-Open **Team & sign out → Account settings** to change your display name, change your password, or sign out other sessions. Account names remain fixed. Display names update existing conversation rosters; account IDs, memberships, roles and history stay the same. Refresh account to reconcile a display-name save whose acknowledgement was interrupted.
+The first owner opens the private setup link and enters an email and password, then a display name and username, then a workspace name. Crew suggests a username from the display name. You can edit it before choosing **Create workspace**. The link expires after 10 minutes.
+
+New teammates open a shared invitation link, create their account and profile, then review and accept the invitation to the named workspace. Existing users can sign in directly. Use your email or username and password. Older accounts without an email continue to use their username.
+
+Crew stores the email as a private sign-in identifier on this server. It does not verify ownership, send mail or use the address to grant workspace access. Confirm the person’s identity separately before handing over a reset link.
+
+## Account settings
+
+Open **Team & sign out → Account settings** to change your display name, change your password, or sign out other sessions. Usernames remain fixed. Display names update existing conversation rosters without changing account IDs, memberships, roles or history. Refresh account to reconcile a display-name save whose acknowledgement was interrupted.
 
 Changing a password requires the current password and signs out every session, including the current one. Sign in normally with the new password. If the response is interrupted, try the new password before retrying. Signing out other sessions keeps the current session.
 
@@ -8,7 +16,7 @@ Email recovery is not configured in this first version. Ask the person running t
 
 ## Installation operator
 
-Stop the hosted process. Run this command as its service OS user with the **existing dedicated hosted directory** and the exact account name:
+Stop the hosted process. Run this command as its service OS user with the **existing dedicated hosted directory** and the exact username. For example, to reset the user named `owner`, run the following command.
 
 ```bash
 minu-crew-hosted recover-account --data-dir /srv/minucrew/state --account owner
@@ -26,9 +34,9 @@ If a reset link is used while this browser is signed into a different account, t
 
 ## Workspace roles and ownership
 
-In the Team member list, a current owner can switch another active teammate between **Member** and **Admin**. The teammate must have an existing active MinuCrew account in that workspace. Account names appear beside display names so people with the same display name can be distinguished.
+In the Team member list, a current owner can switch another active teammate between **Member** and **Admin**. The teammate must have an existing active MinuCrew account in that workspace. Usernames appear beside display names so people with the same display name can be distinguished.
 
-**Transfer ownership** is a separate action. Its confirmation names the teammate and their account name, and explains that you will become an admin. Confirming promotes that teammate to owner and changes your role to admin together in one database transaction. There is no intermediate state without an owner. Other existing owners keep their roles. Former owners immediately lose owner-only role controls.
+**Transfer ownership** is a separate action. Its confirmation names the teammate and their username, and explains that you will become an admin. Confirming promotes that teammate to owner and changes your role to admin together in one database transaction. There is no intermediate state without an owner. Other existing owners keep their roles. Former owners immediately lose owner-only role controls.
 
 | Role | Workspace administration |
 | --- | --- |

@@ -19,7 +19,7 @@ test("closed access server enforces real sessions, expected account scopes and e
   assert.equal((await call("/team/api/workspaces", undefined, { authorization: "Bearer internal-service-token" })).status, 401);
   const proof = await f.auth.issueSetupProof();
   assert.equal((await call("/team/api/setup", { ...ownerInput, proof: proof.token }, { origin: "https://evil.example" })).status, 403);
-  const setup = await call("/team/api/setup", { ...ownerInput, proof: proof.token }); assert.equal(setup.status, 200);
+  const setup = await call("/team/api/setup", { ...ownerInput, email: "owner@example.com", proof: proof.token }); assert.equal(setup.status, 200);
   const owner = await setup.json() as { session: { principal: { accountId: string; serviceId: string } }; workspace: { id: string } };
   const ownerCookie = setup.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ");
   const scoped = { cookie: ownerCookie, "x-minu-team-account": owner.session.principal.accountId, "x-minu-team-service": owner.session.principal.serviceId };
@@ -36,8 +36,18 @@ test("closed access server enforces real sessions, expected account scopes and e
   const created = await call(`/team/api/workspaces/${owner.workspace.id}/invitations`, { requestId: "browser-intent-123", role: "member" }, scoped);
   assert.equal(created.status, 200); const invite = await created.json() as { invitationUrl: string };
   const token = new URLSearchParams(new URL(invite.invitationUrl).hash.slice(1)).get("invite")!;
-  const register = await call("/team/api/register", { token, accountName: "coworker", password: "coworker secure password123", displayName: "Coworker" }); assert.equal(register.status, 200);
+  const registration = { token, accountName: "coworker", password: "coworker secure password123", displayName: "Coworker", email: "coworker@example.com" };
+  const duplicate = await call("/team/api/register", { ...registration, email: "OWNER@example.com" });
+  assert.equal(duplicate.status, 409);
+  assert.equal(await f.privateStore.teamAuth.userByName("coworker"), undefined);
+  const register = await call("/team/api/register", registration); assert.equal(register.status, 200);
   const coworker = await register.json() as { session: { principal: { accountId: string; serviceId: string; identityId: string } } };
+  assert.equal((await call("/team/api/register", { ...registration, email: "other@example.com" })).status, 409);
+  const login = { email: registration.email, password: registration.password };
+  assert.equal((await call("/team/api/sign-in", { ...login, accountName: "coworker" })).status, 400);
+  const signedIn = await call("/team/api/sign-in", login);
+  assert.equal(signedIn.status, 200);
+  assert.deepEqual((await signedIn.json()).session.principal, coworker.session.principal);
   const coworkerCookie = register.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ");
   const bScope = { cookie: coworkerCookie, "x-minu-team-account": coworker.session.principal.accountId, "x-minu-team-service": coworker.session.principal.serviceId };
   // Delayed A-rendered request after the browser cookie switches to B is denied before returning B's data.
@@ -49,6 +59,7 @@ test("closed access server enforces real sessions, expected account scopes and e
   assert.equal((await call("/team/api/invitations/resume-preview", { token }, bScope)).status, 409);
   assert.equal((await call("/team/api/invitations/accept", { token }, bScope)).status, 200);
   const roster = await (await call(`/team/api/workspaces/${owner.workspace.id}/members`, undefined, scoped)).json();
+  assert.doesNotMatch(JSON.stringify([owner, coworker, roster]), /@example\.com/);
   const target = roster.members.find((member: { identityId: string }) => member.identityId === coworker.session.principal.identityId);
   const rolePath = `/team/api/workspaces/${owner.workspace.id}/members/${target.identityId}/role`, roleBody = { expectedRole: target.role, expectedUpdatedAt: target.updatedAt, role: "admin" };
   assert.equal((await call(rolePath, { ...roleBody, actorIdentityId: "foreign" }, scoped)).status, 400);

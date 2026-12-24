@@ -1,10 +1,10 @@
+import { fillAccount } from "../test-team-access/account";
 import {expect,test,type Page} from "@playwright/test";
 import type {TeamSession} from "@minu/channels-control/team-access-contracts";
 import {toPublicBrowserPath} from "@minu/channels-core/browser-urls";
 import {showParticipants} from "../test-browser/participant-menu";
 const fixture=`http://127.0.0.1:${process.env.MINU_TEST_HOSTED_FIXTURE_PORT??59543}`,password="Hosted browser password 123!";
 const headers=(session:TeamSession)=>({"x-minu-team-account":session.principal.accountId,"x-minu-team-service":session.principal.serviceId});
-async function credentials(page:Page,name:string,display?:string){if(display)await page.getByLabel("Display name",{exact:true}).fill(display);await page.getByLabel("Account name",{exact:true}).fill(name);await page.getByLabel("Password",{exact:true}).fill(password);}
 async function openBuilderActions(page:Page){
   const roster=await showParticipants(page);
   // The restored split can include a second Builder session in the thread.
@@ -15,13 +15,13 @@ async function openBuilderActions(page:Page){
 }
 test("real account rich app creates shared work, starts configured agent, streams teammate results and clears scope on logout",async({page,browser,request},info)=>{
   const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
-  const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await credentials(page,"owner","Owner");await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create team",exact:true}).click();
+  const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await fillAccount(page, "setup", "owner", "Owner", password);await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create workspace",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
   const owner=(await(await page.request.get("/team/api/status")).json()).session as TeamSession;
   const workspace=(await(await page.request.get("/api/crew/workspaces",{headers:headers(owner)})).json()).workspaces[0];
   await page.getByRole("button",{name:"Create invitation link",exact:true}).click();const invite=await page.getByLabel("Invitation link",{exact:true}).inputValue();
   const memberContext=await browser.newContext();try{
-    const teammate=await memberContext.newPage();await teammate.goto(invite);await teammate.getByRole("button",{name:"New here? Create account",exact:true}).click();await credentials(teammate,"member","Teammate");await teammate.getByRole("button",{name:"Create account",exact:true}).click();await teammate.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(teammate.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
+    const teammate=await memberContext.newPage();await teammate.goto(invite);await teammate.getByRole("button",{name:"New here? Create account",exact:true}).click();await fillAccount(teammate, "register", "member", "Teammate", password);await teammate.getByRole("button",{name:"Create account",exact:true}).click();await teammate.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(teammate.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
     const member=(await(await teammate.request.get("/team/api/status")).json()).session as TeamSession;
     await page.getByRole("link",{name:"Open Conversations",exact:true}).click();
     await page.goto(toPublicBrowserPath(`/app/workspaces/${workspace.id}/conversations/new`));
@@ -84,7 +84,7 @@ test("real account rich app creates shared work, starts configured agent, stream
     await page.screenshot({path:info.outputPath("crew-account-reset-complete.png")});
     await page.getByRole("button",{name:"Go to sign in",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Sign in",exact:true})).toBeVisible();
-    await page.getByLabel("Account name",{exact:true}).fill("owner");await page.getByLabel("Password",{exact:true}).fill("replacement browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.getByLabel("Email or username",{exact:true}).fill("owner");await page.getByLabel("Password",{exact:true}).fill("replacement browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
     expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
     await page.goto(conversationUrl);await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
@@ -94,7 +94,7 @@ test("real account rich app creates shared work, starts configured agent, stream
     await page.goto(restoredAccess.resetUrl);await expect(page.getByRole("heading",{name:"Reset your password",exact:true})).toBeVisible();expect(new URL(page.url()).hash).toBe("");
     await page.getByLabel("New password",{exact:true}).fill("restored browser owner password");await page.getByRole("button",{name:"Reset password",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Password reset",exact:true})).toBeVisible();await page.getByRole("button",{name:"Go to sign in",exact:true}).click();
-    await page.getByLabel("Account name",{exact:true}).fill("owner");await page.getByLabel("Password",{exact:true}).fill("restored browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.getByLabel("Email or username",{exact:true}).fill("owner@example.com");await page.getByLabel("Password",{exact:true}).fill("restored browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
     await page.goto(conversationUrl);await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     await expect.poll(()=>page.getByRole("img",{name:"shared.png",exact:true}).evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);

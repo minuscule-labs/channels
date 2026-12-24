@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { z } from "zod";
 import { betterAuth } from "better-auth";
 import { isAPIError } from "better-auth/api";
 import { username } from "better-auth/plugins/username";
@@ -6,7 +7,7 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { createResourceId, type ConversationStorage, type TeamJoinStorage, type TeamJoinRequest } from "@minu/channels-core";
 import { TeamAuthStorage, teamAuthAdapterSchema } from "@minu/channels-relay-storage-drizzle";
 import { AccountAccessError, AccountPrincipalResolver } from "./account-principal.ts";
-import type { TeamAccessErrorBody, TeamCredentials, TeamRegisterInput, TeamSession, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus } from "./team-access-contracts.ts";
+import type { TeamAccessErrorBody, TeamAccountInput, TeamCredentials, TeamSignInInput, TeamRegisterInput, TeamSession, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus } from "./team-access-contracts.ts";
 
 export const TEAM_AUTH_PROVIDER = "team-password-v1";
 export const proofHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -16,12 +17,26 @@ export class TeamAccessError extends Error {
 export interface TeamAuthResponse<T> { value: T; setCookies: string[] }
 export type TeamPublicStorage = ConversationStorage & TeamJoinStorage;
 export const teamHandle = (identityId: string) => `u_${createHash("sha256").update(identityId).digest("hex").slice(0, 24)}`;
-export function validateTeamCredentials(input: TeamCredentials): TeamCredentials {
-  if (typeof input.accountName !== "string" || !/^[a-z][a-z0-9_-]{2,29}$/i.test(input.accountName)
-    || typeof input.password !== "string" || input.password.length < 12 || input.password.length > 128) {
-    throw new TeamAccessError("invalid-input", 400, "Use an account name of 3–30 letters, numbers, hyphens or underscores and a password of 12–128 characters.");
+const emailSchema = z.email().max(254);
+function loginEmail(value: unknown): string {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  // Placeholder addresses for username-only accounts must never become login aliases.
+  if (!emailSchema.safeParse(email).success || email.endsWith("@minucrew.invalid")) {
+    throw new TeamAccessError("invalid-input", 400, "Enter a valid email address.");
   }
-  return { accountName: input.accountName.toLowerCase(), password: input.password };
+  return email;
+}
+function loginPassword(value: unknown): string {
+  if (typeof value !== "string" || value.length < 12 || value.length > 128) {
+    throw new TeamAccessError("invalid-input", 400, "Use a password of 12–128 characters.");
+  }
+  return value;
+}
+export function validateTeamCredentials(input: TeamCredentials): TeamCredentials {
+  if (typeof input.accountName !== "string" || !/^[a-z][a-z0-9_-]{2,29}$/i.test(input.accountName)) {
+    throw new TeamAccessError("invalid-input", 400, "Choose a username of 3–30 characters starting with a letter.");
+  }
+  return { accountName: input.accountName.toLowerCase(), password: loginPassword(input.password) };
 }
 export function teamName(name: string): string {
   if (typeof name !== "string" || !name.trim() || name.trim().length > 80 || /[\u0000-\u001f\u007f]/.test(name)) throw new TeamAccessError("invalid-input", 400, "Enter a name of 1–80 characters.");
@@ -78,14 +93,20 @@ export class TeamAuth {
     }
     if (!identity || identity.type !== "human" || identity.status !== "active") throw new TeamAccessError("forbidden", 403, "Account access is unavailable.");
   }
-  private async createAccount(store: TeamAuthStorage, input: TeamCredentials & { displayName: string }, sourceId: string) {
-    const result = await this.library(store, true).api.signUpEmail({ body: { username: input.accountName, email: `${randomUUID()}@minucrew.invalid`, password: input.password, name: input.displayName } });
+  private async createAccount(store: TeamAuthStorage, input: TeamAccountInput, sourceId: string) {
+    const result = await this.library(store, true).api.signUpEmail({ body: { username: input.accountName, email: input.email ?? `${randomUUID()}@minucrew.invalid`, password: input.password, name: input.displayName } });
+    // With autoSignIn disabled, Better Auth can return a synthetic user for a duplicate email.
+    // Only a durable user matching the requested username can receive an identity.
+    if ((await store.user(result.user.id))?.username !== input.accountName) {
+      throw new TeamAccessError("conflict", 409, "Username or email is unavailable. Sign in if this is your account.");
+    }
     const identityId = createResourceId("identity"), createdAt = new Date(this.now()).toISOString();
     await store.createProvisioning({ userId: result.user.id, identityId, sourceId, createdAt });
     await store.accounts.bindAccount({ providerId: TEAM_AUTH_PROVIDER, subject: result.user.id, identityId });
     return result.user.id;
   }
   async setup(input: TeamSetupInput): Promise<TeamAuthResponse<TeamSetupResult>> {
+    const email = input.email === undefined ? undefined : loginEmail(input.email);
     const credentials = validateTeamCredentials(input), displayName = teamName(input.displayName), workspaceName = teamName(input.workspaceName);
     let userId: string;
     try {
@@ -95,10 +116,10 @@ export class TeamAuth {
         check();
         if (bootstrap!.userId) {
           const { user } = await this.library(store).api.signInUsername({ body: { username: credentials.accountName, password: credentials.password } });
-          if (user.id !== bootstrap!.userId || workspaceName !== bootstrap!.workspaceName) throw new TeamAccessError("conflict", 409, "Continue setup with the original owner account and workspace name.");
+          if (user.id !== bootstrap!.userId || (email !== undefined && email !== user.email) || workspaceName !== bootstrap!.workspaceName) throw new TeamAccessError("conflict", 409, "Continue setup with the original owner account and workspace name.");
           check(); return user.id;
         }
-        const userId = await this.createAccount(store, { ...credentials, displayName }, "operator-setup"); check();
+        const userId = await this.createAccount(store, { ...credentials, email, displayName }, "operator-setup"); check();
         await store.updateBootstrap({ userId, workspaceId: createResourceId("workspace"), workspaceName, admittedAt: new Date(this.now()).toISOString() });
         return userId;
       });
@@ -122,6 +143,7 @@ export class TeamAuth {
       || (invite.role === "admin" && member.accessRole !== "owner")) throw new TeamAccessError("forbidden", 403, "Invitation is no longer authorized.");
   }
   async register(input: TeamRegisterInput): Promise<TeamAuthResponse<TeamSignInResult>> {
+    const email = input.email === undefined ? undefined : loginEmail(input.email);
     const credentials = validateTeamCredentials(input), displayName = teamName(input.displayName);
     if (!validProof(input.token)) throw new TeamAccessError("not-found", 404, "Invitation unavailable.");
     let userId: string;
@@ -133,13 +155,13 @@ export class TeamAuth {
         const existing = await store.userByName(credentials.accountName);
         if (existing) {
           const provision = await store.provisioning(existing.id);
-          if (provision?.sourceId !== invite.id) throw new TeamAccessError("conflict", 409, "Account name is unavailable. Sign in if this is your account.");
+          if (provision?.sourceId !== invite.id || (email !== undefined && email !== existing.email)) throw new TeamAccessError("conflict", 409, "Username or email is unavailable. Sign in if this is your account.");
           const login = await this.library(store).api.signInUsername({ body: { username: credentials.accountName, password: credentials.password } });
           if (invite.claimedUserId && invite.claimedUserId !== login.user.id) throw new TeamAccessError("invitation-used", 409, "Invitation has already been used.");
           return login.user.id;
         }
         if (invite.claimedUserId) throw new TeamAccessError("invitation-used", 409, "Invitation has already been used.");
-        const id = await this.createAccount(store, { ...credentials, displayName }, invite.id);
+        const id = await this.createAccount(store, { ...credentials, email, displayName }, invite.id);
         await this.requireInvitationIssuer(invite);
         if (Date.parse(invite.expiresAt) <= this.now()) throw new TeamAccessError("invitation-expired", 410, "Invitation has expired.");
         return id;
@@ -153,18 +175,26 @@ export class TeamAuth {
     if (isAPIError(error) && error.statusCode < 500) throw new TeamAccessError("invalid-input", 400, message);
     throw new TeamAccessError("unavailable", 503, "Account service is temporarily unavailable.");
   }
-  async signIn(input: TeamCredentials): Promise<TeamAuthResponse<TeamSignInResult>> {
-    const credentials = validateTeamCredentials(input);
+  async signIn(input: TeamSignInInput): Promise<TeamAuthResponse<TeamSignInResult>> {
+    const credentials = "email" in input
+      ? { email: loginEmail(input.email), password: loginPassword(input.password) }
+      : validateTeamCredentials(input);
     try {
       // Credential verification and session insertion serialize with password replacement/revocation.
-      const login = await this.options.storage.transaction(store => this.library(store).api.signInUsername({ body: { username: credentials.accountName, password: credentials.password }, headers: this.headers(), returnHeaders: true }));
+      const login = await this.options.storage.transaction(async store => {
+        const { api } = this.library(store);
+        const options = { headers: this.headers(), returnHeaders: true } as const;
+        return "email" in credentials
+          ? api.signInEmail({ ...options, body: credentials })
+          : api.signInUsername({ ...options, body: { username: credentials.accountName, password: credentials.password } });
+      });
       await this.ensureHuman(login.response.user.id);
       const cookies = login.headers.getSetCookie(), cookie = cookies.map(value => value.split(";", 1)[0]).join("; ");
       const session = await this.requireSession(this.headers(cookie));
       return { value: { session }, setCookies: cookies };
     } catch (error) {
       if (error instanceof TeamAccessError) throw error;
-      if ((isAPIError(error) && error.statusCode < 500) || (error instanceof AccountAccessError && error.code !== "unavailable")) throw new TeamAccessError("unauthorized", 401, "Account name or password is incorrect.");
+      if ((isAPIError(error) && error.statusCode < 500) || (error instanceof AccountAccessError && error.code !== "unavailable")) throw new TeamAccessError("unauthorized", 401, "Email, username or password is incorrect.");
       throw new TeamAccessError("unavailable", 503, "Sign-in is temporarily unavailable.");
     }
   }
