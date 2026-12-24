@@ -1,11 +1,56 @@
 import type { LocalConversationAgent } from "@minu/channels-control/contracts";
 import { describe, expect, it } from "vitest";
-import { activityLabel, runtimeStateLabel, runtimeStatusTone } from "../src/lib/participant-status";
+import { activityLabel, hostedDraftAgentNotice, runtimeStateLabel, runtimeStatusTone, showHostedQueueBadge } from "../src/lib/participant-status";
 
 function agent(state: LocalConversationAgent["state"]): LocalConversationAgent {
   return { workspaceId: "workspace", conversationId: "conversation", identityId: "agent", state,
     capabilities: { start: false, replace: false, stop: false, steer: false, interrupt: false, reconnect: false } };
 }
+
+describe("hosted agent status", () => {
+  const participants = [
+    { id: "agent", type: "agent", displayName: "Builder" },
+    { id: "review", type: "agent", displayName: "Reviewer" },
+    { id: "member", type: "human" },
+  ] as const;
+  const builder = agent("unbound");
+  builder.capabilities.start = true;
+  const reviewer = { ...agent("stopped"), identityId: "review" };
+
+  it("limits hosted queue labels to messages that address an agent directly", () => {
+    expect(showHostedQueueBadge({ to: ["agent"], sequence: 1 }, participants)).toBe(true);
+    expect(showHostedQueueBadge({ to: ["member", "agent"], sequence: 1 }, participants)).toBe(true);
+    expect(showHostedQueueBadge({ to: ["member"], sequence: 1 }, participants)).toBe(false);
+    expect(showHostedQueueBadge({ to: ["@conversation"], sequence: 1 }, participants)).toBe(false);
+    expect(showHostedQueueBadge({ to: [], sequence: 1 }, participants)).toBe(false);
+  });
+
+  it("distinguishes the active turn from follow-ups and other recipients", () => {
+    const active = [{ identityId: "agent", state: "running", activity: { phase: "using_tools" as const, triggerSequence: 4 } }];
+    expect(showHostedQueueBadge({ to: ["agent"], sequence: 4 }, participants, active)).toBe(false);
+    expect(showHostedQueueBadge({ to: ["agent"], sequence: 5 }, participants, active)).toBe(true);
+    expect(showHostedQueueBadge({ to: ["agent", "review"], sequence: 4 }, participants, active)).toBe(true);
+  });
+
+  it("suggests Start only when the target can be started", () => {
+    expect(hostedDraftAgentNotice(["agent"], participants, [builder])).toContain("Builder isn’t running. Choose Start agent");
+    expect(hostedDraftAgentNotice(["review"], participants, [reviewer])).toBe("Reviewer isn’t running and can’t be started here.");
+    expect(hostedDraftAgentNotice(["agent", "review", "member"], participants, [builder, reviewer])).toContain("2 agents aren’t running");
+  });
+
+  it("leaves teammates, broadcasts and disabled participants alone", () => {
+    expect(hostedDraftAgentNotice(["member"], participants, [builder])).toBeUndefined();
+    expect(hostedDraftAgentNotice(["@conversation"], participants, [builder])).toBeUndefined();
+    expect(hostedDraftAgentNotice(["agent"], [{ ...participants[0], status: "disabled" }], [builder])).toBeUndefined();
+  });
+
+  it("does not suggest a start based on missing, uncertain or live status", () => {
+    expect(hostedDraftAgentNotice(["agent"], participants, undefined)).toBeUndefined();
+    for (const state of ["uncertain", "starting", "running", "idle", "sleeping", "waking", "offline"] as const) {
+      expect(hostedDraftAgentNotice(["agent"], participants, [agent(state)])).toBeUndefined();
+    }
+  });
+});
 
 describe("participant Runtime status", () => {
   it.each([

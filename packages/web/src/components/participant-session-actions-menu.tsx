@@ -1,6 +1,6 @@
 import {hostedPage} from "../lib/hosted-scope";
 import * as Dialog from "@radix-ui/react-dialog";
-import { EllipsisVertical, LoaderCircle } from "lucide-react";
+import { EllipsisVertical, LoaderCircle, Play } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from "./ui/dropdown-menu";
 import { useRef, useState, type ReactNode } from "react";
 import type { LocalSessionContextMode } from "@minu/channels-control/contracts";
@@ -32,6 +32,7 @@ export function ParticipantSessionActionsMenu({
   refreshing = false,
   diagnosticsHref,
   hasError = false,
+  showStartShortcut = false,
   offerRecovery = false,
   trigger,
 }: {
@@ -57,6 +58,7 @@ export function ParticipantSessionActionsMenu({
   refreshing?: boolean;
   diagnosticsHref?: string;
   hasError?: boolean;
+  showStartShortcut?: boolean;
   offerRecovery?: boolean;
   trigger?: ReactNode;
 }) {
@@ -72,7 +74,8 @@ export function ParticipantSessionActionsMenu({
   const openingSurface = useRef(false);
   const pending = pendingAction !== undefined || submitting;
   const blocked = actionsDisabled || pending;
-  const hasAgentActions = Boolean(((canStart || canResume) && onStart) || (canReconnect && onReconnect) || (canRecover && onRecover) || (canCancel && onCancel) || (canStop && onStop));
+  const start = (canStart || canResume) && onStart ? () => invoke(() => onStart("with_context")) : undefined;
+  const hasAgentActions = Boolean(start || (canReconnect && onReconnect) || (canRecover && onRecover) || (canCancel && onCancel) || (canStop && onStop));
   const hasNewSession = !hostedPage() && Boolean((canReplace && onReplace) || (canStart && onStart));
   const hasInspection = Boolean(onRefresh || diagnosticsHref || onDetails || (hasError && onDismissError));
   const hasActions = hasAgentActions || hasNewSession;
@@ -165,8 +168,8 @@ export function ParticipantSessionActionsMenu({
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>Agent</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
-                {(canResume || canStart) && onStart ? (
-                  <DropdownMenuItem disabled={blocked} onSelect={() => invoke(() => onStart("with_context"))}>Start agent</DropdownMenuItem>
+                {start ? (
+                  <DropdownMenuItem disabled={blocked} onSelect={start}>Start agent</DropdownMenuItem>
                 ) : null}
                 {canReconnect && onReconnect ? (
                   <DropdownMenuItem disabled={blocked} onSelect={() => invoke(onReconnect)}>Reconnect</DropdownMenuItem>
@@ -208,6 +211,12 @@ export function ParticipantSessionActionsMenu({
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
+      {showStartShortcut && start ? (
+        <button type="button" className="button-secondary mt-1 ml-10" disabled={blocked}
+          aria-label={`Start agent ${participantName}`} onClick={start}>
+          <Play className="h-3.5 w-3.5" aria-hidden="true" />Start agent
+        </button>
+      ) : null}
       {offerRecovery && hasNewSession ? (
         <button type="button" className="mt-1 ml-10 text-left text-xs underline" disabled={blocked}
           onClick={() => {

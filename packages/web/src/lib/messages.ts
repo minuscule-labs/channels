@@ -6,8 +6,32 @@ export function mergeMessages(
   incoming: ConversationMessage[],
 ): ConversationMessage[] {
   const byId = new Map((current ?? []).map((message) => [message.id, message]));
-  for (const message of incoming) byId.set(message.id, message);
+  for (const message of incoming) {
+    // A late send response or replay of message.created can predate agent admission.
+    const known = byId.get(message.id)?.delivery;
+    if (known?.state === "sealed" && message.delivery?.state === "pending" && known.revision === message.delivery.revision) continue;
+    byId.set(message.id, message);
+  }
   return [...byId.values()].sort((left, right) => left.sequence - right.sequence);
+}
+
+/** Check only the affected part of the hosted history, within its 100-message page limit. */
+export function hostedDeliveryRange(messages: readonly ConversationMessage[], reply: ConversationMessage) {
+  const pending = messages.filter(message => message.sequence < reply.sequence
+    && message.delivery?.state === "pending" && message.to.includes(reply.participantId));
+  const first = pending[0], last = pending.at(-1);
+  if (!first || !last) return;
+  return { beforeSequence: last.sequence + 1, limit: Math.min(100, last.sequence - first.sequence + 1) };
+}
+
+/** A reply prompts a check. Only the server can confirm admission of a particular revision. */
+export function applyConfirmedDeliveries(current: ConversationMessage[], snapshot: ConversationMessage[]): ConversationMessage[] {
+  const confirmed = new Map(snapshot.filter(message => message.delivery?.state === "sealed").map(message => [message.id, message.delivery]));
+  return current.map(message => {
+    const delivery = confirmed.get(message.id);
+    return message.delivery?.state === "pending" && delivery?.revision === message.delivery.revision
+      ? { ...message, delivery } : message;
+  });
 }
 
 export function structuredTargets(body: string, participants: Participant[]): string[] {

@@ -12,7 +12,11 @@ Crew stores the email as a private sign-in identifier on this server. It does no
 
 Owners enter their workspace after saving the recovery code. Accepting an invitation opens the workspace you joined. On a normal sign-in, Crew remembers your last workspace and conversation for this account in this browser. Shared conversation, message and thread links take priority. Crew checks that the destination is still available. If you have no workspace yet, open the invitation link from your administrator.
 
-In an empty workspace, choose **Create first conversation** and select teammates and any configured agent under **Participants**. In the conversation, open the agent’s actions, choose **Agent → Start agent** and mention it in a message. Members can ask an owner or admin to create a conversation and add them.
+In an empty workspace, choose **Create first conversation** and select teammates and any configured agent under **Participants**. Members can ask an owner or admin to create a conversation and add them.
+
+In the conversation, open **Participants** and choose **Start agent** under the agent’s name. Type **@** to mention it in your message. If you address an agent that hasn’t started or is paused, Crew shows a reminder below your draft. You can still send the message. Starting the agent is a separate action.
+
+**Queued for agent** means a message addressed to an agent is waiting for pickup. Teammates can already see the message. This label does not track whether anyone has read it.
 
 Open the menu beside **Conversations** for **Members & invitations** or **Workspace agents**. Owners and admins can share invitation links. A server operator installs and configures the agent harnesses.
 

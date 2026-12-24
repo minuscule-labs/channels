@@ -54,7 +54,7 @@ export function HostedWelcome({ scope, workspace, canManage, refresh }: {
         </div>
         <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
           {catalog.isPending ? "Checking which agents are available…" : catalog.isError ? "Couldn’t check agent availability."
-            : first ? <>{canManage ? "Select " : "Ask an admin to include "}<strong className="text-[var(--text)]">{first.label}</strong>{enabled.length > 1 ? " or another enabled agent" : ""}{canManage ? " under Participants when creating a conversation." : " in your conversation."} Open the agent’s actions, choose <strong>Agent → Start agent</strong>, then mention it in a message.</>
+            : first ? <>{canManage ? "Select " : "Ask an admin to include "}<strong className="text-[var(--text)]">{first.label}</strong>{enabled.length > 1 ? " or another enabled agent" : ""}{canManage ? " when creating a conversation." : " in your conversation."} In Participants, choose <strong>Start agent</strong>, then type <strong>@</strong> to mention it.</>
             : agents.some(agent => agent.state === "disabled") ? (canManage ? "Enable an agent before using it in a conversation." : "Ask a workspace admin to enable an agent.")
             : agents.length ? "The configured agents are unavailable. Ask the server operator to check them."
             : "An operator can configure agents on the server. You can work with teammates in the meantime."}

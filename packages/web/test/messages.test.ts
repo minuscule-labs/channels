@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationMessage, Participant } from "@minu/channels-core/types";
-import { mergeMessages, shortId, structuredTargets } from "../src/lib/messages";
+import { applyConfirmedDeliveries, hostedDeliveryRange, mergeMessages, shortId, structuredTargets } from "../src/lib/messages";
 
 const participants: Participant[] = [
   { id: "human-id", handle: "david", type: "human", status: "active" },
@@ -90,6 +90,28 @@ describe("shortId", () => {
     expect(shortId("builder")).toBe("builder");
     expect(shortId("abcdefghijklmnop")).toBe("abcdefgh…");
     expect(shortId("")).toBe("");
+  });
+});
+
+describe("hosted agent delivery", () => {
+  const pending: ConversationMessage = { ...message("question", 2), to: ["agent-id"],
+    delivery: { kind: "queued", state: "pending", revision: 1, editable: false } };
+  const reply = { ...message("answer", 4), participantId: "agent-id" };
+  const sealed: ConversationMessage = { ...pending, delivery: { ...pending.delivery!, state: "sealed" } };
+
+  it("checks only earlier pending messages addressed to the responding agent", () => {
+    expect(hostedDeliveryRange([pending, reply, { ...pending, sequence: 5 }], reply)).toEqual({ beforeSequence: 3, limit: 1 });
+    expect(hostedDeliveryRange([sealed, { ...pending, to: ["other"] }], reply)).toBeUndefined();
+    expect(hostedDeliveryRange([pending, { ...pending, sequence: 200 }], { ...reply, sequence: 201 }))
+      .toEqual({ beforeSequence: 201, limit: 100 });
+  });
+
+  it("applies only confirmed revisions and keeps history, edits and concurrent messages intact", () => {
+    const edited = { ...pending, body: "edit", delivery: { ...pending.delivery!, revision: 2 } };
+    expect(applyConfirmedDeliveries([edited], [sealed])).toEqual([edited]);
+    expect(applyConfirmedDeliveries([pending], [reply])).toEqual([pending]);
+    expect(applyConfirmedDeliveries([pending, reply], [sealed])).toEqual([sealed, reply]);
+    expect(mergeMessages([sealed, reply], [pending])).toEqual([sealed, reply]);
   });
 });
 

@@ -405,17 +405,19 @@ export function ConversationTimeline({
 
   const hasNotices = noticesByTrigger.size > 0 || sessionGroups.length > 0;
   if (hideEmptyState && !rows.length && !hasNotices) return null;
-  if (!rows.length && !hasNotices) {
-    return (
-      <div className="grid min-h-full place-items-center p-6">
-        <div className="empty-state max-w-md text-center">
-          <Menu className="mx-auto h-5 w-5" />
-          <h2 className="font-semibold">No messages yet</h2>
-          <p>Mention an agent below to begin a focused collaboration.</p>
-        </div>
+  const emptyState = !rows.length ? (
+    <div className={`grid ${hasNotices ? "min-h-48" : "min-h-full"} place-items-center p-6`}>
+      <div className="empty-state max-w-md text-center">
+        {hostedPage() ? <MessageSquare className="mx-auto h-5 w-5" aria-hidden="true" /> : <Menu className="mx-auto h-5 w-5" aria-hidden="true" />}
+        <h2 className="font-semibold">No messages yet</h2>
+        <p>{!hostedPage() ? "Mention an agent below to begin a focused collaboration."
+          : participants.some(person => person.type === "agent" && person.status !== "disabled")
+            ? "Type @ to mention someone. You can start agents in Participants."
+            : "Send a message or type @ to mention a teammate."}</p>
       </div>
-    );
-  }
+    </div>
+  ) : null;
+  if (!hasNotices && emptyState) return emptyState;
 
   return (
     <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation messages">
@@ -438,13 +440,7 @@ export function ConversationTimeline({
           canOpenDetails={canOpenIssueDetails}
           onViewDetails={onViewIssueDetails}
         />)}
-      {!rows.length ? <div className="grid min-h-48 place-items-center p-6">
-        <div className="empty-state max-w-md text-center">
-          <Menu className="mx-auto h-5 w-5" />
-          <h2 className="font-semibold">No messages yet</h2>
-          <p>Mention an agent below to begin a focused collaboration.</p>
-        </div>
-      </div> : null}
+      {emptyState}
     </div>
   );
 }

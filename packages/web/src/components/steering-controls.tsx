@@ -5,6 +5,8 @@ import { ChevronDown, LoaderCircle } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { MAX_MESSAGE_BYTES, messageByteLength } from "../lib/composer";
 import { participantHandle } from "../lib/participants";
+import { hostedPage } from "../lib/hosted-scope";
+import { showHostedQueueBadge } from "../lib/participant-status";
 import { queryKeys } from "../lib/query-keys";
 import {
   editDraftKey,
@@ -330,7 +332,8 @@ export function MessageDeliveryControls({ message, context, row }: { message: De
   });
 
   const badge = view.kind === "canceled" ? { label: "Canceled", tone: "muted" as const, detail: undefined }
-    : view.kind === "queued" ? { label: "Queued", tone: "muted" as const, detail: "Waiting to be delivered" }
+    : view.kind === "queued" && (!hostedPage() || showHostedQueueBadge(message, context.participants, context.agents))
+      ? { label: hostedPage() ? "Queued for agent" : "Queued", tone: "muted" as const, detail: hostedPage() ? "Waiting for an agent to pick up this message" : "Waiting to be delivered" }
       : view.kind === "steering" && view.receipt ? receiptLabel(view.receipt)
         : view.kind === "steering" ? { label: "Steering", tone: "muted" as const, detail: undefined } : undefined;
   const editTooLarge = edit ? messageByteLength(edit.body) > MAX_MESSAGE_BYTES : false;

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { conversations } from "./api";
 import { cacheConversationMetadata } from "./conversation-folders";
 import { conversationCacheAction } from "./conversation-events";
-import { mergeMessages } from "./messages";
+import { hostedPage } from "./hosted-scope";
+import { applyConfirmedDeliveries, hostedDeliveryRange, mergeMessages } from "./messages";
 import { queryKeys } from "./query-keys";
 import { sharedConversationEvents } from "./shared-conversation-events";
 
@@ -79,10 +80,22 @@ export function useLiveConversation(conversationId: string, identityId: string |
       const current = queryClient.getQueryData<ConversationMetadata>(queryKeys.conversation(conversationId));
       const action = conversationCacheAction(event, current?.rosterRevision);
       if (action.type === "merge-message") {
-        queryClient.setQueryData<ConversationMessage[]>(
-          queryKeys.conversationMessages(conversationId),
+        const key = queryKeys.conversationMessages(conversationId);
+        const merged = queryClient.setQueryData<ConversationMessage[]>(
+          key,
           (messages) => mergeMessages(messages, [action.message]),
         );
+        // Hosted Crew has no separate delivery poll. A new agent message can
+        // follow admission of earlier messages without a message update event.
+        if (hostedPage() && merged && current?.participants.some(p => p.id === action.message.participantId && p.type === "agent")) {
+          const range = hostedDeliveryRange(merged, action.message);
+          if (range) void conversations.listMessages(conversationId, { ...range, signal: controller.signal })
+            .then(snapshot => {
+              if (controller.signal.aborted) return;
+              queryClient.setQueryData<ConversationMessage[]>(key, rows => rows && applyConfirmedDeliveries(rows, snapshot));
+            })
+            .catch(() => { /* Keep the last known status until the next reconciliation. */ });
+        }
         if (current) {
           window.dispatchEvent(new CustomEvent("minu-live-message", {
             detail: { conversation: current, message: action.message },

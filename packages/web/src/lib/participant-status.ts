@@ -1,4 +1,36 @@
 import type { LocalConversationAgent, LocalLiveCapabilityState } from "@minu/channels-control/contracts";
+import type { ConversationMessage, Participant } from "@minu/channels-core/types";
+import type { AgentActivityState } from "./steering";
+
+// A stored human message can still be pending admission to an agent's context
+// after teammates have read it. Only direct agent targets imply queued agent work.
+export function showHostedQueueBadge(
+  message: Pick<ConversationMessage, "to" | "sequence">,
+  participants: readonly Participant[],
+  agents?: readonly AgentActivityState[],
+): boolean {
+  return message.to.some(id => participants.some(person => person.id === id && person.type === "agent")
+    && !agents?.some(agent => agent.identityId === id && agent.activity?.triggerSequence === message.sequence));
+}
+
+/** Only direct recipients with a known stopped state. Broadcasts follow the server's wake policy. */
+export function hostedDraftAgentNotice(
+  targets: readonly string[],
+  participants: readonly Participant[],
+  agents: readonly Pick<LocalConversationAgent, "identityId" | "state" | "capabilities">[] | undefined,
+): string | undefined {
+  if (!targets.length || !agents?.length) return;
+  const inactive = agents.filter(agent => (agent.state === "unbound" || agent.state === "stopped")
+    && targets.includes(agent.identityId)
+    && participants.some(p => p.id === agent.identityId && p.type === "agent" && p.status !== "disabled"));
+  const first = inactive[0];
+  if (!first) return;
+  if (inactive.length > 1) return `${inactive.length} agents aren’t running. Check Participants before sending.`;
+  const name = participants.find(p => p.id === first.identityId)?.displayName || "This agent";
+  return first.capabilities.start
+    ? `${name} isn’t running. Choose Start agent in Participants to get a reply.`
+    : `${name} isn’t running and can’t be started here.`;
+}
 
 export function runtimeStateLabel(agent: LocalConversationAgent): string {
   switch (agent.state) {
