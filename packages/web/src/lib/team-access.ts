@@ -1,5 +1,5 @@
 import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
-import type { TeamRoleChangeInput, TeamOwnerTransferInput, TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamSignInInput, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
+import type { TeamRoleChangeInput, TeamOwnerTransferInput, TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamRegistrationResult, TeamRecoveryInput, TeamRecoveryResult, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamSignInInput, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
 
 /** Proofs stay in this page's memory, never query parameters or persistent browser storage. */
 export type TeamAccessProof = { kind: "setup" | "invite" | "reset"; token: string };
@@ -54,6 +54,8 @@ export async function teamAccessRequest<T>(path: string, options: { method?: "GE
       : response.status === 403 ? path === "setup" ? "Unable to use this setup link. Open the latest setup link from the person running MinuCrew." : "You don’t have permission to do that."
       : response.status === 409 && path === "register" ? "This email or username is unavailable. Try another or sign in to your existing account."
       : response.status === 409 ? path === "setup" ? "Couldn’t finish setup with these details. Keep the original account and workspace name, then try again." : "This action conflicts with a newer change. Check your access and try again."
+      : response.status === 400 && path === "account/recover" ? "Check your email or username and your recovery code."
+      : response.status === 400 && path === "account/recovery-code" ? "Check your current password."
       : response.status === 400 ? "Check your details and try again."
       : "Unable to complete this request. Please try again.";
     throw new TeamAccessError(response.status, message);
@@ -63,10 +65,11 @@ export async function teamAccessRequest<T>(path: string, options: { method?: "GE
 
 
 export const teamAccessApi = {
+  recover: (body: TeamRecoveryInput) => teamAccessRequest<TeamRecoveryResult>("account/recover", { method: "POST", body }),
   reset: (token: string, newPassword: string) => teamAccessRequest<{ reset: true }>("account/reset", { method: "POST", body: { token, newPassword } }),
   status: (signal?: AbortSignal) => teamAccessRequest<TeamStatus>("status", { signal }),
   setup: (body: TeamSetupInput) => teamAccessRequest<TeamSetupResult>("setup", { method: "POST", body }),
-  register: (body: TeamRegisterInput) => teamAccessRequest<TeamSignInResult>("register", { method: "POST", body }),
+  register: (body: TeamRegisterInput) => teamAccessRequest<TeamRegistrationResult>("register", { method: "POST", body }),
   signIn: (body: TeamSignInInput) => teamAccessRequest<TeamSignInResult>("sign-in", { method: "POST", body }),
   preview: (token: string, signal?: AbortSignal) => teamAccessRequest<{ invitation: TeamInvitationPreview }>("invitations/preview", { method: "POST", body: { token }, signal }),
 };
@@ -80,6 +83,7 @@ export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "a
     changeWorkspaceAgent: (workspaceId: string, configId: string, body: WorkspaceAgentAvailabilityInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/workspace-agents/${id(configId)}/availability`, { method:"POST", body, headers }, "/api/crew"),
     account: (signal?: AbortSignal) => teamAccessRequest<{ account: TeamAccount }>("account", { signal, headers }),
     saveProfile: (displayName: string) => teamAccessRequest<{ account: TeamAccount }>("account/profile", { method: "POST", body: { displayName }, headers }),
+    generateRecoveryCode: (currentPassword: string) => teamAccessRequest<TeamRecoveryResult>("account/recovery-code", { method: "POST", body: { currentPassword }, headers }),
     changePassword: (currentPassword: string, newPassword: string) => teamAccessRequest<{ signedOut: true }>("account/password", { method: "POST", body: { currentPassword, newPassword }, headers }),
     signOutOthers: () => teamAccessRequest<{ revoked: true }>("account/sign-out-others", { method: "POST", body: {}, headers }),
     signOut: () => teamAccessRequest<{ signedOut: true }>("sign-out", { method: "POST", body: {}, headers }),

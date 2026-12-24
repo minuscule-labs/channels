@@ -13,11 +13,15 @@ export interface TeamStatus { setupRequired: boolean; session: TeamSession | nul
 export interface TeamCredentials { accountName: string; password: string }
 export type TeamSignInInput = TeamCredentials | { email: string; password: string };
 /** Older setup clients omit email and continue to use username sign-in. */
-export interface TeamAccountInput extends TeamCredentials { email?: string; displayName: string }
+export interface TeamAccountInput extends TeamCredentials { email?: string; displayName: string; requestRecoveryCode?: boolean }
 export interface TeamSetupInput extends TeamAccountInput { proof: string; workspaceName: string }
 export interface TeamRegisterInput extends TeamAccountInput { token: string }
 export interface TeamSignInResult { session: TeamSession }
-export interface TeamSetupResult extends TeamSignInResult { workspace: TeamWorkspace }
+/** Only a new registration can return a code. Session and sign-in responses never contain one. */
+export interface TeamRegistrationResult extends TeamSignInResult { recoveryCode?: string }
+export interface TeamRecoveryInput { login: string; recoveryCode: string; newPassword: string }
+export interface TeamRecoveryResult { recoveryCode: string }
+export interface TeamSetupResult extends TeamRegistrationResult { workspace: TeamWorkspace }
 export interface TeamWorkspaceList { workspaces: TeamWorkspace[] }
 export interface TeamMemberList { members: TeamMember[]; role: TeamRole }
 export interface TeamInvitationList { invitations: TeamInvitation[] }
@@ -38,6 +42,8 @@ export const TEAM_ACCESS_PATHS = {
   accountProfile: "/team/api/account/profile",
   accountPassword: "/team/api/account/password",
   accountSignOutOthers: "/team/api/account/sign-out-others",
+  accountRecoveryCode: "/team/api/account/recovery-code",
+  accountRecover: "/team/api/account/recover",
   accountReset: "/team/api/account/reset",
   invitationPreview: "/team/api/invitations/preview",
   invitationAccept: "/team/api/invitations/accept",

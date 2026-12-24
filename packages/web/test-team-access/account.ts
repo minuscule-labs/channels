@@ -8,3 +8,7 @@ export async function fillAccount(page: Page, mode: "setup" | "register", userna
   await page.getByLabel("Username", { exact: true }).fill(username);
   if (mode === "setup") await page.getByRole("button", { name: "Continue", exact: true }).click();
 }
+
+export async function acknowledgeCode(page: Page) {
+  await page.getByRole("button", { name: "I’ve saved my code", exact: true }).click();
+}

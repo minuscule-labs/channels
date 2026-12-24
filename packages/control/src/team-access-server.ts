@@ -8,7 +8,7 @@ import { requestHeaders, requestTarget, securityHeaders } from "./hosted-http.ts
 import { TeamAuth, TeamAccessError, type TeamAuthResponse } from "./team-auth.ts";
 import { TeamMembership } from "./team-membership.ts";
 import { TeamAccountAccess } from "./team-account.ts";
-import type { TeamSignInInput, TeamRegisterInput, TeamSetupInput, TeamInvitationCreateInput, TeamRoleChangeInput, TeamOwnerTransferInput } from "./team-access-contracts.ts";
+import type { TeamSignInInput, TeamRecoveryInput, TeamRegisterInput, TeamSetupInput, TeamInvitationCreateInput, TeamRoleChangeInput, TeamOwnerTransferInput } from "./team-access-contracts.ts";
 
 export interface TeamAccessServerOptions { auth: TeamAuth; membership: TeamMembership; origin: string; webDirectory: string; host?: "127.0.0.1" | "::1"; port?: number; afterSetup?(): Promise<void> }
 export type TeamAccessHandlerOptions = Omit<TeamAccessServerOptions, "host" | "port">;
@@ -53,7 +53,7 @@ export function createTeamAccessHandler(options: TeamAccessHandlerOptions): (req
       const wrapped = <T>(result: TeamAuthResponse<T>) => send(response, result.value, 200, result.setCookies);
       if (path.startsWith("/team/api/")) {
         const publicRoute = (request.method === "GET" && path === "/team/api/status")
-          || (request.method === "POST" && ["/team/api/setup", "/team/api/register", "/team/api/sign-in", "/team/api/invitations/preview", "/team/api/account/reset"].includes(path));
+          || (request.method === "POST" && ["/team/api/setup", "/team/api/register", "/team/api/sign-in", "/team/api/invitations/preview", "/team/api/account/recover", "/team/api/account/reset"].includes(path));
         if (!publicRoute) {
           pinned = await policy.authenticate(requestHeaders(request));
         }
@@ -80,7 +80,7 @@ export function createTeamAccessHandler(options: TeamAccessHandlerOptions): (req
         }
         if (request.method !== "POST") throw new TeamAccessError("invalid-input", 405, "Method not allowed.");
         if (request.headers.origin !== options.origin || request.headers["sec-fetch-site"] === "cross-site") throw new TeamAccessError("forbidden", 403, "Forbidden origin.");
-        if (["/team/api/sign-in", "/team/api/register", "/team/api/setup", "/team/api/invitations/preview", "/team/api/account/reset", "/team/api/account/password"].includes(path)) {
+        if (["/team/api/sign-in", "/team/api/register", "/team/api/setup", "/team/api/invitations/preview", "/team/api/account/recover", "/team/api/account/reset", "/team/api/account/recovery-code", "/team/api/account/password"].includes(path)) {
           if (Date.now() >= resetAt) { attempts = 0; resetAt = Date.now() + 60_000; }
           if (++attempts > 20) { response.setHeader("retry-after", String(Math.max(1, Math.ceil((resetAt - Date.now()) / 1000)))); throw new TeamAccessError("rate-limited", 429, "Too many attempts. Try again shortly."); }
         }
@@ -89,9 +89,17 @@ export function createTeamAccessHandler(options: TeamAccessHandlerOptions): (req
         if (path === "/team/api/account/profile") { fields(body, ["displayName"]); const result = await accounts.saveProfile(headers, body.displayName as string, pinned!, admit); await pinned!.check(); send(response, result); return; }
         if (path === "/team/api/account/password") { fields(body, ["currentPassword", "newPassword"]); send(response, await accounts.changePassword(headers, body.currentPassword as string, body.newPassword as string, pinned!, admit)); return; }
         if (path === "/team/api/account/sign-out-others") { fields(body, []); const result = await accounts.signOutOthers(headers, pinned!, admit); await pinned!.check(); send(response, result); return; }
+        if (path === "/team/api/account/recovery-code") {
+          fields(body, ["currentPassword"]);
+          send(response, await accounts.generateRecoveryCode(headers, body.currentPassword as string, pinned!, admit)); return;
+        }
+        if (path === "/team/api/account/recover") {
+          fields(body, ["login", "recoveryCode", "newPassword"]);
+          send(response, await accounts.recover(body as unknown as TeamRecoveryInput, admit)); return;
+        }
         if (path === "/team/api/account/reset") { fields(body, ["token", "newPassword"]); send(response, await accounts.reset(body.token as string, body.newPassword as string, admit)); return; }
-        if (path === "/team/api/setup") { fields(body, ["proof", "accountName", "email", "password", "displayName", "workspaceName"]); const result = await options.auth.setup(body as unknown as TeamSetupInput); await options.afterSetup?.(); wrapped(result); return; }
-        if (path === "/team/api/register") { fields(body, ["token", "accountName", "email", "password", "displayName"]); wrapped(await options.auth.register(body as unknown as TeamRegisterInput)); return; }
+        if (path === "/team/api/setup") { fields(body, ["proof", "accountName", "email", "password", "requestRecoveryCode", "displayName", "workspaceName"]); const result = await options.auth.setup(body as unknown as TeamSetupInput); await options.afterSetup?.(); wrapped(result); return; }
+        if (path === "/team/api/register") { fields(body, ["token", "accountName", "email", "password", "requestRecoveryCode", "displayName"]); wrapped(await options.auth.register(body as unknown as TeamRegisterInput)); return; }
         if (path === "/team/api/sign-in") { fields(body, [Object.hasOwn(body, "email") ? "email" : "accountName", "password"]); wrapped(await options.auth.signIn(body as unknown as TeamSignInInput)); return; }
         if (path === "/team/api/sign-out") { fields(body, []); wrapped(await options.auth.signOut(headers)); return; }
         if (path === "/team/api/invitations/preview") { fields(body, ["token"]); send(response, await options.membership.preview(body.token as string)); return; }

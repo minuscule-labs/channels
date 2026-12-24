@@ -1,4 +1,4 @@
-import { fillAccount } from "./account";
+import { acknowledgeCode, fillAccount } from "./account";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page, type Route, type Response } from "@playwright/test";
 import type { TeamSession } from "@minu/channels-control/team-access-contracts";
@@ -24,13 +24,13 @@ test("owner changes member roles and explicitly transfers ownership through real
   const { setupUrl } = await (await request.get(`${fixture}/setup`)).json();
   await page.goto(setupUrl); await fillAccount(page, "setup", "owner", "Team Owner", password);
   await page.getByLabel("Workspace name", { exact: true }).fill("Ownership workspace");
-  await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+  await page.getByRole("button", { name: "Create workspace", exact: true }).click(); await acknowledgeCode(page);
   await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
   const invitation = await createLink(page), context = await browser.newContext();
   try {
     const member = await context.newPage(); await member.goto(invitation);
     await member.getByRole("button", { name: "New here? Create account", exact: true }).click();
-    await fillAccount(member, "register", "teammate", "Teammate", password); await member.getByRole("button", { name: "Create account", exact: true }).click();
+    await fillAccount(member, "register", "teammate", "Teammate", password); await member.getByRole("button", { name: "Create account", exact: true }).click(); await acknowledgeCode(member);
     await member.getByRole("button", { name: "Accept invitation", exact: true }).click();
     await expect(member.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
     await focus(page);
@@ -89,7 +89,7 @@ test("owner setup, invitation link review, account switch, membership removal an
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByLabel("Workspace name")).toHaveValue("Crew browser team");
   expect(setupPosts).toHaveLength(0);
-  await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+  await page.getByRole("button", { name: "Create workspace", exact: true }).click(); await acknowledgeCode(page);
   await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
   expect(setupPosts).toHaveLength(1);
   await expect(page.getByRole("heading", { name: "Crew browser team", exact: true })).toBeVisible();
@@ -113,7 +113,7 @@ test("owner setup, invitation link review, account switch, membership removal an
     await teammate.getByRole("button", { name: "New here? Create account", exact: true }).click();
     await fillAccount(teammate, "register", "teammate", "Teammate", password);
     await expect(teammate.getByLabel("Workspace name")).toHaveCount(0);
-    await teammate.getByRole("button", { name: "Create account", exact: true }).click();
+    await teammate.getByRole("button", { name: "Create account", exact: true }).click(); await acknowledgeCode(teammate);
     await expect(teammate.getByRole("button", { name: "Accept invitation", exact: true })).toBeVisible();
     const teammateStatus = await (await teammate.request.get(`${new URL(inviteUrl).origin}/team/api/status`)).json() as { session: TeamSession };
     expect((await (await teammate.request.get(`${new URL(inviteUrl).origin}/team/api/workspaces`, { headers: expectedScope(teammateStatus.session) })).json()).workspaces).toEqual([]);
@@ -217,7 +217,7 @@ test("reopened near-expiry interrupted join resumes only for the claimed account
   await page.goto(setupUrl);
   await fillAccount(page, "setup", "owner", "Team Owner", password);
   await page.getByLabel("Workspace name", { exact: true }).fill("Recovery team");
-  await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+  await page.getByRole("button", { name: "Create workspace", exact: true }).click(); await acknowledgeCode(page);
   await expect(page.getByRole("heading", { name: "Recovery team", exact: true })).toBeVisible();
   const owner = (await (await page.request.get("/team/api/status")).json()).session as TeamSession;
   const workspaceId = (await (await page.request.get("/team/api/workspaces", { headers: expectedScope(owner) })).json()).workspaces[0].id as string;
@@ -233,7 +233,7 @@ test("reopened near-expiry interrupted join resumes only for the claimed account
     await member.goto(invitationUrl);
     await member.getByRole("button", { name: "New here? Create account", exact: true }).click();
     await fillAccount(member, "register", "recoverymember", "Teammate", password);
-    await member.getByRole("button", { name: "Create account", exact: true }).click();
+    await member.getByRole("button", { name: "Create account", exact: true }).click(); await acknowledgeCode(member);
     await expect(member.getByRole("button", { name: "Accept invitation", exact: true })).toBeVisible();
     const session = (await (await member.request.get(`${origin}/team/api/status`)).json()).session as TeamSession;
     expect((await request.post(`${fixture}/advance`, { data: { milliseconds: 3_599_000 } })).ok()).toBe(true);
@@ -260,7 +260,7 @@ test("reopened near-expiry interrupted join resumes only for the claimed account
 test("workspace agents default enabled, members use them and admins disable then enable future execution",async({page,browser,request},info)=>{
   const {setupUrl}=await(await request.get(`${fixture}/setup`)).json() as {setupUrl:string};
   await page.goto(setupUrl);await fillAccount(page, "setup", "owner", "Team Owner", password);await page.getByLabel("Workspace name",{exact:true}).fill("Workspace agents team");
-  await page.getByRole("button",{name:"Create workspace",exact:true}).click();await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Create workspace",exact:true}).click(); await acknowledgeCode(page);await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
   const configured=await request.post(`${fixture}/configure-shared-agent`);expect(configured.ok()).toBe(true);
   const {workspaceId,conversationId,agentId}=await configured.json() as {workspaceId:string;conversationId:string;agentId:string};
   await page.reload();const agents=page.getByRole("region",{name:"Workspace agents"});
@@ -270,7 +270,7 @@ test("workspace agents default enabled, members use them and admins disable then
   const inviteUrl=await createLink(page),context=await browser.newContext();
   try {
     const member=await context.newPage();await member.goto(inviteUrl);await member.getByRole("button",{name:"New here? Create account",exact:true}).click();
-    await fillAccount(member, "register", "teammate", "Teammate", password);await member.getByRole("button",{name:"Create account",exact:true}).click();
+    await fillAccount(member, "register", "teammate", "Teammate", password);await member.getByRole("button",{name:"Create account",exact:true}).click(); await acknowledgeCode(member);
     await member.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(member.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
     const memberAgents=member.getByRole("region",{name:"Workspace agents"});await expect(memberAgents.getByRole("heading",{name:"Workspace browser builder"})).toBeVisible();
     await expect(memberAgents.getByRole("button",{name:/Enable agent|Disable agent/})).toHaveCount(0);
@@ -291,4 +291,51 @@ test("workspace agents default enabled, members use them and admins disable then
     await focus(member);await expect(memberAgents.getByRole("heading",{name:"Workspace browser builder"})).toBeVisible();
     expect((await send("Continue after enabled")).status()).toBe(201);await expect.poll(async()=> (await(await request.get(`${fixture}/execution-metrics`)).json()).dispatches).toBe(2);
   } finally {await context.close();}
+});
+
+test("one-time recovery, code replacement and returning to an invitation after reset", async ({ page, request }, info) => {
+  const { setupUrl } = await (await request.get(fixture + "/setup")).json();
+  await page.goto(setupUrl);
+  await fillAccount(page, "setup", "owner", "Team Owner", password);
+  await page.getByLabel("Workspace name").fill("Recovery team");
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  const secret = page.getByRole("region", { name: "Save recovery code" }).locator("code");
+  const initial = await secret.innerText();
+  await page.screenshot({ path: info.outputPath("save-code.png"), mask: [secret] });
+  await acknowledgeCode(page);
+  await expect(secret).toHaveCount(0);
+  const invitation = await createLink(page);
+  await page.getByRole("button", { name: "Account settings", exact: true }).click();
+  await page.getByText("Recovery code", { exact: true }).click();
+  await page.getByLabel("Confirm your password").fill(password);
+  await page.getByRole("button", { name: "Generate recovery code" }).click();
+  const current = await secret.innerText();
+  expect(initial !== current).toBe(true);
+  await acknowledgeCode(page);
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.goto(invitation);
+  await page.getByRole("button", { name: "Forgot your password?" }).click();
+  await expect(page.getByRole("heading", { name: "Recover your account" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("recover-account.png") });
+  const next = "replacement password 123!";
+  await page.getByLabel("Email or username").fill("OWNER@example.com");
+  await page.getByLabel("Recovery code", { exact: true }).fill(initial);
+  await page.getByLabel("New password", { exact: true }).fill(next);
+  await page.getByLabel("Confirm new password").fill(next);
+  await page.getByRole("button", { name: "Reset password" }).click();
+  await expect(page.getByRole("alert")).toContainText("Check your email or username");
+  await page.getByLabel("Recovery code", { exact: true }).fill(current);
+  await page.getByRole("button", { name: "Reset password" }).click();
+  const replacement = await secret.innerText();
+  expect(replacement !== current).toBe(true);
+  await page.getByRole("button", { name: "Go to sign in" }).click();
+  await expect(secret).toHaveCount(0);
+  const storage = await page.evaluate(() => JSON.stringify([location.href, localStorage, sessionStorage]));
+  expect([initial, current, replacement].some(value => storage.includes(value))).toBe(false);
+  await expect(page.getByText("Recovery team", { exact: true })).toBeVisible();
+  await page.getByLabel("Email or username").fill("owner");
+  await page.getByLabel("Password", { exact: true }).fill(next);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Accept invitation" })).toBeVisible();
 });

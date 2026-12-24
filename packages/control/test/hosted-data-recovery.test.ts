@@ -88,6 +88,10 @@ test("offline backup and new-directory restore preserve history while revoking a
     let result: any; await until(async () => { result = await (await f.call(f.path + `/agent-actions/${requestId}`, undefined, headers)).json(); return result.receipt.state !== "pending"; }); return result.receipt;
   };
   assert.equal((await action(f.headers, "start")).state, "succeeded");
+  const saved = await f.call("/team/api/account/recovery-code", { currentPassword: "original owner password" }, f.headers);
+  assert.equal(saved.status, 200);
+  const { recoveryCode } = await saved.json();
+  assert.ok(recoveryCode);
   const inviteResponse = await f.call(`/team/api/workspaces/${f.profile.workspaceId}/invitations`, { requestId: randomUUID(), role: "member" }, f.headers), invite = (await inviteResponse.json()).invitationUrl;
   await f.app.close();
   const oldReset = await recoverHostedAccount(f.data, "owner");
@@ -136,6 +140,7 @@ test("offline backup and new-directory restore preserve history while revoking a
   f.calls.length = 0; await f.open({ dataDirectory: restored, workspaceRoot: f.replacement }); assert.equal(f.calls.length, 0, "restored startup performs no native work");
   assert.equal((await f.call(f.path + "/messages", undefined, f.headers)).status, 401, "old cookie revoked");
   assert.equal((await f.call("/team/api/sign-in", { accountName: "owner", password: "original owner password" })).status, 401, "old password revoked");
+  assert.equal((await f.call("/team/api/account/recover", { login: "owner", recoveryCode, newPassword: "old recovery attempted password" })).status, 400);
   assert.equal((await f.call("/team/api/account/reset", { token: proof, newPassword: "restored owner password" })).status, 200);
   const signed = await f.call("/team/api/sign-in", { accountName: "owner", password: "restored owner password" }); assert.equal(signed.status, 200);
   const owner = (await signed.json()).session as TeamSession; assert.deepEqual(owner.principal, f.owner.principal);

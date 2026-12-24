@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { TeamAuthStorage } from "@minu/channels-relay-storage-drizzle";
 import { TeamAccountAccess } from "../src/team-account.ts";
-import { TEAM_AUTH_PROVIDER } from "../src/team-auth.ts";
+import { recoveryCodeIdentifier, TEAM_AUTH_PROVIDER } from "../src/team-auth.ts";
 import { ConversationService, InMemoryConversationStorage } from "@minu/channels-core";
 import { deferred } from "./hosted-http-fixture.ts";
 import { randomUUID } from "node:crypto";
@@ -188,4 +188,65 @@ test("provider deletion failure cannot acknowledge logout while its durable sess
   await f.auth.signOut(f.headers);
   assert.equal((await f.auth.status(f.headers)).value.session, null);
   assert.equal((await f.auth.signOut(f.auth.headers("invalid-cookie"))).value.signedOut, true);
+});
+
+test("saved recovery code is private, account-bound and rotated exactly once across competing resets", async t => {
+  const f = await teamFixture(t), access = new TeamAccountAccess(f.auth);
+  const owner = await f.auth.setup({ ...ownerInput, email: "owner@example.org", requestRecoveryCode: true, proof: (await f.auth.issueSetupProof()).token });
+  const recoveryCode = owner.value.recoveryCode!;
+  assert.match(recoveryCode, /^[A-F0-9]{4}(-[A-F0-9]{4}){7}$/);
+  const stored = await f.privateStore.teamAuth.resetProof(recoveryCodeIdentifier(recoveryCode));
+  assert.ok(stored && !JSON.stringify(stored).includes(recoveryCode));
+  assert.ok(!JSON.stringify(await f.auth.status(f.auth.headers(cookie(owner)))).includes(recoveryCode));
+  const operator = await access.issueReset("owner");
+  const attempt = { login: "OWNER@example.org", recoveryCode: recoveryCode.toLowerCase().replaceAll("-", ""), newPassword: nextPassword };
+  await assert.rejects(access.recover({ ...attempt, login: "someone" }), /Check the account/);
+  await assert.rejects(access.recover({ ...attempt, newPassword: "short" }), /12–128/);
+  const reopened = new TeamAccountAccess((await f.open()).auth);
+  const results = await Promise.allSettled([access.recover(attempt), reopened.recover(attempt)]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  const replacement = results.find(result => result.status === "fulfilled")!.value.recoveryCode;
+  assert.notEqual(replacement, recoveryCode);
+  await assert.rejects(access.recover(attempt), /Check the account/);
+  await assert.rejects(access.reset(token(operator.resetUrl), nextPassword));
+  assert.equal((await f.auth.status(f.auth.headers(cookie(owner)))).value.session, null);
+  await assert.rejects(f.auth.signIn(ownerInput));
+  const signed = await f.auth.signIn({ accountName: "owner", password: nextPassword });
+  assert.deepEqual(signed.value.session.principal, owner.value.session.principal);
+  assert.ok(!JSON.stringify(signed.value).includes(replacement));
+  await reopened.recover({ ...attempt, login: "owner", recoveryCode: replacement, newPassword: "another secure password" });
+});
+
+test("recovery code replacement requires the original session and password, and password changes revoke it", async t => {
+  const f = await setup(t);
+  const generate = () => f.access.generateRecoveryCode(f.headers, ownerInput.password);
+  const first = await generate();
+  const second = await generate();
+  const invalidHeaders = new Headers(f.headers);
+  invalidHeaders.set("x-minu-team-account", "other");
+  await assert.rejects(f.access.generateRecoveryCode(invalidHeaders, ownerInput.password));
+  await assert.rejects(f.access.generateRecoveryCode(f.headers, "incorrect password"));
+  const attempt = { login: "owner", ...second, newPassword: nextPassword };
+  await assert.rejects(f.access.recover({ ...attempt, ...first }));
+  assert.ok(await f.privateStore.teamAuth.resetProof(recoveryCodeIdentifier(second.recoveryCode)));
+  await f.access.changePassword(f.headers, ownerInput.password, nextPassword);
+  await assert.rejects(f.access.recover(attempt));
+  await assert.rejects(generate());
+});
+
+test("saved recovery code survives transaction rollback, fails for disabled users and is revoked by operator reset", async t => {
+  const f = await setup(t);
+  const attempt = { login: "owner", ...await f.access.generateRecoveryCode(f.headers, ownerInput.password), newPassword: nextPassword };
+  const fail = t.mock.method(TeamAuthStorage.prototype, "createResetProof", async () => { throw new Error("code write failed"); });
+  await assert.rejects(f.access.recover(attempt), /code write failed/);
+  fail.mock.restore();
+  assert.ok((await f.auth.status(f.headers)).value.session);
+  assert.ok(await f.privateStore.teamAuth.resetProof(recoveryCodeIdentifier(attempt.recoveryCode)));
+  const id = f.owner.value.session.principal.accountId;
+  await f.privateStore.accountPrincipals.setAccountStatus(id, "disabled");
+  await assert.rejects(f.access.recover(attempt), /Check the account/);
+  await f.privateStore.accountPrincipals.setAccountStatus(id, "active");
+  const link = await f.access.issueReset("owner");
+  await f.access.reset(token(link.resetUrl), nextPassword);
+  await assert.rejects(f.access.recover(attempt));
 });

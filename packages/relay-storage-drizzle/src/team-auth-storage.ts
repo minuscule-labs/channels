@@ -44,5 +44,10 @@ export class TeamAuthStorage {
   }
   async resetProof(identifier: string) { return (await this.database.select().from(schema.teamAuthVerifications).where(eq(schema.teamAuthVerifications.identifier, identifier)).limit(1))[0]; }
   async createResetProof(input: typeof schema.teamAuthVerifications.$inferInsert) { await this.database.insert(schema.teamAuthVerifications).values(input); }
+  async deleteRecoveryCodes(userId: string) {
+    await this.database.delete(schema.teamAuthVerifications).where(and(
+      eq(schema.teamAuthVerifications.value, userId), like(schema.teamAuthVerifications.identifier, "crew-recovery-code-v1:%"),
+    ));
+  }
   async deleteResetProofs(userId: string) { await this.database.delete(schema.teamAuthVerifications).where(and(eq(schema.teamAuthVerifications.value, userId), like(schema.teamAuthVerifications.identifier, "crew-password-reset-v1:%"))); }
 }

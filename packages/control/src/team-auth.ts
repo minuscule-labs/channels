@@ -7,10 +7,11 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { createResourceId, type ConversationStorage, type TeamJoinStorage, type TeamJoinRequest } from "@minu/channels-core";
 import { TeamAuthStorage, teamAuthAdapterSchema } from "@minu/channels-relay-storage-drizzle";
 import { AccountAccessError, AccountPrincipalResolver } from "./account-principal.ts";
-import type { TeamAccessErrorBody, TeamAccountInput, TeamCredentials, TeamSignInInput, TeamRegisterInput, TeamSession, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus } from "./team-access-contracts.ts";
+import type { TeamAccessErrorBody, TeamAccountInput, TeamCredentials, TeamSignInInput, TeamRegisterInput, TeamRegistrationResult, TeamSession, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus } from "./team-access-contracts.ts";
 
 export const TEAM_AUTH_PROVIDER = "team-password-v1";
 export const proofHash = (token: string) => createHash("sha256").update(token).digest("hex");
+export const recoveryCodeIdentifier = (code: string) => "crew-recovery-code-v1:" + proofHash(code);
 export class TeamAccessError extends Error {
   constructor(readonly code: TeamAccessErrorBody["code"], readonly status: number, message: string) { super(message); this.name = "TeamAccessError"; }
 }
@@ -93,6 +94,16 @@ export class TeamAuth {
     }
     if (!identity || identity.type !== "human" || identity.status !== "active") throw new TeamAccessError("forbidden", 403, "Account access is unavailable.");
   }
+  /** Caller holds the private write transaction. Only the initial response carries the plaintext. */
+  async replaceRecoveryCode(store: TeamAuthStorage, userId: string): Promise<string> {
+    const code = randomBytes(16).toString("hex").toUpperCase().match(/.{4}/g)!.join("-");
+    const now = new Date(this.now());
+    await store.deleteRecoveryCodes(userId);
+    // Saved codes last until used, replaced, or revoked. Verification storage requires a date.
+    await store.createResetProof({ id: randomUUID(), identifier: recoveryCodeIdentifier(code), value: userId,
+      expiresAt: new Date("9999-12-31T00:00:00Z"), createdAt: now, updatedAt: now });
+    return code;
+  }
   private async createAccount(store: TeamAuthStorage, input: TeamAccountInput, sourceId: string) {
     const result = await this.library(store, true).api.signUpEmail({ body: { username: input.accountName, email: input.email ?? `${randomUUID()}@minucrew.invalid`, password: input.password, name: input.displayName } });
     // With autoSignIn disabled, Better Auth can return a synthetic user for a duplicate email.
@@ -108,7 +119,7 @@ export class TeamAuth {
   async setup(input: TeamSetupInput): Promise<TeamAuthResponse<TeamSetupResult>> {
     const email = input.email === undefined ? undefined : loginEmail(input.email);
     const credentials = validateTeamCredentials(input), displayName = teamName(input.displayName), workspaceName = teamName(input.workspaceName);
-    let userId: string;
+    let userId: string, recoveryCode: string | undefined;
     try {
       userId = await this.options.storage.transaction(async store => {
         const bootstrap = await store.bootstrap();
@@ -120,6 +131,7 @@ export class TeamAuth {
           check(); return user.id;
         }
         const userId = await this.createAccount(store, { ...credentials, email, displayName }, "operator-setup"); check();
+        if (input.requestRecoveryCode === true) recoveryCode = await this.replaceRecoveryCode(store, userId);
         await store.updateBootstrap({ userId, workspaceId: createResourceId("workspace"), workspaceName, admittedAt: new Date(this.now()).toISOString() });
         return userId;
       });
@@ -134,7 +146,7 @@ export class TeamAuth {
     if (joined.state === "removed") throw new TeamAccessError("conflict", 409, "Owner membership is no longer available.");
     await this.options.storage.updateBootstrap({ complete: true, proofHash: null, proofExpiresAt: null });
     const signedIn = await this.signIn(credentials);
-    return { ...signedIn, value: { ...signedIn.value, workspace: { id: bootstrap.workspaceId!, name: bootstrap.workspaceName!, role: "owner" } } };
+    return { ...signedIn, value: { ...signedIn.value, ...(recoveryCode && { recoveryCode }), workspace: { id: bootstrap.workspaceId!, name: bootstrap.workspaceName!, role: "owner" } } };
   }
   private async requireInvitationIssuer(invite: { workspaceId: string; issuerIdentityId: string; role: "admin" | "member" }): Promise<void> {
     const store = this.options.publicStorage;
@@ -142,11 +154,11 @@ export class TeamAuth {
     if (workspace?.status !== "active" || issuer?.type !== "human" || issuer.status !== "active" || member?.status !== "active" || !["owner", "admin"].includes(member.accessRole)
       || (invite.role === "admin" && member.accessRole !== "owner")) throw new TeamAccessError("forbidden", 403, "Invitation is no longer authorized.");
   }
-  async register(input: TeamRegisterInput): Promise<TeamAuthResponse<TeamSignInResult>> {
+  async register(input: TeamRegisterInput): Promise<TeamAuthResponse<TeamRegistrationResult>> {
     const email = input.email === undefined ? undefined : loginEmail(input.email);
     const credentials = validateTeamCredentials(input), displayName = teamName(input.displayName);
     if (!validProof(input.token)) throw new TeamAccessError("not-found", 404, "Invitation unavailable.");
-    let userId: string;
+    let userId: string, recoveryCode: string | undefined;
     try {
       userId = await this.options.storage.transaction(async store => {
         const invite = await store.invitationByHash(proofHash(input.token));
@@ -162,13 +174,15 @@ export class TeamAuth {
         }
         if (invite.claimedUserId) throw new TeamAccessError("invitation-used", 409, "Invitation has already been used.");
         const id = await this.createAccount(store, { ...credentials, email, displayName }, invite.id);
+        if (input.requestRecoveryCode === true) recoveryCode = await this.replaceRecoveryCode(store, id);
         await this.requireInvitationIssuer(invite);
         if (Date.parse(invite.expiresAt) <= this.now()) throw new TeamAccessError("invitation-expired", 410, "Invitation has expired.");
         return id;
       });
     } catch (error) { this.credentialError(error, "Unable to create this account."); }
     await this.ensureHuman(userId!);
-    return this.signIn(credentials);
+    const signedIn = await this.signIn(credentials);
+    return recoveryCode ? { ...signedIn, value: { ...signedIn.value, recoveryCode } } : signedIn;
   }
   private credentialError(error: unknown, message: string): never {
     if (error instanceof TeamAccessError) throw error;

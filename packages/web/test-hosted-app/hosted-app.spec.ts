@@ -1,4 +1,4 @@
-import { fillAccount } from "../test-team-access/account";
+import { acknowledgeCode, fillAccount } from "../test-team-access/account";
 import {expect,test,type Page} from "@playwright/test";
 import type {TeamSession} from "@minu/channels-control/team-access-contracts";
 import {toPublicBrowserPath} from "@minu/channels-core/browser-urls";
@@ -15,13 +15,13 @@ async function openBuilderActions(page:Page){
 }
 test("real account rich app creates shared work, starts configured agent, streams teammate results and clears scope on logout",async({page,browser,request},info)=>{
   const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
-  const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await fillAccount(page, "setup", "owner", "Owner", password);await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create workspace",exact:true}).click();
+  const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await fillAccount(page, "setup", "owner", "Owner", password);await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create workspace",exact:true}).click(); await acknowledgeCode(page);
   await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
   const owner=(await(await page.request.get("/team/api/status")).json()).session as TeamSession;
   const workspace=(await(await page.request.get("/api/crew/workspaces",{headers:headers(owner)})).json()).workspaces[0];
   await page.getByRole("button",{name:"Create invitation link",exact:true}).click();const invite=await page.getByLabel("Invitation link",{exact:true}).inputValue();
   const memberContext=await browser.newContext();try{
-    const teammate=await memberContext.newPage();await teammate.goto(invite);await teammate.getByRole("button",{name:"New here? Create account",exact:true}).click();await fillAccount(teammate, "register", "member", "Teammate", password);await teammate.getByRole("button",{name:"Create account",exact:true}).click();await teammate.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(teammate.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
+    const teammate=await memberContext.newPage();await teammate.goto(invite);await teammate.getByRole("button",{name:"New here? Create account",exact:true}).click();await fillAccount(teammate, "register", "member", "Teammate", password);await teammate.getByRole("button",{name:"Create account",exact:true}).click(); await acknowledgeCode(teammate);await teammate.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(teammate.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
     const member=(await(await teammate.request.get("/team/api/status")).json()).session as TeamSession;
     await page.getByRole("link",{name:"Open Conversations",exact:true}).click();
     await page.goto(toPublicBrowserPath(`/app/workspaces/${workspace.id}/conversations/new`));

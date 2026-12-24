@@ -6,13 +6,26 @@ New teammates open a shared invitation link, create their account and profile, t
 
 Crew stores the email as a private sign-in identifier on this server. It does not verify ownership, send mail or use the address to grant workspace access. Confirm the person’s identity separately before handing over a reset link.
 
+## Recover a forgotten password
+
+After account creation, save your recovery code in a password manager. Invited teammates save their code before accepting the invitation. Anyone with the code and your username can reset your password. Keep the code out of chat, logs, screenshots and agent prompts.
+
+1. On the sign-in screen, choose **Forgot your password?**
+2. Enter your username or sign-in email, the code, and a new password of 12–128 characters. Confirm the new password.
+3. Save the replacement code. The old code and outstanding reset links stop working, and Crew signs this account out on every device.
+4. Choose **Go to sign in** and use the new password. If you started from an invitation, you can finish joining after sign-in.
+
+Crew shows a code only once. If you already have an account or missed the code, open **Account settings → Recovery code**, confirm your current password and choose **Generate recovery code**. This replaces the previous code immediately. If the response is interrupted, sign in with the new password after a reset and generate another code if needed.
+
+If you have neither a working password nor a code, ask the installation operator for a private reset link. Resetting a password never grants workspace membership or reactivates a disabled account.
+
 ## Account settings
 
 Open **Team & sign out → Account settings** to change your display name, change your password, or sign out other sessions. Usernames remain fixed. Display names update existing conversation rosters without changing account IDs, memberships, roles or history. Refresh account to reconcile a display-name save whose acknowledgement was interrupted.
 
-Changing a password requires the current password and signs out every session, including the current one. Sign in normally with the new password. If the response is interrupted, try the new password before retrying. Signing out other sessions keeps the current session.
+Changing a password requires the current password and signs out every session, including the current one. A password change or an operator-assisted reset invalidates your saved recovery code. Sign in with the new password and generate a fresh code in Account settings. If the response is interrupted, try the new password before retrying. Signing out other sessions keeps the current session.
 
-Email recovery is not configured in this first version. Ask the person running the server for a reset link. A workspace owner or admin has no global account-reset authority merely because of that workspace role.
+The server stores only a hash of the random 128-bit code in the private verification table. A saved code stays valid until it is replaced, used, or invalidated by a password change, operator reset or database restore. Code redemption, password replacement, session revocation and issuance of the replacement code share one transaction.
 
 ## Installation operator
 

@@ -1,3 +1,4 @@
+import { RecoverAccount, SaveRecoveryCode } from "./team-recovery";
 import { AccountForm, type AccountSubmission } from "./team-account-form";
 import { AccountSettings, ResetAccount } from "./team-account-settings";
 import { WorkspaceAgentAccess } from "./shared-agent-access";
@@ -21,6 +22,8 @@ export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: 
   const [current, setCurrent] = useState<TeamStatus>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState<string>();
+  const [recovering, setRecovering] = useState(false);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>();
   const generation = useRef(0), statusRequest = useRef(0), actionRequest = useRef(0);
   const scope = useRef("");
@@ -31,7 +34,7 @@ export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: 
 
   const applyStatus = useCallback((next: TeamStatus | undefined) => {
     const nextScope = accountKey(next?.session);
-    if (scope.current !== nextScope) { generation.current++; scope.current = nextScope; setSelectedWorkspace(undefined); }
+    if (scope.current !== nextScope) { generation.current++; scope.current = nextScope; setSelectedWorkspace(undefined); setRecoveryCode(undefined); setRecovering(false); }
     setCurrent(next);
   }, []);
 
@@ -88,9 +91,10 @@ export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: 
     } finally { if (requestId === actionRequest.current) { actionBusy.current = false; if (alive.current) setBusy(""); } }
   }
 
-  function authenticated(session: TeamSession) {
+  function authenticated(session: TeamSession, code?: string) {
     statusAbort.current?.abort(); statusRequest.current++;
     applyStatus({ setupRequired: false, session });
+    setRecoveryCode(code);
     channel.current?.postMessage("changed");
   }
 
@@ -107,33 +111,36 @@ export function TeamAccessApp({ initialProof, initialIntent }: { initialProof?: 
   const authenticate = async (submission: AccountSubmission) => {
     if (submission.mode === "sign-in") return action("authenticate", () => api.signIn(submission.input), result => authenticated(result.session));
     if (submission.mode === "setup" && proof?.kind === "setup") return action("authenticate", () => api.setup({ ...submission.input, proof: proof.token }), result => {
-      authenticated(result.session); setProof(undefined); setIntent(undefined); setSelectedWorkspace(result.workspace.id); window.history.replaceState(null, "", "/team");
+      authenticated(result.session, result.recoveryCode); setProof(undefined); setIntent(undefined); setSelectedWorkspace(result.workspace.id); window.history.replaceState(null, "", "/team");
     });
-    if (submission.mode === "register" && proof?.kind === "invite") return action("authenticate", () => api.register({ ...submission.input, token: proof.token }), result => authenticated(result.session));
+    if (submission.mode === "register" && proof?.kind === "invite") return action("authenticate", () => api.register({ ...submission.input, token: proof.token }), result => authenticated(result.session, result.recoveryCode));
     return false;
   };
 
+  const forgotPassword = () => { setError(""); setRecovering(true); };
   const unauthorized = () => { void refresh(true); };
   let content: ReactNode;
   if (!current) content = <Card><h1 className="text-xl font-semibold">MinuCrew</h1>{error ? <div className="mt-4 space-y-4"><ErrorNotice>{error}</ErrorNotice><button className="button-secondary" onClick={() => void refresh(true)}>Retry</button></div> : <p role="status" className="mt-3 text-[var(--muted)]">Checking your account…</p>}</Card>;
   else if (current.setupRequired) content = <Card>{proof?.kind === "setup" ? <AccountForm key="setup" mode="setup" busy={Boolean(busy)} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={authenticate} /> : <><h1 className="text-xl font-semibold">Set up your team</h1><p className="mt-3 text-[var(--muted)]">Open the private setup link from the person running MinuCrew. It expires after 10 minutes. If it expired, ask for a fresh link.</p></>}</Card>;
+  else if (current.session && recoveryCode) content = <Card><SaveRecoveryCode code={recoveryCode} onDone={() => setRecoveryCode(undefined)} /></Card>;
+  else if (!current.session && recovering) content = <Card><RecoverAccount onBack={() => setRecovering(false)} /></Card>;
   else if (intent === "reset" || proof?.kind === "reset") content = <Card><ResetAccount token={proof?.kind === "reset" ? proof.token : undefined} accountName={current.session?.account.accountName} onReset={() => { setProof(undefined); void refresh(); channel.current?.postMessage("changed"); }} onSignOut={signOut} onComplete={() => {
     setProof(undefined); setIntent(undefined); window.history.replaceState(null, "", "/team/sign-in");
     void refresh(true);
   }} /></Card>;
-  else if (proof?.kind === "invite") content = <InvitationGate token={proof.token} session={current.session} busy={Boolean(busy)} error={error} onAuthenticate={authenticate} onSignOut={signOut} onUnauthorized={unauthorized} onAccept={() => current.session ? action("accept", () => scopedTeamAccess(current.session!.principal).accept(proof.token), result => {
+  else if (proof?.kind === "invite") content = <InvitationGate token={proof.token} session={current.session} busy={Boolean(busy)} error={error} onAuthenticate={authenticate} onForgotPassword={forgotPassword} onSignOut={signOut} onUnauthorized={unauthorized} onAccept={() => current.session ? action("accept", () => scopedTeamAccess(current.session!.principal).accept(proof.token), result => {
     setProof(undefined); setIntent(undefined); setSelectedWorkspace(result.workspace.id); window.history.replaceState(null, "", "/team");
   }) : Promise.resolve(false)} />;
   else if (intent === "invite" && !proof) content = <Card><h1 className="text-xl font-semibold">Invitation unavailable</h1><p className="mt-3 text-sm text-[var(--muted)]">Reopen the complete invitation link shared with you to continue.</p><button className="button-secondary mt-4" onClick={() => { setIntent(undefined); window.history.replaceState(null, "", "/team"); }}>Go to sign in</button></Card>;
-  else if (!current.session) content = <Card><AccountForm mode="sign-in" busy={Boolean(busy)} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={authenticate} /></Card>;
+  else if (!current.session) content = <Card><AccountForm mode="sign-in" onForgotPassword={forgotPassword} busy={Boolean(busy)} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={authenticate} /></Card>;
   else content = <TeamDashboard key={accountKey(current.session)} session={current.session} selectedWorkspace={selectedWorkspace} onSelect={setSelectedWorkspace} onSignOut={signOut} signOutBusy={Boolean(busy)} rootError={error} onUnauthorized={unauthorized} onAccountChanged={() => { void refresh(); channel.current?.postMessage("changed"); }} />;
 
   return <main className="flex h-full min-h-0 flex-col overflow-auto bg-[var(--bg)]" aria-label="MinuCrew team access"><div className="m-auto flex w-full justify-center p-4 sm:p-8">{content}</div></main>;
 }
 
-function InvitationGate({ token, session, busy, error, onAuthenticate, onSignOut, onUnauthorized, onAccept }: {
+function InvitationGate({ token, session, busy, error, onAuthenticate, onForgotPassword, onSignOut, onUnauthorized, onAccept }: {
   token: string; session: TeamSession | null; busy: boolean; error: string;
-  onAuthenticate: Parameters<typeof AccountForm>[0]["onSubmit"]; onSignOut(): Promise<void>; onUnauthorized(): void; onAccept(): Promise<boolean>;
+  onAuthenticate: Parameters<typeof AccountForm>[0]["onSubmit"]; onForgotPassword(): void; onSignOut(): Promise<void>; onUnauthorized(): void; onAccept(): Promise<boolean>;
 }) {
   const [invitation, setInvitation] = useState<TeamInvitationPreview>();
   const [previewError, setPreviewError] = useState("");
@@ -150,9 +157,9 @@ function InvitationGate({ token, session, busy, error, onAuthenticate, onSignOut
     return () => { active = false; controller.abort(); };
   }, [token, attempt, session?.principal.serviceId, session?.principal.accountId]);
   return <Card><h1 className="text-xl font-semibold">{previewError ? "Invitation unavailable" : invitation?.status === "accepted" ? "Invitation already accepted" : invitation?.status === "joining" ? "Finish joining" : "You’re invited"}</h1>
-    {previewError ? <div className="mt-4 space-y-4"><ErrorNotice>{previewError}</ErrorNotice><button className="button-secondary" disabled={busy} onClick={() => setAttempt(value => value + 1)}>Check again</button>{session ? <div className="space-y-3 border-t border-[var(--border)] pt-4"><p className="text-sm">Signed in as <strong>@{session.account.accountName}</strong></p><button className="button-secondary" disabled={busy} onClick={() => void onSignOut()}>Use another account</button></div> : <div className="border-t border-[var(--border)] pt-4"><p className="mb-4 text-sm text-[var(--muted)]">Already started joining? Sign in to check your access.</p><AccountForm mode="sign-in" embedded busy={busy} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={onAuthenticate} /></div>}</div> : !invitation ? <p role="status" className="mt-3 text-[var(--muted)]">Checking invitation…</p> : <>
+    {previewError ? <div className="mt-4 space-y-4"><ErrorNotice>{previewError}</ErrorNotice><button className="button-secondary" disabled={busy} onClick={() => setAttempt(value => value + 1)}>Check again</button>{session ? <div className="space-y-3 border-t border-[var(--border)] pt-4"><p className="text-sm">Signed in as <strong>@{session.account.accountName}</strong></p><button className="button-secondary" disabled={busy} onClick={() => void onSignOut()}>Use another account</button></div> : <div className="border-t border-[var(--border)] pt-4"><p className="mb-4 text-sm text-[var(--muted)]">Already started joining? Sign in to check your access.</p><AccountForm mode="sign-in" embedded busy={busy} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={onAuthenticate} onForgotPassword={onForgotPassword} /></div>}</div> : !invitation ? <p role="status" className="mt-3 text-[var(--muted)]">Checking invitation…</p> : <>
       <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-4"><p className="font-medium">{invitation.workspace.name}</p><p className="mt-1 text-sm text-[var(--muted)]">Join as {roleLabel[invitation.role]}</p><p className="mt-1 text-xs text-[var(--muted)]">Expires {expires(invitation.expiresAt)}</p></div>
-      {session ? <div className="mt-5 space-y-3"><p className="text-sm">Signed in as <strong>@{session.account.accountName}</strong></p>{error && <ErrorNotice>{error}</ErrorNotice>}<div className="flex flex-wrap gap-2"><button className="button-primary" disabled={busy} onClick={() => void onAccept()}>{busy ? "Please wait…" : invitation.status === "accepted" ? "Open team" : invitation.status === "joining" ? "Finish joining" : "Accept invitation"}</button><button className="button-secondary" disabled={busy} onClick={() => void onSignOut()}>Use another account</button></div></div> : <div className="mt-5 border-t border-[var(--border)] pt-5"><AccountForm key={register ? "register" : "sign-in"} mode={register ? "register" : "sign-in"} embedded busy={busy} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={onAuthenticate} />
+      {session ? <div className="mt-5 space-y-3"><p className="text-sm">Signed in as <strong>@{session.account.accountName}</strong></p>{error && <ErrorNotice>{error}</ErrorNotice>}<div className="flex flex-wrap gap-2"><button className="button-primary" disabled={busy} onClick={() => void onAccept()}>{busy ? "Please wait…" : invitation.status === "accepted" ? "Open team" : invitation.status === "joining" ? "Finish joining" : "Accept invitation"}</button><button className="button-secondary" disabled={busy} onClick={() => void onSignOut()}>Use another account</button></div></div> : <div className="mt-5 border-t border-[var(--border)] pt-5"><AccountForm key={register ? "register" : "sign-in"} mode={register ? "register" : "sign-in"} embedded busy={busy} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={onAuthenticate} onForgotPassword={onForgotPassword} />
         {invitation.status === "available" && <button className="mt-4 text-sm text-[var(--accent)] underline" disabled={busy} onClick={() => setRegister(value => !value)}>{register ? "Already have an account? Sign in" : "New here? Create account"}</button>}
         {invitation.status !== "available" && <p className="mt-4 text-sm text-[var(--muted)]">{invitation.status === "accepted" ? "Sign in with the account that accepted this invitation." : "Sign in with the account that started joining this workspace."}</p>}
       </div>}

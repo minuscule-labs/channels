@@ -3,8 +3,8 @@ import { hashPassword, verifyPassword } from "better-auth/crypto";
 import type { AccountPrincipal, ResolvedAccountSession } from "@minu/channels-core";
 import type { TeamAuthStorage } from "@minu/channels-relay-storage-drizzle";
 import { AccountPrincipalResolver } from "./account-principal.ts";
-import { TeamAuth, TeamAccessError, proofHash, teamName, validProof, TEAM_AUTH_PROVIDER } from "./team-auth.ts";
-import type { TeamAccount } from "./team-access-contracts.ts";
+import { TeamAuth, TeamAccessError, proofHash, recoveryCodeIdentifier, teamName, validProof, TEAM_AUTH_PROVIDER } from "./team-auth.ts";
+import type { TeamAccount, TeamRecoveryInput, TeamRecoveryResult } from "./team-access-contracts.ts";
 
 type Pin = { readonly sessionId: string; readonly principal: Readonly<AccountPrincipal> };
 const purpose = "crew-password-reset-v1:";
@@ -60,17 +60,59 @@ export class TeamAccountAccess {
       return { account: { accountName: user.username, displayName: name } };
     });
   }
+  private async confirmPassword(headers: Headers, pin: Pin, store: TeamAuthStorage, currentPassword: string) {
+    const user = await this.current(headers, pin, store);
+    const credential = (await store.credentials(user.id)).find(row => row.providerId === "credential");
+    if (!credential?.password || !await verifyPassword({ hash: credential.password, password: currentPassword })) {
+      throw new TeamAccessError("invalid-input", 400, "Current password is incorrect.");
+    }
+    return this.current(headers, pin, store);
+  }
+  private async replacePassword(store: TeamAuthStorage, userId: string, hashed: string) {
+    await store.setPassword(userId, hashed, new Date(this.auth.now()));
+    await store.deleteResetProofs(userId);
+    await store.deleteRecoveryCodes(userId);
+    await store.deleteSessions(userId);
+  }
   async changePassword(headers: Headers, currentPassword: string, newPassword: string, initial?: Pin, admit?: () => void) {
     const pin = await this.pin(headers, initial), hashed = await hashPassword(password(newPassword));
     password(currentPassword);
     await this.auth.options.storage.transaction(async store => {
-      const user = await this.current(headers, pin, store), credential = (await store.credentials(user.id)).find(row => row.providerId === "credential");
-      if (!credential?.password || !await verifyPassword({ hash: credential.password, password: currentPassword })) throw new TeamAccessError("invalid-input", 400, "Current password is incorrect.");
-      await this.current(headers, pin, store); admit?.();
-      await store.setPassword(user.id, hashed, new Date(this.auth.now()));
-      await store.deleteResetProofs(user.id); await store.deleteSessions(user.id);
+      const user = await this.confirmPassword(headers, pin, store, currentPassword);
+      admit?.();
+      await this.replacePassword(store, user.id, hashed);
     });
     return { signedOut: true as const };
+  }
+  async generateRecoveryCode(headers: Headers, currentPassword: string, initial?: Pin, admit?: () => void): Promise<TeamRecoveryResult> {
+    const pin = await this.pin(headers, initial);
+    password(currentPassword);
+    return this.auth.options.storage.transaction(async store => {
+      const user = await this.confirmPassword(headers, pin, store, currentPassword);
+      admit?.();
+      return { recoveryCode: await this.auth.replaceRecoveryCode(store, user.id) };
+    });
+  }
+  async recover(input: TeamRecoveryInput, admit?: () => void): Promise<TeamRecoveryResult> {
+    const unavailable = () => new TeamAccessError("invalid-input", 400, "Check the account and recovery code.");
+    const login = typeof input.login === "string" ? input.login.trim().toLowerCase() : "";
+    const raw = typeof input.recoveryCode === "string" ? input.recoveryCode.replace(/[\s-]/g, "").toUpperCase() : "";
+    if (!login || login.length > 254 || login.endsWith("@minucrew.invalid") || !/^[0-9A-F]{32}$/.test(raw)) throw unavailable();
+    const identifier = recoveryCodeIdentifier(raw.match(/.{4}/g)!.join("-"));
+    const hashed = await hashPassword(password(input.newPassword));
+    // Look up the secret first. A login alone never selects or reveals an account.
+    return this.auth.options.storage.transaction(async store => {
+      const proof = await store.resetProof(identifier);
+      if (!proof || proof.expiresAt.getTime() <= this.auth.now()) throw unavailable();
+      const user = await this.activeUser(store, proof.value).catch(error => {
+        if (error instanceof TeamAccessError && error.code === "forbidden") throw unavailable();
+        throw error;
+      });
+      if (login !== user.username && login !== user.email) throw unavailable();
+      admit?.();
+      await this.replacePassword(store, user.id, hashed);
+      return { recoveryCode: await this.auth.replaceRecoveryCode(store, user.id) };
+    });
   }
   async signOutOthers(headers: Headers, initial?: Pin, admit?: () => void) {
     const pin = await this.pin(headers, initial);
@@ -106,8 +148,7 @@ export class TeamAccountAccess {
       if (!proof || proof.expiresAt.getTime() <= this.auth.now()) throw new TeamAccessError("invalid-input", 400, "Reset link is unavailable.");
       const user = await this.activeUser(store, proof.value); admit?.();
       if (proof.expiresAt.getTime() <= this.auth.now()) throw new TeamAccessError("invalid-input", 400, "Reset link is unavailable.");
-      await store.setPassword(user.id, hashed, new Date(this.auth.now()));
-      await store.deleteResetProofs(user.id); await store.deleteSessions(user.id);
+      await this.replacePassword(store, user.id, hashed);
     });
     return { reset: true as const };
   }

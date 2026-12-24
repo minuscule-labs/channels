@@ -12,8 +12,9 @@ function suggestUsername(name: string) {
   return slug.length >= 3 ? slug : "";
 }
 
-export function AccountForm({ mode, busy, error, onSubmit, embedded = false }: {
+export function AccountForm({ mode, busy, error, onSubmit, onForgotPassword, embedded = false }: {
   mode: AccountSubmission["mode"]; busy: boolean; error: ReactNode; embedded?: boolean;
+  onForgotPassword?(): void;
   onSubmit(submission: AccountSubmission): Promise<boolean>;
 }) {
   const Heading = embedded ? "h2" : "h1";
@@ -47,7 +48,7 @@ export function AccountForm({ mode, busy, error, onSubmit, embedded = false }: {
       await onSubmit({ mode, input: login.includes("@") ? { email: login, password } : { accountName: login, password } });
       return;
     }
-    const input = { email: value("email").trim(), password, displayName: displayName.trim(), accountName: value("accountName") };
+    const input = { requestRecoveryCode: true, email: value("email").trim(), password, displayName: displayName.trim(), accountName: value("accountName") };
     if (mode === "setup") await onSubmit({ mode, input: { ...input, workspaceName: value("workspaceName").trim() } });
     else await onSubmit({ mode, input });
   }
@@ -99,7 +100,7 @@ export function AccountForm({ mode, busy, error, onSubmit, embedded = false }: {
         <button type="submit" className="button-primary h-10 flex-1 text-sm! text-[var(--panel)]!" disabled={busy}>{busy ? "Please wait…" : submitLabel}</button>
       </div>
     </form>
-    {!creating && <p className="mt-4 text-sm text-[var(--muted)]">Forgot your password? Ask the person running this server for a reset link.</p>}
+    {!creating && <button type="button" className="mt-4 block text-sm text-[var(--accent)] underline" disabled={busy} onClick={onForgotPassword}>Forgot your password?</button>}
     {mode === "register" && <p className="mt-4 text-sm text-[var(--muted)]">You’ll review the invitation before joining.</p>}
   </>;
 }
