@@ -5,7 +5,7 @@ import { resolve, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateInstallConfig, readInstallConfig, assertRootControlled, inside } from "./install-config.mjs";
 import { builderIO, prepareRelease } from "./release-builder.mjs";
-import { requiredAssets } from "./start.mjs";
+import { releaseLayout } from "./start.mjs";
 import { assertExecutable } from "./diagnostics.mjs";
 import { hostLayout, assertHostContract, assertNoFence, privateJson, privateDirectory, saveExclusive, replaceJson, removeOwnFence, digest, configDigest, staticConfig, entryExists, syncPath } from "./host-contract.mjs";
 
@@ -23,7 +23,7 @@ export function validateRelease(config,io) {
   if(receipt.hostFingerprint!==assertHostContract(config,io.layout,io.checkControl))throw new Error("Release host helper contract differs");
   io.checkControl(config.nodePath,{allowLeafSymlink:true});io.checkControl(realpathSync(config.nodePath));
   if(realpathSync(config.nodePath)!==realpathSync(process.execPath))throw new Error("Use the approved Node executable");
-  for(const asset of requiredAssets){const file=resolve(path,asset);io.checkControl(file);if(!lstatSync(file).isFile())throw new Error("Required immutable asset missing");}
+  for(const asset of releaseLayout(receipt).assets){const file=resolve(path,asset);io.checkControl(file);if(!lstatSync(file).isFile())throw new Error("Required immutable asset missing");}
   return {path,receipt};
 }
 export function assertStopped(io) {
@@ -39,13 +39,17 @@ export function assertStopped(io) {
   }else if(fields.ControlGroup)throw new Error("Service cgroup state is ambiguous");
 }
 function serviceEnv(config,io) { return {HOME:resolve(io.layout.data,"home"),PATH:`${dirname(config.nodePath)}:/usr/local/bin:/usr/bin:/bin`,NODE_ENV:"production",LANG:"C.UTF-8"}; }
+function maintenanceCli(release, io) {
+  const receipt = controlledJson(resolve(release, "release.json"), io.checkControl);
+  return resolve(release, releaseLayout(receipt).cli);
+}
 function operator(config,release,args,io) {
-  const text=io.run("runuser",["--preserve-environment","-u","crew","--",config.nodePath,resolve(release,"crew/packages/control/dist/src/hosted-cli.js"),...args],{cwd:"/",env:serviceEnv(config,io),timeout:300000,maxBuffer:65536,stdio:"pipe"});
+  const text=io.run("runuser",["--preserve-environment","-u","crew","--",config.nodePath,maintenanceCli(release,io),...args],{cwd:"/",env:serviceEnv(config,io),timeout:300000,maxBuffer:65536,stdio:"pipe"});
   return JSON.parse(text);
 }
 export async function holdState(config,release,destination,io,stateDirectory=statePath(io,config)) {
   const binary="/usr/sbin/runuser";(io.checkLeaseExecutable??(path=>assertExecutable(path,io.checkControl)))(binary);
-  const args=["--preserve-environment","-u","crew","--",config.nodePath,resolve(release,"crew/packages/control/dist/src/hosted-cli.js"),"maintenance-lock","--data-dir",stateDirectory,...(destination?["--destination",destination]:[])];
+  const args=["--preserve-environment","-u","crew","--",config.nodePath,maintenanceCli(release,io),"maintenance-lock","--data-dir",stateDirectory,...(destination?["--destination",destination]:[])];
   const privateLog=resolve(io.layout.config,"operations",`.lease-${randomUUID()}.log`),fd=openSync(privateLog,"wx",0o600);
   let child;try{child=(io.spawnLease??spawn)(binary,args,{cwd:"/",env:serviceEnv(config,io),detached:true,stdio:["pipe","pipe",fd]});}finally{closeSync(fd);}
   let closed=false,status,received="",ready=false,transportFailed=false,terminated=false;const completion=new Promise(resolveClose=>child.once("close",code=>{closed=true;status=code;resolveClose(code);}));
@@ -149,7 +153,7 @@ export async function maintenance(command,input,supplied={}) {
   if(command==="prepare") {
     const active=current(io);if(active.config.crewCommit!==input.expectedCurrent)throw new Error("Stale expected current");
     const to=validateInstallConfig({...active.config,crewCommit:input.crewCommit,runtimeCommit:input.runtimeCommit});
-    const result=prepareRelease(to,{crewSource:input.crewSource,runtimeSource:input.runtimeSource},{...io,upgradeFrom:active.config.crewCommit,hostFingerprint:active.fingerprint});
+    prepareRelease(to,input,{...io,upgradeFrom:active.config.crewCommit,hostFingerprint:active.fingerprint});
     if(current(io).config.crewCommit!==input.expectedCurrent)throw new Error("Current changed while preparing");return {status:"prepared",crewCommit:to.crewCommit,runtimeCommit:to.runtimeCommit,activation:"not-selected"};
   }
   let r,leases=[];
@@ -183,9 +187,11 @@ export async function maintenance(command,input,supplied={}) {
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    const [command,...args]=process.argv.slice(2),input={},names={"--expected-current":"expectedCurrent","--crew-commit":"crewCommit","--runtime-commit":"runtimeCommit","--crew-source":"crewSource","--runtime-source":"runtimeSource","--operation":"operation","--choice":"choice"};
-    const allowed={prepare:["expectedCurrent","crewCommit","runtimeCommit","crewSource","runtimeSource"],apply:["expectedCurrent","crewCommit","runtimeCommit"],rollback:["expectedCurrent","operation"],reconcile:["expectedCurrent","operation","choice"]}[command];if(!allowed)throw new Error();
+    const [command,...args]=process.argv.slice(2),input={},names={"--expected-current":"expectedCurrent","--crew-commit":"crewCommit","--runtime-commit":"runtimeCommit","--crew-source":"crewSource","--runtime-source":"runtimeSource","--package":"packagePath","--package-sha256":"packageSha256","--operation":"operation","--choice":"choice"};
+    const required={prepare:["expectedCurrent","crewCommit","runtimeCommit","crewSource"],apply:["expectedCurrent","crewCommit","runtimeCommit"],rollback:["expectedCurrent","operation"],reconcile:["expectedCurrent","operation","choice"]}[command];
+    if(!Array.isArray(required))throw new Error();
+    const allowed=command==="prepare"?[...required,"runtimeSource","packagePath","packageSha256"]:required;
     for(let i=0;i<args.length;i+=2){const name=names[args[i]],value=args[i+1];if(!allowed.includes(name)||!value||input[name]!==undefined)throw new Error();input[name]=value;}
-    if(allowed.some(name=>!input[name]))throw new Error();console.log(JSON.stringify(await maintenance(command,input)));
+    if(required.some(name=>!input[name]))throw new Error();console.log(JSON.stringify(await maintenance(command,input)));
   }catch{console.error("Crew maintenance refused; preserve its fence, receipts and failed destinations for private operator review. No service was started or stopped.");process.exitCode=1;}
 }

@@ -5,6 +5,41 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { maintenanceFixture, beforeCommit, afterCommit, put } from "./maintenance-fixture.mjs";
 
+test("rollback to a package uses that release's CLI for its lock, verification and restore", async t => {
+  const f = await maintenanceFixture(t);
+  const prior = join(f.layout.install, "releases", beforeCommit);
+  const receiptPath = join(prior, "release.json");
+  const receipt = { ...JSON.parse(readFileSync(receiptPath)), packageSha256: "1".repeat(64) };
+  put(receiptPath, JSON.stringify(receipt));
+  for (const asset of f.launch.releaseLayout(receipt).assets) put(join(prior, asset));
+  const cli = join(prior, "crew/packages/hosted-app/package/dist/bin/minu-crew-hosted.js");
+  const calls = [];
+  const io = {
+    ...f.io, operator: undefined,
+    run(command, args) {
+      if (command !== "runuser") return f.io.run(command, args);
+      assert.equal(args[5], cli);
+      calls.push(args[6]);
+      return JSON.stringify(f.io.operator(f.config, prior, args.slice(6)));
+    },
+  };
+  const applied = await f.maintenance("apply", f.input, io);
+  const rollback = await f.maintenance("rollback", { expectedCurrent: afterCommit, operation: applied.operation }, io);
+  assert.equal(rollback.crewCommit, beforeCommit);
+  assert.ok(calls.includes("verify-backup") && calls.includes("restore"));
+  const held = await f.io.lease(f.config, prior);
+  const message = { kind: "minucrew-maintenance-lock", version: 1, serviceId: held.serviceId,
+    manifestDigest: null, workspaceRootDigest: held.workspaceRootDigest, restored: true };
+  const lease = await f.holdState(f.config, prior, undefined, {
+    ...io, checkLeaseExecutable: () => {},
+    spawnLease(_command, args, options) {
+      assert.deepEqual(args.slice(5, 7), [cli, "maintenance-lock"]);
+      return spawn(process.execPath, ["-e", `console.log(${JSON.stringify(JSON.stringify(message))}); process.stdin.once('data', () => process.exit(0))`], options);
+    },
+  });
+  await lease.release();
+});
+
 test("deliberate apply and matching fresh-state rollback retain original data and require compatible host contract",async t=>{
   const f=await maintenanceFixture(t),original=join(f.layout.data,"state/retained");put(original,"newer data stays here",0o600);
   const applied=await f.maintenance("apply",f.input,f.io);assert.equal(applied.status,"complete");assert.equal(f.readConfig().crewCommit,afterCommit);assert.equal(existsSync(join(f.layout.config,"maintenance-incomplete.json")),false);

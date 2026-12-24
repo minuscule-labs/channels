@@ -33,13 +33,30 @@ Local source checks are `pnpm check:shell`, `pnpm check:install`, and `node --te
 
 Actual installation waits for the approved MC30 host, account/region/size, hostname/DNS and intended harness choices. Connect through the chosen SSM operator session. Keep the reviewed bundle under a root-controlled path such as `/root/crew-install-bundle`, not a world-writable `/tmp` ancestry, and make its files root-owned. Do not paste setup/recovery links or private logs into shared output.
 
-The host needs an explicitly installed **Node 22.17.1 or newer within Node 22**, pnpm **8.15.5**, Git, tar, `runuser`, `useradd`, Python/build tooling needed by native dependencies and logrotate. Use reviewed packages/binaries and record their versions. Node and pnpm paths and their resolved targets must be root-controlled. The selected Node directory is placed first in the service/build PATH so `env node` harnesses use that installation. Avoid a user-writable nvm/pnpm binary for a root installation.
+The host needs an explicitly installed **Node 22.17.1 or newer within Node 22**, pnpm **8.15.5**, Git, tar, `runuser`, `useradd` and logrotate. Source builds can also need Python and native build tooling. Use reviewed packages/binaries and record their versions. Node and pnpm paths and their resolved targets must be root-controlled. The selected Node directory is placed first in the service/build PATH so `env node` harnesses use that installation. Avoid a user-writable nvm/pnpm binary for a root installation.
 
 Only the optional Caddy mode needs the Caddy package. Follow the [Caddy steps](access.md#caddy) before installing it.
 
 Complete MC30's explicit new-volume initialization or retained ext4 mount first. Before installing, verify the exact EBS ID and the existing private `state`, `home`, `projects` and `backups` directories. Retained UID/GID mismatches must be resolved explicitly; the installer/readiness guard never recursively changes existing data ownership. Clone the intended working project as `crew` into `/srv/minucrew/projects/demo` before the first launch. This working repository is separate from the immutable Crew/Runtime source releases.
 
-## Exact source installation
+## Install a prebuilt package
+
+For a small host, use the standard `minu-channels-<version>.tgz` from the [release process](../../releasing.md). For a private rehearsal, run `pnpm release:pack` on a separate build machine with clean, pinned Crew and Runtime checkouts and their frozen dependencies. It replaces `release/artifacts/`. Use the exact Crew commit from the build for the bundle and the host checkout. A version number alone cannot identify a build.
+
+Keep a clean, standalone, root-owned Crew clone at `/root/crew-sources/crew`. The installer uses Git to verify the host helpers and Runtime pin and to obtain frozen dependency metadata. Future upgrades also need full Crew history. The package includes the Runtime adapters. No Runtime checkout, TypeScript compilation or web build is needed on this host.
+
+Copy the reviewed archive to a root-owned regular file under `/root`. Obtain its lowercase SHA-256 from the matching trusted release's `SHA256SUMS` or your reviewed build record. Verify the release source independently. A checksum computed solely from the uploaded file cannot establish its provenance.
+
+```sh
+sudo bash /root/crew-install-bundle/install.sh \
+  --crew-source /root/crew-sources/crew \
+  --package /root/crew-sources/crew.tgz \
+  --package-sha256 "$approved_sha256"
+```
+
+The installer checks a private copy of the archive before extraction as `crew-build`. Both sets of package commit metadata must match the configured pins. The host still needs registry access for a frozen, production-only pnpm install. Lifecycle scripts are disabled, so native terminals require compatible prebuilt binaries. Install harnesses separately. Package failures stop installation without attempting a source build.
+
+## Alternative source installation
 
 Prepare **standalone root-owned clean clones** at paths such as `/root/crew-sources/crew` and `/root/crew-sources/runtime`, with HEADs at the exact reviewed commits. Sources, their ancestors and `.git/config` must be root-controlled; worktree `.git` indirection is refused. Use the operator's supported Git authentication without credentials embedded in clone URLs or command history. Only `git archive` of the exact commits enters the build, so `.git` credential/config data and ignored local files are not copied into releases.
 
@@ -51,18 +68,21 @@ sudo bash /root/crew-install-bundle/install.sh \
   --runtime-source /root/crew-sources/runtime
 ```
 
-This is a **first-install** operation. It refuses existing release/config/current entries, including dangling symlinks, and refuses an active Crew service. It acquires a host installation lock. Failures preserve staging/release/fence evidence for inspection rather than overwriting or automatically rolling back an uncertain partial installation.
+## Publication checks for both modes
 
-The installer creates a separate `crew-build` identity. Dependency installation and builds run as that identity with a per-build staging HOME, explicit PATH and a clean environment containing no operator/provider/AWS credentials. `runuser --preserve-environment` preserves that explicit staging HOME. Frozen dependency installation allows necessary native lifecycle builds; it does not use root or the credential-bearing `crew` account. Build output goes only to the private operator terminal.
+Both commands are **first-install** operations. The installer refuses existing release/config/current entries, including dangling symlinks, and refuses an active Crew service. It acquires a host installation lock. Failures preserve staging/release/fence evidence for inspection.
 
-It compiles Runtime's Pi, Codex and Claude Code adapters and their dependencies, compiles Crew Control/dependencies and builds web assets. All three adapters are required by the current hosted loader even if only one slot is configured. Before publication, it checks required migration/web/module assets, the Runtime pin, compiled hosted CLI `--help`, and imports all three Runtime modules. These checks do not run a provider or model.
+The installer creates a separate `crew-build` identity. Dependency installation and builds run as that identity with a per-build staging HOME, explicit PATH and a clean environment containing no operator/provider/AWS credentials. `runuser --preserve-environment` preserves that explicit staging HOME. Only source builds allow dependency lifecycle scripts. Build output goes only to the private operator terminal.
+
+The source path compiles Runtime's Pi, Codex and Claude Code adapters, Crew Control and web assets. Both paths need all three adapters even if only one slot is configured. Before publication, the installer checks required migration/web/module assets, the Runtime pin, hosted CLI `--help`, the maintenance contract and imports of all three adapters. These checks do not run a provider or model.
 
 Publication copies build results into a root-controlled tree with root-owned read-only code, no external/dangling symlinks and an installation receipt. It selects the immutable release only after installing configuration/helpers/units/private output paths. The final layout is:
 
 | Location | Purpose |
 | --- | --- |
-| `/opt/minucrew/releases/<crew-commit>/{crew,runtime}` | Root-owned immutable installed source and dependencies |
-| `/opt/minucrew/releases/<crew-commit>/release.json` | Crew/Runtime/Node/pnpm receipt |
+| `/opt/minucrew/releases/<crew-commit>/crew/packages/hosted-app/package` | Prebuilt CLI, adapters, migrations and web assets |
+| `/opt/minucrew/releases/<crew-commit>/{crew,runtime}` | Source mode only, installed source and dependencies |
+| `/opt/minucrew/releases/<crew-commit>/release.json` | Crew/Runtime/Node/pnpm receipt, plus `packageSha256` for packaged releases |
 | `/opt/minucrew/current` | Root-controlled release selector |
 | `/etc/minucrew/app.json` | Root-owned, crew-readable origin/pins/project/slots |
 | `/usr/local/lib/minucrew` | Root-controlled launcher and data guard |
