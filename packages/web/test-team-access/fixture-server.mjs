@@ -58,6 +58,20 @@ const fixture = createServer(async (request, response) => {
       await open(); await setupLink(); response.end(JSON.stringify({ reset: true })); return;
     }
     // Private disposable operator port: never mounted on the hosted listener.
+    if (request.method === "POST" && url.pathname === "/navigation") {
+      const service = new ConversationService(collaboration);
+      const [first] = await collaboration.listWorkspaces();
+      const owner = (await collaboration.listWorkspaceMembers(first.id)).find(member => member.accessRole === "owner");
+      const second = await service.createWorkspace({ name: "Design", slug: "design" });
+      await service.addWorkspaceMember(second.id, { identityId: owner.identityId, mentionHandle: owner.mentionHandle, accessRole: "owner" });
+      const empty = await service.createWorkspace({ name: "Planning", slug: "planning" });
+      await service.addWorkspaceMember(empty.id, { identityId: owner.identityId, mentionHandle: owner.mentionHandle, accessRole: "owner" });
+      const room = (workspaceId, name) => service.createConversation({ workspaceId, name, participantIds: [owner.identityId] });
+      const engineering = await room(first.id, "Engineering room");
+      await room(second.id, "Mockups");
+      await room(second.id, "Prototype");
+      response.end(JSON.stringify({ first, second, empty, engineering })); return;
+    }
     if (request.method === "POST" && url.pathname === "/configure-shared-agent") {
       if (execution) throw new Error("Already configured");
       const service = new ConversationService(collaboration);

@@ -19,12 +19,16 @@ export function useWorkspaceParticipants(workspaceId: string, open: boolean) {
     enabled: open,
     retry: false,
   });
+  // A new invitee may have joined while the workspace was open. Refresh both halves of the roster.
+  const freshness = hostedPage() ? { staleTime: 0 } : {};
   const members = useQuery({
+    ...freshness,
     queryKey: queryKeys.workspaceMembers(workspaceId),
     queryFn: () => conversations.listWorkspaceMembers(workspaceId),
     enabled: open,
   });
   const identities = useQuery({
+    ...freshness,
     queryKey: queryKeys.identities(),
     queryFn: () => conversations.listIdentities(),
     enabled: open,

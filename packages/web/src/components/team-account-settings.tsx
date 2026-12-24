@@ -4,9 +4,9 @@ import { TeamAccessError, teamAccessApi, type ScopedTeamAccess } from "../lib/te
 
 const message = (error: unknown) => error instanceof TeamAccessError ? error.message : "Couldn’t confirm the change. Check your account before retrying.";
 const input = "settings-input";
-export function AccountSettings({ client, onUnauthorized, onChanged }: { client: ScopedTeamAccess; onUnauthorized(): void; onChanged(): void }) {
+export function AccountSettings({ client, onUnauthorized, onChanged, expanded = false }: { expanded?: boolean; client: ScopedTeamAccess; onUnauthorized(): void; onChanged(): void }) {
   const [recoveryCode, setRecoveryCode] = useState<string>();
-  const [open, setOpen] = useState(false), [name, setName] = useState(""), [loaded, setLoaded] = useState(false);
+  const [open, setOpen] = useState(expanded), [name, setName] = useState(""), [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const alive = useRef(true), pending = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -35,7 +35,7 @@ export function AccountSettings({ client, onUnauthorized, onChanged }: { client:
     });
   }
   return <section aria-label="Account settings" className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-    <button className="button-secondary" disabled={busy} onClick={() => { setOpen(value => !value); setRecoveryCode(undefined); }} aria-expanded={open}>Account settings</button>
+    {!expanded && <button className="button-secondary" disabled={busy} onClick={() => { setOpen(value => !value); setRecoveryCode(undefined); }} aria-expanded={open}>Account settings</button>}
     {open && recoveryCode && <div className="mt-4 max-w-lg"><SaveRecoveryCode code={recoveryCode} onDone={() => setRecoveryCode(undefined)} /></div>}
     {open && !recoveryCode && <div className="mt-4 space-y-5"><h2 className="text-lg font-semibold">Your account</h2>
       {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}{notice && <p role="status" className="text-sm">{notice}</p>}

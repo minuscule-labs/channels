@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { TeamAccessError, teamAccessApi } from "../lib/team-access";
 
-export function SaveRecoveryCode({ code, onDone, reset = false }: { code: string; onDone(): void; reset?: boolean }) {
+export function SaveRecoveryCode({ code, onDone, onHide = onDone, reset = false }: { code: string; onDone(): void; onHide?(): void; reset?: boolean }) {
   const [notice, setNotice] = useState("");
   const field = useRef<HTMLElement>(null);
   useEffect(() => {
     // A return from the browser's back/forward cache must not reveal a dismissed secret.
-    window.addEventListener("pagehide", onDone);
-    return () => window.removeEventListener("pagehide", onDone);
-  }, [onDone]);
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [onHide]);
 
   async function copy() {
     try { await navigator.clipboard.writeText(code); setNotice("Copied. Save it in your password manager."); }

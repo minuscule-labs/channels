@@ -6,6 +6,14 @@ New teammates open a shared invitation link, create their account and profile, t
 
 Crew stores the email as a private sign-in identifier on this server. It does not verify ownership, send mail or use the address to grant workspace access. Confirm the person’s identity separately before handing over a reset link.
 
+## Open Conversations
+
+Owners enter their workspace after saving the recovery code. Accepting an invitation opens the workspace you joined. On a normal sign-in, Crew remembers your last workspace and conversation for this account in this browser. Shared conversation, message and thread links take priority. Crew checks that the destination is still available. If you have no workspace yet, open the invitation link from your administrator.
+
+In an empty workspace, choose **Create first conversation** and select teammates and any configured agent under **Participants**. In the conversation, open the agent’s actions, choose **Agent → Start agent** and mention it in a message. Members can ask an owner or admin to create a conversation and add them.
+
+Open the menu beside **Conversations** for **Members & invitations** or **Workspace agents**. Owners and admins can share invitation links. A server operator installs and configures the agent harnesses.
+
 ## Recover a forgotten password
 
 After account creation, save your recovery code in a password manager. Invited teammates save their code before accepting the invitation. Anyone with the code and your username can reset your password. Keep the code out of chat, logs, screenshots and agent prompts.
@@ -21,7 +29,7 @@ If you have neither a working password nor a code, ask the installation operator
 
 ## Account settings
 
-Open **Team & sign out → Account settings** to change your display name, change your password, or sign out other sessions. Usernames remain fixed. Display names update existing conversation rosters without changing account IDs, memberships, roles or history. Refresh account to reconcile a display-name save whose acknowledgement was interrupted.
+Select **Account settings** beside your username at the bottom of the sidebar to change your display name, change your password, or sign out other sessions. You can also open the standalone team page at `/team`. Usernames remain fixed. Display names update existing conversation rosters without changing account IDs, memberships, roles or history. Refresh account to reconcile a display-name save whose acknowledgement was interrupted.
 
 Changing a password requires the current password and signs out every session, including the current one. A password change or an operator-assisted reset invalidates your saved recovery code. Sign in with the new password and generate a fresh code in Account settings. If the response is interrupted, try the new password before retrying. Signing out other sessions keeps the current session.
 

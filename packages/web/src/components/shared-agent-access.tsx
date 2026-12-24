@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog } from "@minu/channels-control/shared-execution-contracts";
 import { WorkspaceAgentAvailabilityChange, TeamAccessError, type ScopedTeamAccess } from "../lib/team-access";
 
-export function WorkspaceAgentAccess({workspaceId,client,onUnauthorized,onAccessChanged}: {
-  workspaceId:string; client:ScopedTeamAccess; onUnauthorized():void; onAccessChanged():void;
+export function WorkspaceAgentAccess({workspaceId,client,onUnauthorized,onAccessChanged,onAvailabilityChanged}: {
+  workspaceId:string; client:ScopedTeamAccess; onUnauthorized():void; onAccessChanged():void; onAvailabilityChanged?():void;
 }) {
   const change = useMemo(()=>new WorkspaceAgentAvailabilityChange(workspaceId,client),[workspaceId,client]);
   const [catalog,setCatalog] = useState<WorkspaceAgentCatalog>(), [error,setError] = useState(""), [notice,setNotice] = useState("");
@@ -51,12 +51,12 @@ export function WorkspaceAgentAccess({workspaceId,client,onUnauthorized,onAccess
       setError(reason instanceof Error ? reason.message : "Unable to confirm availability.");
       if (reason instanceof TeamAccessError && reason.status===401) onUnauthorized();
     } finally {
-      mutating.current=false;
+      mutating.current=false; onAvailabilityChanged?.();
       if (alive.current) {setBusy(false);void read();}
     }
   }
   const admin=catalog?.role==="owner"||catalog?.role==="admin";
-  if (unavailable) return null;
+  if (unavailable) return <p className="text-sm text-[var(--muted)]">No workspace agents are configured. Ask the server operator to add an agent.</p>;
   return <section aria-label="Workspace agents" className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Workspace agents</h2><button className="button-secondary" disabled={busy} onClick={()=>void read()}>Refresh availability</button></div>
     <p className="mt-2 text-sm text-[var(--muted)]">Use an enabled workspace agent in conversations.</p>

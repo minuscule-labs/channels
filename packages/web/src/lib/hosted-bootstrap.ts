@@ -1,3 +1,4 @@
+import { destinationHash, readDestination, sharedDestination } from "./hosted-navigation";
 import type {TeamStatus} from "@minu/channels-control/team-access-contracts";
 import {hostedTransport} from "./hosted-transport";
 import {setHostedPage,type HostedPageScope} from "./hosted-scope";
@@ -6,9 +7,15 @@ export async function bootstrapHostedPage():Promise<boolean>{
   const status=await fetch("/team/api/status",{credentials:"same-origin",redirect:"error",cache:"no-store"});
   if(!status.ok)throw new Error("Could not check your account. Reload to retry.");
   const value=await status.json()as TeamStatus;
-  if(!value.session){window.location.replace(value.setupRequired?"/team":"/team/sign-in");return false;}
+  const url = new URL(window.location.href);
+  const destination = url.pathname === "/" ? readDestination(url.hash) : sharedDestination(url);
+  if (!value.session) {
+    window.location.replace(value.setupRequired ? "/team" : "/team/sign-in" + destinationHash(destination));
+    return false;
+  }
+  if (url.pathname === "/" && destination) window.history.replaceState(window.history.state, "", "/");
   let expired=false;const controller=new AbortController();
-  const scope:HostedPageScope={session:Object.freeze({...value.session,principal:Object.freeze({...value.session.principal}),account:Object.freeze({...value.session.account})}),origin:window.location.origin,active:true,signal:controller.signal,expire(){
+  const scope:HostedPageScope={destination: url.pathname === "/" ? destination : undefined, session:Object.freeze({...value.session,principal:Object.freeze({...value.session.principal}),account:Object.freeze({...value.session.account})}),origin:window.location.origin,active:true,signal:controller.signal,expire(){
     if(expired)return;expired=true;scope.active=false;controller.abort();
     // Immediately remove private UI, then discard its cache and all pending work via full navigation.
     window.dispatchEvent(new Event("minucrew-account-expired"));document.getElementById("root")?.replaceChildren();window.location.replace("/team/sign-in");
