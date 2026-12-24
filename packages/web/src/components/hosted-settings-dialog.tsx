@@ -13,7 +13,8 @@ import type { HostedSection } from "./hosted-workspace";
 
 const sections = { members: "Members & invitations", agents: "Workspace agents", account: "Account settings" } as const;
 
-export default function HostedSettingsDialog({ scope, workspace, section, select, close }: {
+export default function HostedSettingsDialog({ scope, workspace, section, select, close, onDisplayName }: {
+  onDisplayName(displayName: string): void;
   scope: HostedPageScope; workspace: TeamWorkspace; section: HostedSection; select(section: HostedSection): void; close(): void;
 }) {
   const query = useQueryClient();
@@ -57,7 +58,7 @@ export default function HostedSettingsDialog({ scope, workspace, section, select
         </header>
         <div key={section} className="minu-scroll min-h-0 space-y-4 overflow-auto p-4 sm:p-5 [&_.button-primary]:text-[var(--panel)]!">
           {section === "account" ? <>
-            <AccountSettings expanded client={client} onUnauthorized={scope.expire} onChanged={refreshMembers} />
+            <AccountSettings expanded client={client} onUnauthorized={scope.expire} onChanged={refreshMembers} onDisplayName={onDisplayName} />
             {error && <p role="alert">Sign-out could not be confirmed. Try again.</p>}
             <button className="button-secondary" disabled={signingOut} onClick={() => void signOut()}>{signingOut ? "Signing out…" : "Sign out"}</button>
           </> : section === "members"

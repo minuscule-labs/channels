@@ -17,8 +17,8 @@ test("real account rich app creates shared work, starts configured agent, stream
   const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await fillAccount(page, "setup", "owner", "Owner", password);await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create workspace",exact:true}).click(); await acknowledgeCode(page);
   await expect(page.getByRole("heading", { name: "Welcome to Hosted engineering" })).toBeVisible();
   await expect(page.getByText("Builder", { exact: true })).toBeVisible();
-  const accountButton = page.getByRole("button", { name: "Account settings for @owner", exact: true });
-  await expect(accountButton).toHaveText("@owner");
+  const accountButton = page.getByRole("button", { name: "Account settings for Owner", exact: true });
+  await expect(accountButton).toHaveText("Owner");
   await page.screenshot({path: info.outputPath("owner-welcome.png")});
   await page.getByRole("button", { name: "Manage workspace agents" }).click();
   const settings = page.getByRole("dialog", { name: "Workspace settings" });
@@ -34,6 +34,7 @@ test("real account rich app creates shared work, starts configured agent, stream
   const memberContext=await browser.newContext();try{
     const teammate=await memberContext.newPage();await teammate.goto(invite);await teammate.getByRole("button",{name:"New here? Create account",exact:true}).click();await fillAccount(teammate, "register", "member", "Teammate", password);await teammate.getByRole("button",{name:"Create account",exact:true}).click(); await acknowledgeCode(teammate);await teammate.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(teammate.getByRole("heading",{name:"Welcome to Hosted engineering",exact:true})).toBeVisible();
     await expect(teammate.getByRole("link",{name:"Create first conversation"})).toHaveCount(0);
+    await expect(teammate.getByRole("button", { name: "Account settings for Teammate" })).toHaveText("Teammate");
     await teammate.screenshot({path: info.outputPath("member-welcome.png")});
     const member=(await(await teammate.request.get("/team/api/status")).json()).session as TeamSession;
     await settings.getByRole("button", { name: "Close settings" }).click();
@@ -114,6 +115,10 @@ test("real account rich app creates shared work, starts configured agent, stream
     await expect(page.getByLabel("Display name", { exact: true })).toHaveValue("Updated owner");
     await page.screenshot({path:info.outputPath("account-settings.png")});
     await page.getByRole("region",{name:"Account settings",exact:true}).screenshot({path:info.outputPath("crew-account-settings.png")});
+    await page.getByRole("button", { name: "Close settings" }).click();
+    const renamedAccount = page.getByRole("button", { name: "Account settings for Updated owner", exact: true });
+    await expect(renamedAccount).toHaveText("Updated owner");
+    await renamedAccount.screenshot({ path: info.outputPath("sidebar-display-name.png") });
     const recovery=await request.post(`${fixture}/recover-owner`);expect(recovery.status()).toBe(200);const reset=await recovery.json();
     // Issuance alone leaves the existing session valid across the real service restart.
     expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);

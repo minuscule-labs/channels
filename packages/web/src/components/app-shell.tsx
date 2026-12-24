@@ -35,6 +35,7 @@ const HostedSettingsDialog = lazy(() => import("./hosted-settings-dialog"));
 
 export function AppShell() {
   const hosted = hostedPage();
+  const [accountDisplayName, setAccountDisplayName] = useState(hosted?.session.account.displayName);
   const [destination, setDestination] = useState(hosted?.destination);
   const [settings, setSettings] = useState<HostedSection>();
   const [missingLink, setMissingLink] = useState(false);
@@ -571,6 +572,7 @@ export function AppShell() {
             onNavigate={() => setNavigationOpen(false)}
           /> : <NavigationSidebar
             items={navigationItems}
+            accountDisplayName={accountDisplayName}
             identityId={currentSession.data?.identityId}
             actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}
             collapsedFolders={collapsedFolders}
@@ -654,6 +656,7 @@ export function AppShell() {
         /> : <NavigationSidebar
           desktop={desktopSidebar}
           items={navigationItems}
+          accountDisplayName={accountDisplayName}
           identityId={currentSession.data?.identityId}
           actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}
           collapsedFolders={collapsedFolders}
@@ -686,7 +689,7 @@ export function AppShell() {
     </div>
     </SearchLauncherContext.Provider>
     {hosted && settings && selectedWorkspace && <Suspense fallback={<div role="status" className="fixed inset-x-0 top-0 bg-[var(--panel)] p-3 text-center">Opening settings…</div>}>
-      <HostedSettingsDialog key={selectedWorkspace.id} scope={hosted} section={settings} select={setSettings}
+      <HostedSettingsDialog key={selectedWorkspace.id} scope={hosted} section={settings} select={setSettings} onDisplayName={setAccountDisplayName}
         workspace={{ id: selectedWorkspace.id, name: selectedWorkspace.name, role: currentMember?.accessRole ?? "member" }}
         close={() => setSettings(undefined)} />
     </Suspense>}
