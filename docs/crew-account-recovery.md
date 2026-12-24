@@ -1,6 +1,8 @@
 # Account setup, settings and recovery
 
-The first owner opens the private setup link and enters an email and password, then a display name and username, then a workspace name. Crew suggests a username from the display name. You can edit it before choosing **Create workspace**. The link expires after 10 minutes.
+The first owner opens the private setup link and enters an email and password, then a display name and username, then a workspace name. Crew suggests a username from the display name. You can edit it before choosing **Create workspace**. Crew checks the link before showing the form. The timer on each step shows how much of the original 10-minute window remains. Opening the link does not extend it.
+
+If the link expired or was replaced, ask the operator for the latest private link. Before the first owner finishes setup, restarting the hosted service issues a fresh link and invalidates the previous one. Open the new link to restart setup. After setup, use the regular sign-in page.
 
 New teammates open a shared invitation link, create their account and profile, then review and accept the invitation to the named workspace. Existing users can sign in directly. Use your email or username and password. Older accounts without an email continue to use their username.
 

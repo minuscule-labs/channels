@@ -7,7 +7,7 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { createResourceId, type ConversationStorage, type TeamJoinStorage, type TeamJoinRequest } from "@minu/channels-core";
 import { TeamAuthStorage, teamAuthAdapterSchema } from "@minu/channels-relay-storage-drizzle";
 import { AccountAccessError, AccountPrincipalResolver } from "./account-principal.ts";
-import type { TeamAccessErrorBody, TeamAccountInput, TeamCredentials, TeamSignInInput, TeamRegisterInput, TeamRegistrationResult, TeamSession, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus } from "./team-access-contracts.ts";
+import type { TeamAccessErrorBody, TeamAccountInput, TeamCredentials, TeamSignInInput, TeamRegisterInput, TeamRegistrationResult, TeamSession, TeamSetupInput, TeamSetupPreview, TeamSetupResult, TeamSignInResult, TeamStatus } from "./team-access-contracts.ts";
 
 export const TEAM_AUTH_PROVIDER = "team-password-v1";
 export const proofHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -83,6 +83,20 @@ export class TeamAuth {
     });
     return { token, expiresAt };
   }
+  private setupTimeRemaining(bootstrap: Awaited<ReturnType<TeamAuthStorage["bootstrap"]>>, proof: string): number {
+    const remainingMs = bootstrap?.proofExpiresAt ? Date.parse(bootstrap.proofExpiresAt) - this.now() : 0;
+    if (!bootstrap || bootstrap.complete || !validProof(proof) || bootstrap.proofHash !== proofHash(proof)
+      || !Number.isFinite(remainingMs) || remainingMs <= 0) {
+      throw new TeamAccessError("forbidden", 403, "Setup link is invalid, expired or already used.");
+    }
+    return remainingMs;
+  }
+
+  /** Read-only hint for the wizard. Setup still checks the proof inside the write transaction. */
+  async previewSetup(proof: string): Promise<TeamSetupPreview> {
+    return { remainingMs: this.setupTimeRemaining(await this.options.storage.bootstrap(), proof) };
+  }
+
   async ensureHuman(userId: string): Promise<void> {
     const record = await this.options.storage.provisioning(userId), user = await this.options.storage.user(userId);
     if (!record || !user) throw new TeamAccessError("unavailable", 503, "Account setup is incomplete.");
@@ -123,7 +137,7 @@ export class TeamAuth {
     try {
       userId = await this.options.storage.transaction(async store => {
         const bootstrap = await store.bootstrap();
-        const check = () => { if (!bootstrap || bootstrap.complete || !validProof(input.proof) || bootstrap.proofHash !== proofHash(input.proof) || !bootstrap.proofExpiresAt || Date.parse(bootstrap.proofExpiresAt) <= this.now()) throw new TeamAccessError("forbidden", 403, "Setup link is invalid, expired or already used."); };
+        const check = () => this.setupTimeRemaining(bootstrap, input.proof);
         check();
         if (bootstrap!.userId) {
           const { user } = await this.library(store).api.signInUsername({ body: { username: credentials.accountName, password: credentials.password } });

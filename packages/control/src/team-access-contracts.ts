@@ -14,6 +14,7 @@ export interface TeamCredentials { accountName: string; password: string }
 export type TeamSignInInput = TeamCredentials | { email: string; password: string };
 /** Older setup clients omit email and continue to use username sign-in. */
 export interface TeamAccountInput extends TeamCredentials { email?: string; displayName: string; requestRecoveryCode?: boolean }
+export interface TeamSetupPreview { remainingMs: number }
 export interface TeamSetupInput extends TeamAccountInput { proof: string; workspaceName: string }
 export interface TeamRegisterInput extends TeamAccountInput { token: string }
 export interface TeamSignInResult { session: TeamSession }
@@ -35,6 +36,7 @@ export interface TeamAccessErrorBody { error: string; code: "unauthorized" | "fo
 export const TEAM_ACCESS_PATHS = {
   status: "/team/api/status",
   setup: "/team/api/setup",
+  setupPreview: "/team/api/setup/preview",
   register: "/team/api/register",
   signIn: "/team/api/sign-in",
   signOut: "/team/api/sign-out",

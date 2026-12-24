@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { teamAccessApi, TeamAccessError } from "../lib/team-access";
 import type { TeamRegisterInput, TeamSetupInput, TeamSignInInput } from "@minu/channels-control/team-access-contracts";
 
 export type AccountSubmission =
@@ -12,7 +13,61 @@ function suggestUsername(name: string) {
   return slug.length >= 3 ? slug : "";
 }
 
-export function AccountForm({ mode, busy, error, onSubmit, onForgotPassword, embedded = false }: {
+export function OwnerSetup({ proof, busy, error, onSubmit }: {
+  proof: string; busy: boolean; error: ReactNode; onSubmit(submission: AccountSubmission): Promise<boolean>;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [failure, setFailure] = useState<"invalid" | "retry">();
+  const [seconds, setSeconds] = useState<number>();
+  const deadline = useRef(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const start = Date.now();
+    let timer: number | undefined;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000));
+      setSeconds(remaining);
+      if (!remaining) window.clearInterval(timer);
+    };
+    void teamAccessApi.previewSetup(proof, controller.signal).then(({ remainingMs }) => {
+      if (controller.signal.aborted) return;
+      // Use the server's remaining duration so a different device clock doesn't invalidate the link.
+      deadline.current = start + remainingMs;
+      timer = window.setInterval(tick, 1000);
+      window.addEventListener("focus", tick);
+      tick();
+    }).catch(reason => {
+      if (!controller.signal.aborted) setFailure(reason instanceof TeamAccessError && reason.status === 403 ? "invalid" : "retry");
+    });
+    return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener("focus", tick); };
+  }, [proof, attempt]);
+
+  if (failure === "retry") return <>
+    <p role="alert">Couldn’t check this setup link. Try again in a moment.</p>
+    <button className="button-secondary mt-4" onClick={() => { setFailure(undefined); setAttempt(value => value + 1); }}>Retry</button>
+  </>;
+  if (failure === "invalid" || (seconds === 0 && !busy)) return <SetupLinkHelp expired={seconds === 0} />;
+  if (seconds === undefined) return <p role="status">Checking your setup link…</p>;
+  const timer = <span role="timer" className="text-xs tabular-nums text-[var(--muted)]">
+    Link expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+  </span>;
+  return <AccountForm mode="setup" busy={busy} error={error} timer={timer} onSubmit={submission => {
+    if (Date.now() >= deadline.current) { setSeconds(0); return Promise.resolve(false); }
+    return onSubmit(submission);
+  }} />;
+}
+
+export function SetupLinkHelp({ expired = false }: { expired?: boolean }) {
+  return <>
+    <h1 className="text-xl font-semibold">{expired ? "Your setup link expired" : "This setup link is no longer valid"}</h1>
+    <p className="mt-3 text-sm leading-6 text-[var(--muted)]">Ask the person running MinuCrew for a fresh private setup link. Open the newest link and finish within 10 minutes.</p>
+    <p className="mt-3 text-sm leading-6">Running Crew yourself? Restart the unconfigured server and open the new link it provides.</p>
+  </>;
+}
+
+export function AccountForm({ mode, busy, error, onSubmit, onForgotPassword, timer, embedded = false }: {
+  timer?: ReactNode;
   mode: AccountSubmission["mode"]; busy: boolean; error: ReactNode; embedded?: boolean;
   onForgotPassword?(): void;
   onSubmit(submission: AccountSubmission): Promise<boolean>;
@@ -54,7 +109,9 @@ export function AccountForm({ mode, busy, error, onSubmit, onForgotPassword, emb
   }
 
   return <>
-    {!embedded && <div className="mb-5 text-sm font-semibold text-[var(--accent)]">MinuCrew</div>}
+    {!embedded && <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+      <span className="text-sm font-semibold text-[var(--accent)]">MinuCrew</span>{timer}
+    </div>}
     {creating && <div className="mb-5">
       <div className="flex gap-1.5" aria-hidden="true">
         {Array.from({ length: lastStep }, (_, i) => <span key={i} className={"h-1 flex-1 rounded-full " + (i < step ? "bg-[var(--accent)]" : "bg-[var(--border)]")} />)}

@@ -1,5 +1,5 @@
 import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
-import type { TeamRoleChangeInput, TeamOwnerTransferInput, TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamRegistrationResult, TeamRecoveryInput, TeamRecoveryResult, TeamSetupInput, TeamSetupResult, TeamSignInResult, TeamStatus, TeamSignInInput, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
+import type { TeamRoleChangeInput, TeamOwnerTransferInput, TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamRegistrationResult, TeamRecoveryInput, TeamRecoveryResult, TeamSetupInput, TeamSetupPreview, TeamSetupResult, TeamSignInResult, TeamStatus, TeamSignInInput, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
 
 /** Proofs stay in this page's memory, never query parameters or persistent browser storage. */
 export type TeamAccessProof = { kind: "setup" | "invite" | "reset"; token: string };
@@ -68,6 +68,7 @@ export const teamAccessApi = {
   recover: (body: TeamRecoveryInput) => teamAccessRequest<TeamRecoveryResult>("account/recover", { method: "POST", body }),
   reset: (token: string, newPassword: string) => teamAccessRequest<{ reset: true }>("account/reset", { method: "POST", body: { token, newPassword } }),
   status: (signal?: AbortSignal) => teamAccessRequest<TeamStatus>("status", { signal }),
+  previewSetup: (proof: string, signal: AbortSignal) => teamAccessRequest<TeamSetupPreview>("setup/preview", { method: "POST", body: { proof }, signal }),
   setup: (body: TeamSetupInput) => teamAccessRequest<TeamSetupResult>("setup", { method: "POST", body }),
   register: (body: TeamRegisterInput) => teamAccessRequest<TeamRegistrationResult>("register", { method: "POST", body }),
   signIn: (body: TeamSignInInput) => teamAccessRequest<TeamSignInResult>("sign-in", { method: "POST", body }),

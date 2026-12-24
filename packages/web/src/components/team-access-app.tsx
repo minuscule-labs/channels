@@ -1,6 +1,6 @@
 import { destinationHash, type HostedDestination } from "../lib/hosted-navigation";
 import { RecoverAccount, SaveRecoveryCode } from "./team-recovery";
-import { AccountForm, type AccountSubmission } from "./team-account-form";
+import { AccountForm, OwnerSetup, SetupLinkHelp, type AccountSubmission } from "./team-account-form";
 import { AccountSettings, ResetAccount } from "./team-account-settings";
 import { WorkspaceAgentAccess } from "./shared-agent-access";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -87,6 +87,7 @@ export function TeamAccessApp({ initialProof, initialIntent, destination }: { de
     } catch (reason) {
       if (alive.current && startGeneration === generation.current) {
         setError(errorMessage(reason));
+        if (name === "authenticate" && proof?.kind === "setup" && reason instanceof TeamAccessError && reason.status === 403) setProof(undefined);
         if (name !== "authenticate" && reason instanceof TeamAccessError && reason.status === 401) void refresh(true);
       }
       return false;
@@ -134,7 +135,9 @@ export function TeamAccessApp({ initialProof, initialIntent, destination }: { de
   let content: ReactNode;
   if (entering) content = <p role="status">Opening Conversations…</p>;
   else if (!current) content = <Card><h1 className="text-xl font-semibold">MinuCrew</h1>{error ? <div className="mt-4 space-y-4"><ErrorNotice>{error}</ErrorNotice><button className="button-secondary" onClick={() => void refresh(true)}>Retry</button></div> : <p role="status" className="mt-3 text-[var(--muted)]">Checking your account…</p>}</Card>;
-  else if (current.setupRequired) content = <Card>{proof?.kind === "setup" ? <AccountForm key="setup" mode="setup" busy={Boolean(busy)} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={authenticate} /> : <><h1 className="text-xl font-semibold">Set up your team</h1><p className="mt-3 text-[var(--muted)]">Open the private setup link from the person running MinuCrew. It expires after 10 minutes. If it expired, ask for a fresh link.</p></>}</Card>;
+  else if (current.setupRequired) content = <Card>{proof?.kind === "setup"
+    ? <OwnerSetup proof={proof.token} busy={Boolean(busy)} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={authenticate} />
+    : initialProof?.kind === "setup" ? <SetupLinkHelp /> : <><h1 className="text-xl font-semibold">Set up your team</h1><p className="mt-3 text-[var(--muted)]">Open the private setup link from the person running MinuCrew. It expires after 10 minutes. If it expired, ask for a fresh link.</p></>}</Card>;
   else if (current.session && recoveryCode) content = <Card><SaveRecoveryCode code={recoveryCode} onHide={() => setRecoveryCode(undefined)} onDone={() => {
     if (selectedWorkspace && !proof) enterCrew({ workspaceId: selectedWorkspace });
     setRecoveryCode(undefined);

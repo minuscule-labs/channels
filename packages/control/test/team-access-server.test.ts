@@ -7,6 +7,34 @@ import { ownerInput, teamFixture } from "./team-access-fixture.ts";
 
 async function port() { const server = createServer(); await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); const port = (server.address() as AddressInfo).port; await new Promise<void>(resolve => server.close(() => resolve())); return port; }
 
+test("setup preview checks expiry and rotation without claiming or extending the owner link", async t => {
+  const p = await port(), origin = `http://127.0.0.1:${p}`, f = await teamFixture(t, origin);
+  const server = await createTeamAccessServer({ auth: f.auth, membership: f.membership, origin, webDirectory: f.webDirectory, port: p });
+  t.after(() => server.close());
+  const preview = (proof: string, source = origin) => fetch(origin + "/team/api/setup/preview", {
+    method: "POST", headers: { origin: source, "content-type": "application/json" }, body: JSON.stringify({ proof }),
+  });
+  const link = await f.auth.issueSetupProof();
+  const before = await f.privateStore.teamAuth.bootstrap();
+  assert.equal((await preview(link.token, "https://other.example")).status, 403);
+  f.advance(60_000);
+  const response = await preview(link.token);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.has("set-cookie"), false);
+  const result = await response.json() as { remainingMs: number };
+  assert.deepEqual(Object.keys(result), ["remainingMs"]);
+  assert.ok(result.remainingMs > 0 && result.remainingMs <= 9 * 60_000);
+  assert.deepEqual(await f.privateStore.teamAuth.bootstrap(), before);
+  f.advance(9 * 60_000);
+  assert.equal((await preview(link.token)).status, 403);
+  const replaced = await f.auth.issueSetupProof(), current = await f.auth.issueSetupProof();
+  assert.equal((await preview(replaced.token)).status, 403);
+  assert.equal((await preview(current.token)).status, 200);
+  await f.auth.setup({ ...ownerInput, proof: current.token });
+  assert.equal((await preview(current.token)).status, 403);
+});
+
 test("closed access server enforces real sessions, expected account scopes and exact request boundaries", async t => {
   const p = await port(), origin = `http://127.0.0.1:${p}`, f = await teamFixture(t, origin);
   const server = await createTeamAccessServer({ auth: f.auth, membership: f.membership, origin, webDirectory: f.webDirectory, port: p });
