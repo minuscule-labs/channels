@@ -1,3 +1,4 @@
+import { hostedPage } from "../lib/hosted-scope";
 import { SessionMarkerRow } from "./session-marker";
 import { groupSessionMarkers, type SessionMarkerGroup } from "../lib/session-markers";
 import type { SessionMarker, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
@@ -89,10 +90,12 @@ function MessageRow({
   const openingThread = useRef(false);
   const afterMenu = useRef<() => void>(undefined);
   const author = participants.find(({ id }) => id === message.participantId);
-  const targets = message.to.map((id) =>
-    id === "@conversation" ? broadcastTargetLabel
-      : `@${participantHandle(participants.find((participant) => participant.id === id), id)}`,
-  );
+  const targets = message.to.map(id => {
+    if (id === "@conversation") return broadcastTargetLabel;
+    const recipient = participants.find(person => person.id === id);
+    if (hostedPage() && !recipient?.handle) return recipient?.displayName ?? "Team member";
+    return `@${participantHandle(recipient, id)}`;
+  });
   const timestamp = new Date(message.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   const shortTime = new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const canceled = (message as DeliveredMessage).delivery?.state === "canceled";

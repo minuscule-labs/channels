@@ -31,7 +31,7 @@ If you have neither a working password nor a code, ask the installation operator
 
 ## Account settings
 
-Select **Account settings** beside your username at the bottom of the sidebar to change your display name, change your password, or sign out other sessions. You can also open the standalone team page at `/team`. Usernames remain fixed. Display names update existing conversation rosters without changing account IDs, memberships, roles or history. Refresh account to reconcile a display-name save whose acknowledgement was interrupted.
+Select the gear or your username at the bottom of the sidebar to change your display name, change your password, or sign out other sessions. You can also open the standalone team page at `/team`. Usernames remain fixed. Display names update existing conversation rosters without changing account IDs, memberships, roles or history. Refresh account to reconcile a display-name save whose acknowledgement was interrupted.
 
 Changing a password requires the current password and signs out every session, including the current one. A password change or an operator-assisted reset invalidates your saved recovery code. Sign in with the new password and generate a fresh code in Account settings. If the response is interrupted, try the new password before retrying. Signing out other sessions keeps the current session.
 

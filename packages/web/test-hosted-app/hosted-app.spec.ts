@@ -17,6 +17,8 @@ test("real account rich app creates shared work, starts configured agent, stream
   const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await fillAccount(page, "setup", "owner", "Owner", password);await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create workspace",exact:true}).click(); await acknowledgeCode(page);
   await expect(page.getByRole("heading", { name: "Welcome to Hosted engineering" })).toBeVisible();
   await expect(page.getByText("Builder", { exact: true })).toBeVisible();
+  const accountButton = page.getByRole("button", { name: "Account settings for @owner", exact: true });
+  await expect(accountButton).toHaveText("@owner");
   await page.screenshot({path: info.outputPath("owner-welcome.png")});
   await page.getByRole("button", { name: "Manage workspace agents" }).click();
   const settings = page.getByRole("dialog", { name: "Workspace settings" });
@@ -37,6 +39,8 @@ test("real account rich app creates shared work, starts configured agent, stream
     await settings.getByRole("button", { name: "Close settings" }).click();
     await page.getByRole("link", { name: "Create first conversation" }).click();
     await expect(page.getByRole("heading",{name:"Create a Conversation",exact:true})).toBeVisible();await page.getByLabel("Conversation name",{exact:true}).fill("Shared engineering");
+    await expect(page.getByText("@member · human", { exact: true })).toBeVisible();
+    await expect(page.getByText(/@u_[0-9a-f]{24}/)).toHaveCount(0);
     await page.getByText("Builder",{exact:true}).locator("xpath=ancestor::label").getByRole("checkbox").check();await page.getByText("Teammate",{exact:true}).locator("xpath=ancestor::label").getByRole("checkbox").check();
     await expect(page.getByLabel("Working folder",{exact:true})).toHaveCount(0);await page.getByRole("button",{name:"Create Conversation",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();await expect(page.getByLabel("Live updates live",{exact:true})).toBeVisible();
@@ -44,6 +48,21 @@ test("real account rich app creates shared work, starts configured agent, stream
     const refresh = teammate.getByRole("button", { name: "Refresh conversations", exact: true });
     if (await refresh.isVisible()) await refresh.click();
     await expect(teammate.getByRole("heading", { name: "Shared engineering", exact: true })).toBeVisible();
+    const ownerComposer = page.getByRole("combobox", { name: "Conversation message", exact: true });
+    await ownerComposer.fill("@");
+    const picker = page.getByRole("listbox", { name: "Mention suggestions" });
+    await expect(picker.getByRole("option", { name: /@owner\b/ })).toBeVisible();
+    await expect(picker.getByRole("option", { name: /@member.*Teammate/ })).toBeVisible();
+    await expect(picker.getByRole("option", { name: /@agent_builder/ })).toBeVisible();
+    await expect(picker.getByRole("option", { name: /@channel/ })).toBeVisible();
+    await expect(picker).not.toContainText(/@u_[0-9a-f]{24}/);
+    await page.screenshot({ path: info.outputPath("hosted-mentions.png") });
+    await ownerComposer.fill("@mem");
+    await picker.getByRole("option", { name: /@member/ }).click();
+    await expect(ownerComposer).toHaveValue("@member ");
+    await ownerComposer.pressSequentially("please review");
+    await ownerComposer.press("Enter");
+    await expect(teammate.getByRole("article").filter({ hasText: "@member please review" })).toContainText("to @member");
     // A regular member starts the configured agent through the existing receipt controls.
     const memberRoster=await openBuilderActions(teammate);
     await expect(teammate.getByRole("menuitem",{name:"Start agent",exact:true})).toBeVisible();
@@ -61,6 +80,7 @@ test("real account rich app creates shared work, starts configured agent, stream
     await expect.poll(()=>page.getByRole("img",{name:"shared.png",exact:true}).evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
     // Main's thread tabs remain useful in hosted mode without opening native surfaces.
     const messages=(await(await page.request.get(`/api/crew/conversations/${conversation.id}/messages`,{headers:headers(owner)})).json()).messages;
+    expect(messages.find((item: { body: string }) => item.body === "@member please review")?.to).toEqual([member.principal.identityId]);
     const rootMessage=messages.find((item:{participantId:string})=>item.participantId===member.principal.identityId);
     expect((await page.request.post(`/api/crew/conversations/${conversation.id}/threads`,{headers:{origin:new URL(conversationUrl).origin,...headers(owner)},data:{rootMessageId:rootMessage.id}})).status()).toBe(201);
     await page.reload();await page.getByRole("button",{name:/^Threads,/}).click();

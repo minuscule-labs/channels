@@ -276,7 +276,7 @@ export function ConversationComposer({
         label: "Everyone allowed by wake policy",
       },
       ...participants
-        .filter((participant) => participant.status !== "disabled")
+        .filter(participant => participant.status !== "disabled" && (!hostedPage() || participant.handle))
         .map((participant) => ({
           id: participant.id,
           handle: participant.handle ?? participant.id,

@@ -437,6 +437,7 @@ export function NavigationSidebar({
   const unreadMessage = unreadStatus === "loading" ? "Loading unread counts…"
     : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable.";
   const openSettings = useContext(HostedSettingsContext);
+  const account = hostedPage()?.session.account;
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [movingConversation, setMovingConversation] = useState<ConversationMetadata>();
@@ -573,9 +574,9 @@ export function NavigationSidebar({
           conversations={routineWorkspace.conversations} initialConversationId={routine.conversation.id} close={() => setRoutine(undefined)}
           onCloseAutoFocus={event => { event.preventDefault(); routine.trigger?.focus(); }} />
       </Suspense>}
-      {hostedPage() || identityId ? <div className={`flex min-h-12 items-center border-t border-[var(--border)] text-sm text-[var(--muted)] hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`}>
-        {hostedPage() ? <button type="button" title="Account settings" onClick={() => openSettings("account")} className={`flex w-full min-w-0 items-center gap-2 py-3 text-left text-[var(--text)] ${collapsed ? "justify-center" : "px-5"}`}>
-          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" /><span className={collapsed ? "sr-only" : "truncate"}>@{hostedPage()!.session.account.accountName} · Account settings</span>
+      {account || identityId ? <div className={`flex min-h-12 items-center border-t border-[var(--border)] text-sm text-[var(--muted)] hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`}>
+        {account ? <button type="button" aria-label={`Account settings for @${account.accountName}`} title="Account settings" onClick={() => openSettings("account")} className={`flex w-full min-w-0 items-center gap-2 py-3 text-left text-[var(--text)] ${collapsed ? "justify-center" : "px-5"}`}>
+          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" /><span className={collapsed ? "sr-only" : "truncate"}>@{account.accountName}</span>
         </button> : <Link to="/app/account/settings" title="Account settings" onClick={onNavigate} className={`flex items-center gap-2 py-3 ${collapsed ? "justify-center" : "px-5"} w-full`}>
           <Settings className="h-4 w-4" aria-hidden="true" /><span className={collapsed ? "sr-only" : undefined}>Account settings</span>
         </Link>}
