@@ -30,7 +30,7 @@ async function seed(request: APIRequestContext, name: string) {
 async function launch(page: Page, request: APIRequestContext, destination: string, actor = "owner") {
   const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}&actor=${actor}`)).json() as { launchUrl: string };
   await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
-  await expect(page.getByLabel("Live updates live")).toBeVisible();
+  await expect(page.getByRole("status", { name: "Live updates live", exact: true })).toBeVisible();
 }
 
 async function move(page: Page, name: string, folderId: string) {
@@ -138,9 +138,9 @@ test("active/background moves discover unknown folders, preserve unread activity
   await launch(page, request, f.destination);
   // Only viewed/recent Conversations own live topics; remembered history does not.
   await page.locator(`nav a[href$="/conversations/${encodeBrowserId(background.id, "conversation")}"]`).click();
-  await expect(page.getByLabel("Live updates live")).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: background.name, exact: true }).getByRole("status", { name: "Live updates live" })).toBeVisible();
   await page.locator(`nav a[href$="/conversations/${encodeBrowserId(f.conversation.id, "conversation")}"]`).click();
-  await expect(page.getByLabel("Live updates live")).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: f.conversation.name, exact: true }).getByRole("status", { name: "Live updates live" })).toBeVisible();
   await expect.poll(async () => {
     const metrics = await (await request.get(`${fixture}/stream-metrics`)).json() as { topics: string[][] };
     return metrics.topics.some(ids => ids.includes(background.id));
@@ -194,9 +194,9 @@ test("delayed background metadata cannot revert a newer assignment or notificati
   const first = await f.folder("Ordering first"), final = await f.folder("Ordering final");
   await launch(page, request, f.destination);
   await page.locator(`nav a[href$="/conversations/${encodeBrowserId(background.id, "conversation")}"]`).click();
-  await expect(page.getByLabel("Live updates live")).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: background.name, exact: true }).getByRole("status", { name: "Live updates live" })).toBeVisible();
   await page.locator(`nav a[href$="/conversations/${encodeBrowserId(f.conversation.id, "conversation")}"]`).click();
-  await expect(page.getByLabel("Live updates live")).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: f.conversation.name, exact: true }).getByRole("status", { name: "Live updates live" })).toBeVisible();
   await expect.poll(async () => (await (await request.get(`${fixture}/stream-metrics`)).json()).topics
     .some((ids: string[]) => ids.includes(background.id))).toBe(true);
   const notificationFolders: Array<string | null> = [];
@@ -356,9 +356,9 @@ test("filed lifecycle transitions and thread navigation retain their parent fold
   await expect(panel.getByText("Filed thread reply", { exact: true })).toBeVisible();
   await panel.getByRole("button", { name: "Close thread", exact: true }).click();
   await actions.click();
-  await page.getByRole("button", { name: "Settled", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Settled", exact: true }).click();
   await expect(group(page, folder.name).locator(`a[href$="/conversations/${encodeBrowserId(f.conversation.id, "conversation")}"]`)).toHaveCount(0);
-  await page.getByRole("button", { name: "Settled", exact: true }).click();
+  await page.getByRole("navigation", { name: "Workspaces and Conversations" }).getByRole("button", { name: "Settled", exact: true }).click();
   await actions.click();
   await expect(page.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Reopen Conversation", exact: true }).click();

@@ -1454,6 +1454,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   const { conversation } = await createResponse.json() as { conversation: { id: string } };
   await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}$`));
   await expect(page.getByRole("heading", { name: "roster-administration" })).toBeVisible();
+  const roster = page.getByRole("tabpanel", { name: "roster-administration", exact: true });
   const startResponsePromise = page.waitForResponse((response) =>
     response.request().method() === "POST"
     && response.url().endsWith(`/local/conversations/${conversation.id}/agent-actions`)
@@ -1464,7 +1465,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   const startResponse = await startResponsePromise;
   expect(startResponse.ok()).toBe(true);
   expect(startResponse.request().postDataJSON()).toEqual({ requestId: expect.any(String), action: "start", identityId: builder.identityId });
-  await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
+  await expect(roster.getByTitle("Runtime: Idle")).toBeVisible();
 
   const replacePath = `/local/conversations/${conversation.id}/agent-actions`;
   let rejectedReplace = false;
@@ -1500,7 +1501,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   const replaceResponse = await replaceResponsePromise;
   expect(replaceResponse.ok()).toBe(true);
   expect(replaceResponse.request().postDataJSON()).toEqual({ requestId: expect.any(String), action: "replace", identityId: builder.identityId });
-  await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
+  await expect(roster.getByTitle("Runtime: Idle")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open actions for Builder Agent" }).first()).toBeFocused();
 
   const freshReplaceResponsePromise = page.waitForResponse((response) =>
@@ -1515,7 +1516,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   const freshReplaceResponse = await freshReplaceResponsePromise;
   expect(freshReplaceResponse.ok()).toBe(true);
   expect(freshReplaceResponse.request().postDataJSON()).toEqual({ requestId: expect.any(String), action: "replace-fresh", identityId: builder.identityId });
-  await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
+  await expect(roster.getByTitle("Runtime: Idle")).toBeVisible();
 
   const stopResponsePromise = page.waitForResponse((response) =>
     response.request().method() === "POST"
@@ -1528,7 +1529,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   await expect(lifecycleDialog).toContainText("filesystem effects cannot be rolled back");
   await lifecycleDialog.getByRole("button", { name: "Pause agent", exact: true }).click();
   expect((await stopResponsePromise).ok()).toBe(true);
-  await expect(page.getByTitle("Runtime: Stopped · resumable")).toBeVisible();
+  await expect(roster.getByTitle("Runtime: Stopped · resumable")).toBeVisible();
 
   const resumeResponsePromise = page.waitForResponse((response) =>
     response.request().method() === "POST"
@@ -1538,14 +1539,14 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   await openParticipantSection(page, "Agent");
   await page.getByRole("menuitem", { name: "Start agent", exact: true }).click();
   expect((await resumeResponsePromise).ok()).toBe(true);
-  await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
+  await expect(roster.getByTitle("Runtime: Idle")).toBeVisible();
 
   await openParticipantActions(page, "Builder Agent");
   await page.getByRole("menuitem", { name: "New session", exact: true }).click();
   await page.getByRole("menuitem", { name: "New session with context", exact: true }).click();
   lifecycleDialog = page.getByRole("dialog", { name: "Start a new session with context for Builder Agent?" });
   await lifecycleDialog.getByRole("button", { name: "New session with context", exact: true }).click();
-  await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
+  await expect(roster.getByTitle("Runtime: Idle")).toBeVisible();
 
   const historical = await request.post(`${conversationsBase}/conversations/${conversation.id}/messages`, {
     data: { participantId: builder.identityId, body: "Builder attribution survives roster removal." },
@@ -1686,6 +1687,9 @@ test("moves a Conversation through Snoozed, Archive, and Reopen navigation", asy
   const conversationId = decodeBrowserId(new URL(page.url()).pathname.match(/\/conversations\/([^/]+)$/)?.[1] ?? "", "conversation");
   expect(conversationId).toBeTruthy();
 
+  const panel = page.getByRole("tabpanel", { name, exact: true });
+  const header = panel.locator(".conversation-header");
+  const composer = panel.getByRole("combobox", { name: "Conversation message", exact: true });
   const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name, exact: true }) });
   await row.getByLabel(`Conversation actions for ${name}`).click();
   await page.getByRole("button", { name: /^Snooze/ }).click();
@@ -1699,25 +1703,25 @@ test("moves a Conversation through Snoozed, Archive, and Reopen navigation", asy
   const snoozed = page.getByRole("button", { name: "Snoozed", exact: true });
   await expect(snoozed).toBeVisible();
   await snoozed.click();
-  await expect(page.locator(".conversation-header").getByText("Snoozed", { exact: true })).toBeVisible();
+  await expect(header.getByText("Snoozed", { exact: true })).toBeVisible();
   await row.getByLabel(`Conversation actions for ${name}`).click();
   await page.getByRole("button", { name: "Reopen Conversation", exact: true }).click();
-  await expect(page.locator(".conversation-header").getByText("Snoozed", { exact: true })).toHaveCount(0);
-  await expect(page.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
+  await expect(header.getByText("Snoozed", { exact: true })).toHaveCount(0);
+  await expect(header.getByText("Active", { exact: true })).toHaveCount(0);
 
   await row.getByLabel(`Conversation actions for ${name}`).click();
-  await page.getByRole("button", { name: "Settled", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Settled", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "archived and read-only" })).toBeVisible();
-  await expect(page.getByLabel("Conversation message")).toBeDisabled();
-  await expect(page.locator(".conversation-header").getByText("Archived", { exact: true })).toBeVisible();
-  const settled = page.getByRole("button", { name: "Settled", exact: true });
+  await expect(composer).toBeDisabled();
+  await expect(header.getByText("Archived", { exact: true })).toBeVisible();
+  const settled = page.getByRole("navigation", { name: "Workspaces and Conversations" }).getByRole("button", { name: "Settled", exact: true });
   await expect(settled).toBeVisible();
   await settled.click();
   await expect(row.getByRole("link", { name, exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reopen", exact: true }).click();
-  await expect(page.locator(".conversation-header").getByText("Archived", { exact: true })).toHaveCount(0);
-  await expect(page.locator(".conversation-header").getByText("Active", { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel("Conversation message")).toBeEnabled();
+  await expect(header.getByText("Archived", { exact: true })).toHaveCount(0);
+  await expect(header.getByText("Active", { exact: true })).toHaveCount(0);
+  await expect(composer).toBeEnabled();
 });
 
 test("shows required browser onboarding when no Workspace exists", async ({ page, request }) => {

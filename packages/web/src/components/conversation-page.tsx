@@ -2,7 +2,7 @@ import { useSessionMarkers } from "../lib/use-session-markers";
 import {hostedPage} from "../lib/hosted-scope";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { ThreadCreationInfo } from "./thread-creation-info";
-import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
+import type { LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import { useParams } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,7 +15,7 @@ import { queryKeys } from "../lib/query-keys";
 import { agentStatusRequestError, pendingAgentInspection, type AgentDiagnosticsSnapshot, type PendingAgentActions, type AgentSessionAction } from "../lib/agent-diagnostics";
 import { useAgentActions } from "../lib/use-agent-actions";
 import { bulkActionRequest, bulkRetryReceipts, bulkSessionBlockReason, latestBulkReceipt, receiptBulkAction, type BulkAgentAction, type BulkRetryIntent } from "../lib/bulk-agent-actions";
-import { actionIsPending } from "../lib/agent-actions";
+import { actionHasUnknownOutcome, actionIsPending, type BrowserAgentAction } from "../lib/agent-actions";
 import { writeReadSequence } from "../lib/conversation-notifications";
 import { useInboxQuery } from "../lib/inbox";
 import { ThreadMenu } from "./thread-menu";
@@ -59,7 +59,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
   const [taskClosing,setTaskClosing]=useState(false);
   const [copyFeedback,setCopyFeedback]=useState<string>();
   const [unseenMessages, setUnseenMessages] = useState(0);
-  const [bulkResults, setBulkResults] = useState<{ requestId: string; results: readonly LocalBulkAgentLifecycleResult[] }>();
+  const [previousActions, setPreviousActions] = useState<ReadonlySet<string>>(new Set());
   const [bulkRetryIntents, setBulkRetryIntents] = useState<ReadonlyMap<string, BulkRetryIntent>>(new Map());
   const [bulkResultsExpanded, setBulkResultsExpanded] = useState(true);
   const [pendingBulkTargets, setPendingBulkTargets] = useState<ReadonlySet<string>>();
@@ -247,6 +247,18 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
       void queryClient.invalidateQueries({ queryKey });
     }
   });
+  // Retained tabs keep reconciling pending actions. Leave transient notices behind
+  // on navigation, including late results, but keep uncertain outcomes visible.
+  useLayoutEffect(() => {
+    if (visible) return;
+    setCopyFeedback(undefined);
+    setPreviousActions(new Set(agentRequests.actions.map(action => action.requestId)));
+  }, [visible, agentRequests.actions]);
+  const showFeedback = (action: BrowserAgentAction) => !action.dismissed
+    && (!previousActions.has(action.requestId) || actionHasUnknownOutcome(action));
+  const bulkReceipt = latestBulkReceipt(agentRequests.actions);
+  const bulkResults = bulkReceipt?.state === "succeeded" && showFeedback(bulkReceipt) ? bulkReceipt.results : undefined;
+  const dismissBulkFeedback = () => { if (bulkReceipt) agentRequests.dismiss(bulkReceipt.requestId); };
   const agentAction = useMutation({
     mutationFn: ({ action, identityId }: {
       action: AgentSessionAction;
@@ -255,7 +267,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
       return agentRequests.submit(action, identityId);
     },
     onMutate: ({ action, identityId }) => {
-      setBulkResults(undefined);
+      if (bulkResults) dismissBulkFeedback();
       if (action !== "cancel") return undefined;
       const previous = localAgents.data?.agents.find(agent => agent.identityId === identityId);
       queryClient.setQueryData(queryKeys.localConversationAgents(conversationId), (current: typeof localAgents.data) =>
@@ -296,20 +308,17 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
   useEffect(() => {
     if (markerReadsEnabled) void queryClient.invalidateQueries({ queryKey: queryKeys.localSessionMarkers(conversationId, currentSession.data?.identityId) });
   }, [agentRequests.actions, reconciliationVersion, markerReadsEnabled, conversationId, currentSession.data?.identityId, queryClient]);
-  const bulkReceipt = latestBulkReceipt(agentRequests.actions);
   const bulkResultAction = bulkReceipt ? receiptBulkAction(bulkReceipt.action) : undefined;
-  useEffect(() => { setBulkRetryIntents(new Map()); }, [bulkReceipt?.requestId]);
   useEffect(() => {
-    if (bulkReceipt?.state === "succeeded" && bulkReceipt.results) {
-      setBulkResults({ requestId: bulkReceipt.requestId, results: bulkReceipt.results });
-      setBulkResultsExpanded(true);
-    }
+    setBulkRetryIntents(new Map());
+    setBulkResultsExpanded(true);
+  }, [bulkReceipt?.requestId]);
+  useEffect(() => {
     if (bulkReceipt && !actionIsPending(bulkReceipt)) setPendingBulkTargets(undefined);
   }, [bulkReceipt]);
   const runBulkAction = async (action: BulkAgentAction) => {
     if ((action === "replace" || action === "replace-fresh") && sessionActionNotice) throw new Error(sessionActionNotice);
     setBulkRetryIntents(new Map());
-    setBulkResults(undefined);
     setBulkResultsExpanded(true);
     setPendingBulkTargets(new Set(action === "replace" || action === "replace-fresh"
       ? participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)
@@ -381,16 +390,15 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
       identityIds: pendingBulkTargets ?? new Set(participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)),
     } : undefined,
   };
-  const participantActionErrors = new Map(agentRequests.actions.filter(action => action.identityId && action.error && !action.dismissed)
+  const participantActionErrors = new Map(agentRequests.actions.filter(action => action.identityId && action.error && showFeedback(action))
     .map(action => [action.identityId!, { message: action.error!, unconfirmed: action.state === "unconfirmed", requestId: action.requestId,
       failedStart: action.state === "failed" && action.action === "start" }]));
-  const bulkActionError = bulkReceipt?.error && !bulkReceipt.dismissed ? bulkReceipt.error : undefined;
+  const bulkActionError = bulkReceipt?.error && showFeedback(bulkReceipt) ? bulkReceipt.error : undefined;
   const dismissAgentError = (identityId: string) => {
     const error = participantActionErrors.get(identityId);
     if (error) agentRequests.dismiss(error.requestId);
     if (agentAction.variables?.identityId === identityId) agentAction.reset();
   };
-  const dismissBulkError = () => { if (bulkReceipt) agentRequests.dismiss(bulkReceipt.requestId); };
   const [refreshingParticipants, setRefreshingParticipants] = useState<ReadonlySet<string>>(new Set());
   const [participantSnapshots, setParticipantSnapshots] = useState<ReadonlyMap<string, { receivedAt: number; attemptedAt: number; refreshFailed: boolean; refreshError?: string }>>(new Map());
   const refreshParticipant = async (identityId: string) => {
@@ -729,11 +737,11 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
               onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
               bulkResultAction={bulkResultAction}
               onDismissAgentError={dismissAgentError}
-              onDismissBulkError={dismissBulkError}
-              bulkResults={bulkResults?.requestId === bulkReceipt?.requestId ? bulkResults?.results : undefined}
+              onDismissBulkError={dismissBulkFeedback}
+              bulkResults={bulkResults}
               bulkResultsExpanded={bulkResultsExpanded}
               onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
-              onDismissBulkResults={() => setBulkResults(undefined)}
+              onDismissBulkResults={dismissBulkFeedback}
             />
           </Drawer>
           {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
@@ -765,7 +773,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
           <span>Unread counts unavailable.</span>
           <button type="button" className="underline underline-offset-2" onClick={() => { void inbox.refetch(); }}>Retry unread counts</button>
         </div> : null}
-        {bulkActionError ? <ErrorNotice className="border-b border-[var(--danger)]/30 bg-[var(--panel)] px-4 py-2" dismissLabel="Dismiss bulk action error" onDismiss={dismissBulkError}>{bulkActionError}</ErrorNotice> : null}
+        {bulkActionError ? <ErrorNotice className="border-b border-[var(--danger)]/30 bg-[var(--panel)] px-4 py-2" dismissLabel="Dismiss bulk action error" onDismiss={dismissBulkFeedback}>{bulkActionError}</ErrorNotice> : null}
         {[
           { name: "Conversation status", mutation: lifecycleAction },
         ].map(({ name, mutation }) => mutation.error ? (
@@ -908,11 +916,11 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
           onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
           bulkResultAction={bulkResultAction}
           onDismissAgentError={dismissAgentError}
-          onDismissBulkError={dismissBulkError}
-          bulkResults={bulkResults?.requestId === bulkReceipt?.requestId ? bulkResults?.results : undefined}
+          onDismissBulkError={dismissBulkFeedback}
+          bulkResults={bulkResults}
           bulkResultsExpanded={bulkResultsExpanded}
           onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
-          onDismissBulkResults={() => setBulkResults(undefined)}
+          onDismissBulkResults={dismissBulkFeedback}
         />
       </div> : null}
       {!hostedPage() && taskDraft ? <CreateFocusedTaskDialog key={taskDraft.message.id} conversationId={conversationId} message={taskDraft.message} trigger={taskDraft.trigger}
@@ -945,7 +953,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
         actionUnconfirmed={participantActionErrors.get(issueDialogParticipant.id)?.unconfirmed}
         onDismissError={() => {
           if (participantActionErrors.has(issueDialogParticipant.id)) dismissAgentError(issueDialogParticipant.id);
-          else dismissBulkError();
+          else dismissBulkFeedback();
         }}
       /> : null}
     </>

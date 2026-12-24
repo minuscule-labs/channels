@@ -409,7 +409,12 @@ test("Workspace search icon opens quick results without leaving context and prom
     await launch(page, request, `/app/workspaces/${s.main.id}/conversations/${s.planning.id}`);
     const heading = page.getByRole("heading", { name: `${s.planning.name}`, exact: true });
     await expect(heading).toBeVisible();
-    expect((await heading.boundingBox())!.y).toBeLessThan(56);
+    // Search stays in the sidebar, with no extra row above or below the work tabs.
+    const tabs = (await page.locator(".work-tabs-header").boundingBox())!;
+    const header = page.getByRole("tabpanel", { name: s.planning.name, exact: true }).locator(".conversation-header");
+    expect(tabs.y).toBe(0);
+    expect(tabs.height).toBe(48);
+    expect((await header.boundingBox())!.y).toBe(tabs.y + tabs.height);
     const trigger = page.getByRole("button", { name: `Search ${s.main.name}`, exact: true });
     const parentUrl = page.url();
     await expect(trigger).toHaveCSS("border-top-width", "0px");
