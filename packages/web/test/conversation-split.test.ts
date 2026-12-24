@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { clampSideWidth, conversationSplitKey, decodeSplitRatio, sidePaneWidth } from "../src/lib/conversation-split";
 
 describe("conversation split preferences", () => {
-  it("uses an overlay below the content threshold and a bounded default split above it", () => {
+  it("uses a single view below the content threshold and equal panes above it", () => {
     expect(sidePaneWidth(899)).toBeUndefined();
     expect(sidePaneWidth(Number.NaN)).toBeUndefined();
-    expect(sidePaneWidth(900)).toBe(500);
-    expect(sidePaneWidth(1200)).toBe(720);
-    expect(sidePaneWidth(2400)).toBe(768);
+    expect(sidePaneWidth(900)).toBe(450);
+    expect(sidePaneWidth(1200)).toBe(600);
+    expect(sidePaneWidth(2400)).toBe(1200);
   });
   it("keeps both panes usable when a saved ratio meets a narrower or wider container", () => {
     expect(sidePaneWidth(1000, 0.9)).toBe(600);

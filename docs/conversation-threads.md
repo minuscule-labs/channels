@@ -1,8 +1,18 @@
 # Conversation threads
 
-Threads are side discussions attached to top-level messages. Choose **Start thread** from a message’s borderless actions menu to create one durable thread for that message; its reply count or **Open thread** menu action reopens the same side panel. Replies stay out of the main timeline. Nested threads and independently named sub-conversations are not supported.
+Open a Conversation from the sidebar. Choose **Start thread** from a message’s actions menu to discuss that message in a separate tab. Its reply count and **Open thread** action return to the same discussion. Replies stay in the thread. Select the parent name beside the thread title to see the original message, author and attachments in context.
 
-The browser remembers the open thread separately for each user and channel. Returning to that channel or reloading restores the panel; closing it (including Escape) clears that selection. Only the thread ID is stored locally, not its messages. Restoring a panel never starts an agent.
+## Workspace tabs
+
+Conversations and threads share one tab strip. Each opens at full width by default. On a wide screen, use **Split view** to choose a second tab, thread or Conversation. You can also choose **Open beside** from the **Threads** menu. Click in either pane to focus it. Selecting another tab replaces the focused view while the other stays in place.
+
+Drag the divider or focus it and use the arrow keys. Enter or a double-click resets the split to equal widths. **Single view** keeps the focused tab visible. Narrow windows show one tab at a time and restore the split when both panes fit again.
+
+On phones and when the strip fills up, select the tab count to see open tabs in order of recent use. The current tab is checked. The **Open tabs** section in **Split view** follows the same order, leaving out the current tab. Focusing a pane moves it to the top of the list. The strip keeps its original order. On a phone, the menu also offers **Close current tab**.
+
+Use Left and Right, Home or End on a tab to switch. Delete or the tab’s × closes it. In a thread, Escape also closes the view. Closing a view leaves agents and local sessions running. Use **+** in local Crew to create tools or reopen running sessions for the focused conversation. Closing the last tab returns to Activity.
+
+The browser remembers up to 24 tabs per person and Workspace for this session. It keeps the active view, its split partner and local tools first, then the most recently used tabs. Pin a thread to keep it across browser sessions. Closing a pinned tab removes its pin. Saved chat references contain no message text. Each view checks current access before showing content.
 
 A persistent **Threads** control in the Conversation header lists all threads, their starting-message previews, reply totals, unread counts, and execution status when applicable. Thread links beneath starting messages also show reply totals. Individual messages omit the visible sequence label beside the author and timestamp; sequence identifiers remain available for links and navigation. Human-created threads display a short preview of the starting message as their title, falling back to `Thread #<message number>` when there is no text; explicit titles are preserved. It can open a thread or jump to its starting message without scrolling through history. Each starting message also keeps a separate link for every attached thread, including agent-created threads; multiple threads from the same message do not overwrite one another.
 

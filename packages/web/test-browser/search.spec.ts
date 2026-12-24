@@ -135,8 +135,8 @@ test("Search: contextual and Workspace search open exact historical messages and
     await results.locator(`[data-search-result="${s.reply.id}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(s.planning.id, "conversation")}\\?`));
     expect(new URL(page.url()).searchParams.get("threadId")).toBe(s.thread.id);
-    const panel = page.getByRole("dialog", { name: "Thread", exact: true });
-    await expect(panel.getByRole("article", { name: "Thread root", exact: true })).toContainText("Kickoff root for the thread");
+    const panel = page.getByRole("region", { name: "Thread", exact: true });
+    await expect(panel.getByRole("heading", { name: "Kickoff root for the thread", level: 1, exact: true })).toBeVisible();
     const target = panel.getByRole("log").locator(`[data-message-sequence="${s.reply.sequence}"]`);
     await expect(target).toBeFocused();
     await expect(target).toContainText("SEARCH_REPLY_TARGET");
@@ -248,7 +248,7 @@ test("Search filters: In/From/When chips, Clear filters, Back/refresh, exact rep
 
     // Exact thread reply, then Back and refresh keep every filter and the same results.
     await results.first().click();
-    const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+    const panel = page.getByRole("region", { name: "Thread", exact: true });
     await expect(panel.getByRole("log").locator(`[data-message-sequence="${memberReply.sequence}"]`)).toBeFocused();
     await page.goBack();
     await expect.poll(filterParams).toEqual({ from: s.human.id, when: "week" });
@@ -341,7 +341,7 @@ test("Search: narrow screens use the search modal and shared advanced results", 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await capture(page, "b3-narrow-filters");
     await page.getByRole("list", { name: "Search results" }).locator(`[data-search-result="${s.reply.id}"]`).click();
-    const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+    const panel = page.getByRole("region", { name: "Thread", exact: true });
     await expect(panel.getByRole("log").locator(`[data-message-sequence="${s.reply.sequence}"]`)).toBeFocused();
   } finally {
     await s.markRead();
@@ -409,7 +409,12 @@ test("Workspace search icon opens quick results without leaving context and prom
     await launch(page, request, `/app/workspaces/${s.main.id}/conversations/${s.planning.id}`);
     const heading = page.getByRole("heading", { name: `${s.planning.name}`, exact: true });
     await expect(heading).toBeVisible();
-    expect((await heading.boundingBox())!.y).toBeLessThan(56);
+    // Search stays in the sidebar, with no extra row above or below the work tabs.
+    const tabs = (await page.locator(".work-tabs-header").boundingBox())!;
+    const header = page.getByRole("tabpanel", { name: s.planning.name, exact: true }).locator(".conversation-header");
+    expect(tabs.y).toBe(0);
+    expect(tabs.height).toBe(48);
+    expect((await header.boundingBox())!.y).toBe(tabs.y + tabs.height);
     const trigger = page.getByRole("button", { name: `Search ${s.main.name}`, exact: true });
     const parentUrl = page.url();
     await expect(trigger).toHaveCSS("border-top-width", "0px");
@@ -459,7 +464,7 @@ test("Workspace search icon opens quick results without leaving context and prom
     await expect(results.locator(`[data-search-result="${s.reply.id}"]`)).toBeVisible();
     await results.locator(`[data-search-result="${s.reply.id}"]`).click();
     await expect(modal).toHaveCount(0);
-    await expect(page.getByRole("dialog", { name: "Thread", exact: true }).getByRole("log").locator(`[data-message-sequence="${s.reply.sequence}"]`)).toBeFocused();
+    await expect(page.getByRole("region", { name: "Thread", exact: true }).getByRole("log").locator(`[data-message-sequence="${s.reply.sequence}"]`)).toBeFocused();
     // Removing the app-wide bar keeps search discoverable from the settings sidebar.
     await page.goto(`/workspaces/${encodeBrowserId(s.main.id, "workspace")}/settings`);
     const settingsSearch = page.getByRole("button", { name: "Search Workspace", exact: true });

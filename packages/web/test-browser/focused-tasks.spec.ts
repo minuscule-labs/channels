@@ -75,9 +75,9 @@ test('task threads stay accessible at the latest message and link to their start
   await page.screenshot({ path: info.outputPath('thread-origin-links.png') });
   await trigger.click();
   await menu.getByRole('button', { name: /Review extraction evidence pending/ }).click();
-  const panel = page.getByRole('dialog', { name: 'Thread', exact: true });
+  const panel = page.getByRole('region', { name: 'Thread', exact: true });
   await expect(panel.getByLabel('Thread status')).toContainText('pending');
-  await expect(panel.getByRole('article', { name: 'Thread root', exact: true })).toContainText(root.body);
+  await expect(panel.getByRole('heading', { name: 'Review extraction evidence', level: 1, exact: true })).toBeVisible();
   await expect.poll(unread).toBe(0);
   await panel.getByRole('button', { name: 'Close thread', exact: true }).click();
   const discussionLink = startingMessage.getByRole('button', { name: 'Open thread for message 1', exact: true });
@@ -128,7 +128,7 @@ test('conversation settings authorize agent tasks whose automatic results and Cl
   const created=await request.post(`${api}/conversations/${conversation.id}/tasks`,{headers,data:{actorIdentityId:agent.identityId,agentIdentityId:agent.identityId,rootMessageId:root.id,requestId:'agent-task-ui-0001',title:'Verify permissions'}});
   expect(created.ok()).toBe(true);const {thread}=await created.json();
   await page.goto(destination+`?threadId=${thread.id}`);
-  const panel=page.getByRole('dialog',{name:'Thread',exact:true});
+  const panel=page.getByRole('region',{name:'Thread',exact:true});
   await expect(panel.getByLabel('Thread status')).toContainText('pending');
   await expect(panel.getByLabel('Thread status')).toContainText('Agent-created');
   await expect(panel.getByRole('button',{name:'Close thread to replies',exact:true})).toHaveCount(0);
@@ -191,7 +191,7 @@ test('one agent approval enables Workspace review and a human starts a focused t
   await expect(dialog.getByRole('alert')).toContainText('task may have started');
   await expect(dialog.getByLabel('Title (optional)',{exact:true})).toBeDisabled();
   await dialog.getByRole('button',{name:'Retry same task',exact:true}).click();
-  const panel=page.getByRole('dialog',{name:'Thread',exact:true});
+  const panel=page.getByRole('region',{name:'Thread',exact:true});
   await expect(panel.getByLabel('Thread status')).toContainText('Human-started');
   const {threads}=await(await request.get(`${api}/conversations/${conversation.id}/threads`,{headers})).json();
   expect(threads).toHaveLength(1);expect(threads[0].name).toBe('Recent engineering review');

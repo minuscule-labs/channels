@@ -115,8 +115,10 @@ test("101 remembered conversations and an open thread stay within one bounded li
   await expect.poll(topics).toEqual([[current.id]]);
   await page.getByRole("button", { name: "Open actions for message 1", exact: true }).click();
   await page.getByRole("menuitem", { name: "Start thread", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+  const panel = page.getByRole("region", { name: "Thread", exact: true });
   await expect(panel.getByLabel("Live updates live")).toBeVisible();
+  await page.getByRole("button", { name: "Split view", exact: true }).click();
+  await page.getByRole("menuitem", { name: current.name, exact: true }).click();
   const { threads } = await (await request.get(`${api}/conversations/${current.id}/threads`)).json();
   const expected = [current.id, threads[0].id].sort();
   await expect.poll(topics).toEqual([expected]);
@@ -172,14 +174,20 @@ test("reopening in one tab clears another tab's stale suspension for the channel
   await expect(page.getByLabel("Live updates live")).toBeVisible();
   await page.getByRole("button", { name: "Open actions for message 1", exact: true }).click();
   await page.getByRole("menuitem", { name: "Start thread", exact: true }).click();
-  await expect(page.getByLabel("Live updates live")).toHaveCount(2);
+  const showParent = async (view: typeof page) => {
+    await view.getByRole("button", { name: "Split view", exact: true }).click();
+    await view.getByRole("menuitem", { name: conversation.name, exact: true }).click();
+    await expect(view.getByLabel("Live updates live")).toHaveCount(2);
+  };
+  await expect(page.getByRole("region", { name: "Thread", exact: true })).toBeVisible();
+  await showParent(page);
   const { threads } = await (await request.get(`${api}/conversations/${conversation.id}/threads`)).json();
   for (const thread of threads) relatedIds.add(thread.id);
   const other = await context.newPage();
   try {
-    await other.goto(`${new URL(page.url()).origin}${destination}`, { waitUntil: "domcontentloaded" });
-    // Published thread selection is restored across tabs for the same principal.
-    await expect(other.getByLabel("Live updates live")).toHaveCount(2);
+    await other.goto(`${new URL(page.url()).origin}${destination}?threadId=${threads[0].id}`, { waitUntil: "domcontentloaded" });
+    await expect(other.getByRole("region", { name: "Thread", exact: true })).toBeVisible();
+    await showParent(other);
     for (const state of ["settled", "snoozed"] as const) {
       expect((await request.patch(`${api}/conversations/${conversation.id}/lifecycle`, { data: {
         actorIdentityId: human.id, state,

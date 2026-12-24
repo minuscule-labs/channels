@@ -126,7 +126,7 @@ test("navigation unread badge explains independent parent and thread counts", as
   // Reading the parent must not implicitly mark either thread reply read.
   await expect(parentLink.getByLabel("2 unread messages; 0 parent messages, 2 thread replies", { exact: true })).toHaveText("2");
   await page.getByRole("button", { name: "Open thread for message 1", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+  const panel = page.getByRole("region", { name: "Thread", exact: true });
   await expect(panel).toBeVisible();
   await expect(parentLink.getByLabel(/unread message/)).toHaveCount(0);
   // While the thread owns the read pane, a new parent message stays unread.
@@ -167,7 +167,7 @@ test("thread unread counts and parent recency update from inbox without reading 
     await expect(page.getByRole("region", { name: "Unfiled Conversations", exact: true }).getByRole("link")).toContainText("Unfiled conversation");
     // Viewing a child consumes only its read cursor; own latest messages do not add unread.
     await page.getByRole("button", { name: "Open thread for message 1", exact: true }).click();
-    const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+    const panel = page.getByRole("region", { name: "Thread", exact: true });
     await expect(panel).toBeVisible();
     await expect(page.getByRole("button", { name: "Open thread for message 1", exact: true }).getByLabel(/unread repl/)).toHaveCount(0);
     await panel.getByRole("button", { name: "Close thread", exact: true }).click();

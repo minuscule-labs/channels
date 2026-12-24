@@ -68,7 +68,7 @@ test("Unread includes ordinary messages and all threads, while opening a thread 
     expect(await inbox()).toEqual(before);
     await tab("Unread").click();
     await delegatedRow.getByRole("link").click();
-    const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+    const panel = page.getByRole("region", { name: "Thread", exact: true });
     await expect(panel.getByLabel("Thread status")).toContainText("pending");
     await expect.poll(() => count(delegated.id)).toBe(0);
     expect(await count(parent.id)).toBe(2);
@@ -174,7 +174,7 @@ test("Activity tabs group replies without changing notification counts, read sco
     await expect(grouped).toHaveAttribute("data-activity-id", fresh.id);
     await expect(grouped.getByLabel("3 unread notifications", { exact: true })).toBeVisible();
     await grouped.getByRole("link").click();
-    const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+    const panel = page.getByRole("region", { name: "Thread", exact: true });
     await expect(panel.getByRole("log").locator(`[data-message-sequence="${mention.sequence}"]`)).toBeFocused();
     // Delivery badges can put the latest reply below the linked message. Read it explicitly.
     await panel.getByRole("log").locator("article").last().scrollIntoViewIfNeeded();

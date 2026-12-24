@@ -18,7 +18,7 @@ type Actor = "owner" | "peer";
 type Scope = "main" | "thread";
 const agents: Agent[] = ["alpha", "beta", "gamma"];
 const marker = (name: Agent) => `BLACKBOX_AGENT_${name.toUpperCase()}`;
-const panel = (page: Page) => page.getByRole("dialog", { name: "Thread", exact: true });
+const panel = (page: Page) => page.getByRole("region", { name: "Thread", exact: true });
 type RuntimePort = NonNullable<LocalControlDaemonOptions["runtimes"]>[string];
 type StartConfig = Parameters<NonNullable<RuntimePort["startManaged"]>>[0];
 
@@ -128,7 +128,7 @@ async function application(page: Page, context: BrowserContext) {
       const row = view("main").getByRole("log", { name: "Conversation messages", exact: true }).getByRole("article").filter({ hasText: message.body });
       await row.getByRole("button", { name: new RegExp(`^Open (?:message )?actions for message ${message.sequence}$`) }).click();
       await page.getByRole("menuitem", { name: /^(Start|Open) thread$/ }).click();
-      await expect(panel(page).getByRole("article", { name: "Thread root", exact: true })).toContainText(message.body);
+      await expect(panel(page).getByRole("heading", { name: message.body, level: 1, exact: true })).toBeVisible();
       selectedThread = (await client.listThreads(parent.id)).find(({ thread }) => thread.rootMessageId === message.id)!;
       expect(selectedThread).toBeTruthy(); return selectedThread;
     }

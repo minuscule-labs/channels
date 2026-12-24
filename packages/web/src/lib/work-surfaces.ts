@@ -89,7 +89,7 @@ export function workTabTitle(tab: WorkTab): string {
   return tab.title;
 }
 
-export function adjacentWorkTab(state: WorkTabsState, key: string): string | undefined {
+export function adjacentWorkTab(state: { tabs: { id: string }[]; activeId?: string }, key: string): string | undefined {
   if (!state.tabs.length) return undefined;
   const index = Math.max(0, state.tabs.findIndex(tab => tab.id === state.activeId));
   if (key === "Home") return state.tabs[0]?.id;
@@ -108,22 +108,26 @@ export function restoreWorkTabs(raw: string | null, crewHostname: string): WorkT
     if (!parsed || !Array.isArray(parsed.tabs)) return empty;
     let state = empty;
     for (const value of parsed.tabs.slice(0, MAX_WORK_TABS)) {
-      if (!value || typeof value !== "object") continue;
-      const tab = value as Record<string, unknown>;
-      if (typeof tab.id !== "string" || !/^[\w:-]{1,160}$/.test(tab.id) || typeof tab.title !== "string") continue;
-      const common = { id: tab.id, title: tab.title.slice(0, 80) };
-      if ((tab.kind === "terminal" || tab.kind === "browser") && typeof tab.sessionId === "string" && /^[\w-]{1,160}$/.test(tab.sessionId)) {
-        state = openWorkTab(state, { ...common, kind: tab.kind, sessionId: tab.sessionId });
-      } else if (tab.kind === "thread") {
-        const thread = decodeThreadWorkTab(tab);
-        if (thread) state = openWorkTab(state, thread);
-      } else if (tab.kind === "preview" && typeof tab.input === "string") {
-        const url = typeof tab.url === "string" ? validatePreviewUrl(tab.url, crewHostname).url : undefined;
-        state = openWorkTab(state, { ...common, kind: "preview", input: tab.input.slice(0, 4_096), url, reload: 0 });
-      }
+      const tab = decodeWorkTab(value, crewHostname);
+      if (tab) state = openWorkTab(state, tab);
     }
     return typeof parsed.activeId === "string" ? selectWorkTab(state, parsed.activeId) : state;
   } catch { return empty; }
+}
+
+export function decodeWorkTab(value: unknown, crewHostname: string): WorkTab | undefined {
+  if (!value || typeof value !== "object") return;
+  const tab = value as Record<string, unknown>;
+  if (tab.kind === "thread") return decodeThreadWorkTab(tab);
+  if (typeof tab.id !== "string" || !/^[\w:-]{1,160}$/.test(tab.id) || typeof tab.title !== "string") return;
+  const common = { id: tab.id, title: tab.title.slice(0, 80) };
+  if ((tab.kind === "terminal" || tab.kind === "browser") && typeof tab.sessionId === "string" && /^[\w-]{1,160}$/.test(tab.sessionId)) {
+    return { ...common, kind: tab.kind, sessionId: tab.sessionId };
+  }
+  if (tab.kind === "preview" && typeof tab.input === "string") {
+    const url = typeof tab.url === "string" ? validatePreviewUrl(tab.url, crewHostname).url : undefined;
+    return { ...common, kind: "preview", input: tab.input.slice(0, 4_096), url, reload: 0 };
+  }
 }
 
 /** Stored references never establish access; the view validates live metadata. */

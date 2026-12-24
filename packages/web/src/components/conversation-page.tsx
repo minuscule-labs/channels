@@ -2,13 +2,12 @@ import { useSessionMarkers } from "../lib/use-session-markers";
 import {hostedPage} from "../lib/hosted-scope";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { ThreadCreationInfo } from "./thread-creation-info";
-import type { LocalBulkAgentLifecycleResult, LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
-import type { ConversationMessage, ConversationMetadata, ConversationThread, Participant } from "@minu/channels-core/types";
-import * as Dialog from "@radix-ui/react-dialog";
+import type { LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
+import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
+import { useParams } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { AlertCircle, PanelRightOpen, RefreshCw, Users, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent, type ReactNode } from "react";
+import { AlertCircle, ChevronRight, RefreshCw, Users, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { conversations, localControl } from "../lib/api";
 import { useLiveConversation } from "../lib/live-conversation";
 import { announceLifecycleChange, snoozeRefetchInterval } from "../lib/conversation-lifecycle";
@@ -16,21 +15,17 @@ import { queryKeys } from "../lib/query-keys";
 import { agentStatusRequestError, pendingAgentInspection, type AgentDiagnosticsSnapshot, type PendingAgentActions, type AgentSessionAction } from "../lib/agent-diagnostics";
 import { useAgentActions } from "../lib/use-agent-actions";
 import { bulkActionRequest, bulkRetryReceipts, bulkSessionBlockReason, latestBulkReceipt, receiptBulkAction, type BulkAgentAction, type BulkRetryIntent } from "../lib/bulk-agent-actions";
-import { actionIsPending } from "../lib/agent-actions";
+import { actionHasUnknownOutcome, actionIsPending, type BrowserAgentAction } from "../lib/agent-actions";
 import { writeReadSequence } from "../lib/conversation-notifications";
 import { useInboxQuery } from "../lib/inbox";
 import { ThreadMenu } from "./thread-menu";
 import { threadDisplayName } from "../lib/thread-display-name";
 import { isNearTimelineEnd } from "../lib/timeline";
-import { readThreadSelection, threadSelectionStorageKey, writeThreadSelection } from "../lib/thread-selection";
 import { ConversationActivityStrip } from "./conversation-activity-strip";
 import { ConversationComposer } from "./conversation-composer";
 import { threadDefaultRecipient } from "@minu/channels-core/mentions";
 import { CreateFocusedTaskDialog } from "./create-focused-task-dialog";
 import { ConversationTimeline } from "./conversation-timeline";
-import { MessageMarkdown } from "./message-markdown";
-import { MessageImages } from "./message-images";
-import { participantLabel } from "../lib/participants";
 import { MemberRoster } from "./member-roster";
 import { ParticipantDetailsDialog } from "./participant-details-dialog";
 import { Drawer } from "./ui/drawer";
@@ -41,57 +36,30 @@ import { latestEditablePendingMessage, withDeliveries } from "../lib/steering";
 import { resolvePendingMessageControl, resolveSteeringControl } from "../lib/steering-control";
 import { MessageDeliveryControls, type MessageDeliveryContext } from "./steering-controls";
 import { CompactHeaderActions } from "./compact-header-actions";
-import { ConversationSplit } from "./conversation-split";
-import { conversationSplitKey } from "../lib/conversation-split";
-import { ConversationWorkPane } from "./conversation-work-pane";
-import type { ThreadWorkTab } from "../lib/work-surfaces";
-import { readThreadPins, subscribeThreadPins, threadPinsKey, workPaneVisibilityKey } from "../lib/thread-tab-pins";
+import { ConversationWorkPane, type ChatViewProps } from "./conversation-work-pane";
 import { optionalLocalStorage } from "../lib/browser-storage";
 
 export function ConversationPage() {
-  const { workspaceId, conversationId } = useParams({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
-  const { threadId, threadMessage, threadTabId } = useSearch({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
-  // Route parameters can change without unmounting the page. Keep feedback and
-  // in-flight mutation callbacks scoped to the Conversation that created them.
-  return <ConversationPageContent key={`${workspaceId}:${conversationId}`} workspaceId={workspaceId} conversationId={conversationId}
-    linkedThreadId={threadId} linkedThreadMessage={threadMessage} linkedThreadTabId={threadTabId} />;
+  const { workspaceId } = useParams({ from: "/app/workspaces/$workspaceId/conversations/$conversationId" });
+  const session = useQuery({
+    queryKey: queryKeys.localCurrentSession(), queryFn: () => localControl.currentSession(), retry: false, refetchInterval: 60_000,
+  });
+  if (session.isPending) return <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading Conversation…</p>;
+  if (session.isError) return <ErrorNotice dismissLabel="Retry session" onDismiss={() => void session.refetch()}>Session unavailable.</ErrorNotice>;
+  return <ConversationWorkPane key={JSON.stringify([workspaceId, session.data.identityId])} workspaceId={workspaceId} identityId={session.data.identityId} renderChat={props => <ConversationPageContent {...props} />} />;
 }
 
-function ConversationPageContent({ workspaceId, conversationId, rootMessage, onCloseThread, onOpenAsTab, threadTabActions, linkedThreadId, linkedThreadMessage, linkedThreadTabId, targetSequence, readActive = true, onReadInteraction }: {
-  workspaceId: string;
-  conversationId: string;
-  rootMessage?: ConversationMessage;
-  onCloseThread?(): void;
-  onOpenAsTab?(): void;
-  threadTabActions?: ReactNode;
-  linkedThreadId?: string | null;
-  linkedThreadMessage?: number;
-  linkedThreadTabId?: string;
-  targetSequence?: number;
-  readActive?: boolean;
-  onReadInteraction?(): void;
-}) {
+function ConversationPageContent({ workspaceId, conversationId, onCloseThread, onOpenThread, onOpenBeside, threadTabActions,
+  viewHash, readActive, visible, split, onReadInteraction, parentName, onParent, selectedThreadId, onReady }: ChatViewProps) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const location = useLocation();
-  // Parent and thread sequences are independent. A nested thread only owns its explicit target.
-  const viewHash = onCloseThread ? (targetSequence === undefined ? "" : `message-${targetSequence}`) : location.hash;
+  const threadTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
-  const [workPaneChoice, setWorkPaneOpen] = useState<boolean>();
-  const [threadTabRequest, setThreadTabRequest] = useState<{ tab: ThreadWorkTab; requestId: string }>();
-  const threadRequestHandled = useCallback((id: string) => setThreadTabRequest(current => current?.requestId === id ? undefined : current), []);
-  const [workThreadId, setWorkThreadId] = useState<string | null>();
-  const setActiveWorkThread = useCallback((id: string | null) => { setWorkThreadId(id); setReadingParentThreadId(undefined); }, []);
   const [taskDraft, setTaskDraft] = useState<{ message: ConversationMessage; trigger: HTMLButtonElement }>();
   const [taskCloseError,setTaskCloseError]=useState<string>();
   const [taskClosing,setTaskClosing]=useState(false);
   const [copyFeedback,setCopyFeedback]=useState<string>();
-  const [threadSelection, setThreadSelection] = useState<{ key: string; thread: ConversationThread }>();
-  const [readingParentThreadId, setReadingParentThreadId] = useState<string>();
-  const restoredThreadSelectionKey = useRef<string | undefined>(undefined);
-  const threadTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [unseenMessages, setUnseenMessages] = useState(0);
-  const [bulkResults, setBulkResults] = useState<{ requestId: string; results: readonly LocalBulkAgentLifecycleResult[] }>();
+  const [previousActions, setPreviousActions] = useState<ReadonlySet<string>>(new Set());
   const [bulkRetryIntents, setBulkRetryIntents] = useState<ReadonlyMap<string, BulkRetryIntent>>(new Map());
   const [bulkResultsExpanded, setBulkResultsExpanded] = useState(true);
   const [pendingBulkTargets, setPendingBulkTargets] = useState<ReadonlySet<string>>();
@@ -118,8 +86,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     queryKey: queryKeys.conversation(conversationId),
     queryFn: () => conversations.getConversation(conversationId),
   });
-  const activeThread = Boolean(onCloseThread || metadata.data?.thread);
-  const threadRoot = rootMessage ?? metadata.data?.thread?.context.find((message) => message.id === metadata.data?.thread?.rootMessageId);
+  const activeThread = Boolean(metadata.data?.thread);
+  const threadRoot = metadata.data?.thread?.context.find((message) => message.id === metadata.data?.thread?.rootMessageId);
   const threads = useQuery({
     queryKey: queryKeys.conversationThreads(conversationId),
     queryFn: () => conversations.listThreads(conversationId),
@@ -145,102 +113,28 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   });
   const inbox = useInboxQuery(currentSession.data?.identityId);
   const threadUnread = useMemo(() => new Map(inbox.isError ? [] : (inbox.data ?? []).map(summary => [summary.conversationId, summary])), [inbox.data, inbox.isError]);
-  const threadSelectionKey = currentSession.isSuccess && !activeThread
-    ? threadSelectionStorageKey(workspaceId, conversationId, currentSession.data.identityId) : undefined;
-  const linkedThread = linkedThreadId ? threads.data?.find(candidate => candidate.id === linkedThreadId
-    && candidate.thread.parentConversationId === conversationId) : undefined;
-  const selectedThread = linkedThreadId !== undefined ? linkedThread
-    : threadSelection && threadSelection.key === threadSelectionKey ? threadSelection.thread : undefined;
-  const workIdentityId = currentSession.isSuccess ? currentSession.data.identityId : undefined;
-  const workPaneOpen = !selectedThread && !linkedThreadId && (workPaneChoice ?? Boolean(!onCloseThread && workIdentityId
-    && readThreadPins(threadPinsKey(workspaceId, workIdentityId)).some(tab => tab.threadId !== conversationId)
-    && optionalLocalStorage.getItem(workPaneVisibilityKey(workspaceId, workIdentityId)) !== "0"));
-  // Opening/restoring a thread defaults to reading it, not its contextual parent.
-  const visibleThreadId = selectedThread?.id ?? (workPaneOpen ? workThreadId ?? undefined : undefined);
-  const readingParent = Boolean(visibleThreadId && readingParentThreadId === visibleThreadId);
-  const readBlocked = !readActive || (!onCloseThread && ((Boolean(linkedThreadId || selectedThread || visibleThreadId) && !readingParent) || (workPaneOpen && workThreadId === undefined)));
+  const readBlocked = !readActive || !visible;
   const activateReadPane = (event: SyntheticEvent<HTMLElement>) => {
     if (!event.isTrusted || !event.currentTarget.contains(event.target as Node)
       || (event.target instanceof Element && event.target.closest("[data-thread-navigation]"))
       || (event.nativeEvent instanceof KeyboardEvent && ["Tab", "Escape", "Shift", "Control", "Alt", "Meta"].includes(event.nativeEvent.key))) return;
-    onReadInteraction?.();
-    if (visibleThreadId) setReadingParentThreadId(visibleThreadId);
+    if (!readActive && visible) onReadInteraction();
   };
-  const selectThread = (thread?: ConversationThread, identityId = currentSession.data?.identityId) => {
-    if (!identityId || activeThread) return;
-    // Tools and threads are peer surfaces, never two competing side panels.
-    if (thread && workPaneOpen) { openThreadTab(thread); return; }
-    if (thread) { setReadingParentThreadId(undefined); setWorkPaneOpen(false); }
-    const key = threadSelectionStorageKey(workspaceId, conversationId, identityId);
-    writeThreadSelection(key, thread?.id);
-    if (key === threadSelectionKey) {
-      restoredThreadSelectionKey.current = key;
-      setThreadSelection(thread ? { key, thread } : undefined);
-    }
-    if (linkedThreadId !== undefined) {
-      const root = thread?.thread.context.find(message => message.id === thread.thread.rootMessageId);
-      void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId },
-        search: { threadId: thread?.id ?? null }, hash: root ? `message-${root.sequence}` : location.hash,
-        replace: true, resetScroll: false });
+  const selectThread = (thread: ConversationThread) => {
+    if (!activeThread && thread.workspaceId === workspaceId && thread.thread.parentConversationId === conversationId) {
+      onOpenThread(thread, threadTriggerRef.current);
     }
   };
-  useEffect(() => {
-    if (onCloseThread || !workIdentityId) return;
-    const key = threadPinsKey(workspaceId, workIdentityId);
-    const restore = () => {
-      if (readThreadPins(key).some(tab => tab.threadId !== conversationId)
-        && optionalLocalStorage.getItem(workPaneVisibilityKey(workspaceId, workIdentityId)) !== "0") setWorkPaneOpen(true);
-    };
-    restore(); return subscribeThreadPins(key, restore);
-  }, [workspaceId, conversationId, workIdentityId, onCloseThread]);
-  useEffect(() => { if (selectedThread) setWorkPaneOpen(false); }, [selectedThread?.id]);
-  function showWorkPane(open: boolean) {
-    if (!workIdentityId) return;
-    if (open) { selectThread(); setWorkThreadId(undefined); }
-    setWorkPaneOpen(open);
-    optionalLocalStorage.setItem(workPaneVisibilityKey(workspaceId, workIdentityId), open ? "1" : "0");
-  }
-  function openThreadTab(thread: ConversationMetadata) {
-    if (!workIdentityId || !thread.thread || thread.workspaceId !== workspaceId) return;
-    selectThread(); setWorkThreadId(undefined); setReadingParentThreadId(undefined);
-    setThreadTabRequest({ tab: { kind: "thread", id: `thread:${thread.id}`, threadId: thread.id,
-      parentConversationId: thread.thread.parentConversationId, title: threadDisplayName(thread) }, requestId: crypto.randomUUID() });
-    showWorkPane(true);
-  }
-  useEffect(() => {
-    if (!linkedThreadTabId || !workIdentityId || !threads.isSuccess) return;
-    const target = threads.data.find(thread => thread.id === linkedThreadTabId && thread.thread.parentConversationId === conversationId);
-    if (!target) return;
-    openThreadTab(target);
-    void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId }, search: { threadId: null }, replace: true, resetScroll: false });
-  }, [linkedThreadTabId, workIdentityId, threads.isSuccess, threads.data]);
-  useEffect(() => {
-    if (!threadSelectionKey || linkedThreadId === undefined || (linkedThreadId && !linkedThread)) return;
-    restoredThreadSelectionKey.current = threadSelectionKey;
-    writeThreadSelection(threadSelectionKey, linkedThread?.id);
-    setThreadSelection(current => linkedThread ? (current?.key === threadSelectionKey && current.thread === linkedThread
-      ? current : { key: threadSelectionKey, thread: linkedThread }) : undefined);
-  }, [threadSelectionKey, linkedThreadId, linkedThread]);
-  useEffect(() => {
-    if (linkedThreadId !== undefined || !threadSelectionKey || restoredThreadSelectionKey.current === threadSelectionKey
-      || !threads.isSuccess || threads.isFetching) return;
-    restoredThreadSelectionKey.current = threadSelectionKey;
-    const rememberedId = readThreadSelection(threadSelectionKey);
-    const thread = threads.data.find((candidate) => candidate.id === rememberedId
-      && candidate.thread.parentConversationId === conversationId);
-    setThreadSelection(thread ? { key: threadSelectionKey, thread } : undefined);
-    if (rememberedId && !thread) writeThreadSelection(threadSelectionKey, undefined);
-  }, [threadSelectionKey, threads.data, threads.isSuccess, threads.isFetching, conversationId, linkedThreadId]);
   const openThread = useMutation({
     mutationFn: async (message: ConversationMessage) => {
       const identityId = currentSession.data!.identityId;
       const thread = await conversations.createThread(conversationId, {
         actorIdentityId: identityId, rootMessageId: message.id,
       });
-      return { thread, identityId };
+      return thread;
     },
-    onSuccess: ({ thread, identityId }) => {
-      selectThread(thread, identityId);
+    onSuccess: (thread) => {
+      selectThread(thread);
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversationThreads(conversationId), exact: true });
     },
   });
@@ -265,7 +159,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       return { agents, receivedAt: Date.now() };
     },
     retry: false,
-    refetchInterval: (query) => query.state.status === "error" ? 30_000 : 5_000,
+    refetchInterval: !visible ? false : (query) => query.state.status === "error" ? 30_000 : 5_000,
   });
   // Live steering/editing exists only behind verified durable control routes; otherwise rows stay immutable.
   const steeringControl = useMemo(() => resolveSteeringControl(localControl, localCapabilities.data), [localCapabilities.data]);
@@ -278,7 +172,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       .flatMap((message) => message.delivery ? [[message.id, message.delivery] as const] : [])),
     enabled: Boolean(pendingControl && viewerId),
     retry: false,
-    refetchInterval: 5_000,
+    refetchInterval: visible ? 5_000 : false,
   });
   useEffect(() => {
     if (pendingControl && viewerId) void queryClient.invalidateQueries({ queryKey: deliveriesKey, exact: true });
@@ -286,7 +180,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   // A failed projection read falls back to immutable rows rather than stale mutability.
   const timelineMessages = useMemo(() => withDeliveries(messages.data ?? [], deliveries.isError ? undefined : deliveries.data),
     [messages.data, deliveries.data, deliveries.isError]);
-  const { connection, retry, reconciliationVersion } = useLiveConversation(conversationId, currentSession.data?.identityId, {
+  const { connection, retry, reconciliationVersion } = useLiveConversation(conversationId, visible || activeThread ? currentSession.data?.identityId : undefined, {
     suspended: Boolean(lifecycle.data && lifecycle.data.state !== "active"),
     parentId: metadata.data?.thread?.parentConversationId,
   });
@@ -353,6 +247,18 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       void queryClient.invalidateQueries({ queryKey });
     }
   });
+  // Retained tabs keep reconciling pending actions. Leave transient notices behind
+  // on navigation, including late results, but keep uncertain outcomes visible.
+  useLayoutEffect(() => {
+    if (visible) return;
+    setCopyFeedback(undefined);
+    setPreviousActions(new Set(agentRequests.actions.map(action => action.requestId)));
+  }, [visible, agentRequests.actions]);
+  const showFeedback = (action: BrowserAgentAction) => !action.dismissed
+    && (!previousActions.has(action.requestId) || actionHasUnknownOutcome(action));
+  const bulkReceipt = latestBulkReceipt(agentRequests.actions);
+  const bulkResults = bulkReceipt?.state === "succeeded" && showFeedback(bulkReceipt) ? bulkReceipt.results : undefined;
+  const dismissBulkFeedback = () => { if (bulkReceipt) agentRequests.dismiss(bulkReceipt.requestId); };
   const agentAction = useMutation({
     mutationFn: ({ action, identityId }: {
       action: AgentSessionAction;
@@ -361,7 +267,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       return agentRequests.submit(action, identityId);
     },
     onMutate: ({ action, identityId }) => {
-      setBulkResults(undefined);
+      if (bulkResults) dismissBulkFeedback();
       if (action !== "cancel") return undefined;
       const previous = localAgents.data?.agents.find(agent => agent.identityId === identityId);
       queryClient.setQueryData(queryKeys.localConversationAgents(conversationId), (current: typeof localAgents.data) =>
@@ -402,20 +308,17 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   useEffect(() => {
     if (markerReadsEnabled) void queryClient.invalidateQueries({ queryKey: queryKeys.localSessionMarkers(conversationId, currentSession.data?.identityId) });
   }, [agentRequests.actions, reconciliationVersion, markerReadsEnabled, conversationId, currentSession.data?.identityId, queryClient]);
-  const bulkReceipt = latestBulkReceipt(agentRequests.actions);
   const bulkResultAction = bulkReceipt ? receiptBulkAction(bulkReceipt.action) : undefined;
-  useEffect(() => { setBulkRetryIntents(new Map()); }, [bulkReceipt?.requestId]);
   useEffect(() => {
-    if (bulkReceipt?.state === "succeeded" && bulkReceipt.results) {
-      setBulkResults({ requestId: bulkReceipt.requestId, results: bulkReceipt.results });
-      setBulkResultsExpanded(true);
-    }
+    setBulkRetryIntents(new Map());
+    setBulkResultsExpanded(true);
+  }, [bulkReceipt?.requestId]);
+  useEffect(() => {
     if (bulkReceipt && !actionIsPending(bulkReceipt)) setPendingBulkTargets(undefined);
   }, [bulkReceipt]);
   const runBulkAction = async (action: BulkAgentAction) => {
     if ((action === "replace" || action === "replace-fresh") && sessionActionNotice) throw new Error(sessionActionNotice);
     setBulkRetryIntents(new Map());
-    setBulkResults(undefined);
     setBulkResultsExpanded(true);
     setPendingBulkTargets(new Set(action === "replace" || action === "replace-fresh"
       ? participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)
@@ -477,7 +380,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     queryFn: () => localControl.listConversationTurnFailures(conversationId),
     enabled: canViewTurnFailureNotices && !hostedPage(),
     retry: false,
-    refetchInterval: 10_000,
+    refetchInterval: visible ? 10_000 : false,
   });
   const pendingActions: PendingAgentActions = {
     individuals: new Map(agentRequests.actions.filter(action => action.identityId && actionIsPending(action))
@@ -487,16 +390,15 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       identityIds: pendingBulkTargets ?? new Set(participants.filter(({ type, status }) => (type === "agent" || type === "service") && status !== "disabled").map(({ id }) => id)),
     } : undefined,
   };
-  const participantActionErrors = new Map(agentRequests.actions.filter(action => action.identityId && action.error && !action.dismissed)
+  const participantActionErrors = new Map(agentRequests.actions.filter(action => action.identityId && action.error && showFeedback(action))
     .map(action => [action.identityId!, { message: action.error!, unconfirmed: action.state === "unconfirmed", requestId: action.requestId,
       failedStart: action.state === "failed" && action.action === "start" }]));
-  const bulkActionError = bulkReceipt?.error && !bulkReceipt.dismissed ? bulkReceipt.error : undefined;
+  const bulkActionError = bulkReceipt?.error && showFeedback(bulkReceipt) ? bulkReceipt.error : undefined;
   const dismissAgentError = (identityId: string) => {
     const error = participantActionErrors.get(identityId);
     if (error) agentRequests.dismiss(error.requestId);
     if (agentAction.variables?.identityId === identityId) agentAction.reset();
   };
-  const dismissBulkError = () => { if (bulkReceipt) agentRequests.dismiss(bulkReceipt.requestId); };
   const [refreshingParticipants, setRefreshingParticipants] = useState<ReadonlySet<string>>(new Set());
   const [participantSnapshots, setParticipantSnapshots] = useState<ReadonlyMap<string, { receivedAt: number; attemptedAt: number; refreshFailed: boolean; refreshError?: string }>>(new Map());
   const refreshParticipant = async (identityId: string) => {
@@ -592,6 +494,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     // Consumers check focus at read/delivery time. Keep exposed geometry valid
     // across a refocus that does not cause a React render.
     if (!timelineReady || readBlocked || !scroll || !nearEndRef.current) return false;
+    if (/^message-\d+$/.test(viewHash) && focusedHash.current !== viewHash) return false;
     const sequence = messages.data?.at(-1)?.sequence;
     const viewport = scroll.getBoundingClientRect();
     // Use the same physical visibility for read acknowledgements and alerts.
@@ -606,7 +509,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
       const hit = document.elementFromPoint(Math.min(rect.right, window.innerWidth) - Math.min(rect.width / 2, 20), (top + bottom) / 2);
       return Boolean(hit && element.contains(hit));
     });
-  }, [messages.data, readBlocked, timelineReady]);
+  }, [messages.data, readBlocked, timelineReady, viewHash]);
   const reportView = useCallback((nearEnd = isTimelineEndVisible()) => {
     window.dispatchEvent(new CustomEvent("minu-conversation-view", { detail: { conversationId, nearEnd } }));
     return nearEnd;
@@ -614,12 +517,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   const searchLauncher = useSearchLauncher();
   // Search always scopes to the parent Conversation, including from a thread.
   const searchScopeId = metadata.data?.thread?.parentConversationId ?? conversationId;
-  const searchHere = !onCloseThread && searchLauncher ? (returnFocus?: HTMLElement | null) => searchLauncher.open({ conversationId: searchScopeId, returnFocus }) : undefined;
+  const searchHere = readActive && searchLauncher ? (returnFocus?: HTMLElement | null) => searchLauncher.open({ conversationId: searchScopeId, returnFocus }) : undefined;
   useEffect(() => {
     if (!searchHere) return;
     const mac = isMacPlatform();
     const find = (event: KeyboardEvent) => {
-      // Leave browser find alone in modal dialogs; the non-modal thread panel still belongs to this view.
+      // Leave browser find alone in modal dialogs; only the focused pane owns the shortcut.
       if (event.defaultPrevented || !isFindShortcut(event, mac) || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       event.preventDefault();
       searchHere(document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -655,7 +558,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     // Messages may arrive before metadata; don't consume the initial count until the timeline mounts.
-    if (!timelineReady || !scroll) return;
+    if (!visible || !timelineReady || !scroll) return;
     const count = messages.data?.length ?? 0;
     const previousCount = previousMessageCountRef.current;
     previousMessageCountRef.current = count;
@@ -666,12 +569,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     } else if (previousCount !== undefined && count > previousCount) {
       setUnseenMessages((current) => current + count - previousCount);
     }
-  }, [conversationId, markRead, messages.data?.length, scrollToLatest, timelineReady]);
+  }, [conversationId, markRead, messages.data?.length, scrollToLatest, timelineReady, visible]);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const content = scroll?.firstElementChild;
-    if (!timelineReady || !scroll || !content) return;
+    if (!visible || !timelineReady || !scroll || !content) return;
     // Diagrams, syntax highlighting, composer resizing, and viewport changes can all move the end.
     const observer = new ResizeObserver(() => {
       if (nearEndRef.current) { scrollToLatest(scroll); markRead(); }
@@ -679,7 +582,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     observer.observe(scroll);
     observer.observe(content);
     return () => observer.disconnect();
-  }, [conversationId, markRead, scrollToLatest, timelineReady]);
+  }, [conversationId, markRead, scrollToLatest, timelineReady, visible]);
   useEffect(() => {
     const visible = () => markRead();
     const requestedView = () => reportView();
@@ -698,7 +601,8 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
   }, [markRead, reportView]);
 
   useLayoutEffect(() => {
-    if (!timelineReady || messages.isFetching || focusedHash.current === viewHash) return;
+    if (!viewHash) { focusedHash.current = undefined; return; }
+    if (!visible || !timelineReady || messages.isFetching || focusedHash.current === viewHash) return;
     const match = /^message-(\d+)$/.exec(viewHash);
     if (match) {
       nearEndRef.current = false;
@@ -711,12 +615,23 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     } else if (reviewAgentId || viewHash.startsWith("participant-")) {
       focusedHash.current = viewHash;
       const id = reviewAgentId ?? viewHash.slice("participant-".length);
-      const triggers = document.querySelectorAll<HTMLElement>(`[data-participant-id="${CSS.escape(id)}"] button[aria-label^="Open actions for"]`);
+      const pane = scrollRef.current?.closest(".work-tab-panel") ?? document;
+      const triggers = pane.querySelectorAll<HTMLElement>(`[data-participant-id="${CSS.escape(id)}"] button[aria-label^="Open actions for"]`);
       const trigger = [...triggers].find(node => node.getClientRects().length > 0)
-        ?? document.querySelector<HTMLElement>('button[aria-label="Show participants"]');
+        ?? pane.querySelector<HTMLElement>('button[aria-label="Show participants"]');
       trigger?.focus();
     } else focusedHash.current = undefined;
-  }, [viewHash, reviewAgentId, timelineReady, messages.data, messages.isFetching, markRead, readBlocked]);
+  }, [viewHash, reviewAgentId, timelineReady, messages.data, messages.isFetching, markRead, readBlocked, visible]);
+
+  useLayoutEffect(() => {
+    const pane = scrollRef.current?.closest<HTMLElement>(".conversation-primary");
+    if (timelineReady && readActive && pane) onReady(pane);
+  }, [timelineReady, readActive, onReady]);
+
+  useLayoutEffect(() => {
+    if (!timelineReady || !readActive || !activeThread || viewHash || document.activeElement !== document.body) return;
+    scrollRef.current?.closest<HTMLElement>(".conversation-primary")?.focus({ preventScroll: true });
+  }, [activeThread, timelineReady, readActive, viewHash]);
 
   if (metadata.isLoading || messages.isLoading) {
     return <div className="grid h-full place-items-center text-sm text-[var(--muted)]">Loading Conversation…</div>;
@@ -734,15 +649,30 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
     );
   }
 
+  const heading = activeThread ? threadDisplayName(metadata.data) : metadata.data.name;
   return (
-    <Dialog.Root open={Boolean(selectedThread)} modal={false} onOpenChange={(open) => { if (!open) selectThread(); }}>
-    <ConversationSplit storageKey={workIdentityId ? conversationSplitKey(workspaceId, workIdentityId) : undefined} enabled={!onCloseThread && Boolean(selectedThread || workPaneOpen)}>
-      <section className="conversation-primary flex min-h-0 min-w-0 flex-1 flex-col"
+    <>
+      <section className="conversation-primary flex min-h-0 min-w-0 flex-1 flex-col" aria-label={activeThread ? "Thread" : "Conversation"} tabIndex={-1}
+        onKeyDown={event => {
+          if (onCloseThread && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
+            && event.currentTarget.contains(event.target as Node) && !(event.target as Element).closest('[data-message-editor], [aria-expanded="true"]')) {
+            event.preventDefault();
+            onCloseThread();
+          }
+        }}
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
         <header className="conversation-header pane-header flex shrink-0 items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
-          <div className="conversation-heading min-w-0 flex-1">
-            <h1 className="truncate text-[13px] font-medium" title={activeThread ? threadDisplayName(metadata.data) : metadata.data.name}>{activeThread ? threadDisplayName(metadata.data) : metadata.data.name}</h1>
+          <div className="conversation-heading flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+            {activeThread ? <>
+              <button type="button" data-thread-navigation className="thread-parent h-9 max-w-[42%] shrink-0 truncate"
+                aria-label={`Go to parent conversation ${parentName ?? ""}`.trim()}
+                title={`View starting message in ${parentName ?? "parent conversation"}`} onClick={() => onParent(threadRoot?.sequence)}>
+                {parentName ?? "Parent conversation"}
+              </button>
+              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+            </> : null}
+            <h1 className="truncate font-medium" title={heading}>{heading}</h1>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
           <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
@@ -755,21 +685,11 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           {!metadata.data.deletionPending && !activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
             <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
           ) : null}
-          {!activeThread ? <ThreadMenu threads={threads.data ?? []} unread={threadUnread} selectedThreadId={selectedThread?.id}
+          {!activeThread ? <ThreadMenu threads={threads.data ?? []} unread={threadUnread} selectedThreadId={selectedThreadId}
             onOpenThread={(thread, trigger) => { threadTriggerRef.current = trigger; selectThread(thread); }}
-            onOpenThreadTab={openThreadTab}
+            onOpenBeside={onOpenBeside}
             onViewMessage={message => { focusMessage(message.sequence); highlightMessage(message.sequence); }} /> : null}
-          {(searchHere || onOpenAsTab || (!onCloseThread && metadata.data.thread) || !onCloseThread || threadTabActions) ? <CompactHeaderActions label={activeThread ? "Thread actions" : "Conversation actions"}>
-          {(onOpenAsTab || (!onCloseThread && metadata.data.thread)) ? <button data-thread-navigation type="button" className="button-secondary" onClick={() => {
-            if (onOpenAsTab) onOpenAsTab();
-            else if (metadata.data.thread) void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId: metadata.data.thread.parentConversationId }, search: { threadId: null, threadTabId: conversationId } });
-          }}>Open in tab</button> : null}
-          {!onCloseThread ? <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            disabled={!workIdentityId} aria-label={workPaneOpen ? "Hide work pane" : "Show work pane"} aria-pressed={workPaneOpen} onClick={() => showWorkPane(!workPaneOpen)}>
-            <PanelRightOpen aria-hidden="true" className="h-4 w-4" />
-          </button> : null}
-          {threadTabActions}
-          </CompactHeaderActions> : null}
+          {threadTabActions ? <CompactHeaderActions label="Thread actions">{threadTabActions}</CompactHeaderActions> : null}
           <Drawer
             open={rosterOpen}
             onOpenChange={setRosterOpen}
@@ -784,7 +704,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             title="Participants"
             description="Public members of this Conversation."
             trigger={(
-              <button className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${activeThread || selectedThread ? "" : "lg:hidden"}`} type="button" aria-label="Show participants">
+              <button className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${activeThread || split ? "" : "lg:hidden"}`} type="button" aria-label="Show participants">
                 <Users className="h-4 w-4" />
               </button>
             )}
@@ -817,11 +737,11 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
               onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
               bulkResultAction={bulkResultAction}
               onDismissAgentError={dismissAgentError}
-              onDismissBulkError={dismissBulkError}
-              bulkResults={bulkResults?.requestId === bulkReceipt?.requestId ? bulkResults?.results : undefined}
+              onDismissBulkError={dismissBulkFeedback}
+              bulkResults={bulkResults}
               bulkResultsExpanded={bulkResultsExpanded}
               onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
-              onDismissBulkResults={() => setBulkResults(undefined)}
+              onDismissBulkResults={dismissBulkFeedback}
             />
           </Drawer>
           {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
@@ -848,16 +768,12 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           {taskCloseError?<p role="alert" className="w-full text-[var(--danger)]">{taskCloseError}</p>:null}
         </div>:null}
         {openThread.error ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Dismiss thread error" onDismiss={openThread.reset}>{openThread.error.message}</ErrorNotice> : null}
-        {linkedThreadId && threads.isSuccess && !threads.isFetching && !linkedThread ? <ErrorNotice
-          className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Close thread" onDismiss={() => selectThread()}>Thread is unavailable.</ErrorNotice> : null}
-        {linkedThreadTabId && threads.isSuccess && !threads.data.some(thread => thread.id === linkedThreadTabId && thread.thread.parentConversationId === conversationId) ? <ErrorNotice
-          className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Close thread tab link" onDismiss={() => { void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId }, search: { threadId: null }, replace: true }); }}>Thread is unavailable.</ErrorNotice> : null}
         {threads.error && !activeThread ? <ErrorNotice className="border-b border-[var(--border)] px-4 py-2" dismissLabel="Retry threads" onDismiss={() => { void threads.refetch(); }}>{threads.error.message}</ErrorNotice> : null}
         {inbox.isError && !activeThread && Boolean(threads.data?.length) ? <div role="status" className="flex items-center gap-2 border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">
           <span>Unread counts unavailable.</span>
           <button type="button" className="underline underline-offset-2" onClick={() => { void inbox.refetch(); }}>Retry unread counts</button>
         </div> : null}
-        {bulkActionError ? <ErrorNotice className="border-b border-[var(--danger)]/30 bg-[var(--panel)] px-4 py-2" dismissLabel="Dismiss bulk action error" onDismiss={dismissBulkError}>{bulkActionError}</ErrorNotice> : null}
+        {bulkActionError ? <ErrorNotice className="border-b border-[var(--danger)]/30 bg-[var(--panel)] px-4 py-2" dismissLabel="Dismiss bulk action error" onDismiss={dismissBulkFeedback}>{bulkActionError}</ErrorNotice> : null}
         {[
           { name: "Conversation status", mutation: lifecycleAction },
         ].map(({ name, mutation }) => mutation.error ? (
@@ -880,6 +796,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             className="minu-scroll absolute inset-0 overflow-y-auto bg-[var(--bg)]"
             onScroll={(event) => {
               const scroll = event.currentTarget;
+              if (!visible || !scroll.clientHeight) return;
               const previousLayout = scrollLayoutRef.current;
               const layoutChanged = previousLayout.scrollHeight !== scroll.scrollHeight
                 || previousLayout.clientHeight !== scroll.clientHeight;
@@ -894,10 +811,6 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
             }}
           >
             <div>
-            {threadRoot ? <article aria-label="Thread root" className="border-b border-[var(--border)] px-4 py-4 sm:px-6">
-              <strong className="text-sm font-medium">{participantLabel(attributionParticipants.find(({ id }) => id === threadRoot.participantId), threadRoot.participantId)}</strong>
-              <div className="mt-2"><MessageMarkdown body={threadRoot.body} /><MessageImages attachments={threadRoot.attachments ?? []} conversationId={threadRoot.conversationId} /></div>
-            </article> : null}
             <ConversationTimeline
               messages={timelineMessages}
               renderMessageDelivery={(message, row) => "delivery" in message || (pendingControl && viewerId && message.participantId === viewerId)
@@ -975,13 +888,7 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           readOnlyReason={taskClosed ? "This thread is closed to replies." : taskBusy ? "The agent is working in this thread. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />
       </section>
-      {!onCloseThread && workPaneOpen && workIdentityId ? <ConversationWorkPane key={`${conversationId}:${workIdentityId}`} workspaceId={workspaceId} identityId={workIdentityId} conversationId={conversationId}
-        threadToOpen={threadTabRequest} onThreadRequestHandled={threadRequestHandled} onActiveThreadChange={setActiveWorkThread} onClose={() => showWorkPane(false)}
-        onOpenThreadInMain={id => { void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", params: { workspaceId, conversationId: id }, search: { threadId: null } }); }}
-        renderThread={(thread, active, close, actions) => <ConversationPageContent key={`${thread.id}:${workIdentityId}`} workspaceId={workspaceId} conversationId={thread.id}
-          rootMessage={thread.thread?.context.find(message => message.id === thread.thread?.rootMessageId)} onCloseThread={close} threadTabActions={actions}
-          readActive={active && readingParentThreadId !== thread.id} onReadInteraction={() => setReadingParentThreadId(undefined)} />} /> : null}
-      {!activeThread && !selectedThread && !workPaneOpen ? <div className="hidden lg:block">
+      {!activeThread && !split ? <div className="hidden lg:block">
         <MemberRoster
           participants={participants}
           currentHumanIdentityId={currentSession.data?.identityId}
@@ -1009,11 +916,11 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
           bulkResultAction={bulkResultAction}
           onDismissAgentError={dismissAgentError}
-          onDismissBulkError={dismissBulkError}
-          bulkResults={bulkResults?.requestId === bulkReceipt?.requestId ? bulkResults?.results : undefined}
+          onDismissBulkError={dismissBulkFeedback}
+          bulkResults={bulkResults}
           bulkResultsExpanded={bulkResultsExpanded}
           onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
-          onDismissBulkResults={() => setBulkResults(undefined)}
+          onDismissBulkResults={dismissBulkFeedback}
         />
       </div> : null}
       {!hostedPage() && taskDraft ? <CreateFocusedTaskDialog key={taskDraft.message.id} conversationId={conversationId} message={taskDraft.message} trigger={taskDraft.trigger}
@@ -1023,34 +930,6 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
           void queryClient.invalidateQueries({ queryKey: queryKeys.conversationThreads(conversationId) });
           selectThread(thread);
         }} /> : null}
-      {selectedThread ? <Dialog.Content
-        aria-describedby={undefined}
-        onOpenAutoFocus={event => { if (linkedThreadMessage !== undefined) event.preventDefault(); }}
-        onInteractOutside={(event) => event.preventDefault()}
-        // Escape in an inline message editor ends that edit, not the thread.
-        onEscapeKeyDown={(event) => { if (event.target instanceof Element && event.target.closest("[data-message-editor]")) event.preventDefault(); }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          const root = selectedThread.thread.context.find((message) => message.id === selectedThread.thread.rootMessageId);
-          const trigger = threadTriggerRef.current?.isConnected ? threadTriggerRef.current
-            : scrollRef.current?.querySelector<HTMLButtonElement>(`button[aria-label="Open actions for message ${root?.sequence}"]`);
-          trigger?.focus();
-        }}
-        className="conversation-thread-pane flex min-h-0 min-w-0 flex-col border-l border-[var(--border)] bg-[var(--bg)] outline-none"
-      >
-        <Dialog.Title className="sr-only">Thread</Dialog.Title>
-        <ConversationPageContent
-          key={selectedThread.id}
-          workspaceId={workspaceId}
-          conversationId={selectedThread.id}
-          targetSequence={linkedThreadId === selectedThread.id ? linkedThreadMessage : undefined}
-          readActive={!readingParent}
-          onReadInteraction={() => setReadingParentThreadId(undefined)}
-          rootMessage={selectedThread.thread.context.find((message) => message.id === selectedThread.thread.rootMessageId)}
-          onCloseThread={() => selectThread()}
-          onOpenAsTab={() => openThreadTab(selectedThread)}
-        />
-      </Dialog.Content> : null}
       {issueDialogParticipant ? <ParticipantDetailsDialog
         profile={agentProfiles?.get(issueDialogParticipant.id)}
         participant={issueDialogParticipant}
@@ -1074,10 +953,9 @@ function ConversationPageContent({ workspaceId, conversationId, rootMessage, onC
         actionUnconfirmed={participantActionErrors.get(issueDialogParticipant.id)?.unconfirmed}
         onDismissError={() => {
           if (participantActionErrors.has(issueDialogParticipant.id)) dismissAgentError(issueDialogParticipant.id);
-          else dismissBulkError();
+          else dismissBulkFeedback();
         }}
       /> : null}
-    </ConversationSplit>
-    </Dialog.Root>
+    </>
   );
 }

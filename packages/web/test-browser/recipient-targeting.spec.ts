@@ -3,7 +3,7 @@ import { expect, test, type APIRequestContext, type APIResponse, type Page } fro
 
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
-const panel = (page: Page) => page.getByRole("dialog", { name: "Thread", exact: true });
+const panel = (page: Page) => page.getByRole("region", { name: "Thread", exact: true });
 
 async function json<T>(response: Promise<APIResponse>): Promise<T> {
   const result = await response;

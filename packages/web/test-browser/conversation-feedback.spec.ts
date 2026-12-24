@@ -202,9 +202,16 @@ test("clears Conversation feedback on navigation and ignores a late bulk complet
   requests.reject(); delay = true;
   await startAll(page); await expect.poll(() => requests.calls.length).toBe(4);
   await navigate(data.alternate);
+  const reconciled = page.waitForResponse(async response =>
+    response.url().endsWith(`/agent-actions/${requests.calls[3]!.requestId}`)
+    && response.ok() && (await response.json()).state === "succeeded");
   requests.complete({ results: bulkResponse(data).results });
+  await reconciled;
   await expect(results).toHaveCount(0);
   await navigate(data.primary);
+  delay = false;
+  await startAll(page);
+  await expect(results).toBeVisible();
 });
 
 test("sends @channel through the real API and retains legacy broadcast mentions", async ({ page, request }) => {

@@ -112,7 +112,6 @@ test("remote HTTPS has isolated functional storage and cannot embed Crew via red
   expect(JSON.parse(await control.locator("#storage").innerText()).ambient).toBe("ambient frame value");
   await page.locator("#ordinary-remote").evaluate(element => element.remove());
 
-  await page.getByRole("button", { name: "Show work pane" }).click();
   await page.getByRole("button", { name: "Add work tab", exact: true }).click();
   await page.getByRole("menuitem", { name: "New preview", exact: true }).click();
   const pane = page.getByLabel("Conversation work pane");
@@ -167,7 +166,6 @@ test("remote HTTPS has isolated functional storage and cannot embed Crew via red
   await unsupported.addInitScript(() => { Reflect.deleteProperty(HTMLIFrameElement.prototype, "credentialless"); });
   await unsupported.goto(originalUrl);
   expect(await unsupported.evaluate(() => "credentialless" in HTMLIFrameElement.prototype)).toBe(false);
-  await unsupported.getByRole("button", { name: "Show work pane" }).click();
   await unsupported.getByRole("button", { name: "Add work tab", exact: true }).click();
   await unsupported.getByRole("menuitem", { name: "New preview", exact: true }).click();
   await unsupported.getByRole("textbox", { name: "Preview URL" }).fill(remote + "/app");

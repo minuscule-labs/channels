@@ -71,7 +71,7 @@ for (const mobile of [false, true]) {
       const released = new Promise<void>(resolve => { handled = resolve; });
       await page.route(threadList, async route => { await gate; await route.fallback(); handled(); });
       await row.getByRole("link").click();
-      await expect(page.getByRole("heading", { name: `${name}`, exact: true })).toBeVisible();
+      await expect(page.getByText("Loading thread…", { exact: true })).toBeVisible();
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       expect(await count(conversation.id)).toBe(unread); // even the short, fully visible parent cannot acknowledge while loading
       expect(parentReads).toEqual([]);
@@ -80,15 +80,15 @@ for (const mobile of [false, true]) {
       await page.unroute(threadList);
       await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}\\?`));
       expect(new URL(page.url()).searchParams.get("threadId")).toBe(thread.id);
-      const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+      const panel = page.getByRole("region", { name: "Thread", exact: true });
       await expect(panel).toBeVisible();
-      await expect(panel.getByRole("article", { name: "Thread root", exact: true })).toContainText("ACTIVITY_TARGET_ROOT");
+      await expect(panel.getByRole("heading", { name: "ACTIVITY_TARGET_ROOT", level: 1, exact: true })).toBeVisible();
       await expect(panel.getByRole("log").locator('[data-message-sequence="2"]')).toBeFocused();
       await expect(panel.getByText("REMEMBERED_WRONG_ROOT")).toHaveCount(0);
       if (mobile) {
         const box = await panel.boundingBox();
         expect(box!.x).toBe(0); expect(box!.width).toBe(390);
-      } else await expect(page.getByRole("heading", { name: `${name}`, exact: true })).toBeVisible();
+      } else await expect(panel.getByRole("button", { name: `Go to parent conversation ${name}` })).toBeVisible();
       await expect.poll(() => count(thread.id)).toBe(0);
       expect(await count(conversation.id)).toBe(unread);
       await post(conversation.id, "Parent update must remain unread");
@@ -117,7 +117,7 @@ for (const mobile of [false, true]) {
       await expect(page.getByRole("log").locator('[data-message-sequence="3"]')).toBeFocused();
       await page.goBack();
       await page.locator(`[data-activity-id="${wrongReply.id}"]`).getByRole("link").click();
-      await expect(panel.getByRole("article", { name: "Thread root", exact: true })).toContainText("REMEMBERED_WRONG_ROOT");
+      await expect(panel.getByRole("heading", { name: "REMEMBERED_WRONG_ROOT", level: 1, exact: true })).toBeVisible();
       await expect(panel.getByRole("log").locator('[data-message-sequence="1"]')).toBeFocused();
       await page.goto(`${new URL(page.url()).origin}/app/workspaces/${workspace.id}/conversations/${conversation.id}?threadId=missing#message-1`);
       await expect(page.getByText("Thread is unavailable.", { exact: true })).toBeVisible();

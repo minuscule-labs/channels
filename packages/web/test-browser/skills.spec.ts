@@ -325,11 +325,14 @@ test("observed empty-argument multi-target receipts do not restore targets into 
 
 test("parent/thread and human drafts, skill choices and recipients remain independent through thread delivery", async ({ page, request }) => {
   const data = await setup(page, request);
+  const parent = page.getByRole("tabpanel", { name: "skills-parent", exact: true });
+  const thread = page.getByRole("tabpanel", { name: "Skills thread anchor", exact: true });
   await pick(page, "Workspace");
   await message(page).fill("@observer Parent draft");
+  await expect(parent.getByLabel("Selected skill")).toHaveText("Decision");
   await open(page, request, data, data.threadId);
-  await expect(page.getByLabel("Selected skill")).toHaveCount(0);
-  await expect(message(page)).toHaveValue("");
+  await expect(thread.getByRole("combobox", { name: "Thread reply" })).toHaveValue("");
+  await expect(thread.getByLabel("Selected skill")).toHaveCount(0);
   await pick(page, "Channel");
   await message(page).fill("@selected Thread arguments");
   await page.getByRole("button", { name: "Send skill" }).click();
@@ -338,7 +341,7 @@ test("parent/thread and human drafts, skill choices and recipients remain indepe
   expect((await metrics(request, data)).calls[0]).toMatchObject({ conversationId: data.threadId, identityId: data.selectedId });
   await open(page, request, data, data.parentId);
   await expect(message(page)).toHaveValue("@observer Parent draft");
-  await expect(page.getByLabel("Selected skill")).toHaveText("Decision");
+  await expect(parent.getByLabel("Selected skill")).toHaveText("Decision");
   await open(page, request, data, data.parentId, "owner");
   await expect(message(page)).toHaveValue("");
   await expect(page.getByLabel("Selected skill")).toHaveCount(0);

@@ -21,7 +21,7 @@ import { NavigationSidebar, type WorkspaceNavigationItem } from "./navigation-si
 import { NotificationPreferencesContext } from "./notification-preferences";
 import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsSidebar } from "./workspace-settings-sidebar";
-import { SearchTopBar } from "./search-top-bar";
+import { SearchTopBar, WorkspaceHeaderContext } from "./search-top-bar";
 import { SearchLauncherContext, SearchLifecycleContext, type SearchLauncher } from "../lib/search";
 import { optionalLocalStorage, readKnownConversations, rememberWorkspaceConversations, writeKnownConversations } from "../lib/browser-storage";
 
@@ -29,6 +29,7 @@ export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const href = useRouterState({ select: (state) => state.location.href });
   const searchBar = useRef<SearchLauncher>(null);
+  const [workspaceHeader, setWorkspaceHeader] = useState<HTMLElement | null>(null);
   const searchLauncher = useMemo<SearchLauncher>(() => ({ open: options => searchBar.current?.open(options) }), []);
   // Escape from results returns to the view that opened search.
   const returnHref = useRef<string | undefined>(undefined);
@@ -43,7 +44,7 @@ export function AppShell() {
   const importedReadCursors = useRef(new Set<string>());
   const [sound, setSound] = useState<NotificationSound>("off");
   const soundedMessages = useRef(new Set<string>());
-  const viewingActiveConversationEnd = useRef(false);
+  const viewingEnds = useRef(new Set<string>());
   const audioContext = useRef<AudioContext | undefined>(undefined);
   const [knownConversations, setKnownConversations] = useState<ConversationMetadata[]>([]);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
@@ -426,32 +427,33 @@ export function AppShell() {
       }
       const viewingAtEnd = document.visibilityState === "visible"
         && document.hasFocus()
-        && conversation.id === activeConversationId
-        && viewingActiveConversationEnd.current;
+        && viewingEnds.current.has(conversation.id);
       if (message.participantId === identityId || viewingAtEnd) return;
       const author = conversation.participants.find(({ id }) => id === message.participantId);
       if (sound === "all" || message.to.includes(identityId) || author?.type === "agent") playSound();
     };
     window.addEventListener("minu-live-message", notify);
     return () => window.removeEventListener("minu-live-message", notify);
-  }, [activeConversationId, currentSession.data?.identityId, sound]);
+  }, [currentSession.data?.identityId, sound]);
   useEffect(() => {
-    viewingActiveConversationEnd.current = Boolean(activeConversationId);
+    viewingEnds.current.clear();
     const changed = () => {
       void queryClient.invalidateQueries({ queryKey: inboxKey(currentSession.data?.identityId) });
       void queryClient.invalidateQueries({ queryKey: activityKey(currentSession.data?.identityId) });
     };
     const viewing = (event: Event) => {
       const detail = (event as CustomEvent<{ conversationId: string; nearEnd: boolean }>).detail;
-      if (detail.conversationId === activeConversationId) viewingActiveConversationEnd.current = detail.nearEnd;
+      if (detail.nearEnd) viewingEnds.current.add(detail.conversationId);
+      else viewingEnds.current.delete(detail.conversationId);
     };
     window.addEventListener("minu-read-state", changed);
     window.addEventListener("minu-conversation-view", viewing);
+    window.dispatchEvent(new Event("minu-conversation-view-request"));
     return () => {
       window.removeEventListener("minu-read-state", changed);
       window.removeEventListener("minu-conversation-view", viewing);
     };
-  }, [activeConversationId, currentSession.data?.identityId, queryClient]);
+  }, [currentSession.data?.identityId, queryClient]);
   useEffect(() => {
     document.title = unreadTotal ? `(${unreadTotal}) MinuCrew` : "MinuCrew";
   }, [unreadTotal]);
@@ -569,7 +571,9 @@ export function AppShell() {
           <button className="ml-2 underline" type="button" onClick={() => void workspaceFolders.refetch()}>Retry folders</button>
         </div>
       ) : null}
-      {selectedWorkspace ? <SearchTopBar ref={searchBar} workspace={selectedWorkspace} navigation={navigationDrawer} lifecycle={conversationLifecycles}
+      {/* Restore the standalone header before the next page measures its scroll position. */}
+      {selectedWorkspace ? <SearchTopBar ref={searchBar} workspace={selectedWorkspace} navigation={navigationDrawer}
+        workspaceHeader={activeConversationId ? workspaceHeader : null} lifecycle={conversationLifecycles}
         conversations={selectedConversations.data ?? []} returnHref={onSearchResults ? returnHref.current : undefined} />
         : <header className="pane-header flex items-center border-b border-[var(--border)] px-3 md:hidden">{navigationDrawer}</header>}
       <div className="flex min-h-0 flex-1">
@@ -604,7 +608,9 @@ export function AppShell() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
         <NotificationPreferencesContext.Provider value={currentSession.data ? { identityId: currentSession.data.identityId, sound, onSoundChange: changeSound } : null}>
-          <SearchLifecycleContext.Provider value={conversationLifecycles}><Outlet /></SearchLifecycleContext.Provider>
+          <WorkspaceHeaderContext.Provider value={setWorkspaceHeader}>
+            <SearchLifecycleContext.Provider value={conversationLifecycles}><Outlet /></SearchLifecycleContext.Provider>
+          </WorkspaceHeaderContext.Provider>
         </NotificationPreferencesContext.Provider>
       </div>
       </div>

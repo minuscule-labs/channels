@@ -37,7 +37,7 @@ async function setup(request: APIRequestContext, page: Page) {
   };
 }
 
-const panel = (page: Page) => page.getByRole("dialog", { name: "Thread", exact: true });
+const panel = (page: Page) => page.getByRole("region", { name: "Thread", exact: true });
 const reply = (page: Page) => panel(page).getByRole("combobox", { name: "Thread reply", exact: true });
 const mainComposer = (page: Page) => page.getByRole("combobox", { name: "Conversation message", exact: true });
 const rootRow = (page: Page, body: string) => page.getByRole("log", { name: "Conversation messages", exact: true }).first()
@@ -48,7 +48,7 @@ async function open(page: Page, body: string) {
   await rootMenu(page, body).click();
   await page.getByRole("menuitem", { name: /^(Start|Open) thread$/ }).click();
   await expect(panel(page)).toBeVisible();
-  await expect(panel(page).getByRole("article", { name: "Thread root", exact: true })).toContainText(body);
+  await expect(panel(page).getByRole("heading", { name: body, level: 1, exact: true })).toBeVisible();
 }
 async function close(page: Page) {
   await panel(page).getByRole("button", { name: "Close thread", exact: true }).click();

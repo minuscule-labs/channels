@@ -18,7 +18,6 @@ test("real terminal serves an isolated preview, survives detach, and explicitly 
   const conversation = (await (await request.get(`${conversationsBase}/workspaces/${workspaceId}/conversations`, { headers: { authorization: "Bearer browser-fixture-service-token" } })).json() as { conversations: Array<{ id: string; name: string }> }).conversations.find(item => item.name === "browser-collaboration")!;
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversation.id}`);
 
-  await page.getByRole("button", { name: "Show work pane" }).click();
   const pane = page.getByLabel("Conversation work pane");
   const created: string[] = [];
   page.on("request", request => { if (request.method() === "POST" && /\/terminals$/.test(new URL(request.url()).pathname)) created.push(request.url()); });
@@ -34,9 +33,17 @@ test("real terminal serves an isolated preview, survives detach, and explicitly 
   await terminal.locator("textarea").press("Enter");
   await expect(terminal.locator(".xterm-rows")).toContainText("__BROWSER_PTY__");
 
-  await page.getByRole("button", { name: "Close work pane" }).click();
-  await expect(page.getByRole("button", { name: "Show work pane" })).toBeVisible();
-  await page.getByRole("button", { name: "Show work pane" }).click();
+  const chat = pane.getByRole("tab", { name: conversation.name, exact: true });
+  await chat.click();
+  await expect(terminal).toBeHidden();
+  await pane.getByRole("button", { name: "Split view" }).click();
+  await page.getByRole("menuitem", { name: "Terminal 1", exact: true }).click();
+  await expect(pane.getByRole("tabpanel")).toHaveCount(2);
+  await page.getByRole("separator", { name: "Resize conversation panes" }).press("ArrowRight");
+  await terminal.locator("textarea").pressSequentially("printf '%s%s\\n' __RESIZED_ PTY__");
+  await terminal.locator("textarea").press("Enter");
+  await expect(terminal.locator(".xterm-rows")).toContainText("__RESIZED_PTY__");
+  await pane.getByRole("button", { name: "Exit split view" }).click();
   await expect(pane.getByRole("tab", { name: "Terminal 1", exact: true })).toHaveAttribute("aria-selected", "true");
   expect(created).toHaveLength(1);
   await expect(page.getByLabel("Interactive terminal").locator(".xterm-rows")).toContainText("__BROWSER_PTY__");
@@ -101,12 +108,14 @@ test("real terminal serves an isolated preview, survives detach, and explicitly 
   await expect(pane.getByRole("tabpanel").locator("iframe").contentFrame().getByRole("heading")).toHaveText("PTY app ready");
   const second = pane.getByRole("tab", { name: /second · preview\.minu-channels\.localhost/ });
   await second.press("Home");
+  await expect(chat).toBeFocused();
+  await chat.press("ArrowRight");
   await expect(pane.getByRole("tab", { name: "Terminal 1", exact: true })).toBeFocused();
   await pane.getByRole("tab", { name: "Terminal 1", exact: true }).press("ArrowRight");
   await expect(pane.getByRole("textbox", { name: "Preview URL" })).toHaveValue(previewUrl + "unfinished");
   // Switching kept the first iframe alive: its earlier popup result is still present.
   await expect(pane.getByRole("tabpanel").locator("iframe").contentFrame().locator("#popup-result")).toHaveText("blocked");
-  await expect(pane.getByRole("tablist", { name: "Work tabs" }).getByRole("tab")).toHaveCount(3);
+  await expect(pane.getByRole("tablist", { name: "Work tabs" }).getByRole("tab")).toHaveCount(4);
   await pane.getByRole("textbox", { name: "Preview URL" }).fill(previewUrl);
   await page.screenshot({ path: testInfo.outputPath("work-tabs.png") });
   await pane.getByRole("tab", { name: /second · preview\.minu-channels\.localhost/ }).click();
@@ -121,8 +130,8 @@ test("real terminal serves an isolated preview, survives detach, and explicitly 
   await expect(pane.getByRole("tab", { name: "Terminal 1", exact: true })).toHaveCount(0);
   expect((await request.get(`http://127.0.0.1:${previewPort}`)).status()).toBe(200);
   // A deliberately closed terminal stays closed after hiding/reopening the pane.
-  await page.getByRole("button", { name: "Close work pane" }).click();
-  await page.getByRole("button", { name: "Show work pane" }).click();
+  await chat.click();
+  await pane.getByRole("tab", { name: /preview\.minu-channels\.localhost/ }).click();
   await expect(pane.getByRole("tab", { name: "Terminal 1", exact: true })).toHaveCount(0);
   await expect(pane.getByRole("textbox", { name: "Preview URL" })).toHaveValue(previewUrl);
   await add("Reopen Terminal 1");
@@ -142,7 +151,7 @@ test("real terminal serves an isolated preview, survives detach, and explicitly 
   // One representative narrow-screen access check, without repeating the action matrix.
   await page.setViewportSize({ width: 600, height: 800 });
   await expect(pane).toBeVisible();
-  await expect(pane.getByRole("button", { name: "Close work pane" })).toBeInViewport();
+  await expect(pane.getByRole("button", { name: "Add work tab" })).toBeInViewport();
   expect(await pane.evaluate(element => element.getBoundingClientRect().width)).toBeLessThanOrEqual(600);
   const publicMessages = await request.get(`${conversationsBase}/conversations/${conversation.id}/messages`, { headers: { authorization: "Bearer browser-fixture-service-token" } });
   expect(await publicMessages.text()).not.toContain("__BROWSER_PTY__");

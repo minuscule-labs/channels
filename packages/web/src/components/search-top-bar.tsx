@@ -3,20 +3,25 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ArrowUpRight, Search, X } from "lucide-react";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { createContext, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { conversations as conversationApi } from "../lib/api";
 import { isMacPlatform, MESSAGE_SEARCH_LIMITS, messageSearchRoute, newSearchRun, searchFilterState, type MessageSearchRouteState, type SearchLauncher, searchTitleMatches } from "../lib/search";
 import { ConversationSearchResults } from "./conversation-search-results";
 import { SearchResultLink } from "./search-result-link";
+
+// When the workspace has tabs, share their header with mobile navigation.
+export const WorkspaceHeaderContext = createContext<((header: HTMLElement | null) => void) | undefined>(undefined);
 
 /** Workspace search lives in a modal; only the advanced results route reserves an editor row. */
 export const SearchTopBar = forwardRef<SearchLauncher, {
   workspace: Workspace;
   conversations: readonly ConversationMetadata[];
   navigation?: ReactNode;
+  workspaceHeader?: HTMLElement | null;
   lifecycle?: ReadonlyMap<string, ConversationLifecycleState>;
   returnHref?: string;
-}>(function SearchTopBar({ workspace, conversations, navigation, returnHref, lifecycle }, ref) {
+}>(function SearchTopBar({ workspace, conversations, navigation, workspaceHeader, returnHref, lifecycle }, ref) {
   const navigate = useNavigate();
   const router = useRouter();
   const location = useRouterState({ select: state => ({ href: state.location.href, pathname: state.location.pathname, search: state.location.search as Record<string, unknown> }) });
@@ -110,11 +115,17 @@ export const SearchTopBar = forwardRef<SearchLauncher, {
         inputRef.current?.blur();
       }} />
   </form>;
+  const searchButton = <button type="button" className="header-icon-button" data-workspace-search="launcher" aria-label={`Search ${workspace.name}`} onClick={event => launch({ returnFocus: event.currentTarget })}><Search aria-hidden="true" className="h-4 w-4" /></button>;
   return <>
     {onResults ? <header className="pane-header flex items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-muted)] px-3">
       {navigation}<div className="mx-auto w-full min-w-0 max-w-2xl">{editor}</div>
-    </header> : <header className="pane-header flex items-center justify-between border-b border-[var(--border)] px-3 md:hidden">
-      {navigation}<button type="button" className="header-icon-button" data-workspace-search="launcher" aria-label={`Search ${workspace.name}`} onClick={event => launch({ returnFocus: event.currentTarget })}><Search aria-hidden="true" className="h-4 w-4" /></button>
+    </header> : workspaceHeader ? createPortal(<>
+      <div className="work-mobile-nav order-first flex min-w-0 items-center gap-2 md:hidden">
+        {navigation}<span className="truncate text-sm font-medium">{workspace.name}</span>
+      </div>
+      <div className="order-last md:hidden">{searchButton}</div>
+    </>, workspaceHeader) : <header className="pane-header flex items-center justify-between border-b border-[var(--border)] px-3 md:hidden">
+      {navigation}{searchButton}
     </header>}
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>

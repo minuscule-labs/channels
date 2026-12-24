@@ -48,7 +48,7 @@ for (const colorScheme of ["dark", "light"] as const) {
   });
 }
 
-test("opens cold and cached Conversations at the end, including when metadata arrives after messages", async ({ page, request }) => {
+test("opens cold and cached Conversations at the end and preserves scroll when revisiting a tab", async ({ page, request }) => {
   const { workspaceId, primaryId } = await fixture(request);
   await peer(request, "Primary history", "&count=40");
   // Seed own messages so shared fixture history doesn't add unread peer counts to later notification tests.
@@ -58,15 +58,16 @@ test("opens cold and cached Conversations at the end, including when metadata ar
     await route.continue();
   });
   await launch(page, request, workspaceId, primaryId);
-  const timeline = page.locator(".minu-scroll.absolute");
+  const timeline = page.getByRole("tabpanel").locator(".minu-scroll.absolute");
   await expect(page.getByText("Primary history 40", { exact: true })).toBeVisible();
   await expectAtEnd(timeline);
-  await timeline.evaluate((element) => { element.scrollTop = 0; });
-  await page.getByRole("link", { name: /^alternate-collaboration/ }).first().click();
+  const alternate = page.getByRole("link", { name: /^alternate-collaboration/ }).first();
+  const primary = page.getByRole("link", { name: /^browser-collaboration/ }).first();
+  await alternate.click();
   await expect(page.getByRole("heading", { name: "alternate-collaboration" })).toBeVisible();
   await expectAtEnd(timeline);
-  await timeline.evaluate((element) => { element.scrollTop = 0; });
-  await page.getByRole("link", { name: /^browser-collaboration/ }).first().click();
+  await timeline.evaluate((element) => { element.scrollTop = 160; element.dispatchEvent(new Event("scroll")); });
+  await primary.click();
   await expect(page.getByRole("heading", { name: "browser-collaboration" })).toBeVisible();
   await expectAtEnd(timeline);
 
@@ -86,6 +87,12 @@ test("opens cold and cached Conversations at the end, including when metadata ar
   expect(gapAfterLayoutScroll).toBeLessThan(2);
   await expectAtEnd(timeline);
   await timeline.evaluate((element) => { element.scrollTop = 0; element.dispatchEvent(new Event("scroll")); });
+  await alternate.click();
+  await expect(page.getByRole("heading", { name: "alternate-collaboration" })).toBeVisible();
+  await expect.poll(() => timeline.evaluate(element => element.scrollTop)).toBe(160);
+  await primary.click();
+  await expect(page.getByRole("heading", { name: "browser-collaboration" })).toBeVisible();
+  await expect.poll(() => timeline.evaluate(element => element.scrollTop)).toBe(0);
   await peer(request, "Leave history in place");
   await expect(page.getByRole("button", { name: "1 new message" })).toBeVisible();
   expect(await timeline.evaluate((element) => element.scrollTop)).toBe(0);

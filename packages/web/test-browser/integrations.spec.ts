@@ -272,9 +272,9 @@ test("API keys: attribute MCP thread creation to an external agent without chang
   expect(createdThread.status()).toBe(200);
   const { threadId } = await createdThread.json();
   await page.goto(new URL(`/app/workspaces/${workspace.id}/conversations/${conversation.id}?threadId=${threadId}`, page.url()).href);
-  const panel = page.getByRole("dialog", { name: "Thread", exact: true });
+  const panel = page.getByRole("region", { name: "Thread", exact: true });
   await expect(panel.getByLabel("Thread creation")).toContainText("Started by Codex via MCP");
-  await expect(panel.getByRole("article", { name: "Thread root" })).toContainText("A topic opened through the API");
+  await expect(panel.getByRole("heading", { name: "A topic opened through the API", level: 1, exact: true })).toBeVisible();
   await expect(panel.getByLabel("Thread creation")).not.toContainText("Access authorized");
   await expect(panel.getByLabel("Thread creation").locator("summary")).toHaveCount(0);
   await panel.screenshot({ path: testInfo.outputPath("channels-mcp-attribution.png") });
