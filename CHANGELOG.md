@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.65
+
+See [Workspace tabs and hosted updates](docs/releases/v0.0.65.md).
+
+- Open conversations and threads in their own Workspace tabs. Use **Split view** to read two side by side, resize the panes, and switch tabs without losing drafts or reading positions.
+- Jump from a thread to its parent in one click. The tab menu lists recently used tabs first.
+- Run the hosted pilot with separate team accounts and dedicated storage. Compatible hosts can now install or stage the verified release package without compiling Crew on the server.
+
 ## 0.0.64
 
 See [Restore harness skill defaults](docs/releases/v0.0.64.md).
