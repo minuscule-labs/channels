@@ -10,10 +10,17 @@ const code = (value: string) => (error: unknown) => error instanceof TeamAccessE
 test("operator setup is proof-gated; real username/password sessions hide internal credentials", async t => {
   const f = await teamFixture(t);
   await assert.rejects(f.auth.setup({ ...ownerInput, proof: "wrong" }), code("forbidden"));
-  const expired = await f.auth.issueSetupProof(); f.advance(10 * 60_000 + 1);
-  await assert.rejects(f.auth.setup({ ...ownerInput, proof: expired.token }), code("forbidden"));
-  f.advance(-(10 * 60_000 + 1));
-  const owner = await f.bootstrap(), user = await f.privateStore.teamAuth.userByName("owner");
+  const legacy = await f.auth.issueSetupProof();
+  await f.privateStore.teamAuth.updateBootstrap({ proofExpiresAt: new Date(0).toISOString() });
+  await assert.rejects(f.auth.setup({ ...ownerInput, proof: legacy.token }), code("forbidden"));
+  const replaced = await f.auth.issueSetupProof(), current = await f.auth.issueSetupProof();
+  await assert.rejects(f.auth.setup({ ...ownerInput, proof: replaced.token }), code("forbidden"));
+  assert.equal((await f.privateStore.teamAuth.bootstrap())?.proofExpiresAt, null);
+  f.advance(365 * 24 * 60 * 60_000);
+  const owner = await f.auth.setup({ ...ownerInput, proof: current.token });
+  await assert.rejects(f.auth.setup({ ...ownerInput, proof: current.token }), code("forbidden"));
+  f.advance(-365 * 24 * 60 * 60_000);
+  const user = await f.privateStore.teamAuth.userByName("owner");
   assert.ok(user);
   await assert.rejects(f.auth.signIn({ email: user.email, password: ownerInput.password }), code("invalid-input"));
   const [credential] = await f.privateStore.teamAuth.credentials(user.id);

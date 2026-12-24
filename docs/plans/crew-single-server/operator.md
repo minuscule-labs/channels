@@ -36,7 +36,7 @@ Repeat `--agent reviewer=claude-code` or use `pi` only after installing/logging 
 
 The listener defaults to `127.0.0.1`. Use `--host` and `--port` to control the bind address and port. Choose the public URL before first launch because the hosted profile pins it. See [ways to connect](../crew-install-https/access.md) for a disposable loopback preview, a tunnel, native `--tls-cert` and `--tls-key` flags, or a reverse proxy. Use HTTPS for every remote browser.
 
-The CLI prints a short-lived first-owner setup link when setup is incomplete. Open it from the operator terminal, create the owner account and workspace, then use the normal Team login/invitation flow. Treat the setup link as a one-time access proof; do not paste startup logs containing it into shared conversations. Invitations are shareable links, with no email delivery dependency.
+The CLI prints a private first-owner setup link when setup is incomplete. It stays valid until used or replaced on restart. Open it from the operator terminal, create the owner account and workspace, then use the normal Team login/invitation flow. Keep startup logs containing the link private. Invitations are shareable links, with no email delivery dependency.
 
 ## Operation and restart
 

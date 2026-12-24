@@ -58,7 +58,7 @@ test("owner changes member roles and explicitly transfers ownership through real
   } finally { await context.close(); }
 });
 
-test("owner link is checked before signup and expires while naming a workspace", async ({ page, request }, info) => {
+test("owner link is checked before signup and works after leaving setup open for an hour", async ({ page, request }, info) => {
   const { setupUrl } = await (await request.get(fixture + "/setup")).json();
   const advance = async (milliseconds: number) => {
     expect((await request.post(fixture + "/advance", { data: { milliseconds } })).ok()).toBe(true);
@@ -67,29 +67,33 @@ test("owner link is checked before signup and expires while naming a workspace",
   page.on("request", req => {
     if (req.method() === "POST" && new URL(req.url()).pathname === "/team/api/setup") submissions++;
   });
-  await advance(8 * 60_000);
   await page.clock.install();
+  await page.goto("/team/setup#setup=" + "x".repeat(43));
+  await expect(page.getByRole("heading", { name: "This setup link is no longer valid" })).toBeVisible();
+  await expect(page.getByLabel("Email")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/team\/setup$/);
+  await advance(30 * 60_000);
   await page.route("**/team/api/setup/preview", route => route.abort(), { times: 1 });
   await page.goto(setupUrl);
   await expect(page.getByRole("alert")).toContainText("Couldn’t check");
   await expect(page.getByLabel("Password")).toHaveCount(0);
   await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("timer")).toHaveText(/Link expires in (?:2:00|1:5[0-9])/);
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.getByRole("timer")).toHaveCount(0);
   await fillAccount(page, "setup", "owner", "Team Owner", password);
   await page.getByLabel("Workspace name").fill("Hosted Testing");
-  await expect(page.getByRole("timer")).toBeVisible();
-  await page.screenshot({ path: info.outputPath("workspace-deadline.png") });
-  await advance(2 * 60_000);
-  await page.clock.fastForward(121_000);
-  await expect(page.getByRole("heading", { name: "Your setup link expired" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Create workspace" })).toHaveCount(0);
-  await page.screenshot({ path: info.outputPath("setup-expired.png") });
-  await page.goto(setupUrl);
-  await expect(page.getByRole("heading", { name: "This setup link is no longer valid" })).toBeVisible();
-  await expect(page.getByLabel("Email")).toHaveCount(0);
-  await expect(page).toHaveURL(/\/team\/setup$/);
+  await advance(60 * 60_000);
+  await page.clock.fastForward(60 * 60_000);
+  await expect(page.getByLabel("Workspace name")).toHaveValue("Hosted Testing");
+  await expect(page.getByRole("timer")).toHaveCount(0);
+  await expect(page.getByText(/expires in|10 minutes/i)).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("workspace-setup.png") });
   expect(submissions).toBe(0);
-  expect((await (await page.request.get("/team/api/status")).json()).setupRequired).toBe(true);
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await acknowledgeCode(page);
+  await expect(page.getByRole("heading", { name: "Welcome to Hosted Testing" })).toBeVisible();
+  expect(submissions).toBe(1);
+  expect((await (await page.request.get("/team/api/status")).json()).setupRequired).toBe(false);
 });
 
 test("owner setup, invitation link review, account switch, membership removal and logout use the real access server", async ({ page, browser, request }, info) => {

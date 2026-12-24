@@ -74,27 +74,30 @@ export class TeamAuth {
     });
   }
   /** Operator-only in-process operation. No network endpoint issues a setup proof. */
-  async issueSetupProof(): Promise<{ token: string; expiresAt: string }> {
-    const token = randomBytes(32).toString("base64url"), expiresAt = new Date(this.now() + 10 * 60_000).toISOString();
+  async issueSetupProof(): Promise<{ token: string }> {
+    const token = randomBytes(32).toString("base64url");
     await this.options.storage.transaction(async store => {
       if ((await store.bootstrap())?.complete) throw new TeamAccessError("conflict", 409, "Team setup is already complete.");
       await store.initializeBootstrap();
-      await store.updateBootstrap({ proofHash: proofHash(token), proofExpiresAt: expiresAt });
+      await store.updateBootstrap({ proofHash: proofHash(token), proofExpiresAt: null });
     });
-    return { token, expiresAt };
-  }
-  private setupTimeRemaining(bootstrap: Awaited<ReturnType<TeamAuthStorage["bootstrap"]>>, proof: string): number {
-    const remainingMs = bootstrap?.proofExpiresAt ? Date.parse(bootstrap.proofExpiresAt) - this.now() : 0;
-    if (!bootstrap || bootstrap.complete || !validProof(proof) || bootstrap.proofHash !== proofHash(proof)
-      || !Number.isFinite(remainingMs) || remainingMs <= 0) {
-      throw new TeamAccessError("forbidden", 403, "Setup link is invalid, expired or already used.");
-    }
-    return remainingMs;
+    return { token };
   }
 
-  /** Read-only hint for the wizard. Setup still checks the proof inside the write transaction. */
+  private async requireSetupProof(store: TeamAuthStorage, proof: string) {
+    const bootstrap = await store.bootstrap();
+    // Startup replaces legacy timed links. Never make a previously expired link valid again.
+    if (!bootstrap || bootstrap.complete || bootstrap.proofExpiresAt !== null ||
+        !validProof(proof) || bootstrap.proofHash !== proofHash(proof)) {
+      throw new TeamAccessError("forbidden", 403, "Setup link is invalid, replaced or already used.");
+    }
+    return bootstrap;
+  }
+
+  /** Read-only check. Setup validates the current link again inside the write transaction. */
   async previewSetup(proof: string): Promise<TeamSetupPreview> {
-    return { remainingMs: this.setupTimeRemaining(await this.options.storage.bootstrap(), proof) };
+    await this.requireSetupProof(this.options.storage, proof);
+    return { valid: true };
   }
 
   async ensureHuman(userId: string): Promise<void> {
@@ -136,15 +139,13 @@ export class TeamAuth {
     let userId: string, recoveryCode: string | undefined;
     try {
       userId = await this.options.storage.transaction(async store => {
-        const bootstrap = await store.bootstrap();
-        const check = () => this.setupTimeRemaining(bootstrap, input.proof);
-        check();
-        if (bootstrap!.userId) {
+        const bootstrap = await this.requireSetupProof(store, input.proof);
+        if (bootstrap.userId) {
           const { user } = await this.library(store).api.signInUsername({ body: { username: credentials.accountName, password: credentials.password } });
-          if (user.id !== bootstrap!.userId || (email !== undefined && email !== user.email) || workspaceName !== bootstrap!.workspaceName) throw new TeamAccessError("conflict", 409, "Continue setup with the original owner account and workspace name.");
-          check(); return user.id;
+          if (user.id !== bootstrap.userId || (email !== undefined && email !== user.email) || workspaceName !== bootstrap.workspaceName) throw new TeamAccessError("conflict", 409, "Continue setup with the original owner account and workspace name.");
+          return user.id;
         }
-        const userId = await this.createAccount(store, { ...credentials, email, displayName }, "operator-setup"); check();
+        const userId = await this.createAccount(store, { ...credentials, email, displayName }, "operator-setup");
         if (input.requestRecoveryCode === true) recoveryCode = await this.replaceRecoveryCode(store, userId);
         await store.updateBootstrap({ userId, workspaceId: createResourceId("workspace"), workspaceName, admittedAt: new Date(this.now()).toISOString() });
         return userId;
@@ -153,7 +154,7 @@ export class TeamAuth {
     await this.ensureHuman(userId!);
     const bootstrap = (await this.options.storage.bootstrap())!, account = (await this.options.storage.accounts.getAccount(TEAM_AUTH_PROVIDER, userId!))!;
     const timestamp = bootstrap.admittedAt!;
-    const request: TeamJoinRequest = { id: `bootstrap:${(await this.options.storage.accounts.getServiceIdentity()).serviceId}`, expiresAt: bootstrap.proofExpiresAt!,
+    const request: TeamJoinRequest = { id: `bootstrap:${(await this.options.storage.accounts.getServiceIdentity()).serviceId}`,
       bootstrapWorkspace: { id: bootstrap.workspaceId!, slug: `team-${bootstrap.workspaceId!.slice(-16)}`, name: bootstrap.workspaceName!, status: "active", createdAt: timestamp, updatedAt: timestamp },
       member: { workspaceId: bootstrap.workspaceId!, identityId: account.identityId, mentionHandle: teamHandle(account.identityId), accessRole: "owner", status: "active", joinedAt: timestamp, updatedAt: timestamp } };
     const joined = await this.options.publicStorage.commitTeamJoin(request);

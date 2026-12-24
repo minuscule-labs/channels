@@ -14,7 +14,7 @@ export interface TeamCredentials { accountName: string; password: string }
 export type TeamSignInInput = TeamCredentials | { email: string; password: string };
 /** Older setup clients omit email and continue to use username sign-in. */
 export interface TeamAccountInput extends TeamCredentials { email?: string; displayName: string; requestRecoveryCode?: boolean }
-export interface TeamSetupPreview { remainingMs: number }
+export interface TeamSetupPreview { valid: true }
 export interface TeamSetupInput extends TeamAccountInput { proof: string; workspaceName: string }
 export interface TeamRegisterInput extends TeamAccountInput { token: string }
 export interface TeamSignInResult { session: TeamSession }

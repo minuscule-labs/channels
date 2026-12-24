@@ -109,7 +109,7 @@ Run the [end-to-end checks](access.md#verify-access) through the intended browse
 
 ## First owner, teammates and recovery
 
-The existing hosted CLI prints its short-lived first-owner setup link into the root-private application log. In the private operator session:
+The hosted CLI prints the first-owner setup link in the root-private application log. It stays valid until used or replaced on restart. Read the newest link in a private operator session.
 
 ```sh
 sudo tail -n 30 /var/log/minucrew/private.log
