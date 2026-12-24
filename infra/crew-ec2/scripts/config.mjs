@@ -15,7 +15,10 @@ export function validateConfig(value) {
   if (!/^\d{12}$/.test(value.accountId)) throw new Error("Set the expected 12-digit AWS account ID");
   if (!/^[a-z]{2}(?:-[a-z]+)+-\d$/.test(value.region) || !new RegExp(`^${value.region}[a-z]$`).test(value.availabilityZone)) throw new Error("Region and availability zone must match");
   if (!/^ami-[a-f0-9]{17}$/.test(value.amiId)) throw new Error("Use an explicit regional Ubuntu AMI ID");
-  if (!/^(?:t3|t3a|m6i|m6a|m7i|m7a)\.(?:large|xlarge|2xlarge)$/.test(value.instanceType)) throw new Error("Select a supported x86-64 instance size");
+  const pilotSize = value.instanceType === "t3a.small" || value.instanceType === "t3a.medium";
+  if (!pilotSize && !/^(?:t3|t3a|m6i|m6a|m7i|m7a)\.(?:large|xlarge|2xlarge)$/.test(value.instanceType)) {
+    throw new Error("Select a supported x86-64 instance size");
+  }
   if (!Number.isSafeInteger(value.dataVolumeGiB) || value.dataVolumeGiB < 30 || value.dataVolumeGiB > 2048) throw new Error("Data volume must be 30–2048 GiB");
   return Object.freeze({ ...value });
 }

@@ -23,7 +23,7 @@ The resource tests use Pulumi mocks and reject cloud lookups. Disk tests execute
 
 ## Before any AWS command
 
-Choose the intended AWS profile/account, region, availability zone and budget. Copy `config.example.json` to ignored `config.local.json`, set the exact expected 12-digit account ID, and choose a **specific Canonical Ubuntu 24.04 x86-64 AMI** in that region. Verify its owner, image state, Nitro/NVMe support and installed SSM Agent. The AMI ID regex is input validation, not proof that the selected image is safe or compatible. There is no automatic latest-image lookup or automatic OS-image replacement.
+Choose the intended AWS profile/account, region, availability zone and [budget](#cost-inputs). For a new installation, copy the chosen example to ignored `config.local.json`, set the exact expected 12-digit account ID, and choose a **specific Canonical Ubuntu 24.04 x86-64 AMI** in that region. Verify its owner, image state, Nitro/NVMe support and installed SSM Agent. The AMI ID regex is input validation, not proof that the selected image is safe or compatible. There is no automatic latest-image lookup or automatic OS-image replacement.
 
 SSM is the only configured administration path; there is no inbound SSH rule or key. Bootstrap enables an already-installed supported SSM Agent unit and fails if none exists. Confirm the selected image can register with SSM and has the requisite package-repository/network access before accepting a host.
 
@@ -46,11 +46,28 @@ Do not run these cloud commands merely to validate source. No account, profile o
 
 ## Cost inputs
 
-The initial example uses one `t3a.xlarge` (4 vCPU, 16 GiB), 30 GiB encrypted gp3 root disk, 100 GiB encrypted gp3 data disk, one public IPv4 and one versioned backup bucket. There is no NAT gateway, load balancer, managed database or CloudWatch collector in MC30.
+For a **new private pilot** with a $20–25 monthly target, preview the smaller example offline from `infra/crew-ec2`. Running `pnpm preview:local` without a filename still uses the larger `config.example.json`.
 
-As a planning illustration using published US East rates, 730 hours at $0.1504/hour is about $109.79 for the instance. At $0.08/GiB-month, the 130 GiB of gp3 disks adds about $10.40; IPv4 at $0.005/hour adds about $3.65: approximately **$124/month**, before S3, transfer, snapshots, tax or other services. A `t3a.large` (2 vCPU, 8 GiB) at $0.0752/hour produces approximately **$69/month** with those disks/IP. These are examples, not a selected-region quote or a price guarantee. Recheck the [EC2](https://aws.amazon.com/ec2/instance-types/t3/), [EBS](https://aws.amazon.com/ebs/pricing/) and [IPv4](https://aws.amazon.com/vpc/pricing/) rates in the actual estimate.
+```sh
+pnpm preview:local config.budget.example.json
+```
 
-T3 instances use **standard** CPU credits here. That avoids unlimited-mode CPU-credit surcharges, but sustained builds may throttle when credits run out. M-family options are accepted for a later explicitly reviewed capacity decision.
+Both examples close inbound ports, keep one public IPv4 address and use an encrypted 30 GiB gp3 root disk plus a separate retained, encrypted gp3 data disk. Check the [EC2 Linux on-demand rates](https://aws.amazon.com/ec2/instance-types/t3/), [gp3 storage](https://aws.amazon.com/ebs/pricing/) and [public IPv4](https://aws.amazon.com/vpc/pricing/) before deploying. These estimates use 730 hours in `us-east-1`, $0.08 per GiB-month for both disks and $0.005 per hour for the address.
+
+| Configuration | RAM | Data disk | EC2 per hour | Monthly base |
+| --- | ---: | ---: | ---: | ---: |
+| `config.budget.example.json` · `t3a.small` | 2 GiB | 30 GiB | $0.0188 | $22.17 |
+| Same disks with explicit `t3a.medium` | 4 GiB | 30 GiB | $0.0376 | $35.90 |
+| `t3a.large` with the original disks | 8 GiB | 100 GiB | $0.0752 | $68.95 |
+| `config.example.json` · `t3a.xlarge` | 16 GiB | 100 GiB | $0.1504 | $123.84 |
+
+The estimate excludes S3 versions and requests, snapshots, transfer, taxes and model usage. No spending limit is enforced. Standard CPU credits can throttle sustained builds. Review retained storage separately. [EBS volumes cannot shrink in place](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-modify-volume.html), so keep the actual disk size in existing configurations.
+
+### Check a coding workload
+
+The installer compiles Crew and Runtime on the host. Agent tools can also run compilers, tests and browsers alongside the service. On a 2 GiB trial, start with one active coding task, keep full builds in CI and avoid overlapping upgrades with agent work. Crew does not enforce this concurrency limit.
+
+Before admitting teammates, measure a clean installation and an upgrade, then run a representative edit and focused test with two signed-in users. Check host memory, disk space, CPU credits, service responsiveness and any out-of-memory kills. Include project builds or browser tests if agents will run them. Verify that suspending a session releases its worker and that it can resume. If these checks fail, move the heavy work elsewhere or review a larger size and its cost before making changes.
 
 ## Host and first data-volume setup
 

@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as pulumi from "@pulumi/pulumi";
+import { loadConfig, validateConfig } from "../scripts/config.mjs";
 
-test("the private foundation graph retains state, closes inbound ports and waits for boot dependencies", async () => {
+for (const example of ["config.example.json", "config.budget.example.json"]) {
+  test(`${example} provisions the requested capacity, retains state and closes inbound ports`, async () => {
+    await verifyPrivateFoundation(loadConfig(new URL(`../${example}`, import.meta.url)));
+  });
+}
+
+test("an explicit t3a.medium keeps the budget example's disks and private network", async () => {
+  const budget = loadConfig(new URL("../config.budget.example.json", import.meta.url));
+  await verifyPrivateFoundation(validateConfig({ ...budget, instanceType: "t3a.medium" }));
+});
+
+async function verifyPrivateFoundation(config) {
   const resources = [], options = new Map();
   pulumi.runtime.setMocks({
     newResource(args) {
@@ -16,7 +28,7 @@ test("the private foundation graph retains state, closes inbound ports and waits
   await pulumi.runtime.runInPulumiStack(async () => {
     pulumi.runtime.registerStackTransformation(args => { options.set(args.name, args.opts); return undefined; });
     const { createCrewInfrastructure } = await import("../infrastructure.ts");
-    outputs = createCrewInfrastructure({ webAccess: "private", accountId: "123456789012", region: "us-east-1", availabilityZone: "us-east-1a", amiId: "ami-0123456789abcdef0", instanceType: "t3a.xlarge", dataVolumeGiB: 100 }, "foundation");
+    outputs = createCrewInfrastructure({ ...config, accountId: "123456789012", amiId: "ami-0123456789abcdef0" }, "foundation");
     await pulumi.output(outputs).promise();
   });
   const byName = name => { const result = resources.find(resource => resource.name === name); assert.ok(result, name); return result.inputs; };
@@ -24,6 +36,9 @@ test("the private foundation graph retains state, closes inbound ports and waits
     "aws:ec2/vpc:Vpc", "aws:ec2/internetGateway:InternetGateway", "aws:ec2/subnet:Subnet", "aws:ec2/routeTable:RouteTable", "aws:ec2/routeTableAssociation:RouteTableAssociation", "aws:ec2/securityGroup:SecurityGroup", "aws:ebs/volume:Volume", "aws:s3/bucket:Bucket", "aws:s3/bucketPublicAccessBlock:BucketPublicAccessBlock", "aws:s3/bucketVersioning:BucketVersioning", "aws:s3/bucketServerSideEncryptionConfiguration:BucketServerSideEncryptionConfiguration", "aws:s3/bucketPolicy:BucketPolicy", "aws:iam/role:Role", "aws:iam/rolePolicyAttachment:RolePolicyAttachment", "aws:iam/instanceProfile:InstanceProfile", "aws:ec2/instance:Instance", "aws:ec2/volumeAttachment:VolumeAttachment", "aws:ec2/eip:Eip",
   ].sort());
   const instance = byName("CrewServer");
+  assert.equal(instance.instanceType, config.instanceType);
+  assert.equal(instance.rootBlockDevice.volumeSize, 30);
+  assert.equal(instance.rootBlockDevice.volumeType, "gp3");
   assert.equal(instance.ami, "ami-0123456789abcdef0");
   assert.equal(instance.disableApiTermination, true);
   assert.equal(instance.metadataOptions.httpTokens, "required");
@@ -37,7 +52,7 @@ test("the private foundation graph retains state, closes inbound ports and waits
   assert.ok(dependencies.some(urn => urn.endsWith("::CrewSsmAccess")));
   assert.equal(options.get("CrewServer").protect, true);
   const data = byName("CrewData");
-  assert.equal(data.encrypted, true); assert.equal(data.type, "gp3"); assert.equal(data.size, 100);
+  assert.equal(data.encrypted, true); assert.equal(data.type, "gp3"); assert.equal(data.size, config.dataVolumeGiB);
   assert.equal(data.availabilityZone, byName("CrewSubnet").availabilityZone);
   for (const name of ["CrewData", "CrewBackups", "CrewBackupsPrivate", "CrewBackupVersions", "CrewBackupEncryption", "CrewBackupTransport"]) {
     assert.equal(options.get(name).protect, true, name);
@@ -55,4 +70,4 @@ test("the private foundation graph retains state, closes inbound ports and waits
   const trust = JSON.parse(byName("CrewInstanceRole").assumeRolePolicy);
   assert.deepEqual(trust.Statement[0].Principal, { Service: "ec2.amazonaws.com" });
   assert.deepEqual(byName("CrewIngress").ingress, []);
-});
+}
