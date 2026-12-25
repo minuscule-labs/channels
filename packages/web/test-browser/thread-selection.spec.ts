@@ -5,6 +5,8 @@ import { expect, test, type APIRequestContext, type APIResponse, type Page } fro
 const api = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
 const panel = (page: Page) => page.getByRole("region", { name: "Thread", exact: true });
+const rootActions = (page: Page, channel: ConversationMetadata) => page.getByRole("tabpanel", { name: channel.name, exact: true })
+  .getByRole("button", { name: "Open actions for message 1", exact: true });
 
 async function json<T>(response: Promise<APIResponse>): Promise<T> {
   const result = await response;
@@ -43,7 +45,7 @@ async function setup(request: APIRequestContext, page: Page) {
       await expect(page.getByRole("heading", { name: `${channel.name}`, exact: true })).toBeVisible();
     },
     async open(channel: ConversationMetadata) {
-      await page.getByRole("button", { name: "Open actions for message 1", exact: true }).click();
+      await rootActions(page, channel).click();
       await page.getByRole("menuitem", { name: /^(Start|Open) thread$/ }).click();
       await expect(panel(page).getByRole("heading", { name: `ROOT_${channel.name}`, level: 1, exact: true })).toBeVisible();
       const { threads } = await json<{ threads: ConversationThread[] }>(request.get(`${api}/conversations/${channel.id}/threads`));
@@ -63,6 +65,8 @@ test("sidebar selects each conversation, preserving independent thread tabs and 
   await panel(page).getByRole("combobox", { name: "Thread reply", exact: true }).fill("REMEMBERED_A_DRAFT");
   await f.navigate(f.b);
   await expect(panel(page)).toHaveCount(0);
+  await expect(rootActions(page, f.a)).toBeVisible();
+  await expect(rootActions(page, f.b)).toBeVisible();
   await f.open(f.b);
   await f.navigate(f.a);
   await expect(tab(f.a.name)).toHaveAttribute("aria-selected", "true");
@@ -73,11 +77,14 @@ test("sidebar selects each conversation, preserving independent thread tabs and 
   await expect(panel(page).getByRole("heading", { name: "ROOT_thread-memory-a", level: 1, exact: true })).toBeVisible();
   await expect(panel(page).getByRole("combobox", { name: "Thread reply", exact: true })).toHaveValue("REMEMBERED_A_DRAFT");
   await panel(page).getByRole("button", { name: "Close thread", exact: true }).click();
-  await expect(panel(page)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Open actions for message 1", exact: true })).toBeFocused();
   await expect(tab("ROOT_thread-memory-a")).toHaveCount(0);
-  await tab("ROOT_thread-memory-b").click();
+  // Closing the selected thread restores the most recently used tab in its pane.
+  await expect(tab("ROOT_thread-memory-b")).toBeFocused();
+  await expect(panel(page).getByRole("heading", { name: "ROOT_thread-memory-b", exact: true })).toBeVisible();
   await panel(page).getByRole("combobox", { name: "Thread reply" }).press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await expect(rootActions(page, f.b)).toBeFocused();
+  await expect(tab(f.a.name)).toHaveAttribute("aria-selected", "true");
   await expect(tab(f.b.name)).toHaveAttribute("aria-selected", "true");
   await page.reload();
   await expect(page.getByRole("tab")).toHaveCount(2);

@@ -158,7 +158,9 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   }, [work]);
 
   const ready = validRoute && Boolean(target);
-  const grouped = available && ready && Boolean(work.split);
+  // Resolving a thread link can temporarily hide panel content. Keep the tab
+  // strips mounted so a right-pane selection retains keyboard focus.
+  const grouped = available && Boolean(work.split);
   const split = grouped && !work.zoomed ? work.split : undefined;
   const visible = (id: string) => ready && (split ? split.includes(id) : work.activeId === id);
   const active = work.tabs.find(tab => tab.id === work.activeId);
@@ -321,7 +323,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   }
   const unavailable = validRoute && linkedId && !linked && (direct.data?.thread || (threads.isSuccess && !threads.isFetching));
   return <main className="work-pane" aria-label="Conversation work pane">
-    <ConversationSplit storageKey={conversationSplitKey(workspaceId, identityId)} enabled={Boolean(split)} onAvailable={setAvailable}>
+    <ConversationSplit storageKey={conversationSplitKey(workspaceId, identityId)} enabled={ready && Boolean(split)} onAvailable={setAvailable}>
       <header ref={setWorkspaceHeader} className="work-tabs-header pane-header">
         {sides.map(side => {
           const current = split ? work.tabs.find(tab => tab.id === split[side]) : active;
