@@ -1,9 +1,18 @@
 import {expect,test,type Page} from "@playwright/test";
 import type {TeamSession} from "@minu/channels-control/team-access-contracts";
 import {toPublicBrowserPath} from "@minu/channels-core/browser-urls";
+import {showParticipants} from "../test-browser/participant-menu";
 const fixture=`http://127.0.0.1:${process.env.MINU_TEST_HOSTED_FIXTURE_PORT??59543}`,password="Hosted browser password 123!";
 const headers=(session:TeamSession)=>({"x-minu-team-account":session.principal.accountId,"x-minu-team-service":session.principal.serviceId});
 async function credentials(page:Page,name:string,display?:string){if(display)await page.getByLabel("Display name",{exact:true}).fill(display);await page.getByLabel("Account name",{exact:true}).fill(name);await page.getByLabel("Password",{exact:true}).fill(password);}
+async function openBuilderActions(page:Page){
+  const roster=await showParticipants(page);
+  // The restored split can include a second Builder session in the thread.
+  const conversation=roster.getByRole("complementary",{name:"Conversation participants, Shared engineering",exact:true});
+  await conversation.getByRole("button",{name:"Open actions for Builder",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Agent",exact:true}).press("ArrowRight");
+  return roster;
+}
 test("real account rich app creates shared work, starts configured agent, streams teammate results and clears scope on logout",async({page,browser,request},info)=>{
   const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
   const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await credentials(page,"owner","Owner");await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create team",exact:true}).click();
@@ -23,7 +32,11 @@ test("real account rich app creates shared work, starts configured agent, stream
     const conversationUrl=page.url();const conversations=(await(await page.request.get(`/api/crew/workspaces/${workspace.id}/conversations`,{headers:headers(owner)})).json()).conversations,conversation=conversations.find((item:{name:string})=>item.name==="Shared engineering");
     await teammate.getByRole("link",{name:"Open Conversations",exact:true}).click();await teammate.goto(conversationUrl);await expect(teammate.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();
     // A regular member starts the configured agent through the existing receipt controls.
-    await teammate.getByRole("button",{name:"Open actions for Builder",exact:true}).last().click();await teammate.getByRole("menuitem",{name:"Agent",exact:true}).hover();await expect(teammate.getByRole("menuitem",{name:"Fresh session",exact:true})).toHaveCount(0);await teammate.getByRole("menuitem",{name:"Start agent",exact:true}).click();
+    const memberRoster=await openBuilderActions(teammate);
+    await expect(teammate.getByRole("menuitem",{name:"Start agent",exact:true})).toBeVisible();
+    await expect(teammate.getByRole("menuitem",{name:"Fresh session",exact:true})).toHaveCount(0);
+    await teammate.getByRole("menuitem",{name:"Start agent",exact:true}).click();
+    await memberRoster.getByRole("button",{name:"Close participants",exact:true}).click();
     await expect.poll(async()=> (await(await request.get(`${fixture}/metrics`)).json()).starts).toBe(1);
     await teammate.getByLabel("Choose images",{exact:true}).setInputFiles({name:"shared.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")});
     await expect(teammate.getByLabel("Uploading shared.png",{exact:true})).toHaveCount(0);
@@ -91,7 +104,9 @@ test("real account rich app creates shared work, starts configured agent, stream
     // Explicit availability plus the normal UI Start creates a fresh session; historical work stays historical.
     expect((await page.request.post(`${restoredCatalogPath}/${restoredCatalog[0].configId}/availability`,{headers:{origin:new URL(conversationUrl).origin,...headers(owner)},data:{expectedRevision:restoredCatalog[0].revision,enabled:true}})).status()).toBe(200);
     await page.reload();await expect(page.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();
-    await page.getByRole("button",{name:"Open actions for Builder",exact:true}).last().click();await page.getByRole("menuitem",{name:"Agent",exact:true}).hover();await page.getByRole("menuitem",{name:"Start agent",exact:true}).click();
+    const ownerRoster=await openBuilderActions(page);
+    await page.getByRole("menuitem",{name:"Start agent",exact:true}).click();
+    await ownerRoster.getByRole("button",{name:"Close participants",exact:true}).click();
     await expect.poll(async()=> (await(await request.get(`${fixture}/metrics`)).json()).starts).toBe(2);
     expect((await(await request.get(`${fixture}/metrics`)).json()).dispatches).toBe(1);
     const freshComposer=page.getByRole("combobox",{name:"Conversation message",exact:true}).last();await freshComposer.fill("@agent_builder continue with fresh restored work");await freshComposer.press("Enter");

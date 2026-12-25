@@ -278,7 +278,7 @@ test("API keys: attribute MCP thread creation to an external agent without chang
   await expect(panel.getByLabel("Thread creation")).not.toContainText("Access authorized");
   await expect(panel.getByLabel("Thread creation").locator("summary")).toHaveCount(0);
   await panel.screenshot({ path: testInfo.outputPath("channels-mcp-attribution.png") });
-  await panel.getByRole("button", { name: "Show participants", exact: true }).click();
+  await page.getByRole("button", { name: "Show participants", exact: true }).click();
   const participantsPanel = page.getByRole("dialog", { name: "Participants", exact: true });
   await participantsPanel.locator("summary").filter({ hasText: "Thread origin" }).click();
   await expect(participantsPanel).toContainText("Access authorized by David Kennedy");

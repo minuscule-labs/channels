@@ -1,5 +1,4 @@
 import {hostedPage} from "../lib/hosted-scope";
-import {optionalLocalStorage as localStorage} from "../lib/browser-storage";
 import { ThreadCreationDetails } from "./thread-creation-info";
 import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
 import { agentProfileLabel } from "../lib/agent-profile";
@@ -10,8 +9,8 @@ import type {
   LocalSessionContextMode,
 } from "@minu/channels-control/contracts";
 import type { ConversationMessage, Participant } from "@minu/channels-core/types";
-import { AlertCircle, CheckCircle, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, EllipsisVertical, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { AlertCircle, ChevronDown, ChevronUp, Hash, MessageSquare, EllipsisVertical, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { activityLabel, elapsedLabel, runtimeStateLabel, runtimeStatusTone } from "../lib/participant-status";
 import { participantDiagnosticsHref, participantLabel } from "../lib/participants";
 import { pendingAgentInspection, type AgentDiagnosticsSnapshot, type PendingAgentActions } from "../lib/agent-diagnostics";
@@ -22,7 +21,7 @@ import type { AgentSessionAction } from "../lib/agent-diagnostics";
 import { ParticipantActionsMenu } from "./participant-actions-menu";
 import { ParticipantSessionActionsMenu } from "./participant-session-actions-menu";
 import { ParticipantDetailsDialog } from "./participant-details-dialog";
-import { DrawerCloseButton } from "./ui/drawer";
+import { ErrorNotice } from "./ui/error-notice";
 import type { DiagnosticBrowserScope } from "../lib/operation-diagnostics";
 
 function bulkReasonLabel(reason: LocalBulkAgentLifecycleResult["reason"]): string | undefined {
@@ -39,6 +38,17 @@ function bulkReasonLabel(reason: LocalBulkAgentLifecycleResult["reason"]): strin
   }
 }
 
+export function ParticipantAvatar({ participant, children }: { participant: Participant; children?: React.ReactNode }) {
+  const name = participant.displayName?.trim() || participant.handle || "?";
+  const letters = Array.from(name);
+  const initial = letters[0]!.toUpperCase();
+  // Keep the tint independent of roster order and of the agent's live status.
+  const hue = letters.reduce((value, letter) => (value * 33 + letter.codePointAt(0)!) % 360, 0);
+  return <span data-participant-avatar className="participant-avatar" style={{ "--tint": `oklch(60% 0.13 ${hue})` } as CSSProperties}>
+    <span aria-hidden="true">{initial}</span>{children}
+  </span>;
+}
+
 export function MemberRoster({
   participants,
   agentProfiles,
@@ -48,7 +58,8 @@ export function MemberRoster({
   localAgents,
   localStatus = "loading",
   showDiagnostics = false,
-  drawer = false,
+  scope,
+  sessionsOnly,
   readOnly = false,
   onStartAgent,
   onReconnectAgent,
@@ -91,7 +102,8 @@ export function MemberRoster({
   showDiagnostics?: boolean;
   diagnosticScope?: DiagnosticBrowserScope;
   onViewMessage?(sequence: number): void;
-  drawer?: boolean;
+  scope?: { title: string; parentId?: string };
+  sessionsOnly?: boolean;
   readOnly?: boolean;
   onStartAgent?(identityId: string, contextMode: LocalSessionContextMode): void | Promise<unknown>;
   onReconnectAgent?(identityId: string): void | Promise<unknown>;
@@ -123,21 +135,11 @@ export function MemberRoster({
   bulkActionError?: string;
 }) {
   const bulkResultsId = useId();
-  const [minimized, setMinimized] = useState(() => {
-    if (drawer) return false;
-    try { return localStorage.getItem("minu-channels:participants-minimized") === "true"; }
-    catch { return false; }
-  });
-  const setRosterMinimized = (value: boolean) => {
-    setMinimized(value);
-    try { localStorage.setItem("minu-channels:participants-minimized", String(value)); }
-    catch { /* Keep the toggle usable when storage is unavailable. */ }
-  };
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>();
   const detailsTrigger = useRef<HTMLElement | null>(null);
   const detailsFallbackTrigger = useRef<HTMLElement | null>(null);
-  const visibleParticipants = participants.filter(({ id }) => id !== currentHumanIdentityId);
+  const visibleParticipants = sessionsOnly ? participants.filter(p => p.type !== "human") : participants;
   const selectedParticipant = visibleParticipants.find(({ id }) => id === selectedParticipantId);
   const openDetails = (identityId: string, trigger: HTMLElement | null) => {
     detailsTrigger.current = trigger;
@@ -164,7 +166,7 @@ export function MemberRoster({
   const sessionTargets = bulkSessionTargets(participants, localAgents, localStatus === "available");
   const startEligible = agentValues.filter(({ state }) => state === "unbound" || state === "stopped").length;
   const stopEligible = agentValues.filter(({ state }) => state === "idle" || state === "sleeping" || state === "running" || state === "disconnected" || state === "offline").length;
-  const participantActionsMenu = !readOnly && (onStartAllAgents || onStopAllAgents || onReplaceAllAgents || onFreshAllAgents) ? (
+  const participantActionsMenu = !readOnly && visibleParticipants.some(p => p.type !== "human") && (onStartAllAgents || onStopAllAgents || onReplaceAllAgents || onFreshAllAgents) ? (
     <ParticipantActionsMenu
       startEligible={startEligible}
       stopEligible={stopEligible}
@@ -186,41 +188,26 @@ export function MemberRoster({
     const interval = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(interval);
   }, [hasActivity, hasPendingAction]);
+  if (sessionsOnly && !visibleParticipants.length && threadCreation?.source !== "api") return null;
   return (
-    <aside aria-label="Participants sidebar" data-minimized={minimized} className={`flex h-full min-h-0 shrink-0 flex-col border-l border-[var(--border)] bg-[var(--panel)] ${drawer ? "w-full" : minimized ? "w-16" : "w-72"}`}>
-      <div className={`pane-header flex items-center justify-between gap-2 border-b border-[var(--border)] ${minimized ? "justify-center px-2" : "px-4"}`}>
-        <div className={minimized ? "sr-only" : "min-w-0"}>
-          <h2 className="text-sm font-semibold">Participants</h2>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {!minimized ? participantActionsMenu : null}
-          {drawer ? <DrawerCloseButton label="Close participants" /> : (
-            <button type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label={minimized ? "Expand participants" : "Minimize participants"} title={minimized ? "Expand participants" : "Minimize participants"} aria-expanded={!minimized} onClick={() => setRosterMinimized(!minimized)}>
-              {minimized ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-            </button>
-          )}
-        </div>
+    <aside aria-label={scope ? `${scope.parentId ? "Thread" : "Conversation"} participants, ${scope.title}` : "People"}>
+      <div className="flex min-h-10 items-center justify-between gap-2 px-4">
+        <h3 className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
+          {!scope ? "People" : scope.parentId ? <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> : <Hash aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+          {scope ? <span className="truncate" title={scope.title}>{scope.title}</span> : null}
+        </h3>
+        {participantActionsMenu}
       </div>
       {localStatus === "unavailable" ? (
-        <div className={minimized ? "sr-only" : "shrink-0 border-b border-[var(--border)] px-4 py-2 text-[10px] text-[var(--warning)]"} role="status">
+        <div className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--warning)]" role="status">
           <p>{diagnosticsSnapshot?.receivedAt ? "Runtime status refresh failed" : "Runtime status unavailable"}</p>
           {diagnosticsSnapshot?.refreshError ? <p className="mt-1">{diagnosticsSnapshot.refreshError}</p> : null}
         </div>
       ) : null}
-      {minimized && participantActionsMenu ? (
-        <div className="flex shrink-0 justify-center border-b border-[var(--border)] p-1">
-          {participantActionsMenu}
-        </div>
+      {bulkActionError && onDismissBulkError ? (
+        <ErrorNotice className="px-4 py-2" dismissLabel="Dismiss bulk action error" onDismiss={onDismissBulkError}>{bulkActionError}</ErrorNotice>
       ) : null}
-      {bulkResults && minimized ? (
-        <button type="button" className="icon-button mx-auto my-2 inline-flex" aria-label="Show bulk results" title="Bulk action complete" onClick={() => {
-          setRosterMinimized(false);
-          if (!bulkResultsExpanded) onToggleBulkResults?.();
-        }}>
-          {bulkResults.some(result => result.outcome === "failed" && bulkRetryActions?.get(result.identityId)?.state !== "succeeded") ? <AlertCircle className="h-4 w-4 text-[var(--danger)]" /> : <CheckCircle className="h-4 w-4 text-[var(--success)]" />}
-        </button>
-      ) : null}
-      {bulkResults && !minimized ? (
+      {bulkResults ? (
         <div role="status" className="border-b border-[var(--border)] px-4 py-2 text-[11px] text-[var(--muted)]">
           <div className="flex items-center justify-between gap-2">
             <p className="font-medium text-[var(--text)]">Bulk action complete{bulkResultAction ? ` · ${bulkActionLabel(bulkResultAction)}` : ""}</p>
@@ -271,10 +258,11 @@ export function MemberRoster({
           </ul>
         </div>
       ) : null}
-      <ul className={`minu-scroll min-h-0 flex-1 space-y-1 overflow-y-auto ${minimized ? "p-2" : "p-3"}`}>
+      <ul className="space-y-0.5 px-2 pb-2">
         {visibleParticipants.map((participant) => {
           const localAgent = localAgents?.get(participant.id);
           const label = participantLabel(participant, participant.id);
+          const profile = agentProfiles?.get(participant.id);
           const phase = activityLabel(localAgent);
           const pendingInspection = pendingAgentInspection(participant.id, pendingActions);
           const status = participant.type === "agent"
@@ -286,25 +274,31 @@ export function MemberRoster({
           const actionError = actionErrorFor(participant.id);
           const actionUnconfirmed = participantActionErrors?.get(participant.id)?.unconfirmed ?? Boolean(actionError);
           const dot = <span role="img" aria-label={`${label}: ${status}`} title={status} className="participant-status-dot absolute -bottom-0.5 -right-0.5 ring-2 ring-[var(--panel)]" data-tone={tone} />;
-          const avatar = <span data-participant-avatar className="avatar relative h-8 w-8 shrink-0">
-            <span aria-hidden="true">{(participant.displayName ?? participant.handle ?? "?").slice(0, 1).toUpperCase()}</span>{dot}
-          </span>;
+          const avatar = <ParticipantAvatar participant={participant}>
+            {participant.type === "agent" || participant.status === "disabled" ? dot : null}
+          </ParticipantAvatar>;
+          if (participant.id === currentHumanIdentityId) return (
+            <li key={participant.id} className="flex items-center gap-2 px-2 py-1">
+              {avatar}
+              <span className="min-w-0 truncate text-[13px] font-medium">{label}</span>
+              <span className="text-xs text-[var(--muted)]">You</span>
+            </li>
+          );
           return (
-            <li key={participant.id} data-participant-id={participant.id} className={`relative rounded-lg border border-transparent py-2 hover:border-[var(--border)] hover:bg-[var(--hover)] ${minimized ? "flex justify-center px-0" : "px-2"}`}>
-              <div className={`relative ${minimized ? "h-8 w-8" : "min-w-0"}`}>
-                {renderMenu(<button type="button" className={minimized ? "avatar relative" : "flex h-8 w-full min-w-0 items-center gap-2 text-left"} aria-label={`Open actions for ${label}`} title={`${label} · ${status.replace(/^Runtime: /, "")}${phase ? ` · ${phase}` : ""}${pendingInspection ? ` · Pending: ${pendingInspection.label}` : ""}`}>
+            <li key={participant.id} data-participant-id={participant.id} className="relative rounded-lg px-2 py-1 hover:bg-[var(--hover)]">
+              <div className="relative min-w-0">
+                {renderMenu(<button type="button" className="flex min-h-8 w-full min-w-0 items-center gap-2 text-left" aria-label={`Open actions for ${label}`} title={`${label} · ${status.replace(/^Runtime: /, "")}${phase ? ` · ${phase}` : ""}${pendingInspection ? ` · Pending: ${pendingInspection.label}` : ""}`}>
                   {avatar}
-                  {!minimized ? <><span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span><EllipsisVertical aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--muted)]" /></> : null}
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label}</span>
+                  {participant.type === "agent" ? <span className="max-w-[48%] text-right text-xs text-[var(--muted)]" aria-live="polite">{status.replace(/^Runtime: /, "")}</span> : null}
+                  <EllipsisVertical aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--muted)]" />
                 </button>)}
               </div>
-              {!minimized && showDiagnostics && (participant.type === "agent" || participant.type === "service") ? <p className="mt-1 break-words pl-10 text-[11px] text-[var(--muted)]" title={agentProfileLabel(agentProfiles?.get(participant.id))}>{agentProfileLabel(agentProfiles?.get(participant.id))}</p> : null}
-              {!minimized && localAgent && (localAgent.state === "sleeping" || localAgent.state === "waking") ? <p aria-live="polite" className="mt-1 pl-10 text-[11px] text-[var(--muted)]">
-                {runtimeStateLabel(localAgent)}
-              </p> : null}
-              {!minimized && pendingInspection ? <p aria-label="Pending participant action" className="mt-1 pl-10 text-[11px] text-[var(--muted)]">
+              {showDiagnostics && (participant.type === "agent" || participant.type === "service") && (profile?.running || profile?.saved) ? <p className="mt-1 break-words pl-9 text-[11px] text-[var(--muted)]">{agentProfileLabel(profile)}</p> : null}
+              {pendingInspection ? <p aria-label="Pending participant action" className="mt-1 pl-9 text-[11px] text-[var(--muted)]">
                 Pending: {pendingInspection.label} · {elapsedLabel(new Date(pendingInspection.requestedAt).toISOString(), now)}
               </p> : null}
-              {!minimized && actionError ? <div className="mt-1 flex items-start gap-1 pl-10"><button
+              {actionError ? <div className="mt-1 flex items-start gap-1 pl-9"><button
                 type="button"
                 className="participant-issue-notice flex min-h-6 min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] font-medium hover:underline"
                 style={actionUnconfirmed ? { color: "var(--warning)" } : undefined}
@@ -317,7 +311,7 @@ export function MemberRoster({
                 if (participantActionErrors?.has(participant.id)) onDismissAgentError?.(participant.id);
                 else onDismissBulkResults?.();
               }}><X className="h-3.5 w-3.5" /></button></div> : null}
-              {!minimized && phase && localAgent?.activity ? <p className="mt-1 pl-10 text-[11px] text-[var(--muted)]">
+              {phase && localAgent?.activity ? <p className="mt-1 pl-9 text-[11px] text-[var(--muted)]">
                 <span aria-live="polite">{phase}</span> · {elapsedLabel(localAgent.activity.startedAt, now)}{queuedTurnsSummary(localAgent.activity) ? ` · ${queuedTurnsSummary(localAgent.activity)}` : ""}
               </p> : null}
             </li>
@@ -326,7 +320,7 @@ export function MemberRoster({
             return <ParticipantSessionActionsMenu
               participantName={label}
               trigger={trigger}
-              offerRecovery={!minimized && localStatus === "available" && !sessionActionNotice && !actionUnconfirmed
+              offerRecovery={localStatus === "available" && !sessionActionNotice && !actionUnconfirmed
                 && (reviewAgentId === participant.id || participantActionErrors?.get(participant.id)?.failedStart === true)
                 && (localAgent?.state === "stopped" || localAgent?.state === "offline" || localAgent?.state === "unbound")}
               onDetails={(trigger) => openDetails(participant.id, trigger)}
@@ -357,7 +351,7 @@ export function MemberRoster({
           }
         })}
       </ul>
-      {!minimized ? <ThreadCreationDetails createdBy={threadCreation} participants={participants} /> : null}
+      <ThreadCreationDetails createdBy={threadCreation} participants={participants} />
       {selectedParticipant ? <ParticipantDetailsDialog
         participant={selectedParticipant}
         profile={agentProfiles?.get(selectedParticipant.id)}

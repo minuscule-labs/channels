@@ -1,4 +1,4 @@
-import { openParticipantSection } from "./participant-menu";
+import { openParticipantSection, showParticipants } from "./participant-menu";
 import type { LocalAgentDiagnosticReport, LocalAgentOperationDetail, LocalAgentOperationHistory, LocalAgentSessionInspection, LocalAgentSessionEvents, LocalAgentDeliveryTrails, LocalConversationAuthoredContext } from "@minu/channels-control/contracts";
 import type { ConversationMetadata, WorkspaceMember } from "@minu/channels-core/types";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
@@ -24,6 +24,7 @@ async function launch(page: Page, request: APIRequestContext, data: Fixture, act
   await expect(page.getByRole("heading", { name: `${data.primary.name}`, exact: true })).toBeVisible();
 }
 async function open(page: Page, data: Fixture) {
+  await showParticipants(page);
   await page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true }).click();
   await openParticipantSection(page, "Inspect");
   const link = page.getByRole("menuitem", { name: "Diagnostics", exact: true });
@@ -549,6 +550,7 @@ for (const kind of ["individual", "bulk"] as const) test(`timeline/report remain
     });
   }
   await launch(page, request, data);
+  await showParticipants(page);
   if (kind === "individual") {
     await page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true }).click();
     await openParticipantSection(page, "Agent");
@@ -574,11 +576,11 @@ for (const kind of ["individual", "bulk"] as const) test(`timeline/report remain
   expect(counts.mutations).toBe(1);
 });
 
-test("minimized keyboard inspection restores focus and tabs do not share reports", async ({ page, context, request }) => {
+test("popover keyboard inspection restores focus and tabs do not share reports", async ({ page, context, request }) => {
   const data = await fixture(request);
   const firstCounts = await mocks(page, data);
   await launch(page, request, data);
-  await page.getByRole("button", { name: "Minimize participants" }).click();
+  await showParticipants(page);
   const trigger = page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true });
   await trigger.focus();
   await page.keyboard.press("Enter");
@@ -675,6 +677,7 @@ test("diagnostics opens in a separate tab without losing chat controls or issuin
   let mutations = 0;
   context.on("request", request => { if (request.method() !== "GET" && /\/local\/conversations\//.test(request.url())) mutations++; });
   await launch(page, request, data);
+  await showParticipants(page);
   await page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true }).click();
   await openParticipantSection(page, "Inspect");
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();

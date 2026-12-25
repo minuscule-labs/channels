@@ -1,4 +1,4 @@
-import { openParticipantSection } from "./participant-menu";
+import { openParticipantSection, showParticipants } from "./participant-menu";
 import type { LocalBulkAgentLifecycleResponse, LocalConversationAgent } from "@minu/channels-control/contracts";
 import type { ConversationMetadata, CreateMessageInput, WorkspaceMember } from "@minu/channels-core/types";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
@@ -55,6 +55,7 @@ async function mockAgents(page: Page, data: Fixture, state: () => LocalConversat
 }
 
 async function startAll(page: Page) {
+  await showParticipants(page);
   await page.getByRole("button", { name: "Open participant actions" }).click();
   await page.getByRole("menuitem", { name: "Start eligible agents (1)" }).click();
 }
@@ -108,6 +109,7 @@ test("starts one agent from its popup, dismisses repeat errors, and guards pendi
   await mockAgents(page, data, () => state);
   const requests = await mockActionRequests(page, data.primary.id, { reject: { status: 409, error: "Start unavailable" } });
   await launch(page, request, data);
+  await showParticipants(page);
   const actions = page.getByRole("button", { name: `Open actions for ${data.agent.displayName}` });
   await openParticipantSection(page, "Agent");
   const start = page.getByRole("menuitem", { name: "Start agent", exact: true });
@@ -147,6 +149,7 @@ for (const initialState of ["disabled", "offline"] as const) {
     await mockAgents(page, data, () => state);
     const requests = await mockActionRequests(page, data.primary.id, { reject: { status: 409, error: "Restart unavailable" }, onSubmit: () => { state = "idle"; return { state: "succeeded" }; } });
     await launch(page, request, data);
+    await showParticipants(page);
     const actions = page.getByRole("button", { name: `Open actions for ${data.agent.displayName}` });
     const openConfirmation = async () => {
       await actions.click();
@@ -156,7 +159,7 @@ for (const initialState of ["disabled", "offline"] as const) {
     };
     await expect(page.getByRole("menuitem", { name: "New session", exact: true })).toHaveCount(0);
     await openConfirmation();
-    const confirmation = page.getByRole("dialog");
+    const confirmation = page.getByRole("dialog", { name: /new session with context/i });
     await expect(confirmation).toContainText("does not resume the current transcript");
     await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(actions).toBeFocused();
@@ -187,6 +190,7 @@ test("clears Conversation feedback on navigation and ignores a late bulk complet
   const navigate = async (conversation: ConversationMetadata) => {
     await page.getByRole("link", { name: new RegExp(`^${conversation.name}`) }).first().click();
     await expect(page.getByRole("heading", { name: `${conversation.name}` })).toBeVisible();
+    await showParticipants(page);
     await expect(results).toHaveCount(0);
     await expect(page.getByRole("alert")).toHaveCount(0);
   };

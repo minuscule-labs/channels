@@ -4,7 +4,7 @@ import type { LocalTerminalSession, LocalTerminalSupport, LocalManagedBrowser } 
 import { ArrowRight, ExternalLink, Globe, Monitor, Plus, RefreshCw, Square, Terminal as TerminalIcon } from "lucide-react";
 import { localControl } from "../lib/api";
 import { MAX_WORK_TABS, previewSandbox, SessionListRequests, validatePreviewUrl, workTabTitle, type PreviewWorkTab, type WorkTab, type ThreadWorkTab } from "../lib/work-surfaces";
-import type { ToolTab } from "../lib/workspace-tabs";
+import type { Pane, ToolTab } from "../lib/workspace-tabs";
 import { ErrorNotice } from "./ui/error-notice";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
@@ -12,13 +12,13 @@ const ConversationBrowser = lazy(() => import("./conversation-browser").then(mod
 const ConversationTerminal = lazy(() => import("./conversation-terminal").then(module => ({ default: module.ConversationTerminal })));
 
 // One session list per owning conversation, even when two different owners
-// share the split. Only the focused owner contributes a launcher to the strip.
-export function ConversationTools({ conversationId, ownerName, tabs, launcher, full, openTool, update, visible, renderPanel }: {
-  conversationId: string; ownerName: string; tabs: ToolTab[]; launcher: HTMLElement | null; full: boolean;
-  openTool(tab: ToolTab): void; update(tab: ToolTab): void;
+// share the split. Both launchers can target that same owner.
+export function ConversationTools({ conversationId, ownerName, tabs, launchers, full, openTool, update, visible, renderPanel }: {
+  conversationId: string; ownerName: string; tabs: ToolTab[]; launchers: { element: HTMLElement; side: Pane }[]; full: boolean;
+  openTool(tab: ToolTab, side: Pane): void; update(tab: ToolTab): void;
   visible(id: string): boolean; renderPanel(tab: ToolTab, content: ReactNode): ReactNode;
 }) {
-  const open = (tab: Exclude<WorkTab, ThreadWorkTab>) => openTool({ ...tab, conversationId });
+  const open = (side: Pane, tab: Exclude<WorkTab, ThreadWorkTab>) => openTool({ ...tab, conversationId }, side);
   const [support, setSupport] = useState<LocalTerminalSupport>();
   const [sessions, setSessions] = useState<LocalTerminalSession[]>([]);
   const [browsers, setBrowsers] = useState<LocalManagedBrowser[]>([]);
@@ -63,16 +63,16 @@ export function ConversationTools({ conversationId, ownerName, tabs, launcher, f
     const ordered = [...sessions.filter(item => item.id !== session.id), session].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     return `Terminal ${ordered.findIndex(item => item.id === session.id) + 1}`;
   }
-  function openTerminal(session: LocalTerminalSession) {
-    open({ kind: "terminal", id: `terminal:${session.id}`, sessionId: session.id, title: terminalTitle(session) });
+  function openTerminal(side: Pane, session: LocalTerminalSession) {
+    open(side, { kind: "terminal", id: `terminal:${session.id}`, sessionId: session.id, title: terminalTitle(session) });
   }
-  async function createTerminal(persistent = false) {
+  async function createTerminal(side: Pane, persistent = false) {
     if (pending || full || !loaded || support?.state === "unavailable") return;
     setPending(true); setError(undefined);
     sessionLists.current.invalidate();
     try {
       const session = await localControl.createTerminalSession(conversationId, { cols: 80, rows: 24, persistent });
-      if (alive.current) { updateSession(session); openTerminal(session); }
+      if (alive.current) { updateSession(session); openTerminal(side, session); }
     } catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : "Terminal could not be created"); }
     finally { if (alive.current) setPending(false); }
   }
@@ -83,53 +83,53 @@ export function ConversationTools({ conversationId, ownerName, tabs, launcher, f
     if (tab && tab.title !== title) update({ ...tab, title });
     setBrowsers(current => current.some(session => session.id === next.id && session.state === next.state) ? current : [...current.filter(session => session.id !== next.id), next]);
   }
-  function openBrowser(session: LocalManagedBrowser) { open({ kind: "browser", id: `browser:${session.id}`, sessionId: session.id, title: "Browser" }); }
-  async function createBrowser() {
+  function openBrowser(side: Pane, session: LocalManagedBrowser) { open(side, { kind: "browser", id: `browser:${session.id}`, sessionId: session.id, title: "Browser" }); }
+  async function createBrowser(side: Pane) {
     if (pending || full) return;
     setPending(true); setError(undefined); browserLists.current.invalidate();
     try {
       const result = await localControl.browserRequest<{ session: LocalManagedBrowser }>(conversationId, { operation: "create" });
-      if (alive.current) { setBrowsers(current => [...current, result.session]); openBrowser(result.session); }
+      if (alive.current) { setBrowsers(current => [...current, result.session]); openBrowser(side, result.session); }
     } catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : "Managed browser unavailable"); }
     finally { if (alive.current) setPending(false); }
   }
-  function createPreview() {
+  function createPreview(side: Pane) {
     let number = 1;
     while (tabs.some(tab => tab.kind === "preview" && tab.title === `Preview ${number}`)) number++;
-    open({ kind: "preview", id: `preview:${crypto.randomUUID()}`, title: `Preview ${number}`, input: "http://localhost:3000", reload: 0 });
+    open(side, { kind: "preview", id: `preview:${crypto.randomUUID()}`, title: `Preview ${number}`, input: "http://localhost:3000", reload: 0 });
   }
 
   return <>
-    {launcher ? createPortal(
+    {launchers.map(({ element, side }) => createPortal(
       <DropdownMenu onOpenChange={opened => { if (opened) refresh(); }}>
         <DropdownMenuTrigger asChild><button type="button" className="work-chrome-button" aria-label="Add work tab" title="Add work tab"><Plus aria-hidden="true" /></button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" aria-label="Add work tab">
           <p className="max-w-64 truncate px-3 py-1.5 text-xs text-[var(--muted)]" title={ownerName}>Tools for {ownerName}</p>
-          <DropdownMenuItem disabled={pending || full || !loaded || support?.state === "unavailable"} onSelect={() => void createTerminal()}><TerminalIcon className="h-4 w-4" />New terminal</DropdownMenuItem>
-          <DropdownMenuItem disabled={pending || full || !support?.persistence || support.state === "unavailable"} onSelect={() => void createTerminal(true)}><TerminalIcon className="h-4 w-4" />New persistent terminal</DropdownMenuItem>
-          <DropdownMenuItem disabled={pending || full || browserSupport?.state === "unavailable"} onSelect={() => void createBrowser()}><Globe className="h-4 w-4" />New browser</DropdownMenuItem>
-          <DropdownMenuItem disabled={full || pending} onSelect={createPreview}><Globe className="h-4 w-4" />New preview</DropdownMenuItem>
+          <DropdownMenuItem disabled={pending || full || !loaded || support?.state === "unavailable"} onSelect={() => void createTerminal(side)}><TerminalIcon className="h-4 w-4" />New terminal</DropdownMenuItem>
+          <DropdownMenuItem disabled={pending || full || !support?.persistence || support.state === "unavailable"} onSelect={() => void createTerminal(side, true)}><TerminalIcon className="h-4 w-4" />New persistent terminal</DropdownMenuItem>
+          <DropdownMenuItem disabled={pending || full || browserSupport?.state === "unavailable"} onSelect={() => void createBrowser(side)}><Globe className="h-4 w-4" />New browser</DropdownMenuItem>
+          <DropdownMenuItem disabled={full || pending} onSelect={() => createPreview(side)}><Globe className="h-4 w-4" />New preview</DropdownMenuItem>
           {support?.state === "unavailable" ? <p className="px-3 py-2 text-xs text-[var(--muted)]">{support.message}</p> : null}
-          {browsers.filter(session => session.state === "running" && !tabs.some(tab => tab.kind === "browser" && tab.sessionId === session.id)).map(session => <DropdownMenuItem key={session.id} disabled={pending || full} onSelect={() => openBrowser(session)}>Reopen browser {session.id.slice(-4)}</DropdownMenuItem>)}
+          {browsers.filter(session => session.state === "running" && !tabs.some(tab => tab.kind === "browser" && tab.sessionId === session.id)).map(session => <DropdownMenuItem key={session.id} disabled={pending || full} onSelect={() => openBrowser(side, session)}>Reopen browser {session.id.slice(-4)}</DropdownMenuItem>)}
           {browserSupport?.state === "unavailable" ? <p className="px-3 py-2 text-xs text-[var(--muted)]">{browserSupport.message}</p> : null}
           {full ? <p className="px-3 py-2 text-xs text-[var(--muted)]">Up to {MAX_WORK_TABS} open tools.</p> : null}
           {reopenable.length ? <>
             <DropdownMenuSeparator />
             <p className="px-3 py-1 text-xs text-[var(--muted)]">Reopen running terminals</p>
-            {reopenable.map(session => <DropdownMenuItem key={session.id} aria-label={`Reopen ${terminalTitle(session)}`} disabled={full || pending} onSelect={() => openTerminal(session)}>
+            {reopenable.map(session => <DropdownMenuItem key={session.id} aria-label={`Reopen ${terminalTitle(session)}`} disabled={full || pending} onSelect={() => openTerminal(side, session)}>
               <TerminalIcon className="h-4 w-4" />Reopen {terminalTitle(session)}
               <span className="ml-auto text-xs text-[var(--muted)]">{new Date(session.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
             </DropdownMenuItem>)}
           </> : null}
         </DropdownMenuContent>
-      </DropdownMenu>, launcher) : null}
+      </DropdownMenu>, element, String(side)))}
     {tabs.map(tab => renderPanel(tab, <>
       {tab.kind === "browser" ? <Suspense fallback={<p>Loading managed browser…</p>}><ConversationBrowser conversationId={conversationId} sessionId={tab.sessionId} active={visible(tab.id)} onSession={updateBrowser} /></Suspense>
         : tab.kind === "preview" ? <PreviewTab tab={tab} onChange={next => update({ ...next, conversationId })} />
         : <TerminalTab ownerName={ownerName} conversationId={conversationId} session={sessions.find(session => session.id === tab.sessionId)}
           active={visible(tab.id)} loaded={loaded} onSession={updateSession} />}
     </>))}
-    {launcher && error ? <ErrorNotice className="absolute inset-x-0 top-0 z-10 bg-[var(--panel)] p-3" dismissLabel="Dismiss work pane error" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
+    {launchers.length && error ? <ErrorNotice className="absolute inset-x-0 top-0 z-10 bg-[var(--panel)] p-3" dismissLabel="Dismiss work pane error" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
   </>;
 }
 
