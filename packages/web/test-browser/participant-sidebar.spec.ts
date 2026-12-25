@@ -1,5 +1,5 @@
 import { canonicalBrowserPath, encodeBrowserId } from "@minu/channels-core/browser-urls";
-import { openParticipantSection } from "./participant-menu";
+import { openParticipantSection, showParticipants } from "./participant-menu";
 import type { LocalConversationAgent } from "@minu/channels-control/contracts";
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
@@ -35,6 +35,7 @@ async function launch(page: Page, request: APIRequestContext, data: Fixture, act
   const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}&actor=${actor}`)).json() as { launchUrl: string };
   await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("heading", { name: `${data.primary.name}`, exact: true })).toBeVisible();
+  if ((page.viewportSize()?.width ?? 0) >= 1024) await showParticipants(page);
 }
 async function mockAgent(page: Page, data: Fixture, view: () => LocalConversationAgent) {
   await page.route(`**/local/conversations/${data.primary.id}/agents`, (route) => route.fulfill({
@@ -67,15 +68,14 @@ async function details(page: Page, name: string) {
 }
 
 // The same menu handles both layouts; cover each action and layout without their full cross-product.
-for (const { minimized, action } of [{ minimized: false, action: "stop-runtime" }, { minimized: true, action: "restart-runtime" }] as const) {
-  test(`uncertain participants offer confirmed ${action} with pending guards (minimized=${minimized})`, async ({ page, request }) => {
+for (const action of ["stop-runtime", "restart-runtime"] as const) {
+  test(`uncertain participants offer confirmed ${action} with pending guards`, async ({ page, request }) => {
     const data = await fixture(request);
     const label = action === "stop-runtime" ? "Stop agent" : "Restart agent";
     let view = agentView(data, "uncertain");
     view.capabilities.recover = true;
     await mockAgent(page, data, () => view);
     const actions = await mockActionRequests(page, data.primary.id);
-    await page.addInitScript(value => localStorage.setItem("minu-channels:participants-minimized", String(value)), minimized);
     await launch(page, request, data);
     await page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Start agent", exact: true })).toHaveCount(0);
@@ -220,7 +220,8 @@ test("keyboard activation of Start agent submits only the existing lifecycle int
   await expect(start).toBeFocused(); await start.press("Enter");
   await expect.poll(() => actions.calls.length).toBe(1);
   expect(actions.calls[0]).toMatchObject({ action: "start", identityId: data.agent.id });
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByRole("dialog", { name: "Participants", exact: true })).toBeVisible();
 });
 
 test("compact rows use Runtime colors, preserve live activity, and move secondary details into a modal", async ({ page, request }) => {
@@ -232,15 +233,16 @@ test("compact rows use Runtime colors, preserve live activity, and move secondar
   let view = agentView(data);
   await mockAgent(page, data, () => view);
   await launch(page, request, data);
-  const sidebar = page.getByRole("complementary", { name: "Participants sidebar" });
+  const sidebar = page.getByRole("dialog", { name: "Participants", exact: true });
   const row = sidebar.locator(`[data-participant-id="${data.agent.id}"]`);
   await expectTokenColor(row.getByTitle("Runtime: Idle"), "background-color", "--accent");
   await expect(row.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true }).locator("svg.lucide-ellipsis-vertical")).toBeVisible();
-  await expect(row).not.toContainText("Idle");
+  await expect(row).toContainText("Idle");
   await expect(row).not.toContainText(`@${data.agent.handle}`);
   await expect(row.locator("details")).toHaveCount(0);
   view = { ...agentView(data, "running"), activity: { phase: "using_tools", triggerMessageId: message.id, triggerSequence: message.sequence, startedAt: new Date().toISOString(), queuedTurns: 2, queuedTurnsExact: true } };
   await page.reload();
+  await showParticipants(page);
   await expectTokenColor(row.getByTitle("Runtime: Working"), "background-color", "--success");
   await expect(row).toContainText("Using tools…");
   await expect(row).toContainText("2 pending messages");
@@ -260,24 +262,26 @@ test("compact rows use Runtime colors, preserve live activity, and move secondar
   await expect(page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true })).toBeFocused();
   view = { ...view, activity: { ...view.activity!, phase: "retrying", retryAttempt: 2 } };
   await page.reload();
+  await showParticipants(page);
   await expectTokenColor(row.getByTitle("Runtime: Retrying (attempt 2)"), "background-color", "--warning");
   await expect(row).toContainText("Retrying (attempt 2)");
   await expect(row.getByRole("button", { name: /View errors/ })).toHaveCount(0);
   view = agentView(data, "offline");
   await page.reload();
+  await showParticipants(page);
   await expectInactiveIndicator(row.getByTitle("Runtime: Offline"));
   await expect(row.getByRole("button", { name: /View errors/ })).toHaveCount(0);
 });
 
-test("participant rail minimizes, keeps avatar popups usable, and remembers its preference", async ({ page, request }) => {
+test("participant popover keeps chat width, restores focus and closes on navigation", async ({ page, request }) => {
   const data = await fixture(request);
   await mockAgent(page, data, () => agentView(data));
   await launch(page, request, data);
-  const sidebar = page.getByRole("complementary", { name: "Participants sidebar" });
-  await expect(sidebar.getByRole("button", { name: "Open participant actions" })).toBeVisible();
-  await page.getByRole("button", { name: "Minimize participants" }).click();
-  await expect(sidebar).toHaveAttribute("data-minimized", "true");
-  expect(await sidebar.evaluate((node) => node.getBoundingClientRect().width)).toBe(64);
+  const sidebar = page.getByRole("dialog", { name: "Participants", exact: true });
+  const chat = page.getByRole("region", { name: "Conversation", exact: true });
+  const width = (await chat.boundingBox())!.width;
+  await expect(sidebar).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("participants-desktop.png") });
   const bulkMenu = sidebar.getByRole("button", { name: "Open participant actions" });
   await expect(bulkMenu).toBeVisible();
   await bulkMenu.click();
@@ -285,19 +289,21 @@ test("participant rail minimizes, keeps avatar popups usable, and remembers its 
   await page.keyboard.press("Escape");
   const avatar = sidebar.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true });
   await expect(avatar).toHaveAttribute("title", `${data.agent.displayName} · Idle`);
-  await expect(avatar.locator("svg.lucide-ellipsis-vertical")).toHaveCount(0);
+  await expect(avatar.locator("svg.lucide-ellipsis-vertical")).toBeVisible();
   const modal = await details(page, data.agent.displayName!);
   await expect(modal).toContainText("Idle");
   await modal.getByRole("button", { name: "Close participant details" }).click();
   await expect(avatar).toBeFocused();
-  await page.reload();
-  await expect(sidebar).toHaveAttribute("data-minimized", "true");
+  await page.keyboard.press("Escape");
+  await expect(sidebar).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show participants" })).toBeFocused();
+  expect((await chat.boundingBox())!.width).toBe(width);
+  await showParticipants(page);
   await page.locator(`a[href="${canonicalBrowserPath(`/app/workspaces/${data.workspaceId}/conversations/${data.alternate.id}`)}"]`).first().click();
   await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(data.alternate.id, "conversation")}$`));
-  await expect(sidebar).toHaveAttribute("data-minimized", "true");
-  await page.getByRole("button", { name: "Expand participants" }).click();
-  await expect(sidebar).toHaveAttribute("data-minimized", "false");
-  expect(await sidebar.evaluate((node) => node.getBoundingClientRect().width)).toBe(288);
+  await expect(sidebar).toHaveCount(0);
+  await showParticipants(page);
+  await expect(sidebar).toContainText(data.alternate.name);
 });
 
 test("a failed start offers a confirmed contextual replacement without replaying start", async ({ page, request }) => {
@@ -350,11 +356,12 @@ test("a failed participant action gets an inline red issue description and viewa
   await openParticipantSection(page, "Agent");
   await page.getByRole("menuitem", { name: "Start agent", exact: true }).click();
   await expect(issue).toBeVisible();
-  await page.getByRole("button", { name: "Minimize participants", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Participants need attention")).toBeVisible();
+  await showParticipants(page);
   await page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true }).click();
   await openParticipantSection(page, "Inspect");
   await page.getByRole("menuitem", { name: "Dismiss action notice", exact: true }).click();
-  await page.getByRole("button", { name: "Expand participants", exact: true }).click();
   await expect(issue).toHaveCount(0);
 });
 
@@ -370,6 +377,7 @@ test("recorded turn issues appear in chat and open safe in-app diagnostics for o
     await expectTokenColor(issue.locator("strong"), "color", "--danger");
     await expect(page.getByRole("button", { name: `View issue details for ${data.agent.displayName}`, exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^View errors/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await issue.click();
     const modal = page.getByRole("dialog", { name: `Details for ${data.agent.displayName}`, exact: true });
     await expect(modal).toContainText("Runtime issue · message #");
@@ -378,6 +386,7 @@ test("recorded turn issues appear in chat and open safe in-app diagnostics for o
     expect(await modal.innerText()).not.toMatch(/fixture-turn-failure-token|runtimeSessionId|PRIVATE_SESSION_MUST_NOT_RENDER/);
     await modal.getByRole("button", { name: "Close participant details" }).click();
     await expect(issue).toBeFocused();
+    await showParticipants(page);
     const sidebarModal = await details(page, data.agent.displayName!);
     const href = await sidebarModal.getByRole("link", { name: "Open diagnostics", exact: true }).getAttribute("href");
     await page.goto(href!);
@@ -447,13 +456,13 @@ const pendingScenarios = [
   { label: "Start agent", state: "unbound", action: "start" },
   { label: "Start agent", state: "stopped", action: "start" },
   { label: "Fresh session", state: "unbound", action: "start-fresh", confirmation: "Start a fresh session for", mobile: true },
-  { label: "Reconnect", state: "disconnected", action: "reconnect", minimized: true },
+  { label: "Reconnect", state: "disconnected", action: "reconnect" },
   { label: "New session with context", state: "idle", action: "replace", confirmation: "Start a new session with context for" },
   { label: "Fresh session", state: "idle", action: "replace-fresh", confirmation: "Start a fresh session for" },
   { label: "Pause agent", state: "running", action: "stop", confirmation: "Pause" },
   { label: "Cancel current", state: "running", action: "cancel" },
   { label: "Pause agent", state: "running", action: "stop", confirmation: "Pause", fail: true },
-] satisfies Array<{ label: string; state: LocalConversationAgent["state"]; action: string; confirmation?: string; mobile?: boolean; minimized?: boolean; fail?: boolean }>;
+] satisfies Array<{ label: string; state: LocalConversationAgent["state"]; action: string; confirmation?: string; mobile?: boolean; fail?: boolean }>;
 
 for (const scenario of pendingScenarios) test(`inspects self and others during accepted ${scenario.label} from ${scenario.state}${scenario.fail ? " with late rejection" : ""}`, async ({ page, request }) => {
   if (scenario.mobile) await page.setViewportSize({ width: 390, height: 844 });
@@ -464,7 +473,6 @@ for (const scenario of pendingScenarios) test(`inspects self and others during a
   const actions = await mockActionRequests(page, data.primary.id);
   await launch(page, request, data);
   if (scenario.mobile) await page.getByRole("button", { name: "Show participants" }).click();
-  if (scenario.minimized) await page.getByRole("button", { name: "Minimize participants" }).click();
   const trigger = page.getByRole("button", { name: `Open actions for ${data.agent.displayName}`, exact: true });
   await trigger.click();
   const newSession = scenario.action === "start-fresh" || scenario.action === "replace" || scenario.action === "replace-fresh";
@@ -482,7 +490,8 @@ for (const scenario of pendingScenarios) test(`inspects self and others during a
     await confirmation.getByRole("button", { name: scenario.label, exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
     await expect(confirmation).toHaveCount(0);
   } else {
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(page.getByRole("dialog", { name: "Participants", exact: true })).toBeVisible();
   }
   await expect.poll(() => actions.calls.length).toBe(1);
   expect(actions.calls[0]).toMatchObject({ action: scenario.action, identityId: data.agent.id });
@@ -676,6 +685,7 @@ test("a late failure cannot contaminate controls in the next Conversation", asyn
   await expect(confirmation).toHaveCount(0);
   await page.getByRole("link", { name: new RegExp(`^${data.alternate.name}`) }).first().click();
   await expect(page.getByRole("heading", { name: `${data.alternate.name}`, exact: true })).toBeVisible();
+  await showParticipants(page);
   const modal = await details(page, data.agent.displayName!);
   actions.complete({ state: "failed", error: "Previous Conversation Stop failed" });
   await expect(modal).not.toContainText("Previous Conversation Stop failed");
@@ -740,7 +750,7 @@ for (const [status, label] of [[401, "Local browser session is missing or expire
     await page.route(`**/local/conversations/${data.primary.id}/agents`, route => route.fulfill({ status, json: { error: "PRIVATE_STATUS_ERROR_MUST_NOT_RENDER" } }));
     await page.route(`**/local/conversations/${data.primary.id}/agents/${data.agent.id}`, route => route.fulfill({ json: { agent: agentView(data) } }));
     await launch(page, request, data);
-    const sidebar = page.getByRole("complementary", { name: "Participants sidebar" });
+    const sidebar = page.getByRole("dialog", { name: "Participants", exact: true });
     await expect(sidebar).toContainText(label);
     const modal = await details(page, data.agent.displayName!);
     await expect(modal).not.toContainText("PRIVATE_STATUS_ERROR_MUST_NOT_RENDER");
@@ -943,6 +953,7 @@ test("bulk session menu respects advertised modes, unavailable status and read-o
   await page.keyboard.press("Escape");
   view = agentView(data, "idle"); view.capabilities.replace = true;
   await page.reload();
+  await showParticipants(page);
   await page.getByRole("button", { name: "Open participant actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Fresh sessions (1)", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
@@ -962,6 +973,7 @@ test("sleeping and waking labels survive reload and refresh to verified idle", a
   await expect(page.getByRole("menuitem", { name: "Stop active agents (1)", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
   await page.reload();
+  await showParticipants(page);
   await expect(page.getByTitle("Runtime: Sleeping · wakes on mention", { exact: true })).toBeVisible();
   view = { ...view, state: "waking" };
   await expect(page.getByTitle("Runtime: Waking…", { exact: true })).toBeVisible({ timeout: 10_000 });

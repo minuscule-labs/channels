@@ -6,7 +6,7 @@ import type { LocalSessionContextMode, LocalTurnFailureNotice } from "@minu/chan
 import type { ConversationMessage, ConversationThread, Participant } from "@minu/channels-core/types";
 import { useParams } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ChevronRight, RefreshCw, Users, X } from "lucide-react";
+import { AlertCircle, ChevronRight, CornerLeftUp, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { conversations, localControl } from "../lib/api";
 import { useLiveConversation } from "../lib/live-conversation";
@@ -26,9 +26,9 @@ import { ConversationComposer } from "./conversation-composer";
 import { threadDefaultRecipient } from "@minu/channels-core/mentions";
 import { CreateFocusedTaskDialog } from "./create-focused-task-dialog";
 import { ConversationTimeline } from "./conversation-timeline";
-import { MemberRoster } from "./member-roster";
+import { ParticipantSource } from "./conversation-participants";
 import { ParticipantDetailsDialog } from "./participant-details-dialog";
-import { Drawer } from "./ui/drawer";
+import { createPortal } from "react-dom";
 import { ErrorNotice } from "./ui/error-notice";
 import { isFindShortcut, isMacPlatform, useSearchLauncher } from "../lib/search";
 import { mergeMessages } from "../lib/messages";
@@ -49,11 +49,11 @@ export function ConversationPage() {
   return <ConversationWorkPane key={JSON.stringify([workspaceId, session.data.identityId])} workspaceId={workspaceId} identityId={session.data.identityId} renderChat={props => <ConversationPageContent {...props} />} />;
 }
 
-function ConversationPageContent({ workspaceId, conversationId, onCloseThread, onOpenThread, onOpenBeside, threadTabActions,
-  viewHash, readActive, visible, split, onReadInteraction, parentName, onParent, selectedThreadId, onReady }: ChatViewProps) {
+function ConversationPageContent({ workspaceId, conversationId, onCloseThread, onOpenThread, onOpenSingle, threadTabActions,
+  viewHash, readActive, visible, participantPanel, threadMenuHost, titleInTab, onReadInteraction, parentName, onParent, selectedThreadId, onReady }: ChatViewProps) {
   const queryClient = useQueryClient();
   const threadTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [rosterOpen, setRosterOpen] = useState(false);
+  const [dayHost, setDayHost] = useState<HTMLDivElement | null>(null);
   const [taskDraft, setTaskDraft] = useState<{ message: ConversationMessage; trigger: HTMLButtonElement }>();
   const [taskCloseError,setTaskCloseError]=useState<string>();
   const [taskClosing,setTaskClosing]=useState(false);
@@ -67,7 +67,6 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
   const [issueDialogOpen, setIssueDialogOpen] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<LocalTurnFailureNotice>();
   const issueNoticeTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const drawerMessageFocus = useRef<number | undefined>(undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearEndRef = useRef(!/^#?message-\d+$/.test(viewHash));
   const requestedReadSequence = useRef(0);
@@ -454,21 +453,13 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
     target.dataset.targetHighlight = "";
     window.setTimeout(() => { delete target.dataset.targetHighlight; }, 2_500);
   };
-  const viewMessage = (sequence: number) => {
-    // Called by the details dialog after its focus scope has closed. On mobile,
-    // pass ownership to the outer drawer rather than racing its focus restoration.
-    if (rosterOpen) {
-      drawerMessageFocus.current = sequence;
-      setRosterOpen(false);
-    } else focusMessage(sequence);
-  };
   const reviewAgentId = viewHash.startsWith("review-session-") ? viewHash.slice("review-session-".length) : undefined;
   const participantFeedback = {
     reviewAgentId: agentRequests.actions.some(action => action.identityId === reviewAgentId) ? undefined : reviewAgentId,
     threadCreation: metadata.data?.thread?.createdBy,
     agentProfiles,
     diagnosticScope: canOpenDiagnostics ? { humanIdentityId: currentSession.data!.identityId, workspaceId, conversationId } : undefined,
-    onViewMessage: viewMessage,
+    onViewMessage: focusMessage,
     pendingActions,
     diagnosticsSnapshot,
     bulkActionError,
@@ -615,13 +606,9 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
     } else if (reviewAgentId || viewHash.startsWith("participant-")) {
       focusedHash.current = viewHash;
       const id = reviewAgentId ?? viewHash.slice("participant-".length);
-      const pane = scrollRef.current?.closest(".work-tab-panel") ?? document;
-      const triggers = pane.querySelectorAll<HTMLElement>(`[data-participant-id="${CSS.escape(id)}"] button[aria-label^="Open actions for"]`);
-      const trigger = [...triggers].find(node => node.getClientRects().length > 0)
-        ?? pane.querySelector<HTMLElement>('button[aria-label="Show participants"]');
-      trigger?.focus();
+      participantPanel?.current?.reveal(conversationId, id);
     } else focusedHash.current = undefined;
-  }, [viewHash, reviewAgentId, timelineReady, messages.data, messages.isFetching, markRead, readBlocked, visible]);
+  }, [viewHash, reviewAgentId, participantPanel, conversationId, timelineReady, messages.data, messages.isFetching, markRead, readBlocked, visible]);
 
   useLayoutEffect(() => {
     const pane = scrollRef.current?.closest<HTMLElement>(".conversation-primary");
@@ -650,6 +637,48 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
   }
 
   const heading = activeThread ? threadDisplayName(metadata.data) : metadata.data.name;
+  const threadMenu = !activeThread ? <ThreadMenu threads={threads.data ?? []} unread={threadUnread} selectedThreadId={selectedThreadId}
+    onOpenThread={(thread, trigger) => { threadTriggerRef.current = trigger; selectThread(thread); }}
+    onOpenSingle={onOpenSingle}
+    onViewMessage={message => { focusMessage(message.sequence); highlightMessage(message.sequence); }} /> : null;
+  const participantControl = participantPanel ? <ParticipantSource
+    panel={participantPanel}
+    onReveal={readActive ? markRead : undefined}
+    id={conversationId}
+    scope={{ title: heading, parentId: metadata.data.thread?.parentConversationId }}
+    participants={participants}
+    currentHumanIdentityId={currentSession.data?.identityId}
+    messages={messages.data ?? []}
+    localAgents={localAgentMap}
+    localStatus={localStatus}
+    showDiagnostics={canOpenDiagnostics}
+    {...participantFeedback}
+    readOnly={settled || taskClosed || !canUseAgents}
+    onStartAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
+      action: contextMode === "fresh" ? "start-fresh" : "start",
+      identityId,
+    })}
+    onReconnectAgent={(identityId) => agentAction.mutateAsync({ action: "reconnect", identityId })}
+    onReplaceAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
+      action: contextMode === "fresh" ? "replace-fresh" : "replace",
+      identityId,
+    })}
+    onCancelAgent={(identityId) => agentAction.mutateAsync({ action: "cancel", identityId })}
+    onStopAgent={(identityId) => agentAction.mutateAsync({ action: "stop", identityId })}
+    onRecoverRuntime={(identityId, restart) => agentAction.mutateAsync({ action: restart ? "restart-runtime" : "stop-runtime", identityId })}
+    onStartAllAgents={localCapabilities.data?.features.agentBulkStart ? startAllAgents : undefined}
+    onStopAllAgents={localCapabilities.data?.features.agentBulkStop ? stopAllAgents : undefined}
+    onReplaceAllAgents={localCapabilities.data?.features.agentBulkReplace ? replaceAllAgents : undefined}
+    onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
+    bulkResultAction={bulkResultAction}
+    onDismissAgentError={dismissAgentError}
+    onDismissBulkError={dismissBulkFeedback}
+    bulkResults={bulkResults}
+    bulkResultsExpanded={bulkResultsExpanded}
+    onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
+    onDismissBulkResults={dismissBulkFeedback}
+  /> : null;
+  const tabTitle = threadMenuHost && !lifecycleLabel && connection !== "disconnected";
   return (
     <>
       <section className="conversation-primary flex min-h-0 min-w-0 flex-1 flex-col" aria-label={activeThread ? "Thread" : "Conversation"} tabIndex={-1}
@@ -662,89 +691,36 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
         }}
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
-        <header className="conversation-header pane-header flex shrink-0 items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] bg-[var(--panel)] px-4 md:px-5">
-          <div className="conversation-heading flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+        <header className="conversation-header pane-header flex items-center gap-2 px-4" data-tab-title={tabTitle || undefined}>
+          <div className={tabTitle || (titleInTab && !activeThread) ? "sr-only" : "conversation-heading flex min-w-0 flex-1 items-center gap-1.5 text-xs"}>
             {activeThread ? <>
-              <button type="button" data-thread-navigation className="thread-parent h-9 max-w-[42%] shrink-0 truncate"
+              <button type="button" data-thread-navigation className={`thread-parent flex h-9 min-w-0 items-center gap-1.5 ${titleInTab ? "" : "max-w-[42%] shrink-0"}`}
                 aria-label={`Go to parent conversation ${parentName ?? ""}`.trim()}
                 title={`View starting message in ${parentName ?? "parent conversation"}`} onClick={() => onParent(threadRoot?.sequence)}>
-                {parentName ?? "Parent conversation"}
+                {titleInTab ? <CornerLeftUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> : null}
+                <span className="truncate">{parentName ?? "Parent conversation"}</span>
               </button>
-              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+              {!titleInTab ? <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" /> : null}
             </> : null}
-            <h1 className="truncate font-medium" title={heading}>{heading}</h1>
+            <h1 className={titleInTab ? "sr-only" : "truncate font-medium"} title={heading}>{heading}</h1>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
-          <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
-          {connection === "disconnected" ? (
-            <button className="button-secondary" type="button" onClick={retry}>
-              <RefreshCw className="h-3.5 w-3.5" /> Retry
-            </button>
-          ) : null}
-          {lifecycleLabel ? <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${settled ? "border-[var(--border)] text-[var(--muted)]" : "border-[var(--accent)]/40 text-[var(--accent)]"}`}>{lifecycleLabel}</span> : null}
-          {!metadata.data.deletionPending && !activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
-            <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
-          ) : null}
-          {!activeThread ? <ThreadMenu threads={threads.data ?? []} unread={threadUnread} selectedThreadId={selectedThreadId}
-            onOpenThread={(thread, trigger) => { threadTriggerRef.current = trigger; selectThread(thread); }}
-            onOpenBeside={onOpenBeside}
-            onViewMessage={message => { focusMessage(message.sequence); highlightMessage(message.sequence); }} /> : null}
-          {threadTabActions ? <CompactHeaderActions label="Thread actions">{threadTabActions}</CompactHeaderActions> : null}
-          <Drawer
-            open={rosterOpen}
-            onOpenChange={setRosterOpen}
-            onCloseAutoFocus={(event) => {
-              const sequence = drawerMessageFocus.current;
-              if (sequence === undefined) return;
-              event.preventDefault();
-              drawerMessageFocus.current = undefined;
-              focusMessage(sequence);
-            }}
-            side="right"
-            title="Participants"
-            description="Public members of this Conversation."
-            trigger={(
-              <button className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${activeThread || split ? "" : "lg:hidden"}`} type="button" aria-label="Show participants">
-                <Users className="h-4 w-4" />
+          {titleInTab && !lifecycleLabel && connection !== "disconnected" ?
+            <div ref={setDayHost} className="conversation-day min-w-0 flex-1 empty:hidden" /> : null}
+          <div className="conversation-actions ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+            {connection === "disconnected" ? (
+              <button className="button-secondary" type="button" onClick={retry}>
+                <RefreshCw className="h-3.5 w-3.5" /> Retry
               </button>
-            )}
-          >
-            <MemberRoster
-              participants={participants}
-              currentHumanIdentityId={currentSession.data?.identityId}
-              messages={messages.data ?? []}
-              localAgents={localAgentMap}
-              localStatus={localStatus}
-              showDiagnostics={canOpenDiagnostics}
-              {...participantFeedback}
-              drawer
-              readOnly={settled || taskClosed || !canUseAgents}
-              onStartAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
-                action: contextMode === "fresh" ? "start-fresh" : "start",
-                identityId,
-              })}
-              onReconnectAgent={(identityId) => agentAction.mutateAsync({ action: "reconnect", identityId })}
-              onReplaceAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
-                action: contextMode === "fresh" ? "replace-fresh" : "replace",
-                identityId,
-              })}
-              onCancelAgent={(identityId) => agentAction.mutateAsync({ action: "cancel", identityId })}
-              onStopAgent={(identityId) => agentAction.mutateAsync({ action: "stop", identityId })}
-              onRecoverRuntime={(identityId, restart) => agentAction.mutateAsync({ action: restart ? "restart-runtime" : "stop-runtime", identityId })}
-              onStartAllAgents={localCapabilities.data?.features.agentBulkStart ? startAllAgents : undefined}
-              onStopAllAgents={localCapabilities.data?.features.agentBulkStop ? stopAllAgents : undefined}
-              onReplaceAllAgents={localCapabilities.data?.features.agentBulkReplace ? replaceAllAgents : undefined}
-              onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
-              bulkResultAction={bulkResultAction}
-              onDismissAgentError={dismissAgentError}
-              onDismissBulkError={dismissBulkFeedback}
-              bulkResults={bulkResults}
-              bulkResultsExpanded={bulkResultsExpanded}
-              onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
-              onDismissBulkResults={dismissBulkFeedback}
-            />
-          </Drawer>
-          {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
+            ) : null}
+            {lifecycleLabel ? <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${settled ? "border-[var(--border)] text-[var(--muted)]" : "border-[var(--accent)]/40 text-[var(--accent)]"}`}>{lifecycleLabel}</span> : null}
+            {!metadata.data.deletionPending && !activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
+              <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
+            ) : null}
+            {threadMenuHost ? createPortal(threadMenu, threadMenuHost) : threadMenu}
+            {participantControl}
+            {threadTabActions ? <CompactHeaderActions label="Thread actions">{threadTabActions}</CompactHeaderActions> : null}
+            {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
           </div>
         </header>
         {copyFeedback ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">{copyFeedback}</p> : null}
@@ -773,7 +749,6 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
           <span>Unread counts unavailable.</span>
           <button type="button" className="underline underline-offset-2" onClick={() => { void inbox.refetch(); }}>Retry unread counts</button>
         </div> : null}
-        {bulkActionError ? <ErrorNotice className="border-b border-[var(--danger)]/30 bg-[var(--panel)] px-4 py-2" dismissLabel="Dismiss bulk action error" onDismiss={dismissBulkFeedback}>{bulkActionError}</ErrorNotice> : null}
         {[
           { name: "Conversation status", mutation: lifecycleAction },
         ].map(({ name, mutation }) => mutation.error ? (
@@ -790,7 +765,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
           {sessionUpdates.unavailable ? <>Session updates unavailable. <button type="button" className="underline" onClick={sessionUpdates.refresh}>Refresh session updates</button></>
             : <button type="button" className="underline" disabled={sessionUpdates.fetching} onClick={() => void sessionUpdates.loadMore()}>Load earlier session updates</button>}
         </div> : null}
-        <div className="relative min-h-0 flex-1">
+        <div className="conversation-timeline-container relative min-h-0 flex-1">
           <div
             ref={scrollRef}
             className="minu-scroll absolute inset-0 overflow-y-auto bg-[var(--bg)]"
@@ -812,6 +787,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
           >
             <div>
             <ConversationTimeline
+              dayHost={dayHost}
               messages={timelineMessages}
               renderMessageDelivery={(message, row) => "delivery" in message || (pendingControl && viewerId && message.participantId === viewerId)
                 ? <MessageDeliveryControls key={`${message.id}:${viewerId ?? ""}`} message={message} context={deliveryContext} row={row} /> : null}
@@ -888,41 +864,6 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
           readOnlyReason={taskClosed ? "This thread is closed to replies." : taskBusy ? "The agent is working in this thread. Wait for its result before sending follow-up work." : settled ? "This Conversation is archived. Reopen it to send a message." : undefined}
         />
       </section>
-      {!activeThread && !split ? <div className="hidden lg:block">
-        <MemberRoster
-          participants={participants}
-          currentHumanIdentityId={currentSession.data?.identityId}
-          messages={messages.data ?? []}
-          localAgents={localAgentMap}
-          localStatus={localStatus}
-          showDiagnostics={canOpenDiagnostics}
-          {...participantFeedback}
-          readOnly={settled || taskClosed || !canUseAgents}
-          onStartAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
-            action: contextMode === "fresh" ? "start-fresh" : "start",
-            identityId,
-          })}
-          onReconnectAgent={(identityId) => agentAction.mutateAsync({ action: "reconnect", identityId })}
-          onReplaceAgent={(identityId, contextMode: LocalSessionContextMode) => agentAction.mutateAsync({
-            action: contextMode === "fresh" ? "replace-fresh" : "replace",
-            identityId,
-          })}
-          onCancelAgent={(identityId) => agentAction.mutateAsync({ action: "cancel", identityId })}
-          onStopAgent={(identityId) => agentAction.mutateAsync({ action: "stop", identityId })}
-          onRecoverRuntime={(identityId, restart) => agentAction.mutateAsync({ action: restart ? "restart-runtime" : "stop-runtime", identityId })}
-          onStartAllAgents={localCapabilities.data?.features.agentBulkStart ? startAllAgents : undefined}
-          onStopAllAgents={localCapabilities.data?.features.agentBulkStop ? stopAllAgents : undefined}
-          onReplaceAllAgents={localCapabilities.data?.features.agentBulkReplace ? replaceAllAgents : undefined}
-          onFreshAllAgents={localCapabilities.data?.features.agentBulkFresh ? freshAllAgents : undefined}
-          bulkResultAction={bulkResultAction}
-          onDismissAgentError={dismissAgentError}
-          onDismissBulkError={dismissBulkFeedback}
-          bulkResults={bulkResults}
-          bulkResultsExpanded={bulkResultsExpanded}
-          onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
-          onDismissBulkResults={dismissBulkFeedback}
-        />
-      </div> : null}
       {!hostedPage() && taskDraft ? <CreateFocusedTaskDialog key={taskDraft.message.id} conversationId={conversationId} message={taskDraft.message} trigger={taskDraft.trigger}
         agents={participants.filter(p => p.type === "agent" && p.status !== "disabled")} onClose={() => setTaskDraft(undefined)} onCreated={thread => {
           threadTriggerRef.current = taskDraft.trigger;
@@ -940,7 +881,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
         showDiagnostics={canOpenDiagnostics}
         diagnosticScope={participantFeedback.diagnosticScope}
         selectedIssue={selectedIssue}
-        onViewMessage={viewMessage}
+        onViewMessage={focusMessage}
         pendingAction={pendingAgentInspection(issueDialogParticipant.id, pendingActions)}
         diagnosticsSnapshot={participantSnapshot(issueDialogParticipant.id)}
         open={issueDialogOpen}

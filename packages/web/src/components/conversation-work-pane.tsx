@@ -1,8 +1,8 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import type { ConversationMetadata, ConversationThread } from "@minu/channels-core/types";
-import { Check, ChevronDown, Columns2, Globe, Hash, MessageSquare, PanelLeft, PanelRight, Pin, PinOff, Square, Terminal, X } from "lucide-react";
+import { Columns2, Globe, Hash, Maximize2, MessageSquare, Minimize2, Pin, PinOff, Terminal } from "lucide-react";
 import { conversations } from "../lib/api";
 import { optionalSessionStorage as storage } from "../lib/browser-storage";
 import { conversationSplitKey } from "../lib/conversation-split";
@@ -11,14 +11,16 @@ import { useInboxQuery } from "../lib/inbox";
 import { queryKeys } from "../lib/query-keys";
 import { readThreadSelection, threadSelectionStorageKey } from "../lib/thread-selection";
 import { MAX_PINNED_THREADS, readThreadPins, subscribeThreadPins, threadPinsKey, writeThreadPin } from "../lib/thread-tab-pins";
-import { adjacentWorkTab, decodeThreadWorkTab, MAX_WORK_TABS, restoreWorkTabs, type ThreadWorkTab } from "../lib/work-surfaces";
-import { addTabs, chatTab, dismissTab, matchesOwner, ownerId, recentTabs, restoreWorkspaceTabs, saveWorkspaceTabs, showTab, tabTitle,
-  workspaceTabsKey, type ToolTab, type WorkspaceTab, type WorkspaceTabs } from "../lib/workspace-tabs";
+import { decodeThreadWorkTab, MAX_WORK_TABS, restoreWorkTabs, type ThreadWorkTab } from "../lib/work-surfaces";
+import { addTabs, chatTab, combinePanes, dismissTab, matchesOwner, moveTab, ownerId, paneOf, paneTabs, recentTabs, restoreWorkspaceTabs, saveWorkspaceTabs, showTab, tabTitle,
+  workspaceTabsKey, type Pane, type ToolTab, type WorkspaceTab, type WorkspaceTabs } from "../lib/workspace-tabs";
+import { ConversationParticipants, type ParticipantPanel } from "./conversation-participants";
 import { ConversationSplit } from "./conversation-split";
 import { ConversationTools } from "./conversation-tools";
 import { WorkspaceHeaderContext } from "./search-top-bar";
 import { ThreadTabStatus } from "./thread-work-tab";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { WorkspaceTabStrip, type TabItem } from "./workspace-tab-strip";
 import { ErrorNotice } from "./ui/error-notice";
 
 const route = "/app/workspaces/$workspaceId/conversations/$conversationId";
@@ -26,7 +28,9 @@ export interface ChatViewProps {
   workspaceId: string;
   conversationId: string;
   visible: boolean;
-  split: boolean;
+  participantPanel?: RefObject<ParticipantPanel | null>;
+  titleInTab: boolean;
+  threadMenuHost?: HTMLDivElement | null;
   readActive: boolean;
   viewHash: string;
   selectedThreadId?: string;
@@ -34,7 +38,7 @@ export interface ChatViewProps {
   threadTabActions?: ReactNode;
   onReadInteraction(): void;
   onOpenThread(thread: ConversationThread, trigger: HTMLButtonElement | null): void;
-  onOpenBeside?(thread: ConversationThread): void;
+  onOpenSingle?(thread: ConversationThread, trigger: HTMLButtonElement): void;
   onCloseThread?(): void;
   onParent(sequence?: number): void;
   onReady(pane: HTMLElement): void;
@@ -84,15 +88,22 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   });
   const [available, setAvailable] = useState(false);
   const setWorkspaceHeader = useContext(WorkspaceHeaderContext);
-  const [stripLayout, setStripLayout] = useState<"compact" | "overflow" | "normal">("normal");
-  const strip = useRef<HTMLDivElement>(null);
-  const listButton = useRef<HTMLButtonElement>(null);
-  const menuSelection = useRef<string | undefined>(undefined);
-  const [launcher, setLauncher] = useState<HTMLDivElement | null>(null);
+  const [dragging, setDragging] = useState<string>();
+  const participantPanel = useRef<ParticipantPanel>(null);
+  const [threadMenuHost, setThreadMenuHost] = useState<HTMLDivElement | null>(null);
+  const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+  useLayoutEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)");
+    const update = () => setDesktop(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const [leftLauncher, setLeftLauncher] = useState<HTMLDivElement | null>(null);
+  const [rightLauncher, setRightLauncher] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string>();
   const prefix = useId();
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
   const focusTarget = useRef<string | undefined>(undefined);
+  const focusThread = useRef<string | undefined>(undefined);
   const returnTriggers = useRef(new Map<string, HTMLButtonElement>());
   const returnTo = useRef<{ id: string; trigger?: HTMLButtonElement; sequence?: number } | undefined>(undefined);
   const inbox = useInboxQuery(identityId);
@@ -136,34 +147,19 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   }), [pinKey]);
   useEffect(() => { storage.setItem(storageKey, saveWorkspaceTabs(work)); }, [storageKey, work]);
   function focusTab(id: string) {
-    const button = buttons.current.get(id);
-    (button?.offsetWidth ? button : listButton.current)?.focus({ preventScroll: true });
+    const button = document.getElementById(`${prefix}-tab-${id}`);
+    (button?.offsetWidth ? button : button?.closest(".work-tab-area")?.querySelector<HTMLButtonElement>(".work-tab-list"))?.focus({ preventScroll: true });
   }
   useLayoutEffect(() => {
-    const row = strip.current!;
-    const area = row.parentElement!;
-    const button = work.activeId ? buttons.current.get(work.activeId) : undefined;
     if (work.activeId && focusTarget.current === work.activeId) {
       focusTarget.current = undefined;
       focusTab(work.activeId);
     }
-    const measure = () => {
-      // Reserve a readable label for each tab. Use the space before the
-      // switcher to decide when it can go away, so it can't hide itself.
-      const minTab = 168;
-      setStripLayout(!row.clientWidth ? "compact" : work.tabs.length * minTab > area.clientWidth ? "overflow" : "normal");
-      row.style.setProperty("--tab-slots", String(Math.max(1, Math.floor(row.clientWidth / minTab))));
-      button?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(area);
-    observer.observe(row);
-    return () => observer.disconnect();
-  }, [work.activeId, work.tabs.length]);
+  }, [work]);
 
   const ready = validRoute && Boolean(target);
-  const split = available && ready ? work.split : undefined;
+  const grouped = available && ready && Boolean(work.split);
+  const split = grouped && !work.zoomed ? work.split : undefined;
   const visible = (id: string) => ready && (split ? split.includes(id) : work.activeId === id);
   const active = work.tabs.find(tab => tab.id === work.activeId);
   function valid(tab: WorkspaceTab) {
@@ -206,10 +202,15 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
       search: isThread ? { threadId: tab.threadId } : tab.kind === "conversation" ? {} : { workTab: tab.id },
       hash, replace, resetScroll: false });
   }
-  function open(tab: WorkspaceTab, beside?: string, focus = true, sequence?: number) {
+  function open(tab: WorkspaceTab, { beside, focus = true, sequence, destination, fullWidth }: {
+    beside?: string; focus?: boolean; sequence?: number; destination?: Pane; fullWidth?: boolean;
+  } = {}) {
     if (!beside && !sequence && tab.id === work.activeId && tab.id === target?.id) return;
     if (focus) focusTarget.current = tab.id;
-    setWork(current => showTab(current, tab, beside));
+    setWork(current => {
+      const next = showTab(current, tab, beside, destination);
+      return fullWidth && next.split ? { ...next, zoomed: true } : next;
+    });
     const thread = tab.kind === "thread" ? metadata.get(tab.threadId)?.data?.thread : undefined;
     const root = thread?.context.find(message => message.id === thread.rootMessageId);
     go(tab, false, sequence || root ? `message-${sequence ?? root?.sequence}` : "");
@@ -250,9 +251,15 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   }
 
   const tools = work.tabs.filter((tab): tab is ToolTab => tab.kind !== "thread" && tab.kind !== "conversation" && valid(tab));
-  const currentOwner = ready && active && valid(active) ? ownerId(active) : undefined;
-  const toolOwners = new Set(tools.map(ownerId));
-  if (currentOwner) toolOwners.add(currentOwner);
+  const sides: Pane[] = split ? [0, 1] : [grouped ? paneOf(work, work.activeId) : 0];
+  const launchers = sides.flatMap(side => {
+    const element = side === 0 ? leftLauncher : rightLauncher;
+    const tab = split ? work.tabs.find(item => item.id === split[side]) : active;
+    return element && ready && tab && valid(tab) ? [{ element, side: paneOf(work, tab.id), owner: ownerId(tab) }] : [];
+  });
+  // Keep live tool nodes in stable DOM order, even when their labels are reordered.
+  tools.sort((a, b) => a.id.localeCompare(b.id));
+  const toolOwners = new Set([...tools.map(ownerId), ...launchers.map(item => item.owner)]);
   function panel(tab: WorkspaceTab, content: ReactNode) {
     const shown = visible(tab.id);
     const side = split ? (tab.id === split[1] ? "right" : "left") : undefined;
@@ -263,138 +270,173 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
       <RetainedView visible={shown}>{content}</RetainedView>
     </section>;
   }
+  const chatIds = (split ?? [work.activeId]).flatMap(id => {
+    const tab = work.tabs.find(item => item.id === id);
+    return tab && visible(tab.id) && valid(tab) && (tab.kind === "conversation" || tab.kind === "thread") ? [ownerId(tab)] : [];
+  });
   const opened = new Set(work.tabs.map(tab => tab.id));
   const menuTabs = recentTabs(work);
+  const items = new Map<string, TabItem>(work.tabs.map(tab => {
+    const name = title(tab);
+    const count = unreadCount(tab);
+    return [tab.id, {
+      tab, name, owner: ownerName(tab), description: description(tab), menuLabel: menuLabel(tab),
+      label: <><TabIcon tab={tab} /><span>{name}</span>
+        {tab.kind === "thread" && valid(tab) ? <ThreadTabStatus thread={metadata.get(tab.threadId)!.data!} /> : null}
+        {count ? <span className="tab-unread" aria-label={`${count} unread`}>{count}</span> : null}
+        {pins.some(pin => pin.id === tab.id) ? <Pin aria-label="Pinned thread" className="!h-3 !w-3" /> : null}
+      </>,
+    }];
+  }));
   const choices = [
     { label: "Open tabs", tabs: menuTabs.filter(tab => tab.id !== work.activeId && valid(tab)) },
     { label: "Threads", tabs: (threads.data ?? []).filter(thread => thread.workspaceId === workspaceId
       && thread.thread.parentConversationId === conversationId).map(chatTab).filter(tab => !opened.has(tab.id)) },
     { label: "Conversations", tabs: workspaceChats.map(chatTab).filter(tab => !opened.has(tab.id)) },
   ].filter(group => group.tabs.length);
+  function arrange(next: WorkspaceTabs) {
+    setDragging(undefined);
+    if (next === work) return;
+    focusTarget.current = next.activeId;
+    setWork(next);
+    if (next.activeId !== work.activeId) go(next.tabs.find(tab => tab.id === next.activeId)!, true);
+  }
+  function move(id: string, side: Pane, before?: string) {
+    // A narrow screen flattens the strips while retaining desktop membership.
+    const destination = grouped ? side : paneOf(work, id);
+    arrange(moveTab(work, id, destination, before));
+  }
+  function drop(side: Pane) {
+    if (!dragging) return;
+    if (split) {
+      if (paneOf(work, dragging) !== side) move(dragging, side);
+      else setDragging(undefined);
+      return;
+    }
+    const tab = work.tabs.find(item => item.id === dragging);
+    const peer = menuTabs.find(item => item.id !== dragging);
+    if (!tab || !peer) return;
+    const pair = side === 1 ? showTab(work, tab, peer.id) : showTab(work, peer, tab.id);
+    arrange(showTab(pair, tab));
+  }
   const unavailable = validRoute && linkedId && !linked && (direct.data?.thread || (threads.isSuccess && !threads.isFetching));
   return <main className="work-pane" aria-label="Conversation work pane">
-    <header ref={setWorkspaceHeader} className="work-tabs-header pane-header">
-      <div className="work-tab-area">
-        <div ref={strip} className="work-tab-strip" data-layout={stripLayout} role="tablist" aria-label="Work tabs" aria-orientation="horizontal">
-          {work.tabs.map(tab => {
-            const selected = tab.id === work.activeId;
-            const name = title(tab);
-            const owner = ownerName(tab);
-            const count = unreadCount(tab);
-            return <div key={tab.id} role="presentation" className="work-tab" data-selected={selected} data-visible={visible(tab.id)}>
-              <button type="button" role="tab" id={`${prefix}-tab-${tab.id}`} aria-controls={`${prefix}-panel-${tab.id}`}
-                aria-selected={selected} aria-label={name} aria-description={description(tab)} tabIndex={selected ? 0 : -1} title={owner ? `${name} · ${owner}` : name}
-                ref={node => { if (node) buttons.current.set(tab.id, node); else buttons.current.delete(tab.id); }}
-                className="work-tab-select" onClick={() => open(tab)} onKeyDown={event => {
-                  const next = adjacentWorkTab(work, event.key);
-                  if (next) { event.preventDefault(); open(work.tabs.find(item => item.id === next)!); }
-                  else if (event.key === "Delete") { event.preventDefault(); close(tab); }
-                }}>
-                <TabIcon tab={tab} /><span>{name}</span>
-                {tab.kind === "thread" && valid(tab) ? <ThreadTabStatus thread={metadata.get(tab.threadId)!.data!} /> : null}
-                {count ? <span className="tab-unread" aria-label={`${count} unread`}>{count}</span> : null}
-                {pins.some(pin => pin.id === tab.id) ? <Pin aria-label="Pinned thread" className="!h-3 !w-3" /> : null}
-                {split?.includes(tab.id) ? (split[0] === tab.id ? <PanelLeft aria-label="Left pane" /> : <PanelRight aria-label="Right pane" />) : null}
-              </button>
-              <button type="button" className="work-tab-close" aria-label={`Close ${name}`} title="Close tab (Delete)"
-                tabIndex={selected ? 0 : -1} onClick={() => close(tab)}><X aria-hidden="true" /></button>
-            </div>;
-          })}
-        </div>
-        {stripLayout !== "normal" && work.tabs.length > 0 ? <DropdownMenu>
-          <DropdownMenuTrigger asChild><button type="button" ref={listButton} className="work-chrome-button work-tab-list"
-            aria-label="List open tabs" title="List open tabs">
-            {work.tabs.length} {work.tabs.length === 1 ? "tab" : "tabs"} <ChevronDown aria-hidden="true" />
-          </button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end" aria-label="Open tabs" className="w-80" onCloseAutoFocus={event => {
-            const id = menuSelection.current;
-            menuSelection.current = undefined;
-            if (!id) return;
-            event.preventDefault();
-            focusTab(id);
-          }}>
-            {menuTabs.map(tab => <DropdownMenuItem key={tab.id} aria-description={description(tab)} onSelect={() => {
-              menuSelection.current = tab.id;
-              open(tab);
-            }} aria-current={tab.id === work.activeId}>
-              {menuLabel(tab)}
-              {tab.id === work.activeId ? <Check className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
-            </DropdownMenuItem>)}
-            {stripLayout === "compact" && active ? <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => close(active)}>
-                <X aria-hidden="true" className="h-4 w-4" />Close current tab
-              </DropdownMenuItem>
-            </> : null}
-          </DropdownMenuContent>
-        </DropdownMenu> : null}
-      </div>
-      <div ref={setLauncher} className="flex shrink-0" />
-      {split ? <button type="button" className="split-button" aria-label="Exit split view" title="Keep only the focused view visible"
-        onClick={() => setWork(current => ({ ...current, split: undefined }))}><Square aria-hidden="true" />Single view</button>
-        : available && active ? <DropdownMenu>
-          <DropdownMenuTrigger asChild><button type="button" className="split-button" disabled={!choices.length} title={choices.length ? "Choose a view to open beside this one" : "Open another tab to split this view"}><Columns2 aria-hidden="true" />Split view</button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end" aria-label="Open beside" className="w-80">
-            {choices.map(group => <div key={group.label} role="group" aria-label={group.label}>
-              <p className="px-3 py-1.5 text-xs text-[var(--muted)]">{group.label}</p>
-              {group.tabs.map(tab => <DropdownMenuItem key={tab.id} aria-description={description(tab)} onSelect={() => open(tab, active.id)}>
-                {menuLabel(tab)}
-              </DropdownMenuItem>)}
-            </div>)}
-          </DropdownMenuContent>
-        </DropdownMenu> : null}
-    </header>
-    {error ? <ErrorNotice className="border-b border-[var(--border)] px-3 py-2" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
-    {direct.isPending && !linkedId ? <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading Conversation…</p> : null}
-    {linkedId && !linked && !unavailable && !threads.isError && !direct.isError ? <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading thread…</p> : null}
-    {directTab && (unavailable || (linkedId && threads.isError)) ? <ErrorNotice className="p-4" dismissLabel="Close thread" onDismiss={() => go(directTab, true)}>
-      {threads.isError ? <button onClick={() => void threads.refetch()}>Retry threads</button> : "Thread is unavailable."}
-    </ErrorNotice> : null}
-    {!validRoute && !direct.isPending ? <ErrorNotice className="p-4" dismissLabel="Retry Conversation" onDismiss={() => void direct.refetch()}>Unable to open Conversation</ErrorNotice> : null}
     <ConversationSplit storageKey={conversationSplitKey(workspaceId, identityId)} enabled={Boolean(split)} onAvailable={setAvailable}>
-      {work.tabs.map(tab => {
-        const query = metadata.get(ownerId(tab))!;
-        if (!valid(tab)) return panel(tab, query.isPending ? <p className="p-4 text-sm">Loading…</p> :
-          <ErrorNotice className="p-4" dismissLabel="Retry tab" onDismiss={() => void query.refetch()}>{title(tab)}. It may have been deleted or access may have changed.</ErrorNotice>);
-        if (tab.kind !== "thread" && tab.kind !== "conversation") return null;
-        const focused = target?.id === tab.id && work.activeId === tab.id && ready;
-        const openThread = (thread: ConversationThread, trigger: HTMLButtonElement | null, beside?: string) => {
-          if (!visible(tab.id) || thread.workspaceId !== workspaceId || thread.thread.parentConversationId !== ownerId(tab)) return;
-          const item = chatTab(thread);
-          if (trigger) returnTriggers.current.set(item.id, trigger);
-          client.setQueryData<ConversationThread[]>(queryKeys.conversationThreads(ownerId(tab)), previous =>
-            previous?.some(value => value.id === thread.id) ? previous : [...previous ?? [], thread]);
-          open(item, beside, false, thread.thread.context.find(message => message.id === thread.thread.rootMessageId)?.sequence);
-        };
-        const peer = work.tabs.find(item => item.id !== tab.id && visible(item.id));
-        return panel(tab, renderChat({
-          workspaceId, conversationId: ownerId(tab), visible: visible(tab.id), readActive: focused, split: Boolean(split),
-          viewHash: !focused ? "" : linkedId ? (threadMessage ? `message-${threadMessage}` : "") : location.hash,
-          onReadInteraction: () => interact(tab),
-          onOpenThread: openThread,
-          onOpenBeside: available ? thread => openThread(thread, null, tab.id) : undefined,
-          selectedThreadId: peer?.kind === "thread" ? peer.threadId : undefined,
-          onCloseThread: tab.kind === "thread" ? () => close(tab, true) : undefined,
-          threadTabActions: tab.kind === "thread" ? pinButton(tab) : undefined,
-          parentName: ownerName(tab),
-          onParent: sequence => {
-            if (tab.kind === "thread") void navigate({ to: route, params: { workspaceId, conversationId: tab.parentConversationId },
-              search: { threadId: null }, hash: sequence ? `message-${sequence}` : "", resetScroll: false });
-          },
-          onReady: pane => {
-            const restore = returnTo.current;
-            if (restore?.id !== tab.id) return;
-            returnTo.current = undefined;
-            const trigger = restore.trigger?.isConnected ? restore.trigger : pane.querySelector<HTMLButtonElement>(`button[aria-label="Open actions for message ${restore.sequence}"]`);
-            if (trigger) trigger.focus();
-            else focusTab(tab.id);
-          },
-        }));
-      })}
-      {native ? [...toolOwners].map(id => <ConversationTools key={id} conversationId={id} tabs={tools.filter(tab => tab.conversationId === id)}
-        ownerName={chatTab(metadata.get(id)!.data!).title} launcher={id === currentOwner ? launcher : null} full={tools.length >= MAX_WORK_TABS}
-        openTool={open} visible={visible} renderPanel={panel}
-        update={next => setWork(current => ({ ...current, tabs: current.tabs.map(tab => tab.id === next.id ? next : tab) }))} />) : null}
+      <header ref={setWorkspaceHeader} className="work-tabs-header pane-header">
+        {sides.map(side => {
+          const current = split ? work.tabs.find(tab => tab.id === split[side]) : active;
+          const name = side === 0 ? "left" : "right";
+          const expand = work.zoomed ? "Restore split view" : `Expand ${name} pane`;
+          const Icon = work.zoomed ? Minimize2 : Maximize2;
+          return <div className="work-tab-group" key={side} data-side={split ? name : undefined}>
+            <WorkspaceTabStrip prefix={prefix} selectedId={current?.id} activeId={work.activeId} side={grouped ? side : undefined}
+              items={(grouped ? paneTabs(work, side) : work.tabs).map(tab => items.get(tab.id)!)}
+              recent={menuTabs.map(tab => items.get(tab.id)!)} focusTab={focusTab}
+              onOpen={open} onClose={close} dragging={dragging} onDrag={setDragging} onMove={move}
+              onCombine={tab => arrange(combinePanes(showTab(work, tab)))} />
+            {!split ? <div ref={setThreadMenuHost} className="flex shrink-0 empty:hidden" /> : null}
+            {native ? <div ref={side === 0 ? setLeftLauncher : setRightLauncher} className="flex shrink-0 empty:hidden" /> : null}
+            {grouped && current ? <button type="button" className="work-chrome-button" aria-label={expand} title={expand}
+              onClick={() => arrange({ ...showTab(work, current), zoomed: !work.zoomed || undefined })}>
+              <Icon aria-hidden="true" />
+            </button> : available && active ? <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="work-chrome-button" aria-label="Split view" disabled={!choices.length}
+                  title={choices.length ? "Split view" : "Open another tab to split this view"}>
+                  <Columns2 aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" aria-label="Open beside" className="w-80">
+                {choices.map(group => <div key={group.label} role="group" aria-label={group.label}>
+                  <p className="px-3 py-1.5 text-xs text-[var(--muted)]">{group.label}</p>
+                  {group.tabs.map(tab => <DropdownMenuItem key={tab.id} aria-description={description(tab)} onSelect={() => open(tab, { beside: active.id })}>
+                    {menuLabel(tab)}
+                  </DropdownMenuItem>)}
+                </div>)}
+              </DropdownMenuContent>
+            </DropdownMenu> : null}
+          </div>;
+        })}
+      </header>
+      {error ? <ErrorNotice className="border-b border-[var(--border)] px-3 py-2" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
+      {direct.isPending && !linkedId ? <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading Conversation…</p> : null}
+      {linkedId && !linked && !unavailable && !threads.isError && !direct.isError ? <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading thread…</p> : null}
+      {directTab && (unavailable || (linkedId && threads.isError)) ? <ErrorNotice className="p-4" dismissLabel="Close thread" onDismiss={() => go(directTab, true)}>
+        {threads.isError ? <button onClick={() => void threads.refetch()}>Retry threads</button> : "Thread is unavailable."}
+      </ErrorNotice> : null}
+      {!validRoute && !direct.isPending ? <ErrorNotice className="p-4" dismissLabel="Retry Conversation" onDismiss={() => void direct.refetch()}>Unable to open Conversation</ErrorNotice> : null}
+      {chatIds.length ? <ConversationParticipants ref={participantPanel} ids={chatIds} desktop={desktop} /> : null}
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        {work.tabs.map(tab => {
+          const query = metadata.get(ownerId(tab))!;
+          if (!valid(tab)) return panel(tab, query.isPending ? <p className="p-4 text-sm">Loading…</p> :
+            <ErrorNotice className="p-4" dismissLabel="Retry tab" onDismiss={() => void query.refetch()}>{title(tab)}. It may have been deleted or access may have changed.</ErrorNotice>);
+          if (tab.kind !== "thread" && tab.kind !== "conversation") return null;
+          const focused = target?.id === tab.id && work.activeId === tab.id && ready;
+          const peer = work.tabs.find(item => item.id !== tab.id && visible(item.id));
+          const openThread = (thread: ConversationThread, trigger: HTMLButtonElement | null, single = false) => {
+            if (!visible(tab.id) || thread.workspaceId !== workspaceId || thread.thread.parentConversationId !== ownerId(tab)) return;
+            const item = chatTab(thread);
+            if (trigger) returnTriggers.current.set(item.id, trigger);
+            client.setQueryData<ConversationThread[]>(queryKeys.conversationThreads(ownerId(tab)), previous =>
+              previous?.some(value => value.id === thread.id) ? previous : [...previous ?? [], thread]);
+            // Reuse a sibling thread pane, but keep an unrelated conversation or tool in place.
+            const keep = !peer || (peer.kind === "thread" && peer.parentConversationId === ownerId(tab)) ? tab : peer;
+            focusThread.current = item.id;
+            open(item, {
+              beside: available && (!single || work.split) ? keep.id : undefined,
+              focus: false, fullWidth: single,
+              sequence: thread.thread.context.find(message => message.id === thread.thread.rootMessageId)?.sequence,
+            });
+          };
+          return panel(tab, renderChat({
+            workspaceId, conversationId: ownerId(tab), visible: visible(tab.id), readActive: focused,
+            participantPanel: visible(tab.id) ? participantPanel : undefined,
+            titleInTab: desktop || grouped,
+            threadMenuHost: desktop && !split && visible(tab.id) && tab.kind === "conversation" ? threadMenuHost : null,
+            viewHash: !focused ? "" : linkedId ? (threadMessage ? `message-${threadMessage}` : "") : location.hash,
+            onReadInteraction: () => interact(tab),
+            onOpenThread: openThread,
+            onOpenSingle: available ? (thread, trigger) => openThread(thread, trigger, true) : undefined,
+            selectedThreadId: peer?.kind === "thread" ? peer.threadId : undefined,
+            onCloseThread: tab.kind === "thread" ? () => close(tab, true) : undefined,
+            threadTabActions: tab.kind === "thread" ? pinButton(tab) : undefined,
+            parentName: ownerName(tab),
+            onParent: sequence => {
+              if (tab.kind === "thread") void navigate({ to: route, params: { workspaceId, conversationId: tab.parentConversationId },
+                search: { threadId: null }, hash: sequence ? `message-${sequence}` : "", resetScroll: false });
+            },
+            onReady: pane => {
+              if (focusThread.current === tab.id) {
+                focusThread.current = undefined;
+                pane.focus({ preventScroll: true });
+              }
+              const restore = returnTo.current;
+              if (restore?.id !== tab.id) return;
+              returnTo.current = undefined;
+              // The Threads trigger moves between the toolbar and the split header.
+              const trigger = restore.trigger?.isConnected ? restore.trigger
+                : restore.trigger?.hasAttribute("data-thread-menu")
+                  ? (desktop && !split ? threadMenuHost : pane)?.querySelector<HTMLButtonElement>("[data-thread-menu]")
+                  : pane.querySelector<HTMLButtonElement>(`button[aria-label="Open actions for message ${restore.sequence}"]`);
+              if (trigger) trigger.focus();
+              else focusTab(tab.id);
+            },
+          }));
+        })}
+        {native ? [...toolOwners].sort().map(id => <ConversationTools key={id} conversationId={id} tabs={tools.filter(tab => tab.conversationId === id)}
+          ownerName={chatTab(metadata.get(id)!.data!).title} launchers={launchers.filter(item => item.owner === id)} full={tools.length >= MAX_WORK_TABS}
+          openTool={(tab, side) => open(tab, { destination: side })} visible={visible} renderPanel={panel}
+          update={next => setWork(current => ({ ...current, tabs: current.tabs.map(tab => tab.id === next.id ? next : tab) }))} />) : null}
+        {dragging && available && !work.zoomed && work.tabs.length > 1 ? <div className="work-drop-zones" aria-hidden="true">
+          {([0, 1] as const).map(side => <div key={side} className="work-drop-zone" data-side={split && side === 1 ? "right" : undefined}
+            onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; event.currentTarget.dataset.over = "true"; }}
+            onDragLeave={event => { delete event.currentTarget.dataset.over; }}
+            onDrop={event => { event.preventDefault(); drop(side); }}>
+            {split ? "Move to" : "Split"} {side === 0 ? "left" : "right"}
+          </div>)}
+        </div> : null}
+      </div>
     </ConversationSplit>
   </main>;
 }

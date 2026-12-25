@@ -117,8 +117,7 @@ test("101 remembered conversations and an open thread stay within one bounded li
   await page.getByRole("menuitem", { name: "Start thread", exact: true }).click();
   const panel = page.getByRole("region", { name: "Thread", exact: true });
   await expect(panel.getByLabel("Live updates live")).toBeVisible();
-  await page.getByRole("button", { name: "Split view", exact: true }).click();
-  await page.getByRole("menuitem", { name: current.name, exact: true }).click();
+  await expect(page.getByRole("separator", { name: "Resize conversation panes" })).toBeVisible();
   const { threads } = await (await request.get(`${api}/conversations/${current.id}/threads`)).json();
   const expected = [current.id, threads[0].id].sort();
   await expect.poll(topics).toEqual([expected]);
@@ -180,7 +179,7 @@ test("reopening in one tab clears another tab's stale suspension for the channel
     await expect(view.getByLabel("Live updates live")).toHaveCount(2);
   };
   await expect(page.getByRole("region", { name: "Thread", exact: true })).toBeVisible();
-  await showParent(page);
+  await expect(page.getByLabel("Live updates live")).toHaveCount(2);
   const { threads } = await (await request.get(`${api}/conversations/${conversation.id}/threads`)).json();
   for (const thread of threads) relatedIds.add(thread.id);
   const other = await context.newPage();

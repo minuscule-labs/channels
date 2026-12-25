@@ -411,7 +411,7 @@ test("Workspace search icon opens quick results without leaving context and prom
     await expect(heading).toBeVisible();
     // Search stays in the sidebar, with no extra row above or below the work tabs.
     const tabs = (await page.locator(".work-tabs-header").boundingBox())!;
-    const header = page.getByRole("tabpanel", { name: s.planning.name, exact: true }).locator(".conversation-header");
+    const header = page.getByRole("tabpanel", { name: s.planning.name, exact: true }).locator(".conversation-primary");
     expect(tabs.y).toBe(0);
     expect(tabs.height).toBe(48);
     expect((await header.boundingBox())!.y).toBe(tabs.y + tabs.height);

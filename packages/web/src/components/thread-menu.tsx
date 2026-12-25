@@ -5,12 +5,12 @@ import { useRef, useState } from "react";
 import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { threadDisplayName } from "../lib/thread-display-name";
 
-export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, onOpenBeside, onViewMessage }: {
+export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, onOpenSingle, onViewMessage }: {
   threads: ConversationThread[];
   unread: ReadonlyMap<string, { count: number }>;
   selectedThreadId?: string;
   onOpenThread(thread: ConversationThread, trigger: HTMLButtonElement): void;
-  onOpenBeside?(thread: ConversationThread): void;
+  onOpenSingle?(thread: ConversationThread, trigger: HTMLButtonElement): void;
   onViewMessage(message: ConversationMessage): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -25,7 +25,7 @@ export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, on
 
   return <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
-      <button ref={triggerRef} data-thread-navigation type="button" className="button-secondary shrink-0"
+      <button ref={triggerRef} data-thread-menu data-thread-navigation type="button" className="thread-menu-button" title="Threads"
         aria-label={`Threads, ${threads.length} ${threads.length === 1 ? "thread" : "threads"}${unreadCount ? `, ${unreadCount} unread ${unreadCount === 1 ? "reply" : "replies"}` : ""}`}>
         <MessageSquare aria-hidden="true" className="h-4 w-4" />
         <span className="conversation-thread-label hidden sm:inline">Threads</span>
@@ -57,8 +57,8 @@ export function ThreadMenu({ threads, unread, selectedThreadId, onOpenThread, on
                   <ThreadUnreadBadge count={unread.get(thread.id)?.count} />
                 </span>
               </button>
-              {onOpenBeside ? <button data-thread-navigation type="button" className="mt-1 rounded px-2 py-1 text-xs text-[var(--accent)] hover:bg-[var(--hover)]"
-                aria-label={`Open ${name} beside`} onClick={() => navigate(() => onOpenBeside(thread))}>Open beside</button> : null}
+              {onOpenSingle ? <button data-thread-navigation type="button" className="mt-1 rounded px-2 py-1 text-xs text-[var(--accent)] hover:bg-[var(--hover)]"
+                aria-label={`Open ${name} full width`} onClick={() => navigate(() => { if (triggerRef.current) onOpenSingle(thread, triggerRef.current); })}>Open full width</button> : null}
               {root ? <button data-thread-navigation type="button" className="mt-1 w-full rounded px-2 py-1 text-left text-xs text-[var(--muted)] hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                 aria-label={`View starting message ${root.sequence} for ${name}`}
                 onClick={() => navigate(() => onViewMessage(root))}>

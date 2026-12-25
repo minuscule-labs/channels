@@ -48,7 +48,7 @@ export function ConversationSplit({ storageKey, enabled, onAvailable, children }
     finish(false); setPreference({ key: storageKey });
     if (storageKey) optionalLocalStorage.removeItem(storageKey);
   }
-  return <div ref={root} className="conversation-layout relative flex min-h-0 min-w-0 flex-1"
+  return <div ref={root} className="conversation-layout relative flex min-h-0 min-w-0 flex-1 flex-col"
     data-resizing={resizing || undefined} style={{ "--conversation-side-width": side === undefined ? undefined : `${side}px` } as CSSProperties}>
     {children}
     {enabled && side !== undefined ? <>

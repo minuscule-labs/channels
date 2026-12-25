@@ -1,5 +1,5 @@
 import { canonicalBrowserPath, encodeBrowserId, decodeBrowserId } from "@minu/channels-core/browser-urls";
-import { openParticipantSection } from "./participant-menu";
+import { openParticipantSection, showParticipants } from "./participant-menu";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { mockActionRequests } from "./agent-action-fixtures";
 import { installNotificationAudioMock } from "./notification-audio";
@@ -23,6 +23,7 @@ async function launchAuthenticated(
 }
 
 async function openParticipantActions(page: Page, participantName: string): Promise<void> {
+  await showParticipants(page);
   await page.getByRole("button", { name: `Open actions for ${participantName}` }).first().click();
 }
 
@@ -136,6 +137,7 @@ test("shows brief turn issue notices in chat while keeping detailed diagnostics 
     await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversation.id}`, "member");
     await expect(page.getByRole("status", { name: "Issue notice for Builder Agent", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "View issue details for Builder Agent", exact: true })).toHaveCount(0);
+    await showParticipants(page);
     const memberDetails = page.getByRole("button", { name: "Open actions for Builder Agent", exact: true });
     await memberDetails.click();
     await openParticipantSection(page, "Inspect");
@@ -214,6 +216,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   await expect(page.locator(".connection-pill")).toHaveCount(0);
   await expect(page.getByText(/Conversation ID|roster \d+/)).toHaveCount(0);
   await expect(page.getByText("Verify the browser collaboration flow.", { exact: false })).toBeVisible();
+  await showParticipants(page);
   await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
   const composer = page.getByRole("combobox", { name: "Conversation message" });
   await expect(composer).toHaveAttribute("rows", "1");
@@ -592,6 +595,7 @@ test("summarizes Conversation-wide agent activity below the composer", async ({ 
   try {
     await request.post(`${fixtureBase}/agent-activity?phase=running&queued=2`);
     await expect(strip).toContainText(/@builder is working · 1m \d+s · 2 pending messages/, { timeout: 10_000 });
+    await showParticipants(page);
     await expect(page.getByTitle("Runtime: Working · activity unavailable")).toBeVisible();
     await expect(strip).not.toContainText(/Verify the browser collaboration flow|message_|tool|prompt|error/i);
     expect((await strip.boundingBox())!.y).toBeGreaterThan((await page.getByRole("combobox", { name: "Conversation message" }).boundingBox())!.y);
@@ -629,6 +633,7 @@ test("reconnects an existing reachable session and exposes only safe diagnostic 
   });
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversationId}`);
   await request.post(`${fixtureBase}/detach-agent`);
+  await showParticipants(page);
   await expect(page.getByTitle("Runtime: Disconnected")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("button", { name: "Open actions for Builder Agent" }).first()).toBeVisible();
   await openParticipantActions(page, "Builder Agent");
@@ -735,6 +740,7 @@ test("runs Conversation-scoped bulk lifecycle with one confirmation and visible 
   }));
   const requests = await mockActionRequests(page, conversationId);
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversationId}`);
+  await showParticipants(page);
   await expect(page.getByRole("heading", { name: "Participants" })).toBeVisible();
   const unboundRow = page.getByRole("listitem").filter({
     has: page.getByText("Unbound Agent", { exact: true }),
@@ -743,7 +749,7 @@ test("runs Conversation-scoped bulk lifecycle with one confirmation and visible 
   await expect(unboundRow.getByTitle("Runtime: Not started")).toBeVisible();
   const rowText = await unboundRow.textContent() ?? "";
   expect(rowText).not.toContain("@unbound-agent · agent");
-  expect(rowText).not.toContain("Not started");
+  expect(rowText).toContain("Not started");
   const unboundActions = page.getByRole("button", { name: "Open actions for Unbound Agent" }).first();
   await unboundActions.focus();
   await page.keyboard.press("Enter");
@@ -755,7 +761,7 @@ test("runs Conversation-scoped bulk lifecycle with one confirmation and visible 
   await actions.click();
   await expect(page.getByRole("menuitem", { name: "Start eligible agents (1)" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Stop active agents (1)" }).click();
-  const confirmation = page.getByRole("dialog");
+  const confirmation = page.getByRole("dialog", { name: "Stop active agents?", exact: true });
   await expect(confirmation).toContainText("Active work will be interrupted");
   await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
   await confirmation.getByRole("button", { name: "Stop active agents" }).click();
@@ -808,6 +814,7 @@ test("hides bulk lifecycle controls when the local capability is unavailable", a
     }),
   }));
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversationId}`);
+  await showParticipants(page);
   await expect(page.getByRole("heading", { name: "Participants" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open participant actions" })).toHaveCount(0);
   await openParticipantActions(page, "Builder Agent");
@@ -1454,7 +1461,7 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   const { conversation } = await createResponse.json() as { conversation: { id: string } };
   await expect(page).toHaveURL(new RegExp(`/conversations/${encodeBrowserId(conversation.id, "conversation")}$`));
   await expect(page.getByRole("heading", { name: "roster-administration" })).toBeVisible();
-  const roster = page.getByRole("tabpanel", { name: "roster-administration", exact: true });
+  const roster = page.getByRole("dialog", { name: "Participants", exact: true });
   const startResponsePromise = page.waitForResponse((response) =>
     response.request().method() === "POST"
     && response.url().endsWith(`/local/conversations/${conversation.id}/agent-actions`)
@@ -1553,6 +1560,10 @@ test("creates named Conversations and revisioned participant rosters", async ({ 
   });
   expect(historical.ok()).toBe(true);
   await expect(page.getByRole("log").getByText("Builder attribution survives roster removal.")).toBeVisible();
+  // The roster covers the end of this short timeline. Closing it exposes the new message.
+  await expect(page.getByRole("link", { name: /^roster-administration 1 unread/ })).toBeVisible();
+  await roster.getByRole("button", { name: "Close participants" }).click();
+  await expect(page.getByRole("link", { name: "roster-administration", exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Conversation actions for roster-administration", exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -1834,6 +1845,7 @@ test("keeps messaging available when Runtime status is unavailable", async ({ pa
     `/app/workspaces/${workspaceId}/conversations/${conversationId}`,
   );
   await expect(page.getByLabel("Live updates live")).toBeVisible();
+  await showParticipants(page);
   await expect(page.getByText("Runtime status unavailable")).toBeVisible();
 
   const composer = page.getByRole("combobox", { name: "Conversation message" });

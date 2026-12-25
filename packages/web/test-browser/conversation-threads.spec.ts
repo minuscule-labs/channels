@@ -5,19 +5,19 @@ const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}
 
 async function expectCloseLayout(panel: Locator) {
   const close = panel.getByRole("button", { name: "Close thread", exact: true });
-  const participants = panel.getByRole("button", { name: "Show participants", exact: true });
+  const threadActions = panel.getByRole("button", { name: /^(Thread actions|Pin thread across conversations)$/ }).first();
   const closeBox = (await close.boundingBox())!;
-  const participantsBox = (await participants.boundingBox())!;
+  const actionsBox = (await threadActions.boundingBox())!;
   const icon = (await close.locator("svg").boundingBox())!;
   const header = await close.evaluate((element) => {
     const header = element.closest("header")!;
     const box = header.getBoundingClientRect();
     return { right: box.right - parseFloat(getComputedStyle(header).paddingRight), top: box.top, bottom: box.bottom };
   });
-  expect(closeBox.x).toBeGreaterThanOrEqual(participantsBox.x + participantsBox.width);
+  expect(closeBox.x).toBeGreaterThanOrEqual(actionsBox.x + actionsBox.width);
   expect(Math.abs(closeBox.x + closeBox.width - header.right)).toBeLessThan(1);
   // Crowded headers can wrap onto a second row; actions remain aligned together.
-  expect(Math.abs(closeBox.y + closeBox.height / 2 - (participantsBox.y + participantsBox.height / 2))).toBeLessThan(1);
+  expect(Math.abs(closeBox.y + closeBox.height / 2 - (actionsBox.y + actionsBox.height / 2))).toBeLessThan(1);
   expect(closeBox.y).toBeGreaterThanOrEqual(header.top);
   expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(header.bottom);
   expect(Math.abs(icon.x + icon.width / 2 - (closeBox.x + closeBox.width / 2))).toBeLessThan(1);
@@ -90,15 +90,30 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await expect.poll(() => panel.evaluate(element => element.contains(document.activeElement))).toBe(true);
   await expectCloseLayout(panel);
   const splitter = page.getByRole("separator", { name: "Resize conversation panes", exact: true });
-  await expect(splitter).toHaveCount(0);
-  await page.getByRole("button", { name: "Split view", exact: true }).click();
-  await page.getByRole("menuitem", { name: "thread-browser-case", exact: true }).click();
+  await expect(splitter).toBeVisible();
   const originalWidth = (await panel.boundingBox())!.width;
-  await splitter.press("ArrowLeft");
+  await splitter.press("ArrowRight");
   await expect.poll(async () => (await panel.boundingBox())!.width).toBe(originalWidth - 24);
   await splitter.press("Enter");
   await expect.poll(async () => (await panel.boundingBox())!.width).toBe(originalWidth);
   await page.screenshot({ path: testInfo.outputPath("thread-desktop.png") });
+  await page.getByRole("button", { name: "Show participants" }).click();
+  const people = page.getByRole("dialog", { name: "Participants", exact: true });
+  const parentRoster = people.getByRole("complementary", { name: "Conversation participants, thread-browser-case" });
+  const threadRoster = people.getByRole("complementary", { name: "Thread participants, Root topic for the thread" });
+  await expect(parentRoster.getByText(agent.displayName)).toBeVisible();
+  await expect(threadRoster.getByText(agent.displayName)).toBeVisible();
+  await expect(people.getByText(human.displayName, { exact: true })).toHaveCount(1);
+  expect((await panel.boundingBox())!.width).toBe(originalWidth);
+  const close = panel.getByRole("button", { name: "Close thread", exact: true });
+  await close.click({ trial: true });
+  await page.screenshot({ path: testInfo.outputPath("thread-participants.png") });
+  await threadRoster.getByRole("button", { name: `Open actions for ${agent.displayName}` }).click();
+  await expect(page.getByRole("menuitem", { name: "Inspect", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(people).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(people).toHaveCount(0);
   await expect(panel.getByRole("heading", { name: "Root topic for the thread", level: 1, exact: true })).toBeVisible();
   const replyComposer = panel.getByRole("combobox", { name: "Thread reply", exact: true });
   await replyComposer.fill("Thread reply one");

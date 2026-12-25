@@ -5,6 +5,7 @@ import type { ConversationMessage, ConversationThread, Participant } from "@minu
 import { hasChannelMentionCollision } from "@minu/channels-core/mentions";
 import { AlertCircle, ChevronDown, EllipsisVertical, Menu, MessageSquare } from "lucide-react";
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { ThreadUnreadBadge } from "./thread-unread-badge";
 import { threadDisplayName } from "../lib/thread-display-name";
 import { shortId } from "../lib/messages";
@@ -194,7 +195,8 @@ function MessageRow({
   }) ?? render({});
 }
 
-function TimelineRowView({ row, participants, broadcastTargetLabel, threads, threadUnread, onOpenThread, onCopy, onStartFocusedTask, canStartThread, renderMessageDelivery }: {
+function TimelineRowView({ row, dayHost, participants, broadcastTargetLabel, threads, threadUnread, onOpenThread, onCopy, onStartFocusedTask, canStartThread, renderMessageDelivery }: {
+  dayHost?: HTMLElement | null;
   renderMessageDelivery?(message: ConversationMessage, row: MessageRowSlots): ReactNode;
   threads?: ConversationThread[];
   threadUnread?: ReadonlyMap<string, { count: number }>;
@@ -207,7 +209,7 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, threads, thr
   broadcastTargetLabel: BroadcastTargetLabel;
 }) {
   if (row.kind === "day-divider") {
-    return (
+    const divider = (
       <div className="relative mx-auto my-3 flex max-w-3xl items-center gap-3 px-4 sm:px-6" role="separator">
         <span className="h-px flex-1 bg-[var(--border-subtle)]" />
         <time className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted)]" dateTime={row.day}>
@@ -216,6 +218,7 @@ function TimelineRowView({ row, participants, broadcastTargetLabel, threads, thr
         <span className="h-px flex-1 bg-[var(--border-subtle)]" />
       </div>
     );
+    return dayHost ? createPortal(divider, dayHost) : divider;
   }
   return <MessageRow message={row.message} participants={participants} continuation={row.continuation} broadcastTargetLabel={broadcastTargetLabel} threads={threads} threadUnread={threadUnread} onOpenThread={onOpenThread} onCopy={onCopy} onStartFocusedTask={onStartFocusedTask} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />;
 }
@@ -311,6 +314,7 @@ function TurnFailureNoticeGroup({ notices, expanded, onToggle, canOpenDetails, o
 
 export function ConversationTimeline({
   messages,
+  dayHost,
   participants,
   attributionParticipants = participants,
   turnFailureNotices = [],
@@ -336,6 +340,7 @@ export function ConversationTimeline({
   onStartFocusedTask?(message: ConversationMessage, trigger: HTMLButtonElement): void;
   canStartThread?: boolean;
   hideEmptyState?: boolean;
+  dayHost?: HTMLElement | null;
   messages: ConversationMessage[];
   participants: Participant[];
   attributionParticipants?: Participant[];
@@ -346,6 +351,8 @@ export function ConversationTimeline({
   onViewIssueDetails?(identityId: string, trigger: HTMLButtonElement, notice: LocalTurnFailureNotice): void;
 }) {
   const rows = useMemo(() => projectTimeline(messages), [messages]);
+  // Each message contributes one row. Only a single day can label the entire pane.
+  const singleDay = rows.length === messages.length + 1;
   const sessionGroups = useMemo(() => groupSessionMarkers(conversationId, messages, sessionMarkers), [conversationId, messages, sessionMarkers]);
   const threadsByRoot = useMemo(() => {
     const byRoot = new Map<string, ConversationThread[]>();
@@ -405,6 +412,7 @@ export function ConversationTimeline({
     <div role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation messages">
       {timelineItems.map((item) => item.kind === "row"
         ? <TimelineRowView key={item.row.id} row={item.row} participants={attributionParticipants} broadcastTargetLabel={broadcastTargetLabel}
+          dayHost={singleDay ? dayHost : null}
           threads={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
           threadUnread={threadUnread}
           onOpenThread={onOpenThread} onCopy={onCopy} onStartFocusedTask={onStartFocusedTask} canStartThread={canStartThread} renderMessageDelivery={renderMessageDelivery} />
