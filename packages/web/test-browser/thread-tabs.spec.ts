@@ -362,8 +362,11 @@ test("a crowded desktop strip reveals offscreen threads and returns keyboard foc
   await expect(first).toBeVisible();
   await expect(page.getByRole("menuitem", { name: titles[1], exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("workspace-overflow.png") });
+  // Radix schedules roving focus after each keydown.
   await page.keyboard.press("End");
+  await expect(page.getByRole("menuitem", { name: "Combine panes", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("menuitem", { name: "Move tab to left pane", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(first).toBeFocused();
   await page.keyboard.press("Enter");
