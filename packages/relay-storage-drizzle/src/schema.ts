@@ -406,3 +406,41 @@ export const sharedExecutionSessions = sqliteTable("shared_execution_sessions", 
   sessionId: text("session_id").notNull(),
   definition: text("definition", { mode: "json" }).$type<import("@minu/channels-relay").SharedExecutionSession>().notNull(),
 }, table => [primaryKey({ columns: [table.runtimeAdapter, table.sessionId] })]);
+
+export const routines = sqliteTable("routines", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull(),
+  ownerIdentityId: text("owner_identity_id").notNull(),
+  requestId: text("request_id").notNull(),
+  conversationId: text("conversation_id").notNull(),
+  agentIdentityId: text("agent_identity_id").notNull(),
+  name: text("name").notNull(),
+  kind: text("kind", { enum: ["prompt", "playbook", "workflow"] }).notNull(),
+  instructions: text("instructions").notNull(),
+  firstDueAtMs: integer("first_due_at_ms").notNull(),
+  rrule: text("rrule").notNull().default(""),
+  tzid: text("tzid").notNull().default("UTC"),
+  revision: integer("revision").notNull(),
+  paused: integer("paused", { mode: "boolean" }).notNull(),
+  nextDueAtMs: integer("next_due_at_ms").notNull(),
+}, table => [
+  uniqueIndex("routines_request_idx").on(table.workspaceId, table.ownerIdentityId, table.requestId),
+  index("routines_due_idx").on(table.paused, table.nextDueAtMs, table.id),
+]);
+
+export const routineRuns = sqliteTable("routine_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  routineId: text("routine_id").notNull().references(() => routines.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull(),
+  // NULL marks an explicit manual run. Only scheduled occurrences consume the cursor.
+  dueAtMs: integer("due_at_ms"),
+  observedAtMs: integer("observed_at_ms").notNull(),
+  skippedCount: integer("skipped_count").notNull(),
+  deliveryKey: text("delivery_key"),
+  outcome: text("outcome", { enum: ["dry_run", "access_revoked", "conversation_inactive", "sent",
+    "delivery_unknown", "agent_busy", "agent_unavailable", "agent_muted", "canceled", "failed"] }).notNull(),
+}, table => [
+  uniqueIndex("routine_runs_delivery_idx").on(table.deliveryKey),
+  uniqueIndex("routine_runs_occurrence_idx").on(table.routineId, table.revision, table.dueAtMs),
+  index("routine_runs_history_idx").on(table.routineId, table.id),
+]);

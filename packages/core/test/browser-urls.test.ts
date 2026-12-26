@@ -43,7 +43,7 @@ test("browser paths normalize legacy aliases losslessly and leave suffixes and U
 
 test("only explicit HTML page navigations bypass overlapping API routes", () => {
   const page = `/workspaces/${v4}/conversations/${v7}`;
-  for (const path of [page, `${page}/settings`, `${page}/participants/identity_test/diagnostics`, `/workspaces/${v4}/agents`, `/workspaces/${v4}/settings/presets/new`, `/workspaces/${v4}/activity`, `/workspaces/${v4}/search`, `/workspaces/${v4}/settings/integrations`]) {
+  for (const path of [page, `${page}/settings`, `${page}/participants/identity_test/diagnostics`, `/workspaces/${v4}/agents`, `/workspaces/${v4}/settings/presets/new`, `/workspaces/${v4}/activity`, `/workspaces/${v4}/search`, `/workspaces/${v4}/settings/integrations`, `/workspaces/${v4}/settings/routines`]) {
     assert.equal(isBrowserNavigation(path, "GET", "text/html,application/xhtml+xml", "document"), true);
     assert.equal(isBrowserNavigation(path, "HEAD", "text/html"), true);
     for (const accept of [undefined, "*/*", "application/json", "text/event-stream", "text/html;q=0"]) assert.equal(isBrowserNavigation(path, "GET", accept), false);

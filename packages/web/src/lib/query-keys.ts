@@ -8,6 +8,7 @@ export const queryKeys = {
   workspaceConversations: (workspaceId: string) => ["workspace", workspaceId, "conversations"] as const,
   workspaceFolders: (workspaceId: string) => ["workspace", workspaceId, "folders"] as const,
   workspaceActivity: (workspaceId: string, identityId?: string) => ["local", "workspace", workspaceId, "activity", identityId] as const,
+  routines: (workspaceId: string, identityId: string) => ["local", "workspace", workspaceId, "routines", identityId] as const,
   workspaceConfiguration: (workspaceId: string) => ["workspace", workspaceId, "configuration"] as const,
   /** Metadata only; one-time secrets are never cached. */
   agentCredentials: (workspaceId: string) => ["local", "workspace", workspaceId, "agent-credentials"] as const,

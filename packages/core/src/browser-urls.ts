@@ -66,5 +66,5 @@ export function isBrowserNavigation(pathname: string, method: string | undefined
       && !parameters.some(parameter => /^\s*q\s*=\s*0(?:\.0*)?\s*$/i.test(parameter));
   });
   if (!html) return false;
-  return /^\/(?:app\/)?workspaces\/[^/]+\/(?:activity|search|agents(?:\/(?:new|[^/]+))?|settings(?:\/(?:people|defaults|instructions|integrations|skills(?:\/[^/]+)?|presets(?:\/[^/]+)?))?|(?:conversations|channels)\/[^/]+(?:\/settings|\/participants\/[^/]+\/diagnostics)?)\/?$/.test(pathname);
+  return /^\/(?:app\/)?workspaces\/[^/]+\/(?:activity|search|agents(?:\/(?:new|[^/]+))?|settings(?:\/(?:people|defaults|instructions|integrations|routines|skills(?:\/[^/]+)?|presets(?:\/[^/]+)?))?|(?:conversations|channels)\/[^/]+(?:\/settings|\/participants\/[^/]+\/diagnostics)?)\/?$/.test(pathname);
 }

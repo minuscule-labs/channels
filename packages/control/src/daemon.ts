@@ -2,6 +2,7 @@ import { BrowserSessions } from "./browser-sessions.ts";
 import { AgentWorkSurfaces } from "./agent-work-surfaces.ts";
 import { deleteConversationSessions, retryConversationDeletions } from "./conversation-deletion.ts";
 import { AgentThreadCreates } from "./agent-threads.ts";
+import type { ConversationService } from "@minu/channels-core";
 import { ConversationClient } from "@minu/channels-core/client";
 import {
   DrizzleLibSqlRelayStorage,
@@ -32,6 +33,7 @@ import {
   type LocalControlAuditEvent,
 } from "./session.ts";
 import { loadBrowserSessionKey } from "./session-key.ts";
+import { RoutineService } from "./routines.ts";
 import { AgentCredentialService } from "./agent-credentials.ts";
 import { AgentInspectionAuthorization } from "./agent-inspection-authorization.ts";
 import { AgentConversationAuthorization } from "./agent-conversation-authorization.ts";
@@ -45,6 +47,7 @@ export interface LocalControlDaemonOptions {
   conversationsServiceToken?: string;
   /** Available only when the Conversation service is owned by this process. */
   withConversationMessageAdmission?<T>(conversationId: string, operation: () => Promise<T>): Promise<T>;
+  createMessage?: ConversationService["createMessage"];
   relayDatabasePath?: string;
   relayMigrationsFolder?: string;
   /** Optional diagnostics never shares the authoritative Relay file or gates startup. */
@@ -173,6 +176,22 @@ export async function createLocalControlDaemon(
       statusTimeoutMs: options.statusTimeoutMs,
       authoredSkillPublicationEnabled: options.authoredSkillPublicationEnabled ?? true,
     });
+    const stopRoutines = new AbortController();
+    const routineClient = new ConversationClient(client.endpoint, {
+      serviceToken: options.conversationsServiceToken,
+      transport: (path, init) => fetch(client.endpoint + path, {
+        ...init, signal: AbortSignal.any([stopRoutines.signal, AbortSignal.timeout(5_000)]),
+      }),
+    });
+    const routines = new RoutineService({
+      client: routineClient, store: store.routines, now: options.now,
+      agentStatus: service.routineAgentStatus.bind(service),
+      // The standalone control CLI only has HTTP access to Conversations.
+      createMessage: options.createMessage ?? (async (id, input, idempotencyKey, admit) => {
+        await admit?.();
+        return routineClient.postMessage(id, input, { idempotencyKey });
+      }),
+    });
     const agentCredentials = new AgentCredentialService({ client, store: store.agentCredentials, now: options.now });
     const authorization = new AgentInspectionAuthorization({
       credentials: agentCredentials, conversations: client, now: options.now,
@@ -202,6 +221,7 @@ export async function createLocalControlDaemon(
       terminalSessions,
       resolveTerminalScope: (conversationId, identityId) => configuration.resolveConversationResourceScope(conversationId, identityId),
       resolveTerminalDirectory: (conversationId, identityId) => configuration.resolveConversationWorkingDirectory(conversationId, identityId),
+      routines,
       agentCredentials,
       agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: client,
         async canCreateTarget(principalIdentityId, target) {
@@ -230,11 +250,24 @@ export async function createLocalControlDaemon(
     deletionCleanupTimer.unref();
     initialCleanupTimer = setTimeout(() => { void cleanup(); }, 0);
     initialCleanupTimer.unref();
+    // Run immediately on restart. A slow tick must never overlap another one on this daemon.
+    let routineTask: Promise<void> | undefined;
+    const pollRoutines = () => {
+      routineTask ??= routines.tick(stopRoutines.signal).then(failures => {
+        if (failures && !stopRoutines.signal.aborted) console.warn(`Could not process ${failures} routine occurrences. Check run history.`);
+      }).catch(() => {
+        if (!stopRoutines.signal.aborted) console.warn("Routine schedule check failed. Retrying on the next pass.");
+      }).finally(() => { routineTask = undefined; });
+    };
+    const routineTimer = setInterval(pollRoutines, 15_000);
+    routineTimer.unref();
+    pollRoutines();
     return {
       deleteConversationData: async ids => {
         terminalSessions.purgeConversations(ids);
         await managedBrowsers.purgeConversations(ids);
         await deleteConversationSessions(store, options.runtimes ?? {}, ids);
+        routines.invalidatePendingCreations();
         await store.purgeConversationData(ids);
       },
       endpoint: server.endpoint,
@@ -243,11 +276,18 @@ export async function createLocalControlDaemon(
       authenticateBrowser: (cookieHeader) => browserSessions.authenticate(cookieHeader),
       workSnapshot: () => agentHost!.workSnapshot(),
       diagnosticsStatus: () => ({ available: diagnostics?.available ?? false, recordingGap: diagnostics?.recordingGap ?? true }),
-      waitForQuiesced: () => agentHost!.waitForQuiesced(),
+      async waitForQuiesced() {
+        clearInterval(routineTimer);
+        stopRoutines.abort();
+        await routineTask;
+        return agentHost!.waitForQuiesced();
+      },
       async close() {
+        clearInterval(routineTimer);
+        stopRoutines.abort();
         clearInterval(deletionCleanupTimer);
         clearTimeout(initialCleanupTimer);
-        await deletionCleanupTask;
+        await Promise.all([deletionCleanupTask, routineTask]);
         try {
           await managedBrowsers.close();
           await terminalSessions.close();

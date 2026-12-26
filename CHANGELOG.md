@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.67
+
+See [Scheduled routines](docs/releases/v0.0.67.md).
+
+- Schedule recurring prompts for an agent from **Workspace Settings → Routines** in local Crew. Reuse a conversation or let Crew create one for the routine.
+- Turn a schedule on or off, or choose **Run now** for a single attempt without changing the schedule.
+- Open **Runs** to see recent deliveries and skipped attempts. Filter by routine and follow the link to the conversation for the agent’s reply.
+
 ## 0.0.66
 
 See [Split panes and workspace navigation](docs/releases/v0.0.66.md).

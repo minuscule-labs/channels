@@ -11,3 +11,4 @@ export {
 } from "./storage.ts";
 
 export { SharedExecutionStorage } from "./shared-execution.ts";
+export { RoutineStorage, type RoutineRecord, type RoutineRunRecord } from "./routines.ts";

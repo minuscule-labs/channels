@@ -555,6 +555,7 @@ export async function createLocalProductApp(
       conversationsEndpoint: conversationsServer.endpoint,
       conversationsServiceToken: conversationsServer.serviceToken,
       withConversationMessageAdmission: conversationsServer.service.withConversationMessageAdmission.bind(conversationsServer.service),
+      createMessage: conversationsServer.service.createMessage.bind(conversationsServer.service),
       relayDatabasePath,
       relayMigrationsFolder,
       sessionKeyPath: join(dataDirectory, "browser-session.key"),

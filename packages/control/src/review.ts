@@ -232,6 +232,7 @@ export async function createLocalReviewApp(
       conversationsEndpoint: conversationsServer.endpoint,
       conversationsServiceToken: conversationsServer.serviceToken,
       withConversationMessageAdmission: conversationsServer.service.withConversationMessageAdmission.bind(conversationsServer.service),
+      createMessage: conversationsServer.service.createMessage.bind(conversationsServer.service),
       relayDatabasePath,
       webUrl: options.webUrl ?? localConversationsUrl(DEFAULT_WEB_PORT),
       port: options.controlPort ?? DEFAULT_CONTROL_PORT,
