@@ -1,4 +1,4 @@
-import { canonicalBrowserPath, encodeBrowserId } from "@minu/channels-core/browser-urls";
+import { canonicalBrowserPath } from "@minu/channels-core/browser-urls";
 import type { ConversationMetadata, ConversationThread } from "@minu/channels-core/types";
 import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
 
@@ -41,7 +41,7 @@ async function setup(request: APIRequestContext, page: Page) {
     a, b, owner, path,
     async navigate(channel: ConversationMetadata) {
       await page.locator(`a[href="${path(channel)}"]:visible`).first().click();
-      await expect(page).toHaveURL(new RegExp(`${encodeBrowserId(channel.id, "conversation")}$`));
+      await expect.poll(() => new URL(page.url()).pathname).toBe(path(channel));
       await expect(page.getByRole("heading", { name: `${channel.name}`, exact: true })).toBeVisible();
     },
     async open(channel: ConversationMetadata) {
@@ -61,33 +61,43 @@ test("sidebar selects each conversation, preserving independent thread tabs and 
   });
   const f = await setup(request, page);
   const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  const divider = page.getByRole("separator", { name: "Resize conversation panes" });
+  const reply = panel(page).getByRole("combobox", { name: "Thread reply", exact: true });
   const a = await f.open(f.a);
-  await panel(page).getByRole("combobox", { name: "Thread reply", exact: true }).fill("REMEMBERED_A_DRAFT");
+  await reply.fill("REMEMBERED_A_DRAFT");
+  await divider.press("ArrowRight");
+  const width = await divider.getAttribute("aria-valuenow");
   await f.navigate(f.b);
   await expect(panel(page)).toHaveCount(0);
-  await expect(rootActions(page, f.a)).toBeVisible();
-  await expect(rootActions(page, f.b)).toBeVisible();
-  await f.open(f.b);
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  await expect(tab(f.a.name)).toHaveCount(0);
+  const b = await f.open(f.b);
+  await expect(divider).toHaveAttribute("aria-valuenow", "50");
+  await reply.fill("REMEMBERED_B_DRAFT");
   await f.navigate(f.a);
-  await expect(tab(f.a.name)).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tab")).toHaveCount(4);
-  await tab("ROOT_thread-memory-a").click();
   await expect(page).toHaveURL(new RegExp(a.id));
+  await expect(divider).toHaveAttribute("aria-valuenow", width!);
+  await expect(tab(f.a.name)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(reply).toHaveValue("REMEMBERED_A_DRAFT");
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(b.id));
+  await expect(reply).toHaveValue("REMEMBERED_B_DRAFT");
+  await page.goForward();
+  await expect(reply).toHaveValue("REMEMBERED_A_DRAFT");
   await page.reload();
-  await expect(panel(page).getByRole("heading", { name: "ROOT_thread-memory-a", level: 1, exact: true })).toBeVisible();
-  await expect(panel(page).getByRole("combobox", { name: "Thread reply", exact: true })).toHaveValue("REMEMBERED_A_DRAFT");
+  await expect(reply).toHaveValue("REMEMBERED_A_DRAFT");
   await panel(page).getByRole("button", { name: "Close thread", exact: true }).click();
   await expect(tab("ROOT_thread-memory-a")).toHaveCount(0);
-  // Closing the selected thread restores the most recently used tab in its pane.
-  await expect(tab("ROOT_thread-memory-b")).toBeFocused();
-  await expect(panel(page).getByRole("heading", { name: "ROOT_thread-memory-b", exact: true })).toBeVisible();
-  await panel(page).getByRole("combobox", { name: "Thread reply" }).press("Escape");
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  await f.navigate(f.b);
+  await expect(reply).toHaveValue("REMEMBERED_B_DRAFT");
+  await reply.press("Escape");
   await expect(panel(page)).toHaveCount(0);
   await expect(rootActions(page, f.b)).toBeFocused();
-  await expect(tab(f.a.name)).toHaveAttribute("aria-selected", "true");
   await expect(tab(f.b.name)).toHaveAttribute("aria-selected", "true");
   await page.reload();
-  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(page.getByRole("tab")).toHaveCount(1);
   expect(startsOrSends).toEqual([]);
 });
 

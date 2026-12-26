@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.68
+
+See [Conversation layouts](docs/releases/v0.0.68.md).
+
+- Select a conversation in the sidebar to resume its own tabs, split and focused view. Switching conversations keeps drafts, reading positions and running tools in place.
+- Cmd-click on Mac or Ctrl-click on Windows or Linux to open another conversation in the current layout. You can also choose **Open in new tab** from the conversation menu.
+- Pin a thread to keep it available across conversations in the same workspace.
+
 ## 0.0.67
 
 See [Scheduled routines](docs/releases/v0.0.67.md).

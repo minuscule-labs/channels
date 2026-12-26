@@ -4,7 +4,11 @@ Hover over a message or tab to its actions and select the **Start thread** speec
 
 The discussion opens in its own tab. Select the reply count or **Open thread** to return to it. Replies stay in the thread. Select the parent name in the thread to see the original message, author and attachments in context.
 
-## Workspace tabs
+## Conversation tabs
+
+Select a Conversation in the sidebar to resume its tabs, focused view and split. Select the highlighted Conversation again to return to its main chat. Switching conversations keeps your place and drafts. A link from Search, Activity or a notification opens the specific message or thread it points to.
+
+To keep two conversations together, **Cmd-click** on Mac or **Ctrl-click** on Windows or Linux in the sidebar. You can also choose **Open in new tab** from the conversation menu. The sidebar highlights the Conversation whose layout you’re using. Selecting the other Conversation normally restores its own layout.
 
 On desktop, select **Minimize sidebar** in the top left to give your tabs more space. Search, Activity and account settings remain available. Select **Expand sidebar** in the same spot to see your conversations and switch workspaces. The browser remembers this choice for each person and workspace. The phone drawer always opens in full.
 
@@ -16,9 +20,9 @@ Drag the divider or focus it and use the arrow keys. Enter or a double-click res
 
 Use the down arrow in either pane or the tab count on a phone to list all open tabs by recent use. The current tab is checked. Focusing a pane moves its selected tab to the top of the list. It keeps its position on the strip. The menu can also move a tab to the other pane. On phones, the menu offers **Close current tab**.
 
-Use Left and Right, Home or End on a tab to switch within its strip. Hold Alt and Shift with Left or Right to reorder it. Delete, a middle click or the tab’s × closes it. In a thread, Escape also closes the view. Closing a selected tab shows the most recent tab left in its pane. Closing a pane’s last tab gives the other pane the full width. Closing the last workspace tab returns to Activity. Agents and local sessions keep running. Use **+** in local Crew to create tools or reopen running sessions for that pane’s conversation.
+Use Left and Right, Home or End on a tab to switch within its strip. Hold Alt and Shift with Left or Right to reorder it. Delete, a middle click or the tab’s × closes it. In a thread, Escape also closes the view. Closing a selected tab shows the most recent tab left in its pane. Closing a pane’s last tab gives the other pane the full width. Closing the last tab in a layout returns to Activity. Agents and local sessions keep running. Use **+** in local Crew to create tools or reopen running sessions for that pane’s conversation.
 
-The browser remembers the arrangement and up to 24 tabs per person and Workspace for this session. It keeps the active view, its split partner and local tools first, then the most recently used tabs. Select the pin beside **Close thread** to reopen the tab in future browser sessions. Unpinning leaves the current tab open. Closing a pinned tab removes its pin. Saved chat references contain no message text. Each view checks current access before showing content.
+The browser remembers up to 24 tabs per Conversation for this session. Layouts and divider widths are saved separately for each person and Workspace. It keeps the active view, its split partner and local tools first, then the most recently used tabs. Select the pin beside **Close thread** to keep that thread available across the Workspace and in future browser sessions. Unpinning leaves the current tab open. Closing a pinned tab removes its pin. Saved chat references contain no message text. Each view checks current access before showing content.
 
 Each Conversation keeps its own toolbar below the tabs, even in a split. Select **Threads** there to browse existing threads, or select the stacked avatars to see participants. A thread shown beside its parent shares the parent’s stack. A thread opened on its own has its own stack. On desktop the list opens over the content without resizing it. On phones it opens in a drawer. A parent Conversation and its thread share people. Each has its own agent statuses and actions under its name.
 

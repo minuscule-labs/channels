@@ -242,7 +242,16 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   await pane.locator('.work-tab-group[data-side="right"]').getByRole("button", { name: "List open tabs" }).click();
   await page.getByRole("menuitem", { name: "Combine panes" }).click();
   await expect(splitter).toHaveCount(0);
-  await page.locator(`a[href="${conversationBrowserPath(workspace.id, b.id)}"]:visible`).first().click();
+  const sidebarLink = (id: string) => page.locator(`a[href="${conversationBrowserPath(workspace.id, id)}"]:visible`).first();
+  await sidebarLink(b.id).click();
+  await expect(tab(b.name)).toHaveAttribute("aria-selected", "true");
+  await expect(tab("Design review").getByLabel("Pinned thread")).toBeVisible();
+  await expect(tab("Build verification")).toHaveCount(0);
+  await expect(tab(a.name)).toHaveCount(0);
+  await sidebarLink(a.id).click();
+  await expect(tab("Design review")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(top).toBe(200);
+  await sidebarLink(b.id).click({ modifiers: ["ControlOrMeta"] });
   await expect(tab(b.name)).toHaveAttribute("aria-selected", "true");
   await expect(tab("Design review").getByLabel("Pinned thread")).toBeVisible();
   await pane.getByRole("button", { name: "Split view" }).click();
@@ -389,6 +398,56 @@ test("dropping a tab creates a split and tools open in the pane that launched th
   await expect(tab("Preview 2")).toBeFocused();
   await tab("Preview 2").click({ button: "middle" });
   await expect(right.getByRole("tab", { selected: true })).toHaveAccessibleName("Preview 1");
+});
+
+test("an explicit conversation tab and its own sidebar layout can share a URL", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  const { workspace, owner, create, post } = await studio(request, "conversation-tools", true);
+  const design = await create("Product design"), engineering = await create("Engineering");
+  await post(engineering.id, "The navigation changes are ready to try. Can you check the mobile layout?");
+  await post(engineering.id, "I’ll check it against the designs and share a screenshot.", owner.id);
+  const path = (id: string) => conversationBrowserPath(workspace.id, id);
+  const sidebar = (id: string) => page.locator(`a[href="${path(id)}"]:visible`).first();
+  const { launchUrl } = await json(request.get(`${fixture}/control-launch?destination=${encodeURIComponent(path(engineering.id))}`));
+  await page.goto(launchUrl);
+  const pane = page.getByLabel("Conversation work pane");
+  const tab = (name: string) => pane.getByRole("tab", { name, exact: true });
+  await pane.getByRole("button", { name: "Add work tab" }).click();
+  await page.getByRole("menuitem", { name: "New preview" }).click();
+  const preview = pane.getByRole("textbox", { name: "Preview URL" });
+  await preview.fill("http://localhost:3000/design");
+  await tab(engineering.name).click();
+  await tab("Preview 1").dragTo(pane, { targetPosition: { x: (await pane.boundingBox())!.width - 80, y: 200 } });
+  await tab(engineering.name).click();
+  await expect(preview).toBeVisible();
+
+  await sidebar(design.id).click();
+  await expect(tab(design.name)).toBeVisible();
+  await expect(tab("Preview 1")).toHaveCount(0);
+  await page.getByRole("button", { name: "Conversation actions for Engineering" }).click();
+  await page.getByRole("button", { name: "Open in new tab", exact: true }).click();
+  await expect(tab(engineering.name)).toHaveAttribute("aria-selected", "true");
+  await expect(tab(design.name)).toBeVisible();
+  await expect(tab("Preview 1")).toHaveCount(0);
+  await expect(sidebar(design.id)).toHaveAttribute("aria-current", "page");
+  await expect(sidebar(engineering.id)).not.toHaveAttribute("aria-current", "page");
+  const sharedUrl = page.url();
+  await sidebar(engineering.id).click();
+  await expect(tab(design.name)).toHaveCount(0);
+  await expect(tab(engineering.name)).toBeVisible();
+  await expect(preview).toHaveValue("http://localhost:3000/design");
+  expect(page.url()).toBe(sharedUrl);
+  await expect(sidebar(engineering.id)).toHaveAttribute("aria-current", "page");
+  await expect(sidebar(design.id)).not.toHaveAttribute("aria-current", "page");
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: info.outputPath("engineering-layout.png"), animations: "disabled" });
+  await sidebar(design.id).click();
+  await expect(tab(design.name)).toBeVisible();
+  await expect(tab(engineering.name)).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(tab(design.name)).toBeVisible();
+  await expect(tab(engineering.name)).toHaveAttribute("aria-selected", "true");
+  await expect(tab("Preview 1")).toHaveCount(0);
 });
 
 test("a crowded desktop strip reveals offscreen threads and returns keyboard focus to the chosen tab", async ({ page, request }, info) => {

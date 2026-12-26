@@ -13,8 +13,8 @@ const ConversationTerminal = lazy(() => import("./conversation-terminal").then(m
 
 // One session list per owning conversation, even when two different owners
 // share the split. Both launchers can target that same owner.
-export function ConversationTools({ conversationId, ownerName, tabs, launchers, full, openTool, update, visible, renderPanel }: {
-  conversationId: string; ownerName: string; tabs: ToolTab[]; launchers: { element: HTMLElement; side: Pane }[]; full: boolean;
+export function ConversationTools({ conversationId, ownerName, tabs, opened, launchers, full, openTool, update, visible, renderPanel }: {
+  conversationId: string; ownerName: string; tabs: ToolTab[]; opened: ReadonlySet<string>; launchers: { element: HTMLElement; side: Pane }[]; full: boolean;
   openTool(tab: ToolTab, side: Pane): void; update(tab: ToolTab): void;
   visible(id: string): boolean; renderPanel(tab: ToolTab, content: ReactNode): ReactNode;
 }) {
@@ -33,7 +33,7 @@ export function ConversationTools({ conversationId, ownerName, tabs, launchers, 
     sessionLists.current.setActive(true);
     return () => { alive.current = false; sessionLists.current.setActive(false); };
   }, []);
-  const reopenable = sessions.filter(session => (session.state === "running" || (session.persistent && session.state !== "stopped")) && !tabs.some(tab => tab.kind === "terminal" && tab.sessionId === session.id));
+  const reopenable = sessions.filter(session => (session.state === "running" || (session.persistent && session.state !== "stopped")) && !opened.has(`terminal:${session.id}`));
 
   const refreshSessions = useCallback(() => sessionLists.current.load(
     () => localControl.listTerminalSessions(conversationId),
@@ -110,7 +110,7 @@ export function ConversationTools({ conversationId, ownerName, tabs, launchers, 
           <DropdownMenuItem disabled={pending || full || browserSupport?.state === "unavailable"} onSelect={() => void createBrowser(side)}><Globe className="h-4 w-4" />New browser</DropdownMenuItem>
           <DropdownMenuItem disabled={full || pending} onSelect={() => createPreview(side)}><Globe className="h-4 w-4" />New preview</DropdownMenuItem>
           {support?.state === "unavailable" ? <p className="px-3 py-2 text-xs text-[var(--muted)]">{support.message}</p> : null}
-          {browsers.filter(session => session.state === "running" && !tabs.some(tab => tab.kind === "browser" && tab.sessionId === session.id)).map(session => <DropdownMenuItem key={session.id} disabled={pending || full} onSelect={() => openBrowser(side, session)}>Reopen browser {session.id.slice(-4)}</DropdownMenuItem>)}
+          {browsers.filter(session => session.state === "running" && !opened.has(`browser:${session.id}`)).map(session => <DropdownMenuItem key={session.id} disabled={pending || full} onSelect={() => openBrowser(side, session)}>Reopen browser {session.id.slice(-4)}</DropdownMenuItem>)}
           {browserSupport?.state === "unavailable" ? <p className="px-3 py-2 text-xs text-[var(--muted)]">{browserSupport.message}</p> : null}
           {full ? <p className="px-3 py-2 text-xs text-[var(--muted)]">Up to {MAX_WORK_TABS} open tools.</p> : null}
           {reopenable.length ? <>

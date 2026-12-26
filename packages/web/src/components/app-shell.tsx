@@ -24,6 +24,9 @@ import { WorkspaceSettingsSidebar } from "./workspace-settings-sidebar";
 import { useDesktopSidebar } from "./sidebar-header";
 import { SearchTopBar, WorkspaceHeaderContext } from "./search-top-bar";
 import { SearchLauncherContext, SearchLifecycleContext, type SearchLauncher } from "../lib/search";
+import { ConversationLayoutsContext } from "./use-conversation-layouts";
+import type { WorkspaceTabs } from "../lib/workspace-tabs";
+import { conversationDestination, layoutHome } from "../lib/conversation-layouts";
 import { optionalLocalStorage, readKnownConversations, rememberWorkspaceConversations, writeKnownConversations } from "../lib/browser-storage";
 
 export function AppShell() {
@@ -161,7 +164,9 @@ export function AppShell() {
   };
   const routeConversationId = routeParams.conversationId;
   const desktopSidebar = useDesktopSidebar(currentSession.data?.identityId, selectedWorkspaceId);
-  const selectedConversationId = routeConversationId === "new" ? undefined : routeConversationId;
+  const layouts = useMemo(() => new Map<string, WorkspaceTabs>(), [selectedWorkspaceId, currentSession.data?.identityId]);
+  const home = useRouterState({ select: state => layoutHome(state.location.state, selectedWorkspaceId, currentSession.data?.identityId) });
+  const selectedConversationId = routeConversationId === "new" ? undefined : routeConversationId && (home ?? routeConversationId);
   const activeConversationId = /\/conversations\/[^/]+\/?$/.test(pathname) ? selectedConversationId : undefined;
   useEffect(() => {
     const identityId = currentSession.data?.identityId;
@@ -268,10 +273,9 @@ export function AppShell() {
       const conversation = conversationList.find(({ id }) => id === rememberedConversationId) ?? conversationList[0];
       // Optional persistence: a blocked write must not surface as a Workspace load failure.
       optionalLocalStorage.setItem("minu-channels:last-workspace", workspaceId);
-      await navigate(conversation ? {
-        to: "/app/workspaces/$workspaceId/conversations/$conversationId",
-        params: { workspaceId, conversationId: conversation.id },
-      } : returnToWorkspace ? { to: "/" } : { to: "/app/workspaces/$workspaceId/agents", params: { workspaceId } });
+      await navigate(conversation
+        ? conversationDestination(workspaceId, currentSession.data?.identityId, conversation.id, layouts)
+        : returnToWorkspace ? { to: "/" } : { to: "/app/workspaces/$workspaceId/agents", params: { workspaceId } });
     } catch (cause) {
       if (generation !== workspaceSelectionGeneration.current) return;
       setWorkspaceSelectionError({ workspaceId, returnToWorkspace, message: cause instanceof Error ? cause.message : "Could not load Workspace." });
@@ -552,6 +556,7 @@ export function AppShell() {
         </Drawer>
   );
   return (
+    <ConversationLayoutsContext.Provider value={layouts}>
     <SearchLauncherContext.Provider value={selectedWorkspace ? searchLauncher : null}>
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {workspaceSelectionError ? (
@@ -620,5 +625,6 @@ export function AppShell() {
       </div>
     </div>
     </SearchLauncherContext.Provider>
+    </ConversationLayoutsContext.Provider>
   );
 }

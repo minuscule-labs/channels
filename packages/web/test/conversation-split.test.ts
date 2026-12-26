@@ -20,8 +20,9 @@ describe("conversation split preferences", () => {
     for (const raw of [null, "", " ", "NaN", "Infinity", "0", "1", "-1", "broken"]) expect(decodeSplitRatio(raw)).toBeUndefined();
     expect(decodeSplitRatio("0.6")).toBe(0.6);
   });
-  it("scopes the preference to the human and workspace", () => {
-    expect(conversationSplitKey("one", "owner")).not.toBe(conversationSplitKey("two", "owner"));
-    expect(conversationSplitKey("one", "owner")).not.toBe(conversationSplitKey("one", "other"));
+  it("scopes the preference to the person, workspace and conversation", () => {
+    expect(conversationSplitKey("one", "owner", "chat")).not.toBe(conversationSplitKey("one", "owner", "other"));
+    expect(conversationSplitKey("one", "owner", "chat")).not.toBe(conversationSplitKey("two", "owner", "chat"));
+    expect(conversationSplitKey("one", "owner", "chat")).not.toBe(conversationSplitKey("one", "other", "chat"));
   });
 });
