@@ -191,7 +191,7 @@ for (const mobile of [false, true]) {
     await expect(workspaceSettings.getByRole("navigation")).toHaveCount(0);
     if (mobile) await page.getByRole("button", { name: "Open navigation" }).click();
     const navigation = page.getByRole("navigation", { name: "Workspace settings", exact: true });
-    await expect(navigation.getByRole("link")).toHaveText(["General", "Agents", "Conversation presets", "Defaults & timeouts", "Instructions", "Skills", "Integrations"]);
+    await expect(navigation.getByRole("link")).toHaveText(["General", "Agents", "Conversation presets", "Routines", "Defaults & timeouts", "Instructions", "Skills", "Integrations"]);
     expect(presetReads).toEqual([]);
     const settingsSidebar = navigation.locator("..");
     await expect(settingsSidebar.getByRole("heading")).toHaveCount(0);
