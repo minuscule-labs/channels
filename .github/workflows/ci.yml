@@ -154,6 +154,8 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     runs-on: ubuntu-latest
+    env:
+      MINU_TEST_WEB_PREVIEW: "1"
     container:
       # Keep this version aligned with @playwright/test in pnpm-lock.yaml.
       image: mcr.microsoft.com/playwright:v1.62.1-noble
@@ -172,20 +174,23 @@ jobs:
       - name: Install terminal native build prerequisites
         run: apt-get update && apt-get install -y --no-install-recommends python3-setuptools make g++
       - run: pnpm install --frozen-lockfile
-      - run: pnpm web:test:browser --shard=${{ matrix.shard }}/3 --reporter=line,json
+      # Each isolated runner builds once. The verify job already runs web:check.
+      - name: Build browser fixtures and production web assets
+        run: |
+          pnpm build
+          pnpm --filter @minu/channels-web exec vite build
+      - run: pnpm --filter @minu/channels-web test:browser --shard=${{ matrix.shard }}/3 --reporter=line,json
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/results.json
       - name: Verify authored skills with its isolated fixture
         if: matrix.shard == 1
-        run: pnpm web:test:browser --reporter=line,json
+        run: pnpm --filter @minu/channels-web test:browser --reporter=line,json
         env:
           MINU_TEST_SKILLS_FIXTURE: "1"
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/skills-results.json
       - name: Verify no-email team access with its isolated production fixture
         if: matrix.shard == 1
-        run: |
-          pnpm web:build
-          pnpm --filter @minu/channels-web exec playwright test --config team-access.playwright.config.ts --workers=1 --reporter=line,json
+        run: pnpm --filter @minu/channels-web exec playwright test --config team-access.playwright.config.ts --workers=1 --reporter=line,json
         env:
           # Keep later-started listeners outside Linux's default automatic client-port range.
           MINU_TEST_TEAM_PORT: "29432"
@@ -193,9 +198,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/browser-results/team-results.json
       - name: Verify hosted conversations with its isolated production fixture
         if: matrix.shard == 2
-        run: |
-          pnpm web:build
-          pnpm --filter @minu/channels-web exec playwright test --config hosted-app.playwright.config.ts --workers=1 --reporter=line,json
+        run: pnpm --filter @minu/channels-web exec playwright test --config hosted-app.playwright.config.ts --workers=1 --reporter=line,json
         env:
           MINU_TEST_HOSTED_PORT: "29542"
           MINU_TEST_HOSTED_FIXTURE_PORT: "29543"

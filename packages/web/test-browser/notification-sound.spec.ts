@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { build } from "esbuild";
+import { resolve } from "node:path";
 
 test("real Web Audio Bell fifth matches the original audition pitches with sixfold gain without clipping", async ({ page }) => {
+  // Vite preview serves built assets only. Load the real sound module in Chromium in both modes.
+  const { outputFiles } = await build({
+    entryPoints: [resolve(import.meta.dirname, "../src/lib/notification-sound.ts")],
+    bundle: true, write: false, platform: "browser", format: "esm",
+  });
+  const moduleUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0]!.contents).toString("base64")}`;
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const result = await page.evaluate(async (modulePath) => {
     const { playNotificationSound } = await import(modulePath);
@@ -32,7 +40,7 @@ test("real Web Audio Bell fifth matches the original audition pitches with sixfo
       peak = Math.max(peak, Math.abs(rendered[frame]!));
     }
     return { peakDifference, rmsDifference: Math.sqrt(squaredDifference / rendered.length), peak };
-  }, "/src/lib/notification-sound.ts");
+  }, moduleUrl);
   // Account for Web Audio's scheduling resolution and interpolation of the gain
   // curve. Compare waveform error at audition gain; absolute error scales with gain.
   // The louder waveform should remain well below full-scale clipping at 1.0.
