@@ -190,7 +190,7 @@ pnpm web:test agent-actions
 pnpm web:test:browser participant-sidebar.spec.ts --grep "uncertain participants"
 ```
 
-Follow the [development verification guidance](AGENTS.md) for focused local checks. Draft PRs skip CI runners. Ready PRs run Linux backend, web, browser and package checks. Browser CI uses three isolated, single-worker shards and uploads timing reports as `browser-results-1`, `browser-results-2` and `browser-results-3`. New PR pushes cancel superseded runs.
+Follow the [development verification guidance](AGENTS.md) for focused local checks. Draft PRs skip CI runners. Ready PRs run Linux backend, web, browser and package checks. Browser CI uses three isolated, single-worker shards. Each shard builds the production web assets once and reuses them across its fixtures. CI uploads timing reports as `browser-results-1`, `browser-results-2` and `browser-results-3`. New PR pushes cancel superseded runs.
 
 On `main`, **Check PR results** links to the passing run if the merged files match the tested PR. Otherwise the full Linux suite runs. See [release verification](docs/releasing.md) for the matching rules.
 
