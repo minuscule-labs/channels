@@ -49,27 +49,11 @@ export function initialLaunchReasoning(
   return options.defaultReasoningLevel ?? options.reasoningLevels[0];
 }
 
-/** A saved Codex list goes stale as its skills change, so an agent keeping every skill saves no list. Codex then uses its own current skills. */
-export function launchSkillIds(
-  runtimeAdapter: string,
-  options: Pick<LocalRuntimeOptions, "skills">,
-  selected: string[] | null,
-): string[] | undefined {
-  // Only an explicit defaults choice follows future Claude skills. Discovery can be partial.
-  if (runtimeAdapter === "claude-code") return selected ?? undefined;
-  const available = options.skills.map(({ id }) => id);
-  if (selected === null || available.every((id) => selected.includes(id))) {
-    return runtimeAdapter === "codex" ? undefined : selected ?? available;
-  }
-  return selected;
-}
-
-/** Match new-agent defaults, without guessing a policy for unknown adapters. */
-export function skillReset(runtimeAdapter: string, options: Pick<LocalRuntimeOptions, "skills">) {
-  const label = runtimeAdapter === "claude-code" ? "Restore Claude Code defaults"
-    : runtimeAdapter === "codex" ? "Restore Codex defaults"
-    : runtimeAdapter === "pi" && options.skills.length ? "Use all available Pi skills" : undefined;
-  return label ? { label, skillIds: launchSkillIds(runtimeAdapter, options, null) ?? null } : undefined;
+/** Never infer defaults from a possibly partial catalog, including an empty one. */
+export function skillSelectionChanged(saved: string[] | null, draft: string[] | null | undefined): boolean {
+  if (draft === undefined) return false;
+  if (saved === null || draft === null) return saved !== draft;
+  return saved.length !== draft.length || saved.some(id => !draft.includes(id));
 }
 
 /** Selected skills this harness no longer reports for the Workspace source folder. */
@@ -77,15 +61,7 @@ export function missingSkillIds(options: Pick<LocalRuntimeOptions, "skills">, se
   return selected.filter((id) => !options.skills.some((skill) => skill.id === id));
 }
 
-/** Pi leaves a missing skill out. Codex and Claude Code refuse, because one that loads late looks the same. */
-export function missingSkillsMessage(runtimeAdapter: string, ids: readonly string[]): string {
+export function missingSkillsMessage(ids: readonly string[]): string {
   const names = ids.filter((id) => !/^codex-skill-[a-f0-9]{64}$/.test(id)).map((id) => id.replace(/^skill:/, ""));
-  const one = ids.length === 1;
-  if (runtimeAdapter === "claude-code") {
-    return `Claude Code did not report ${ids.length} saved ${one ? "skill" : "skills"}${names.length ? `: ${names.join(", ")}` : ""}. Sessions may not start with this selection.`;
-  }
-  const found = `${ids.length} saved ${one ? "skill was" : "skills were"} not found in the Workspace source folder${names.length ? `: ${names.join(", ")}` : ""}.`;
-  return runtimeAdapter === "pi"
-    ? `${found} Sessions there start without ${one ? "it" : "them"}.`
-    : `${found} Sessions may not start until ${one ? "it is" : "they are"} removed.`;
+  return `Unavailable here (${ids.length})${names.length ? `: ${names.join(", ")}` : ""}`;
 }

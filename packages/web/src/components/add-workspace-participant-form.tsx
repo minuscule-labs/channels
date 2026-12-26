@@ -1,5 +1,5 @@
 import { harnessDiscoveryMessage } from "../lib/harness-errors";
-import { HarnessSelect } from "./harness-select";
+import { HarnessSelect, harnessLabel } from "./harness-select";
 import type { Identity, WorkspaceMember } from "@minu/channels-core/types";
 import { isReservedMentionHandle } from "@minu/channels-core/mentions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +10,6 @@ import {
   initialLaunchModel,
   initialLaunchModelForProvider,
   initialLaunchReasoning,
-  launchSkillIds,
 } from "../lib/launch-profile";
 import { queryKeys } from "../lib/query-keys";
 import { ErrorNotice } from "./ui/error-notice";
@@ -43,6 +42,7 @@ export function AddWorkspaceParticipantForm({
   const [handleCustomized, setHandleCustomized] = useState(false);
   const [roleLabel, setRoleLabel] = useState("");
   const [runtimeAdapter, setRuntimeAdapter] = useState("pi");
+  const harness = harnessLabel(runtimeAdapter);
   const [selectedProvider, setSelectedProvider] = useState("");
   const [selectedModelKey, setSelectedModelKey] = useState("");
   const [reasoningLevel, setReasoningLevel] = useState("");
@@ -98,15 +98,12 @@ export function AddWorkspaceParticipantForm({
       let configurationWarning: string | undefined;
       if (executionIdentity) {
         try {
-          const skillIds = runtimeOptions.data
-            ? launchSkillIds(runtimeAdapter.trim(), runtimeOptions.data, selectedSkillIds)
-            : undefined;
           await localControl.updateWorkspaceAgentConfiguration(workspaceId, identity.id, {
             runtimeAdapter: runtimeAdapter.trim(),
             ...(selectedModel ? { modelProvider: selectedModel.provider, modelId: selectedModel.id } : {}),
             ...(reasoningLevel ? { reasoningLevel: reasoningLevel as "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" } : {}),
             ...(personaPrompt.trim() ? { personaPrompt: personaPrompt.trim() } : {}),
-            ...(skillIds ? { skillIds } : {}),
+            ...(selectedSkillIds !== null ? { skillIds: selectedSkillIds } : {}),
             status: "active",
           });
         } catch (error) {
@@ -329,11 +326,11 @@ export function AddWorkspaceParticipantForm({
               {runtimeOptions.data?.reasoningLevels.map((level) => <option key={level} value={level}>{level}</option>)}
             </select>
           </label>
-          {runtimeAdapter === "claude-code" && runtimeOptions.data ? (
+          {harness && runtimeOptions.data ? (
             <label className={`${agentMode && activeTab !== "skills" ? "hidden " : ""}flex items-center gap-2 text-xs sm:col-span-2`}>
               <input type="checkbox" checked={selectedSkillIds === null}
                 onChange={(event) => setSelectedSkillIds(event.target.checked ? null : runtimeOptions.data!.skills.map(({ id }) => id))} />
-              Use Claude Code defaults
+              Use {harness} defaults
             </label>
           ) : null}
           {runtimeOptions.data?.skills.length ? (

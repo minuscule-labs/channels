@@ -4,10 +4,10 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationClient, createConversationHttpServer } from "@minu/channels-core";
-import { InMemoryRelayBindingStore, type RuntimePortTurn, type SharedExecutionStore } from "@minu/channels-relay";
+import { InMemoryRelayBindingStore, restoreConversationBindings, type AgentRuntimePort, type RuntimePortTurn, type SharedExecutionStore } from "@minu/channels-relay";
 import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "@minu/channels-relay-storage-drizzle";
 import { createSharedExecutionPolicy, SharedExecutionDeniedError } from "../src/shared-execution.ts";
-import { LocalAgentHost, type LocalManagedRuntimePort } from "../src/agent-host.ts";
+import { LocalAgentHost, type LocalAgentHostOptions, type LocalManagedRuntimePort } from "../src/agent-host.ts";
 
 async function until(check: () => Promise<boolean> | boolean) {
   const deadline = Date.now() + 6000;
@@ -36,7 +36,7 @@ async function fixture(t: TestContext) {
   let holdResult = false;
   let suspended = false, wakeReadEntered = false, wakeReadGate: ReturnType<typeof gate> | undefined;
   let starts = 0, dispatches = 0, resumes = 0, connects = 0, lookupGate: ReturnType<typeof gate> | undefined, lookupEntered = false;
-  const runtime: LocalManagedRuntimePort = {
+  const runtime: LocalManagedRuntimePort & AgentRuntimePort = {
     async start(config) { return this.startManaged!(config, "legacy"); },
     async startManaged(config, ownerId) { launches.push(structuredClone(config)); const id = `session-${++starts}`; sessions.set(id, ownerId); return { id, ownerId }; },
     async status() { return "idle"; }, async messages() { return []; }, async send() { throw new Error("No legacy dispatch expected"); },
@@ -48,7 +48,9 @@ async function fixture(t: TestContext) {
     async startTurn(_id, id, input) { dispatches++; const turn: RuntimePortTurn = { id, input, status: holdResult ? "running" : "completed", ...(holdResult ? {} : {response: { role: "assistant" as const, content: "Approved result" }}), createdAt: now, updatedAt: now }; turns.set(id, turn); return turn; },
   };
   const hosts: LocalAgentHost[] = [];
-  const host = (executionPolicy = policy) => { const value = new LocalAgentHost({ client, store, runtimes: { fake: runtime }, executionPolicy }); hosts.push(value); return value; };
+  const host = (executionPolicy = policy, options: Pick<LocalAgentHostOptions, "idleSleepTimeoutMs" | "idleSleepCheckIntervalMs"> = {}) => {
+    const value = new LocalAgentHost({ client, store, runtimes: { fake: runtime }, ...options, executionPolicy }); hosts.push(value); return value;
+  };
   const availability = async (enabled: boolean, actorIdentityId = owner.id) => {
     const entry = (await policy.catalog(workspace.id, owner.id))[0]!;
     await policy.changeAvailability({workspaceId:workspace.id,configId:agentConfig.id,actorIdentityId,expectedRevision:entry.revision,enabled});
@@ -56,7 +58,7 @@ async function fixture(t: TestContext) {
   t.after(async () => { lookupGate?.release(); wakeReadGate?.release(); for (const host of hosts) await host.close(); await privateStore.close(); await server.close(); await rm(directory, { recursive: true, force: true }); });
   return { client, store, privateStore, owner, member, agent, workspace, conversation, workspaceConfig, agentConfig, profile, policy, createPolicy, host, availability,
     setSuspended() { suspended = true; }, holdWakeRead() { wakeReadGate = gate(); }, wakeReadEntered: () => wakeReadEntered, releaseWakeRead() { wakeReadGate?.release(); },
-    launches,holdResult(){holdResult=true;},completeResult(){for(const turn of turns.values())if(turn.status==="running"){turn.status="completed";turn.response={role:"assistant",content:"ACCEPTED_RESULT_AFTER_DISABLE"};}},
+    runtime,launches,holdResult(){holdResult=true;},completeResult(){for(const turn of turns.values())if(turn.status==="running"){turn.status="completed";turn.response={role:"assistant",content:"ACCEPTED_RESULT_AFTER_DISABLE"};}},
     counts: () => ({ starts, dispatches, resumes, connects }), holdLookup() { lookupGate = gate(); }, releaseLookup() { lookupGate?.release(); }, entered: () => lookupEntered };
 }
 
@@ -175,6 +177,81 @@ test("disabling prevents future work without discarding an already admitted resu
   await until(()=>f.counts().dispatches===1);await f.availability(false);f.completeResult();
   await until(async()=>await f.store.getCursor(f.conversation.id,f.agent.id)===trigger.sequence);
   assert.equal(f.counts().dispatches,1);assert.equal((await f.client.listMessages(f.conversation.id)).some(message=>message.body.includes("ACCEPTED_RESULT_AFTER_DISABLE")),true);
+});
+
+for (const phase of ["connect", "resume"] as const) for (const change of ["none", "disable", "removed actor", "lease takeover"] as const) {
+  test(`queued lifecycle admission: ${phase}, ${change}`, { timeout: 15_000 }, async t => {
+    const f = await fixture(t), host = f.host();
+    await host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await host.close();
+    const binding = (await f.store.listConversationBindings(f.conversation.id))[0]!;
+    if (phase === "resume") f.setSuspended();
+    const trigger = await f.client.postMessage(f.conversation.id, { participantId: f.member.id, body: "Keep this exact queued input", to: [f.agent.id] });
+    const before = f.counts(), proof = gate();
+    let authorized = false, actor: string | undefined;
+    f.holdWakeRead();
+    const restoring = restoreConversationBindings({ client: f.client, store: f.store, conversationId: f.conversation.id,
+      bindingIds: [binding.id], expectedBinding: binding, runtimes: { fake: f.runtime }, leaseOwner: "queued-policy-controller", resumeQueued: true,
+      actorIdentityId: f.member.id, authorizeExecution: async (record, actorId) => {
+        actor = actorId;
+        await f.policy.authorizeBinding(record, actorId);
+        if (change === "lease takeover") { authorized = true; await proof.promise; }
+      } });
+    try {
+      await until(f.wakeReadEntered);
+      if (change === "disable") await f.availability(false);
+      if (change === "removed actor") await f.client.updateWorkspaceMember(f.workspace.id, f.member.id, { actorIdentityId: f.owner.id, status: "disabled" });
+      f.releaseWakeRead();
+      if (change === "lease takeover") {
+        await until(() => authorized);
+        await f.store.releaseBindingLease(binding.id, binding.generation, "queued-policy-controller");
+        assert.ok(await f.store.acquireBindingLease(binding.id, "winning-controller", new Date().toISOString(), new Date(Date.now() + 30_000).toISOString()));
+        proof.release();
+      }
+      const restored = await restoring;
+      assert.equal(actor, f.member.id);
+      assert.equal(restored.bindings.length, change === "none" ? 1 : 0);
+      assert.equal(f.counts().connects - before.connects, change === "none" && phase === "connect" ? 1 : 0);
+      assert.equal(f.counts().resumes - before.resumes, change === "none" && phase === "resume" ? 1 : 0);
+      assert.equal(f.counts().starts, 1); assert.equal(f.counts().dispatches, 0);
+      assert.ok(await f.store.getCursor(f.conversation.id, f.agent.id) < trigger.sequence);
+      const current = (await f.store.getBinding(binding.id))!;
+      assert.equal(current.runtimeSessionId, binding.runtimeSessionId); assert.equal(current.generation, binding.generation);
+      if (change === "lease takeover") assert.equal(current.leaseOwner, "winning-controller");
+    } finally {
+      proof.release(); f.releaseWakeRead();
+      await (await restoring).close();
+    }
+  });
+}
+
+for (const revoked of [false, true]) test(`idle receipt admission rechecks execution policy after suspension (revoked=${revoked})`, { timeout: 15_000 }, async t => {
+  const f = await fixture(t), returned = gate();
+  let issued = 0, confirmations = 0, pending = false;
+  const inventory = f.runtime.getManagedSession!.bind(f.runtime);
+  f.runtime.suspend = async (id, ownerId) => {
+    f.setSuspended(); pending = true; issued++;
+    await returned.promise;
+    return { sessionId: id, ownerId, generation: "native-generation", receiptId: "private-idle-receipt" };
+  };
+  f.runtime.getManagedSession = async (...args) => {
+    const session = await inventory(...args);
+    return session && pending && !confirmations ? { ...session, state: "unavailable" } : session;
+  };
+  f.runtime.confirmIdleSuspend = async () => { confirmations++; };
+  const host = f.host(undefined, { idleSleepTimeoutMs: 100, idleSleepCheckIntervalMs: 10 });
+  try {
+    await host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await until(() => issued === 1);
+    if (revoked) await f.availability(false);
+    returned.release();
+    await until(() => host.workSnapshot().pendingLifecycle === 0);
+    assert.equal(confirmations, revoked ? 0 : 1);
+    const binding = (await f.store.listConversationBindings(f.conversation.id))[0]!;
+    assert.equal(binding.state, "sleeping");
+    assert.equal(Boolean(binding.sleptAt), !revoked);
+    assert.equal(f.counts().starts, 1); assert.equal(f.counts().resumes, 0); assert.equal(f.counts().dispatches, 0);
+  } finally { returned.release(); }
 });
 
 test("trusted profile registration validates atomically and fences an admission awaiting replacement",async t=>{

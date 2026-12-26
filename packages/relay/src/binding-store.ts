@@ -3,6 +3,7 @@ import type { PendingMessageBatch } from "./message-batches.ts";
 import { createResourceId, type ConversationClient } from "@minu/channels-core";
 import { randomUUID } from "node:crypto";
 import { getManagedRuntimeSession, resumeManagedRuntimeSession } from "./managed-sessions.ts";
+import { runtimeOperationTimeoutMs } from "./relay.ts";
 import type { ConversationPreset, ConversationCreationSetup, ConversationSettings } from "./conversation-presets.ts";
 import type { AuthoredContextSnapshot } from "./authored-context.ts";
 import { prepareLinkedAuthoredInvocationTurn } from "./authored-invocation-delivery.ts";
@@ -342,11 +343,14 @@ export interface RelayBindingStore extends RelayCursorStore, SessionMarkerStore 
     expectedState: Extract<ConversationAgentBindingState, "connected" | "sleeping" | "waking" | "offline" | "replacing" | "paused">,
     updatedAt: string,
   ): Promise<ConversationAgentBindingRecord | undefined>;
+  /** Optional owner constraint is atomic with pause and cursor commit. Null requires
+   * an unleased binding; a named owner requires its connected, unexpired lease. */
   pauseBinding(
     bindingId: string,
     expectedGeneration: number,
     conversationSequence: number,
     updatedAt: string,
+    expectedLeaseOwner?: string | null,
   ): Promise<ConversationAgentBindingRecord | undefined>;
   disableBinding(
     bindingId: string,
@@ -1195,10 +1199,14 @@ export class InMemoryRelayBindingStore implements RelayBindingStore {
     expectedGeneration: number,
     conversationSequence: number,
     updatedAt: string,
+    expectedLeaseOwner?: string | null,
   ): Promise<ConversationAgentBindingRecord | undefined> {
     const binding = this.bindings.get(bindingId);
     if (!binding || binding.generation !== expectedGeneration || binding.state === "disabled"
       || (binding.state === "stopping" && binding.leaseOwner)) return undefined;
+    if (expectedLeaseOwner !== undefined && (binding.state !== "connected"
+      || (binding.leaseOwner ?? null) !== expectedLeaseOwner
+      || (expectedLeaseOwner !== null && (!binding.leaseExpiresAt || binding.leaseExpiresAt <= updatedAt)))) return undefined;
     const cursorKey = `${binding.conversationId}:${binding.agentIdentityId}`;
     this.cursors.set(cursorKey, Math.max(this.cursors.get(cursorKey) ?? 0, conversationSequence));
     binding.state = "paused";
@@ -1497,6 +1505,8 @@ export interface RestoreConversationBindingsOptions {
   bindingIds?: readonly string[];
   /** Explicit Start may reattach a user-paused Runtime session; automatic recovery never does. */
   resumePaused?: boolean;
+  /** A queued message can resume only an existing, verified suspended session under the delivery lease. */
+  resumeQueued?: boolean;
   /** Defer connected state until the caller has completed Relay attachment. */
   markConnected?: boolean;
   leaseOwner: string;
@@ -1658,16 +1668,22 @@ export async function restoreConversationBindings(
   const bindings: AgentConversationBinding[] = [];
   const records: ConversationAgentBindingRecord[] = [];
   const outcomes = new Map<string, RestoreBindingOutcome>();
+  const hasCurrentLease = async (record: ConversationAgentBindingRecord, state = record.state) => {
+    const current = await options.store.getBinding(record.id);
+    return !!current && current.generation === record.generation && current.state === state
+      && current.runtimeOwnerId === record.runtimeOwnerId && current.runtimeSessionId === record.runtimeSessionId
+      && current.leaseOwner === options.leaseOwner && !!current.leaseExpiresAt && current.leaseExpiresAt > now().toISOString();
+  };
   const provisionalRenewals = new Map<string, {
     record: ConversationAgentBindingRecord;
     timer: NodeJS.Timeout;
-    inFlight: Set<Promise<unknown>>;
+    drain: () => Promise<boolean> | undefined;
   }>();
   const stopProvisional = async (bindingId: string) => {
     const provisional = provisionalRenewals.get(bindingId);
     if (!provisional) return;
     clearInterval(provisional.timer);
-    await Promise.allSettled([...provisional.inFlight]);
+    await provisional.drain();
     provisionalRenewals.delete(bindingId);
   };
   const releaseProvisional = async (bindingId: string) => {
@@ -1687,6 +1703,11 @@ export async function restoreConversationBindings(
     const expected = options.expectedBinding;
     if (expected && (candidate.id !== expected.id || candidate.generation !== expected.generation
       || candidate.runtimeSessionId !== expected.runtimeSessionId || candidate.runtimeOwnerId !== expected.runtimeOwnerId)) {
+      outcomes.set(candidate.id, "invalid_binding");
+      continue;
+    }
+    if (options.resumeQueued && (!expected || !candidate.runtimeOwnerId || candidate.managedSessionMissingAt
+      || candidate.wakePolicy === "muted" || (candidate.state !== "connected" && candidate.state !== "offline"))) {
       outcomes.set(candidate.id, "invalid_binding");
       continue;
     }
@@ -1711,21 +1732,24 @@ export async function restoreConversationBindings(
       continue;
     }
     const renewalIntervalMs = Math.max(1, Math.floor(leaseDurationMs / 3));
-    const inFlight = new Set<Promise<unknown>>();
-    const provisionalRenewal = setInterval(() => {
+    // Heartbeat and queued admission share one proof. A lost lease cannot be
+    // restored by a later acknowledgement within the same attachment attempt.
+    let inFlight: Promise<boolean> | undefined, lost = false;
+    const renew = () => inFlight ??= Promise.resolve().then(async () => {
+      if (lost) return false;
       const checkedAt = now();
-      const renewal = options.store.renewBindingLease(
-        leased.id,
-        leased.generation,
-        options.leaseOwner,
-        checkedAt.toISOString(),
-        new Date(checkedAt.getTime() + leaseDurationMs).toISOString(),
-      );
-      inFlight.add(renewal);
-      void renewal.catch(() => undefined).finally(() => inFlight.delete(renewal));
-    }, renewalIntervalMs);
+      const renewed = await options.store.renewBindingLease(leased.id, leased.generation, options.leaseOwner,
+        checkedAt.toISOString(), new Date(checkedAt.getTime() + leaseDurationMs).toISOString());
+      if (!renewed || !options.resumeQueued) return renewed;
+      // The write can succeed before another host takes over, yet return after it.
+      return hasCurrentLease(leased);
+    }).catch(() => false).then(valid => {
+      if (!valid && options.resumeQueued) lost = true;
+      return valid;
+    }).finally(() => { inFlight = undefined; });
+    const provisionalRenewal = setInterval(renew, renewalIntervalMs);
     provisionalRenewal.unref();
-    provisionalRenewals.set(leased.id, { record: leased, timer: provisionalRenewal, inFlight });
+    provisionalRenewals.set(leased.id, { record: leased, timer: provisionalRenewal, drain: () => inFlight });
     const release = async () => releaseProvisional(leased.id);
     if (leased.runtimeOwnerId === undefined
       && (leased.state === "sleeping" || leased.state === "waking")) {
@@ -1826,9 +1850,15 @@ export async function restoreConversationBindings(
         await release();
         continue;
       }
+      if (options.resumeQueued && !await renew()) {
+        outcomes.set(leased.id, "lease_unavailable");
+        await release();
+        continue;
+      }
       if (managedSessionState === "active" && runtime.connectManaged) {
         try {
           await options.authorizeExecution?.(leased, options.actorIdentityId);
+          if (!await hasCurrentLease(leased)) throw new Error("Managed binding lease changed before connection");
           const connected = await withRuntimeTimeout(
             runtime.connectManaged(leased.runtimeSessionId, leased.runtimeOwnerId),
             statusTimeoutMs,
@@ -1841,7 +1871,7 @@ export async function restoreConversationBindings(
           continue;
         }
       }
-      if (leased.state === "paused" && options.resumePaused && managedSessionState === "suspended") {
+      if (((leased.state === "paused" && options.resumePaused) || options.resumeQueued) && managedSessionState === "suspended") {
         if (!runtime.resume) {
           outcomes.set(leased.id, "runtime_unavailable");
           await release();
@@ -1850,12 +1880,20 @@ export async function restoreConversationBindings(
         let resumed: { id: string; ownerId: string };
         try {
           await options.authorizeExecution?.(leased, options.actorIdentityId);
+          if (!await hasCurrentLease(leased)) throw new Error("Managed binding lease changed before resume");
           resumed = await withRuntimeTimeout(
-            resumeManagedRuntimeSession(runtime, leased.runtimeSessionId, leased.runtimeOwnerId, { allowStopped: true }),
-            resumeTimeoutMs,
+            resumeManagedRuntimeSession(runtime, leased.runtimeSessionId, leased.runtimeOwnerId,
+              leased.state === "paused" ? { allowStopped: true } : undefined),
+            options.resumeTimeoutMs ?? runtimeOperationTimeoutMs(runtime, "resumeMs", resumeTimeoutMs),
             "Runtime session resume",
           );
         } catch {
+          // An unsuccessfully reopened worker is not connected. Preserve both
+          // cursors and leave explicit Reconnect able to retry the same session.
+          if (options.resumeQueued && !lost && leased.state === "connected") {
+            await options.store.updateBindingState(leased.id, leased.generation, options.leaseOwner,
+              "offline", leased.lastVerifiedAt, now().toISOString(), "connected");
+          }
           outcomes.set(leased.id, "session_resume_failed");
           await release();
           continue;
@@ -1868,6 +1906,11 @@ export async function restoreConversationBindings(
         managedSessionState = "active";
       }
       if (leased.state === "waking") {
+        if (!await renew() || !await hasCurrentLease(leased)) {
+          outcomes.set(leased.id, "lease_unavailable");
+          await release();
+          continue;
+        }
         if (!runtime.resume) {
           outcomes.set(leased.id, "runtime_unavailable");
           await release();
@@ -1878,9 +1921,10 @@ export async function restoreConversationBindings(
           // Resume is idempotent and serialized by Runtime. Calling it for an already-
           // active worker also waits out any interrupted suspend/resume transition.
           await options.authorizeExecution?.(leased, options.actorIdentityId);
+          if (!await hasCurrentLease(leased)) throw new Error("Managed binding lease changed before resume");
           resumed = await withRuntimeTimeout(
             resumeManagedRuntimeSession(runtime, leased.runtimeSessionId, leased.runtimeOwnerId),
-            resumeTimeoutMs,
+            options.resumeTimeoutMs ?? runtimeOperationTimeoutMs(runtime, "resumeMs", resumeTimeoutMs),
             "Runtime session resume",
           );
         } catch {
@@ -1977,6 +2021,13 @@ export async function restoreConversationBindings(
           verifiedAt,
         );
       }
+      await release();
+      continue;
+    }
+    // Reconnect/resume can itself span several heartbeats. Never hand off a
+    // route after a refused proof, even when Runtime eventually returns idle.
+    if (options.resumeQueued && !await renew()) {
+      outcomes.set(leased.id, "lease_unavailable");
       await release();
       continue;
     }
@@ -2083,12 +2134,13 @@ export async function restoreConversationBindings(
             throw new Error("Managed Runtime session is unavailable");
           }
           if (!runtime.resume) throw new Error("Managed Runtime resume is unavailable");
-          // Runtime serializes idempotent resume with suspend. This is required even
-          // when inventory says active because a timed-out suspend may still be settling.
           await options.authorizeExecution?.(latest, actorIdentityId);
+          if (!await hasCurrentLease(waking)) throw new Error("Managed binding lease changed before resume");
+          // Recheck after inventory and authorization. Runtime serializes idempotent
+          // resume with suspend; automatic wake never clears its explicit-stop guard.
           const resumed = await withRuntimeTimeout(
             resumeManagedRuntimeSession(runtime, latest.runtimeSessionId, ownerId),
-            resumeTimeoutMs,
+            options.resumeTimeoutMs ?? runtimeOperationTimeoutMs(runtime, "resumeMs", resumeTimeoutMs),
             "Runtime session resume",
           );
           if (resumed.id !== latest.runtimeSessionId || resumed.ownerId !== ownerId) {

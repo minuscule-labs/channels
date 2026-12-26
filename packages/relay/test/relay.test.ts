@@ -18,6 +18,7 @@ import {
 } from "../src/binding-store.ts";
 import {
   ConversationRuntimeRelay,
+  runtimeOperationTimeoutMs,
   ResponseDeliveryFailedError,
   RuntimeOfflineError,
   RuntimeRejectedError,
@@ -3350,6 +3351,56 @@ test("indefinite legacy send completes beyond two hours without an overflowing t
     await waitUntil(async()=>(await client.listMessages(conversation.id)).some(m=>m.body==="Legacy review completed"));
     assert.equal(errors.length,0);
   }finally{release();await relay.stop();await server.close();}
+});
+
+test("operation allowances are optional, bounded and never shorten existing waits", () => {
+  assert.equal(runtimeOperationTimeoutMs({}, "startTurnMs", 50), 50);
+  assert.equal(runtimeOperationTimeoutMs({ operationTimeouts: { startTurnMs: 200 } }, "startTurnMs", 50), 200);
+  assert.equal(runtimeOperationTimeoutMs({ operationTimeouts: { resumeMs: 20 } }, "resumeMs", 50), 50);
+  for (const startTurnMs of [0, -1, 1.5, Infinity, 2_147_483_648]) {
+    assert.equal(runtimeOperationTimeoutMs({ operationTimeouts: { startTurnMs } }, "startTurnMs", 50), 50);
+  }
+});
+
+for (const mode of ["slow", "lost-ack", "overall-limit"] as const) test(`dispatch allowance preserves stable turns and execution limits: ${mode}`, async () => {
+  const server = await createConversationHttpServer();
+  const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
+  let starts = 0, accepted: RuntimePortTurn | undefined;
+  const errors: Error[] = [];
+  const runtime: AgentRuntimePort = {
+    operationTimeouts: { startTurnMs: 500 },
+    async send() { throw new Error("Must use stable turns"); }, async status() { return "idle"; }, async messages() { return []; },
+    async turn() { return accepted; },
+    async startTurn(_id, id, input) {
+      starts++;
+      assert.equal(starts, 1, "lost acknowledgement must not dispatch another input");
+      const now = new Date().toISOString();
+      accepted = { id, input, status: "running", createdAt: now, updatedAt: now };
+      await new Promise(resolve => setTimeout(resolve, 150));
+      accepted = { ...accepted, status: "completed", response: { role: "assistant", content: "one confirmed reply" } };
+      if (mode === "lost-ack") throw new RuntimeRequestTimeoutError("lost acknowledgement");
+      return accepted;
+    },
+  };
+  const conversation = await client.createConversation({ participants: [{ id: "user", type: "human" }, { id: "agent-a", type: "agent" }] });
+  const relay = new ConversationRuntimeRelay({ client, conversationId: conversation.id,
+    bindings: [{ participantId: "agent-a", sessionId: "session-a", runtime }], runtimeRequestTimeoutMs: 50,
+    turnTimeoutMs: mode === "overall-limit" ? 70 : 2000, turnPollIntervalMs: 5,
+    onError(_binding, error) { errors.push(error); } });
+  try {
+    await relay.start();
+    await client.postMessage(conversation.id, { participantId: "user", body: "one input", to: ["agent-a"] });
+    if (mode === "overall-limit") {
+      await waitUntil(async () => errors.some(error => /deadline|Timed out/.test(error.message)));
+      await new Promise(resolve => setTimeout(resolve, 350));
+      assert.equal((await client.listMessages(conversation.id)).filter(message => message.body === "one confirmed reply").length, 0);
+    } else {
+      await waitUntil(async () => (await client.listMessages(conversation.id)).some(message => message.body === "one confirmed reply"));
+      assert.equal((await client.listMessages(conversation.id)).filter(message => message.body === "one confirmed reply").length, 1);
+      if (mode === "slow") assert.deepEqual(errors, []);
+    }
+    assert.equal(starts, 1);
+  } finally { await relay.stop(); await server.close(); }
 });
 
 test("indefinite turn policy still bounds a stalled Runtime read", { timeout: 10000 }, async () => {

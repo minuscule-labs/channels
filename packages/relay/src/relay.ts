@@ -7,6 +7,7 @@ import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES, validateImag
 import { safeDiagnosticObservation, type DiagnosticObservation, type DiagnosticStage, type DiagnosticEvent } from "./diagnostics.ts";
 import { safeDeliveryObservation, type DeliveryObservation } from "./delivery-diagnostics.ts";
 import { AuthoredInvocationLeaseLostError } from "./authored-invocation-delivery.ts";
+import { getManagedRuntimeSession } from "./managed-sessions.ts";
 export interface RuntimePortImage {
   type: "image";
   data: string;
@@ -50,6 +51,8 @@ export interface ManagedRuntimeSessionSummary {
 }
 
 export interface AgentRuntimePort {
+  /** Adapter-provided acknowledgement allowances, not execution deadlines. */
+  readonly operationTimeouts?: { startTurnMs?: number; resumeMs?: number };
   /** Exact metadata-only lookup; resume, not status polling, validates transcript contents. */
   getManagedSession?(managedSessionId: string, ownerId: string, options?: { signal?: AbortSignal }): Promise<ManagedRuntimeSessionSummary | undefined>;
   /** Owner-scoped operations for Runtime-managed sessions; absent on legacy adapters. */
@@ -72,6 +75,14 @@ export interface AgentRuntimePort {
     options: { signal: AbortSignal },
   ): AsyncIterable<RuntimeActivityEvent>;
   messages(sessionId: string): Promise<RuntimePortMessage[]>;
+}
+
+/** Older adapters retain existing limits; malformed hints cannot remove a bound. */
+export function runtimeOperationTimeoutMs(runtime: Pick<AgentRuntimePort, "operationTimeouts">,
+  operation: "startTurnMs" | "resumeMs", fallback: number): number {
+  const allowance = runtime.operationTimeouts?.[operation];
+  return Number.isSafeInteger(allowance) && allowance! > 0 && allowance! <= 2_147_483_647
+    ? Math.max(fallback, allowance!) : fallback;
 }
 
 export type WakePolicy = "mentions" | "direct_mentions" | "all_messages" | "muted";
@@ -210,6 +221,8 @@ export interface ConversationRuntimeRelayOptions {
     callback: () => void,
     milliseconds: number,
   ): { cancel(): void };
+  /** Return a confirmed offline route to the host only before any dispatch. */
+  recoverQueuedOffline?: boolean;
   onBindingUnavailable?(binding: AgentConversationBinding): void;
   onAgentResponse?(binding: AgentConversationBinding, message: ConversationMessage): void;
   onTurnDelivery?(binding: AgentConversationBinding, trigger: { id: string; sequence: number }): DeliveryObservation | undefined;
@@ -241,7 +254,7 @@ class RetryDeadlineExceededError extends Error {}
 export class TurnTimeoutError extends RetryDeadlineExceededError {}
 class FencedTurnError extends Error {}
 class DeferredWakeError extends Error {}
-class MissingManagedSessionError extends Error {}
+class ManagedRouteUnavailableError extends Error {}
 
 const WAKE_RETRY_BACKOFF_MS = [1_000, 2_000, 5_000, 15_000, 30_000] as const;
 
@@ -383,6 +396,7 @@ interface BindingState {
   stopObservation?: TurnObservation;
   stopRequested?: boolean;
   stopError?: boolean;
+  runtimeDispatchRequested?: boolean;
   runtimeTurnAccepted?: boolean;
   interruptIssued?: boolean;
   interruptPromise?: Promise<boolean>;
@@ -1665,7 +1679,7 @@ export class ConversationRuntimeRelay {
         state.delivery?.event("wake_deferred");
         completed = false;
         state.wakeRetryAttempt += 1;
-      } else if (error instanceof MissingManagedSessionError) {
+      } else if (error instanceof ManagedRouteUnavailableError) {
         state.delivery?.finish("unknown");
         completed = false;
         state.wakeUnavailable = true;
@@ -1748,13 +1762,31 @@ export class ConversationRuntimeRelay {
         await this.handle(state, message, deadline);
         return;
       } catch (error) {
-        if (error instanceof DeferredWakeError || error instanceof MissingManagedSessionError) throw error;
+        if (error instanceof DeferredWakeError || error instanceof ManagedRouteUnavailableError) throw error;
         if (!this.states.includes(state) || error instanceof FencedTurnError) return;
         // A cancellation owns the outcome even when Runtime publishes a failed turn
         // while its interrupt acknowledgement is pending; do not mirror that as error.
         if (state.phase === "canceling") {
           await this.completeCancellation(state, message, deadline);
           return;
+        }
+        // A disconnected worker can reject the exact-turn lookup before status is
+        // checked. Only hand off an undispatched human request; a lost dispatch
+        // acknowledgement must be reconciled on the original route, never restarted.
+        const { runtime, sessionId, diagnosticBinding } = state.binding;
+        if (this.options.recoverQueuedOffline && this.options.onBindingUnavailable && diagnosticBinding?.runtimeOwnerId
+          && !state.runtimeDispatchRequested && !state.runtimeTurnAccepted && !state.stopRequested && !this.quiescing
+          && !(error instanceof PermanentTurnError) && message.to.includes(state.binding.participantId)
+          && this.roster?.participants.some(p => p.id === message.participantId && p.type === "human" && p.status === "active")) {
+          const status = error instanceof RuntimeOfflineError ? "offline" : await this.awaitRuntime(
+            runtime.status(sessionId), "verify disconnected Runtime", undefined, deadline,
+          ).catch(() => undefined);
+          // Some adapters reject status when suspended. A failed read alone
+          // is never evidence of disconnection; require exact owner metadata.
+          const offline = status === "offline" || (status === undefined && this.monotonicNow() < deadline
+            && await this.awaitRuntime(getManagedRuntimeSession(runtime, sessionId, diagnosticBinding.runtimeOwnerId),
+              "verify suspended Runtime", undefined, deadline).then(session => session?.state === "suspended", () => false));
+          if (offline && !state.stopRequested && !this.isCanceling(state)) throw new ManagedRouteUnavailableError();
         }
         this.options.onError?.(state.binding, safeTurnOperatorError(error));
         if (error instanceof CommittedResponseCursorError) {
@@ -1931,6 +1963,7 @@ export class ConversationRuntimeRelay {
     state.turnTimeoutMs = undefined;
     state.interruptedTriggerId = undefined;
     state.cancelActorId = undefined;
+    state.runtimeDispatchRequested = undefined;
     state.runtimeTurnAccepted = undefined;
     state.interruptIssued = undefined;
     state.interruptPromise = undefined;
@@ -2001,9 +2034,9 @@ export class ConversationRuntimeRelay {
     if (state.sleeping || binding.isSleeping) {
       try {
         if (!binding.ensureAwake) throw new Error("Managed Runtime wake is unavailable");
-        if (await binding.ensureAwake(trigger.participantId) === "missing") throw new MissingManagedSessionError();
+        if (await binding.ensureAwake(trigger.participantId) === "missing") throw new ManagedRouteUnavailableError();
       } catch (error) {
-        if (error instanceof MissingManagedSessionError) throw error;
+        if (error instanceof ManagedRouteUnavailableError) throw error;
         throw new DeferredWakeError("Managed Runtime wake is pending");
       }
       state.sleeping = false;
@@ -2137,11 +2170,12 @@ export class ConversationRuntimeRelay {
         }
         if (!this.isActiveParticipant(binding.participantId)) throw new FencedTurnError("Agent participant was removed");
         this.assertBeforeDeadline(deadline);
+        state.runtimeDispatchRequested = true;
         state.delivery?.event("dispatch_requested");
         turn = await this.awaitRuntime(
           binding.runtime.startTurn(binding.sessionId, turnId, prompt, images),
           `start turn for ${binding.participantId}`,
-          undefined,
+          runtimeOperationTimeoutMs(binding.runtime, "startTurnMs", this.options.runtimeRequestTimeoutMs ?? DEFAULT_RUNTIME_REQUEST_TIMEOUT_MS),
           deadline,
         );
       }

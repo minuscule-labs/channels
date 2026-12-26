@@ -50,7 +50,7 @@ export function SessionContextInspection({ state, surface, loadedSequences, onVi
         <p>Current model: {live?.model.status === "verified" ? `${live.model.provider}/${live.model.id} (verified)` : "Not verified"}</p>
         <p>Current reasoning: {live?.reasoning.status === "verified" ? `${live.reasoning.level} (verified)` : "Not verified"}</p>
         <p>Available skill commands: {live?.skills.status === "verified" ? `${live.skills.commandIds.join(", ") || (live.skills.complete ? "None" : "No verified identifiers")}${live.skills.complete ? " (verified)" : " (partial evidence)"}` : "Not verified"}</p>
-        {missingSkills.length ? <p className="text-[var(--danger)]">Saved skills not available in this session: {missingSkills.map((id) => id.replace(/^skill:/, "")).join(", ")}</p> : null}
+        {missingSkills.length ? <p className="text-[var(--muted)]">Saved skills not available in this session: {missingSkills.map((id) => id.replace(/^skill:/, "")).join(", ")}</p> : null}
         <p className="text-[var(--muted)]">Available commands are not evidence that skill instructions were loaded or used in a turn.</p>
       </section>
       <SessionIntegrationInspection snapshot={value.integrations} />

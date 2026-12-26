@@ -9,7 +9,7 @@ import { EventEmitter } from "node:events";
 import { ConversationClient, createConversationHttpServer } from "@minu/channels-core";
 import { InMemoryRelayBindingStore, type ManagedRuntimeSessionSummary } from "@minu/channels-relay";
 import { DiagnosticJournal, DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "@minu/channels-relay-storage-drizzle";
-import { LocalAgentHost, type ManagedRuntimeStartConfig } from "../src/agent-host.ts";
+import { LocalAgentHost, type ManagedRuntimeStartConfig, type LocalManagedRuntimePort } from "../src/agent-host.ts";
 import { LocalAgentHostConfiguration, LocalConfigurationRequestError } from "../src/configuration.ts";
 import { LocalControlService, LocalControlBrowserSessions, createLocalControlHttpServer } from "../src/server.ts";
 import { DiagnosticRecorder } from "../src/diagnostics-recorder.ts";
@@ -417,6 +417,30 @@ test("correcting a stale skill profile after failed resume requires explicit rep
   } finally { await f.close(); }
 });
 
+test("Runtime resume allowance covers slow verified reopen without replacement or replay", { timeout: 45000 }, async () => {
+  const f = await fixture();
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const before = (await f.store.listConversationBindings(f.conversation.id))[0]!;
+    await f.host.stopConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await f.runtime.suspend(before.runtimeSessionId, before.runtimeOwnerId!);
+    Object.assign(f.runtime, { operationTimeouts: { resumeMs: 40_000 } });
+    const resume = f.runtime.resume.bind(f.runtime);
+    f.runtime.resume = async (...args) => {
+      await new Promise(resolve => setTimeout(resolve, 31_000));
+      return resume(...args);
+    };
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    const after = (await f.store.listConversationBindings(f.conversation.id))[0]!;
+    assert.equal(after.runtimeSessionId, before.runtimeSessionId);
+    assert.equal(after.runtimeOwnerId, before.runtimeOwnerId);
+    assert.equal(after.generation, before.generation);
+    assert.equal(f.runtime.starts, 1);
+    assert.equal(f.runtime.resumes, 1);
+    assert.deepEqual(f.runtime.sentInputs, []);
+  } finally { await f.close(); }
+});
+
 for (const reason of ["session_metadata_unavailable", "session_transcript_invalid", "session_resume_failed"] as const) {
   test(`explicit resume records safe ${reason} evidence without replacing or losing the saved session`, async () => {
     const collector = new LifecycleCollector();
@@ -446,6 +470,485 @@ for (const reason of ["session_metadata_unavailable", "session_transcript_invali
     } finally { await f.close(); }
   });
 }
+
+async function queuedFixture(options: { leaseMs?: number; now?: () => Date; idleMs?: number; idleIntervalMs?: number } = {}) {
+  const f = await fixture();
+  await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+  const binding = (await f.store.listConversationBindings(f.conversation.id))[0]!;
+  await f.host.close();
+  const host = new LocalAgentHost({ client: f.client, store: f.store, runtimes: { fake: f.runtime },
+    autoResumeOfflineAgents: true, recoveryBackoffMs: [20, 40, 80], bindingLeaseDurationMs: options.leaseMs,
+    now: options.now, idleSleepTimeoutMs: options.idleMs, idleSleepCheckIntervalMs: options.idleIntervalMs });
+  const service = new LocalControlService({ conversations: f.client, bindings: f.store, runtimes: { fake: f.runtime }, lifecycle: host,
+    configuration: new LocalAgentHostConfiguration({ client: f.client, store: f.store }) });
+  const send = () => service.postConversationMessage(f.conversation.id, f.owner.id,
+    { participantId: f.owner.id, to: [f.agent.id], body: "queued question" }, "queued-question");
+  const messages = f.runtime.messages.bind(f.runtime);
+  f.runtime.messages = async id => [...await messages(id)];
+  return { ...f, runtime: f.runtime as ObservedFakeRuntime & LocalManagedRuntimePort, host, binding, send, async close() { await host.close(); await f.close(); } };
+}
+
+function exactQueuedTurns(f: Awaited<ReturnType<typeof queuedFixture>>) {
+  const turns = new Map<string, { id: string; input: string; status: "completed"; response: { role: "assistant"; content: string } }>();
+  Object.assign(f.runtime, {
+    async turn(id: string, turnId: string) {
+      if (await f.runtime.status(id) === "offline") throw new Error("disconnected");
+      return turns.get(turnId);
+    },
+    async startTurn(id: string, turnId: string, input: string) {
+      if (turns.has(turnId)) return turns.get(turnId)!;
+      await f.runtime.send(id, input);
+      const turn = { id: turnId, input, status: "completed" as const, response: { role: "assistant" as const, content: "one recovered reply" } };
+      turns.set(turnId, turn);
+      return turn;
+    },
+  });
+  return turns;
+}
+
+for (const mode of ["attachment", "later retry"] as const) test(`queued recovery: disconnect during ${mode} is not stranded`, async () => {
+  const f = await queuedFixture();
+  exactQueuedTurns(f);
+  let disconnected = false, reads = 0;
+  const read = f.runtime.turn!.bind(f.runtime);
+  f.runtime.turn = async (...args) => {
+    reads++;
+    if (mode === "later retry" && reads === 1) throw new Error("temporary observation failure");
+    if (mode === "later retry" && reads === 2) {
+      disconnected = true;
+      await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+    }
+    return read(...args);
+  };
+  try {
+    let trigger;
+    if (mode === "attachment") {
+      trigger = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, to: [f.agent.id], body: "waiting during attachment" });
+      const update = f.store.updateBindingState.bind(f.store);
+      f.store.updateBindingState = async (...args) => {
+        if (!disconnected && args[0] === f.binding.id && args[3] === "connected") {
+          disconnected = true;
+          await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+          await until(() => reads > 0);
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        return update(...args);
+      };
+      await f.host.restore();
+    } else { await f.host.restore(); trigger = await f.send(); }
+    await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+    assert.equal(f.runtime.sentInputs.length, 1);
+    assert.equal(f.runtime.resumes, 1);
+    assert.equal(f.runtime.starts, 1);
+    assert.equal((await f.store.getBinding(f.binding.id))?.generation, f.binding.generation);
+    assert.deepEqual((await f.client.listMessages(f.conversation.id)).filter(message => message.replyTo === trigger.id).map(message => message.body), ["one recovered reply"]);
+  } finally { await f.close(); }
+});
+
+test("queued recovery: local send repairs a stale event stream without replacing the Runtime", async () => {
+  const f = await queuedFixture();
+  exactQueuedTurns(f);
+  const events = f.client.events.bind(f.client);
+  f.client.events = async function* (...args) {
+    for await (const event of events(...args)) if (event.type !== "message.created") yield event;
+  };
+  try {
+    await f.host.restore();
+    const trigger = await f.send();
+    await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+    assert.equal(f.runtime.sentInputs.length, 1);
+    assert.equal(f.runtime.starts, 1); assert.equal(f.runtime.resumes, 0);
+    assert.deepEqual(f.runtime.forceStops, []);
+  } finally { await f.close(); }
+});
+
+test("queued recovery: idle sleep wakes the same session without overriding Runtime Stop", async () => {
+  const f = await queuedFixture({ idleMs: 30, idleIntervalMs: 10 });
+  exactQueuedTurns(f);
+  const resume = f.runtime.resume.bind(f.runtime);
+  f.runtime.resume = async (id, owner, options?: { allowStopped?: boolean }) => {
+    assert.equal((await f.store.getBinding(f.binding.id))?.state, "waking");
+    assert.equal(options?.allowStopped, undefined, "automatic wake must preserve Runtime's explicit-stop guard");
+    return resume(id, owner);
+  };
+  try {
+    await f.host.restore();
+    await until(async () => (await f.store.getBinding(f.binding.id))?.state === "sleeping");
+    const trigger = await f.send();
+    await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+    assert.equal(f.runtime.resumes, 1); assert.equal(f.runtime.starts, 1);
+    assert.equal(f.runtime.sentInputs.length, 1);
+    assert.equal((await f.store.getBinding(f.binding.id))?.runtimeSessionId, f.binding.runtimeSessionId);
+    assert.equal((await f.store.getBinding(f.binding.id))?.generation, f.binding.generation);
+  } finally { await f.close(); }
+});
+
+for (const mode of ["success", "lost suspension return", "missing receipt", "wrong receipt", "failed confirmation", "lost confirmation return"] as const) {
+  test(`idle confirmation handshake: ${mode}`, async () => {
+    const f = await queuedFixture({ idleMs: 100, idleIntervalMs: 10 });
+    exactQueuedTurns(f);
+    const suspend = f.runtime.suspend.bind(f.runtime), resume = f.runtime.resume.bind(f.runtime), inventory = f.runtime.listManagedSessions.bind(f.runtime);
+    let issued = 0, confirmations = 0, pending = false, granted = false;
+    Object.assign(f.runtime, {
+      async suspend(id: string, owner: string) {
+        await suspend(id, owner); pending = true; granted = false; issued++;
+        if (mode === "lost suspension return") throw new Error("fixture lost suspension return");
+        if (mode === "missing receipt") return;
+        return { sessionId: mode === "wrong receipt" ? "wrong-session" : id, ownerId: owner,
+          generation: `native-generation-${issued}`, receiptId: `private-receipt-${issued}` };
+      },
+      async confirmIdleSuspend(id: string, owner: string, receipt: { sessionId: string; ownerId: string }) {
+        confirmations++;
+        assert.equal(receipt.sessionId, id); assert.equal(receipt.ownerId, owner);
+        assert.equal((await f.store.getBinding(f.binding.id))?.state, "sleeping");
+        if (mode === "failed confirmation") throw new Error("fixture confirmation failed before commit");
+        granted = true;
+        if (mode === "lost confirmation return") throw new Error("fixture lost confirmation return after commit");
+      },
+      async listManagedSessions(owner: string) {
+        return (await inventory(owner)).map(session => pending && !granted ? { ...session, state: "unavailable" as const } : session);
+      },
+      async resume(id: string, owner: string, options?: { allowStopped?: boolean }) {
+        assert.equal(options?.allowStopped, undefined);
+        if (pending && !granted) throw new Error("fixture unconfirmed suspension is fenced");
+        const result = await resume(id, owner); pending = false; granted = false; return result;
+      },
+    });
+    try {
+      await f.host.restore();
+      await until(() => issued === 1 && f.host.workSnapshot().pendingLifecycle === 0);
+      const succeeds = mode === "success" || mode === "lost confirmation return";
+      if (succeeds) await until(async () => Boolean((await f.store.getBinding(f.binding.id))?.sleptAt));
+      const trigger = await f.send();
+      if (succeeds) {
+        await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+        assert.equal(f.runtime.sentInputs.length, 1); assert.equal(f.runtime.resumes, 1);
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.equal(await f.store.getCursor(f.conversation.id, f.agent.id), 0);
+        assert.deepEqual(f.runtime.sentInputs, []); assert.equal((await f.store.getBinding(f.binding.id))?.sleptAt, undefined);
+      }
+      assert.equal(confirmations, ["success", "failed confirmation", "lost confirmation return"].includes(mode) ? 1 : 0);
+      assert.equal(f.runtime.starts, 1); assert.equal(f.runtime.interrupts, 0); assert.deepEqual(f.runtime.forceStops, []);
+    } finally { await f.close(); }
+  });
+}
+
+test("idle confirmation requires current delivery ownership after the suspension return", async () => {
+  const f = await queuedFixture({ idleMs: 100, idleIntervalMs: 10 });
+  const suspend = f.runtime.suspend.bind(f.runtime), entered = gate(), returned = gate();
+  let confirmations = 0;
+  Object.assign(f.runtime, {
+    async suspend(id: string, owner: string) { await suspend(id, owner); entered.release(); await returned.promise;
+      return { sessionId: id, ownerId: owner, generation: "native-generation", receiptId: "private-receipt" }; },
+    async confirmIdleSuspend() { confirmations++; },
+  });
+  try {
+    await f.host.restore(); await entered.promise;
+    const held = (await f.store.getBinding(f.binding.id))!;
+    await f.store.releaseBindingLease(held.id, held.generation, held.leaseOwner!);
+    assert.ok(await f.store.acquireBindingLease(held.id, "idle-confirmation-winner", new Date().toISOString(),
+      new Date(Date.now() + 30_000).toISOString(), { generation: held.generation, state: "sleeping" }));
+    returned.release();
+    await until(() => f.host.workSnapshot().pendingLifecycle === 0);
+    assert.equal(confirmations, 0);
+    assert.equal((await f.store.getBinding(held.id))?.leaseOwner, "idle-confirmation-winner");
+  } finally { returned.release(); await f.close(); }
+});
+
+test("retired-session cleanup discards suspension receipts without idle confirmation", async () => {
+  const f = await fixture();
+  const suspend = f.runtime.suspend.bind(f.runtime);
+  let issued = 0, confirmations = 0;
+  Object.assign(f.runtime, {
+    async suspend(id: string, owner: string) { await suspend(id, owner); issued++;
+      return { sessionId: id, ownerId: owner, generation: "retired-generation", receiptId: "retired-receipt" }; },
+    async confirmIdleSuspend() { confirmations++; },
+  });
+  try {
+    await f.host.startConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await f.host.replaceConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await until(() => issued === 1);
+    assert.equal(confirmations, 0);
+  } finally { await f.close(); }
+});
+
+for (const state of ["live", "sleeping", "disconnected"] as const) test(`computer sleep: expired ${state} route reconnects with its queued message intact`, async () => {
+  let clockOffset = 0, subscriptions = 0;
+  const f = await queuedFixture({ leaseMs: 120, now: () => new Date(Date.now() + clockOffset),
+    ...(state === "sleeping" ? { idleMs: 30, idleIntervalMs: 10 } : {}) });
+  exactQueuedTurns(f);
+  const events = f.client.events.bind(f.client);
+  f.client.events = (...args) => { subscriptions++; return events(...args); };
+  try {
+    await f.host.restore();
+    if (state === "sleeping") await until(async () => (await f.store.getBinding(f.binding.id))?.state === "sleeping");
+    const before = (await f.store.getBinding(f.binding.id))!;
+    clockOffset = 60_000; // Simulate a process resuming after the delivery lease expired while asleep.
+    assert.ok(before.leaseExpiresAt! < new Date(Date.now() + clockOffset).toISOString());
+    if (state === "disconnected") await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+    // No browser-send hint: durable catch-up must survive retirement and a fresh subscription.
+    const trigger = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, to: [f.agent.id], body: "queued across computer sleep" });
+    await until(async () => subscriptions >= 2 && await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+    const current = (await f.store.getBinding(f.binding.id))!;
+    assert.equal(current.runtimeSessionId, before.runtimeSessionId); assert.equal(current.generation, before.generation);
+    assert.equal(f.runtime.starts, 1); assert.equal(f.runtime.resumes, state === "live" ? 0 : 1);
+    assert.equal(f.runtime.sentInputs.length, 1); assert.equal(f.runtime.interrupts, 0); assert.deepEqual(f.runtime.forceStops, []);
+    assert.deepEqual((await f.client.listMessages(f.conversation.id)).filter(message => message.replyTo === trigger.id).map(message => message.body), ["one recovered reply"]);
+  } finally { await f.close(); }
+});
+
+test("computer sleep: an accepted busy turn is reconciled without interruption or redispatch", async () => {
+  let clockOffset = 0, dispatches = 0, subscriptions = 0;
+  const f = await queuedFixture({ leaseMs: 120, now: () => new Date(Date.now() + clockOffset) });
+  const finished = gate();
+  let accepted: { id: string; status: "running" | "completed"; response?: { role: "assistant"; content: string } } | undefined;
+  f.runtime.sendGate = finished;
+  const events = f.client.events.bind(f.client);
+  f.client.events = (...args) => { subscriptions++; return events(...args); };
+  Object.assign(f.runtime, {
+    async turn(_id: string, turnId: string) { if (accepted) assert.equal(turnId, accepted.id); return accepted; },
+    async startTurn(id: string, turnId: string, input: string) {
+      dispatches++;
+      accepted = { id: turnId, status: "running" };
+      void f.runtime.send(id, input).then(() => { accepted!.status = "completed"; accepted!.response = { role: "assistant", content: "original busy result" }; });
+      return accepted;
+    },
+  });
+  try {
+    await f.host.restore();
+    const trigger = await f.send();
+    await until(() => dispatches === 1);
+    clockOffset = 60_000;
+    await until(() => !f.host.isAttached(f.conversation.id, f.agent.id));
+    assert.equal(await f.runtime.status(f.binding.runtimeSessionId), "working");
+    assert.equal(f.runtime.resumes, 0); assert.equal(f.runtime.interrupts, 0); assert.deepEqual(f.runtime.forceStops, []);
+    finished.release();
+    await until(async () => subscriptions >= 2 && await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+    assert.equal(dispatches, 1); assert.equal(f.runtime.sentInputs.length, 1); assert.equal(f.runtime.starts, 1);
+    assert.deepEqual((await f.client.listMessages(f.conversation.id)).filter(message => message.replyTo === trigger.id).map(message => message.body), ["original busy result"]);
+  } finally { finished.release(); await f.close(); }
+});
+
+for (const change of ["Stop", "lease takeover"] as const) test(`idle wake: ${change} during inventory lookup cannot authorize a late resume`, { timeout: 10_000 }, async () => {
+  const f = await queuedFixture({ idleMs: 30, idleIntervalMs: 10 });
+  exactQueuedTurns(f);
+  const observed = gate(), ack = gate();
+  let stop: Promise<void> | undefined;
+  try {
+    await f.host.restore();
+    await until(async () => (await f.store.getBinding(f.binding.id))?.state === "sleeping");
+    const inventory = f.runtime.listManagedSessions.bind(f.runtime);
+    f.runtime.listManagedSessions = async owner => {
+      const sessions = await inventory(owner);
+      if ((await f.store.getBinding(f.binding.id))?.state === "waking") { observed.release(); await ack.promise; }
+      return sessions;
+    };
+    const trigger = await f.send();
+    await observed.promise;
+    if (change === "Stop") {
+      stop = f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+      await until(() => f.runtime.forceStops.length === 1);
+    } else {
+      const held = (await f.store.getBinding(f.binding.id))!;
+      await f.store.releaseBindingLease(held.id, held.generation, held.leaseOwner!);
+      assert.ok(await f.store.acquireBindingLease(held.id, "wake-winner", new Date().toISOString(),
+        new Date(Date.now() + 30_000).toISOString(), { generation: held.generation, state: "waking" }));
+    }
+    ack.release();
+    if (stop) await stop;
+    await until(() => f.host.workSnapshot().activeTurns === 0);
+    assert.equal(f.runtime.resumes, 0); assert.equal(f.runtime.starts, 1); assert.deepEqual(f.runtime.sentInputs, []);
+    const current = (await f.store.getBinding(f.binding.id))!;
+    if (change === "Stop") assert.equal(current.state, "paused");
+    else {
+      assert.equal(current.leaseOwner, "wake-winner");
+      assert.ok(await f.store.getCursor(f.conversation.id, f.agent.id) < trigger.sequence);
+    }
+  } finally { ack.release(); await stop?.catch(() => {}); await f.close(); }
+});
+
+for (const mode of ["live", "suspended", "lost while attached"] as const) {
+  test(`queued recovery: ${mode} reconnects the exact session and answers once`, async () => {
+    const f = await queuedFixture();
+    try {
+      const { runtimeSessionId: id, runtimeOwnerId: owner } = f.binding;
+      if (mode === "lost while attached") await f.host.restore();
+      if (mode !== "live") await f.runtime.suspend(id, owner!);
+      const resume = f.runtime.resume.bind(f.runtime);
+      let attempts = 0;
+      f.runtime.resume = async (session, actor, options?: { allowStopped?: boolean }) => {
+        assert.equal(options?.allowStopped, undefined);
+        assert.equal(session, id); assert.equal(actor, owner);
+        if (++attempts === 1) throw new Error("temporary disconnect");
+        return resume(session, actor);
+      };
+      let connects = 0;
+      Object.assign(f.runtime, {
+        async connectManaged(session: string, ownerId: string) { connects++; return { id: session, ownerId }; },
+        async turn(session: string) { if (await f.runtime.status(session) === "offline") throw new Error("disconnected"); },
+        async startTurn(session: string, turnId: string, input: string) {
+          await f.runtime.send(session, input);
+          return { id: turnId, input, status: "completed", response: { role: "assistant", content: "answered once" } };
+        },
+      });
+      const trigger = await f.send();
+      assert.equal((await f.send()).id, trigger.id);
+      await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+      assert.deepEqual(f.runtime.sentInputs.map(call => call.id), [id]);
+      assert.equal(attempts, mode === "live" ? 0 : 2);
+      if (mode === "live") assert.equal(connects, 1);
+      assert.equal(f.runtime.starts, 1); assert.equal(f.runtime.interrupts, 0); assert.deepEqual(f.runtime.forceStops, []);
+      assert.equal((await f.store.getBinding(f.binding.id))?.generation, f.binding.generation);
+      assert.deepEqual((await f.client.listMessages(f.conversation.id)).filter(m => m.replyTo === trigger.id).map(m => m.body), ["answered once"]);
+    } finally { await f.close(); }
+  });
+}
+
+test("queued recovery: a busy worker finishes before the queued message without interruption", async () => {
+  const f = await queuedFixture();
+  try {
+    const id = f.binding.runtimeSessionId;
+    f.runtime.setWorking(id);
+    let working = true, checks = 0;
+    f.runtime.status = async () => { checks++; return working ? "working" : "idle"; };
+    await f.send();
+    await until(() => checks >= 2);
+    assert.equal(f.runtime.sentInputs.length, 0);
+    working = false;
+    await until(() => f.runtime.sentInputs.length === 1);
+    assert.equal(f.runtime.resumes, 0); assert.equal(f.runtime.interrupts, 0); assert.deepEqual(f.runtime.forceStops, []);
+  } finally { await f.close(); }
+});
+
+test("queued recovery: a lost dispatch acknowledgement reconciles the original turn without a resume", async () => {
+  const f = await queuedFixture();
+  try {
+    await f.host.restore();
+    let accepted: string | undefined;
+    Object.assign(f.runtime, {
+      async turn(id: string, turnId: string) {
+        if (!accepted) return undefined;
+        assert.equal(turnId, accepted);
+        f.runtime.unreachable.delete(id);
+        return { id: turnId, status: "completed", response: { role: "assistant", content: "original answer" } };
+      },
+      async startTurn(id: string, turnId: string, input: string) {
+        accepted = turnId;
+        await f.runtime.send(id, input);
+        f.runtime.unreachable.add(id);
+        throw new Error("lost acknowledgement");
+      },
+    });
+    const trigger = await f.send();
+    await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+    assert.equal(f.runtime.resumes, 0); assert.equal(f.runtime.sentInputs.length, 1);
+    assert.deepEqual((await f.client.listMessages(f.conversation.id)).filter(m => m.replyTo === trigger.id).map(m => m.body), ["original answer"]);
+  } finally { await f.close(); }
+});
+
+test("queued recovery: a delayed renewal success cannot authorize resume after takeover", { timeout: 5000 }, async () => {
+  const f = await queuedFixture();
+  const ack = gate(), renewed = gate(), retired = gate();
+  const renew = f.store.renewBindingLease.bind(f.store), release = f.store.releaseBindingLease.bind(f.store);
+  try {
+    await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+    f.store.renewBindingLease = async (...args) => {
+      const ok = await renew(...args);
+      if (ok) { renewed.release(); await ack.promise; }
+      return ok;
+    };
+    f.store.releaseBindingLease = async (...args) => { await release(...args); retired.release(); };
+    await f.send();
+    await renewed.promise;
+    const held = (await f.store.getBinding(f.binding.id))!;
+    await release(held.id, held.generation, held.leaseOwner!);
+    assert.ok(await f.store.acquireBindingLease(held.id, "winner", new Date().toISOString(),
+      new Date(Date.now() + 30_000).toISOString(), { generation: held.generation, state: held.state }));
+    ack.release();
+    await retired.promise;
+    assert.equal(f.runtime.resumes, 0);
+    assert.equal((await f.store.getBinding(held.id))?.leaseOwner, "winner");
+    assert.equal(await f.store.getCursor(f.conversation.id, f.agent.id), 0);
+    assert.deepEqual(f.runtime.sentInputs, []);
+  } finally { ack.release(); await f.close(); }
+});
+
+test("queued recovery: a competing lease prevents resume and cursor advancement", async () => {
+  const f = await queuedFixture();
+  try {
+    await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+    assert.ok(await f.store.acquireBindingLease(f.binding.id, "other-host", new Date().toISOString(), new Date(Date.now() + 30_000).toISOString()));
+    await f.send();
+    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.equal((await f.store.getBinding(f.binding.id))?.leaseOwner, "other-host");
+    assert.equal(f.runtime.resumes, 0); assert.equal(f.runtime.starts, 1); assert.deepEqual(f.runtime.sentInputs, []);
+    assert.equal(await f.store.getCursor(f.conversation.id, f.agent.id), 0);
+  } finally { await f.close(); }
+});
+
+test("queued recovery: startup cannot resume an offline binding leased to a different host", async () => {
+  const f = await queuedFixture();
+  try {
+    const { id, generation, runtimeSessionId, runtimeOwnerId } = f.binding;
+    await f.runtime.suspend(runtimeSessionId, runtimeOwnerId!);
+    const now = new Date().toISOString();
+    assert.ok(await f.store.acquireBindingLease(id, "other-host", now, new Date(Date.now() + 30_000).toISOString()));
+    assert.ok(await f.store.updateBindingState(id, generation, "other-host", "offline", undefined, now, "connected"));
+    await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, to: [f.agent.id], body: "waiting" });
+    await f.host.restore();
+    assert.equal(f.runtime.resumes, 0); assert.deepEqual(f.runtime.sentInputs, []);
+    assert.equal((await f.store.getBinding(id))?.leaseOwner, "other-host");
+  } finally { await f.close(); }
+});
+
+test("queued recovery: a saved message survives a failed same-session resume on host startup", async () => {
+  const f = await queuedFixture();
+  try {
+    await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+    const trigger = await f.client.postMessage(f.conversation.id, { participantId: f.owner.id, to: [f.agent.id], body: "waiting" });
+    f.runtime.resumeFailure = true;
+    await f.host.restore();
+    assert.equal(f.runtime.resumes, 1);
+    f.runtime.resumeFailure = false;
+    await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+    assert.equal(f.runtime.resumes, 2); assert.equal(f.runtime.starts, 1); assert.equal(f.runtime.sentInputs.length, 1);
+  } finally { await f.close(); }
+});
+
+test("queued recovery: exhausted attempts leave the original request pending without replacing or resending", async () => {
+  const f = await queuedFixture();
+  try {
+    await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+    f.runtime.resumeFailure = true;
+    const trigger = await f.send();
+    await until(() => f.runtime.resumes === 3);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(f.runtime.resumes, 3); assert.equal(f.runtime.starts, 1);
+    assert.equal(await f.store.getCursor(f.conversation.id, f.agent.id), 0);
+    assert.deepEqual(f.runtime.sentInputs, []);
+    f.runtime.resumeFailure = false;
+    await f.host.reconnectConversationAgent(f.conversation.id, f.agent.id, f.owner.id);
+    await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= trigger.sequence);
+    assert.equal(f.runtime.sentInputs.length, 1);
+  } finally { await f.close(); }
+});
+
+test("queued recovery: Stop during backoff wins and a saved send cannot undo it", async () => {
+  const f = await queuedFixture();
+  try {
+    await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+    f.runtime.resumeFailure = true;
+    await f.send();
+    await until(() => f.runtime.resumes === 1);
+    await f.host.recoverConversationAgent(f.conversation.id, f.agent.id, f.owner.id, false);
+    f.runtime.resumeFailure = false;
+    await f.send();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal((await f.store.getBinding(f.binding.id))?.state, "paused");
+    assert.equal(f.runtime.resumes, 1); assert.equal(f.runtime.starts, 1); assert.deepEqual(f.runtime.sentInputs, []);
+  } finally { await f.close(); }
+});
 
 test("startup retains an unavailable owned session instead of silently creating a replacement", async () => {
   const f = await fixture();

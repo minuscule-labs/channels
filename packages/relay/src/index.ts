@@ -50,6 +50,7 @@ export { getManagedRuntimeSession, resumeManagedRuntimeSession } from "./managed
 export {
   ConversationRuntimeRelay,
   DEFAULT_TURN_TIMEOUT_MS,
+  runtimeOperationTimeoutMs,
   ResponseDeliveryFailedError,
   RuntimeOfflineError,
   RuntimeRejectedError,

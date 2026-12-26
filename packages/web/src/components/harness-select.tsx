@@ -4,6 +4,10 @@ const HARNESSES = [
   { value: "claude-code", label: "Claude Code" },
 ] as const;
 
+export function harnessLabel(value: string) {
+  return HARNESSES.find(harness => harness.value === value)?.label;
+}
+
 /** Harness choice. An unset value shows the default (Pi); an unrecognized saved value stays selectable instead of being lost. */
 export function HarnessSelect({ value, onChange, disabled, id }: {
   value: string;
@@ -12,7 +16,7 @@ export function HarnessSelect({ value, onChange, disabled, id }: {
   id?: string;
 }) {
   const current = value.trim() || "pi";
-  const known = HARNESSES.some((harness) => harness.value === current);
+  const known = harnessLabel(current);
   return (
     <select
       id={id}

@@ -23,6 +23,34 @@ async function seed(store: RelayBindingStore) {
 }
 
 for (const persistent of [false, true]) {
+  test(`owned pause atomically protects another lease and its cursor (persistent=${persistent})`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), "owned-pause-contract-"));
+    const store = persistent ? await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(join(directory, "relay.db")) }) : new InMemoryRelayBindingStore();
+    try {
+      await seed(store);
+      await store.acquireBindingLease(record.id, "focused-run", now, expiry);
+      assert.equal(await store.pauseBinding(record.id, 1, 9, during, "other-owner"), undefined);
+      assert.equal(await store.pauseBinding(record.id, 2, 9, during, "focused-run"), undefined);
+      assert.equal(await store.pauseBinding(record.id, 1, 9, later, "focused-run"), undefined);
+      assert.equal(await store.pauseBinding(record.id, 1, 9, during, null), undefined);
+      assert.equal(await store.getCursor(record.conversationId, record.agentIdentityId), 0);
+      await store.releaseBindingLease(record.id, 1, "focused-run");
+      await store.acquireBindingLease(record.id, "winning-route", during, expiry);
+      const winner = (await store.getBinding(record.id))!;
+      assert.equal(await store.pauseBinding(record.id, 1, 9, during, "focused-run"), undefined);
+      assert.deepEqual(await store.getBinding(record.id), winner);
+      assert.equal(await store.getCursor(record.conversationId, record.agentIdentityId), 0);
+      assert.equal((await store.pauseBinding(record.id, 1, 9, during, "winning-route"))?.state, "paused");
+      assert.equal(await store.getCursor(record.conversationId, record.agentIdentityId), 9);
+      assert.equal(await store.renewBindingLease(record.id, 1, "focused-run", during, expiry), false);
+      await store.acquireBindingLease(record.id, "reopen", during, expiry);
+      await store.updateBindingState(record.id, 1, "reopen", "connected", during, during, "paused");
+      await store.releaseBindingLease(record.id, 1, "reopen");
+      assert.equal((await store.pauseBinding(record.id, 1, 10, during, null))?.state, "paused");
+      assert.equal(await store.getCursor(record.conversationId, record.agentIdentityId), 10);
+    } finally { await store.close?.(); await rm(directory, { recursive: true, force: true }); }
+  });
+
   test(`recovery reservation fences other owners and rejects stale commits (persistent=${persistent})`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "recovery-lease-contract-"));
     const store = persistent ? await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(join(directory, "relay.db")) }) : new InMemoryRelayBindingStore();
