@@ -121,7 +121,16 @@ test("folder create/rename/create-in-folder/move/unfile persist, retain failures
   await expect(activeLink).toHaveClass(/bg-\[var\(--selected\)\]/);
   await page.mouse.move(0, 0);
   await expect(toggle.locator("..")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  const menuIcons = [workspaceActions, page.getByRole("button", { name: "Folder actions for Folder delivery", exact: true }), actions]
+  const folderActions = page.getByRole("button", { name: "Folder actions for Folder delivery", exact: true });
+  await expect(actions).toHaveCSS("opacity", "1");
+  await expect(folderActions).toHaveCSS("opacity", "0");
+  await toggle.hover();
+  await expect(folderActions).toHaveCSS("opacity", "1");
+  await page.mouse.move(0, 0);
+  await toggle.focus();
+  await expect(folderActions).toHaveCSS("opacity", "1");
+  await toggle.blur();
+  const menuIcons = [workspaceActions, folderActions, actions]
     .map(button => button.locator("svg"));
   const iconBoxes = await Promise.all(menuIcons.map(icon => icon.boundingBox()));
   expect(iconBoxes.every(box => box !== null)).toBe(true);
@@ -271,6 +280,7 @@ test("compact folder row menus preselect filing and focus Workspace rename on mo
   await expect(page.getByRole("button", { name: `Create Conversation in ${f.workspace.name}`, exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Rename folder / })).toHaveCount(0);
   const actions = page.getByRole("button", { name: `Folder actions for ${folder.name}`, exact: true });
+  await expect(actions).toHaveCSS("opacity", "1");
   await expect(actions.locator("svg")).toHaveClass(/lucide-ellipsis-vertical/);
   await actions.focus();
   await page.keyboard.press("Enter");
@@ -411,6 +421,9 @@ test("representative related work remains findable after leaving and returning t
   await expect(page.getByRole("region", { name: "Unfiled Conversations", exact: true }).getByRole("link")).toHaveCount(2);
   await expect(group(page, reference.name)).toBeVisible(); // Its only item is currently archived.
   await expect(group(page, reference.name).getByRole("link")).toHaveCount(0);
+  const navigation = page.getByRole("navigation", { name: "Workspaces and Conversations" });
+  expect(await navigation.evaluate(nav => nav.scrollHeight <= nav.clientHeight)).toBe(true);
+  await navigation.locator("..").screenshot({ path: info.outputPath("sidebar-folders.png") });
 
   await page.getByLabel("Selected Workspace", { exact: true }).selectOption(f.workspace.id);
   await expect(page.getByLabel("Selected Workspace", { exact: true })).toHaveValue(f.workspace.id);

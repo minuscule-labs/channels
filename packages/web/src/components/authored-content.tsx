@@ -6,6 +6,7 @@ import { LocalControlClientError } from "@minu/channels-control/client";
 import { localControl } from "../lib/api";
 import { queryKeys } from "../lib/query-keys";
 import { MessageMarkdown } from "./message-markdown";
+import { EditorActions, InstructionsField, NameAndDescriptionFields } from "./editor-fields";
 import { ErrorNotice } from "./ui/error-notice";
 import { EllipsisVertical } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "./ui/dropdown-menu";
@@ -66,18 +67,12 @@ function DocumentEditor({ scope, document, kind, onSaved, onDirtyChange, disable
     if (!document || !base || document.id !== base.id || document.version <= base.version || dirty || mutation.isPending || review) return;
     setBase(document); setName(document.name); setDescription(document.description); setContent(document.content);
   }, [document, base?.id, base?.version, dirty, mutation.isPending, review]);
-  return <div className="space-y-3" aria-label={kind === "instructions" ? "Instruction editor" : "Skill editor"}>
-    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-      <span>Workspace</span>
-      {base?.state === "archived" ? <span>Archived</span> : null}
-    </div>
-    {kind === "skill" ? <>
-      <label className="block text-xs font-medium">Name<input className="settings-input mt-1" value={name} onChange={event => setName(event.target.value)} disabled={!editable || mutation.isPending} /></label>
-      <label className="block text-xs font-medium">Description<input className="settings-input mt-1" value={description} onChange={event => setDescription(event.target.value)} disabled={!editable || mutation.isPending} /></label>
-    </> : null}
-    <label className="block text-xs font-medium">Instructions
-      <textarea aria-label="Instructions" className="settings-input mt-1 min-h-36 font-mono" value={content} onChange={event => setContent(event.target.value)} disabled={!editable || mutation.isPending} />
-    </label>
+  return <div className="space-y-4" aria-label={kind === "instructions" ? "Instruction editor" : "Skill editor"}>
+    {base?.state === "archived" ? <span role="status" className="text-xs text-[var(--muted)]">Archived</span> : null}
+    <fieldset className="editor-fields min-w-0 space-y-4" disabled={!editable || mutation.isPending}>
+      {kind === "skill" ? <NameAndDescriptionFields name={name} description={description} onNameChange={setName} onDescriptionChange={setDescription} /> : null}
+      <InstructionsField value={content} onChange={setContent} required={kind === "skill"} />
+    </fieldset>
     <details className="text-xs"><summary className="cursor-pointer">Preview</summary><div className="message-markdown mt-2"><MessageMarkdown body={content} /></div></details>
     {mutation.error ? <ErrorNotice onDismiss={mutation.reset}>{mutation.error.message}</ErrorNotice> : null}
     {latest.error ? <ErrorNotice onDismiss={latest.reset}>{latest.error.message}</ErrorNotice> : null}
@@ -87,12 +82,13 @@ function DocumentEditor({ scope, document, kind, onSaved, onDirtyChange, disable
       <MessageMarkdown body={review.content} />
       <button className="button-secondary mt-2" type="button" disabled={review.state !== "active"} onClick={() => { setBase(review); setReview(undefined); mutation.reset(); }}>Keep my edits</button>
     </section> : null}
-    <div className="flex flex-wrap gap-2">
-      <button className="button-primary" type="button" disabled={!editable || mutation.isPending || (kind === "skill" && (!name.trim() || !description.trim() || !content.trim()))} onClick={() => mutation.mutate("commit")}>Save</button>
+    <EditorActions archive={base && kind === "skill" && editable ?
+      <button className="button-secondary" type="button" disabled={dirty || mutation.isPending} onClick={() => mutation.mutate("archive")}>Archive skill</button> : null}>
+      {mutation.isSuccess && !dirty ? <span role="status" className="text-xs text-[var(--success)]">Saved</span> : null}
       {base && mutation.error ? <button className="button-secondary" type="button" disabled={latest.isPending} onClick={() => latest.mutate()}>Review latest</button> : null}
-      {base && kind === "skill" && editable ? <button className="button-secondary" type="button" disabled={dirty || mutation.isPending} onClick={() => mutation.mutate("archive")}>Archive skill</button> : null}
-    </div>
-    {mutation.isSuccess && !dirty ? <span role="status" className="text-xs text-[var(--success)]">Saved</span> : null}
+      {kind === "skill" ? <Link className="button-secondary" to="/app/workspaces/$workspaceId/settings/skills" params={{ workspaceId: scope.workspaceId }}>Cancel</Link> : null}
+      <button className="button-primary" type="button" disabled={!editable || mutation.isPending || (kind === "skill" && (!name.trim() || !description.trim() || !content.trim()))} onClick={() => mutation.mutate("commit")}>Save</button>
+    </EditorActions>
   </div>;
 }
 
@@ -139,14 +135,14 @@ function ContentPanel({ scope, section, skillId }: {
   if (section === "skills" && skillId) {
     const existing = skills.find(document => document.id === skillId && !document.conversationId && document.state === "active");
     if (skillId !== "new" && !existing) return <p role="alert" className="text-sm">Skill is unavailable.</p>;
-    return <section aria-label="Authored skills" className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-5">
-      <h2 className="text-sm font-semibold">{skillId === "new" ? "New skill" : "Edit skill"}</h2>
+    return <section aria-label="Authored skills" className="space-y-4">
+      <h2 className="text-base font-semibold">{skillId === "new" ? "New skill" : "Edit skill"}</h2>
       {skillId === "new" ? <DocumentEditor scope={scope} kind="skill" onSaved={refresh} /> : <SavedEditor scope={scope} id={skillId} onSaved={refresh} workspaceSkillOnly />}
     </section>;
   }
   return <div className="space-y-4">
-    {section === "instructions" ? <section aria-label="Workspace instructions" className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-5">
-      <h3 className="text-sm font-semibold">Workspace instructions</h3>
+    {section === "instructions" ? <section aria-label="Workspace instructions" className="space-y-4">
+      <h2 className="text-base font-semibold">Workspace instructions</h2>
       {instructions ? <SavedEditor scope={scope} id={instructions.id} onSaved={refresh} />
         : <DocumentEditor scope={scope} kind="instructions" onSaved={refresh} />}
     </section> : null}

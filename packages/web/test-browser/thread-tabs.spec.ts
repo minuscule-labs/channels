@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type APIResponse, type Page, type Locator } from "@playwright/test";
+import { test, expect, type APIRequestContext, type APIResponse, type Locator } from "@playwright/test";
 import type { ConversationThread } from "@minu/channels-core/types";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { mockActionRequests } from "./agent-action-fixtures";
@@ -6,14 +6,6 @@ import { openParticipantSection } from "./participant-menu";
 
 const core = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
-
-async function headerAction(page: Page, scope: Locator, name: string, label = "Thread actions") {
-  const direct = scope.getByRole("button", { name, exact: true });
-  if (await direct.isVisible()) { await direct.click(); return; }
-  const popup = page.getByRole("dialog", { name: label, exact: true });
-  if (!await popup.isVisible()) await scope.getByRole("button", { name: label, exact: true }).click();
-  await popup.getByRole("button", { name, exact: true }).click();
-}
 
 async function json(response: Promise<APIResponse>) {
   const result = await response;
@@ -58,7 +50,7 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   // thread must never target the thread's session.
   const builder = a.participants.find((p: { type: string }) => p.type === "agent");
   const parentActions = await mockActionRequests(page, a.id, { onSubmit: () => ({ state: "succeeded" }) });
-  const threadActions = await mockActionRequests(page, threads[1].id);
+  const threadActions = await mockActionRequests(page, threads[1].id, { onSubmit: () => ({ state: "succeeded" }) });
   await page.route(`**/local/conversations/${threads[1].id}/agents`, route => route.fulfill({
     json: { protocolVersion: 25, conversationId: threads[1].id, agents: [{
       workspaceId: workspace.id, conversationId: threads[1].id, identityId: builder.id, state: "idle",
@@ -77,10 +69,15 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   const draft = thread.getByRole("combobox", { name: "Thread reply", exact: true });
   await expect(tab(a.name)).toHaveAttribute("aria-selected", "true");
   await parent.getByRole("combobox", { name: "Conversation message" }).fill("I’ll share my notes this afternoon.");
-  await expect(pane.locator(".work-tabs-header .participant-stack")).toHaveCount(0);
-  await expect(parent.locator(".conversation-header time")).toBeVisible();
-  await expect(parent.locator(".conversation-header")).toHaveCSS("height", "36px");
-  await expect(pane.locator(".work-tabs-header").getByRole("button", { name: /^Threads,/ })).toBeVisible();
+  const tabBar = pane.locator(".work-tabs-header");
+  const parentBar = parent.locator(".conversation-header");
+  const threadMenu = parentBar.getByRole("button", { name: /^Threads,/ });
+  await expect(tabBar.getByRole("button", { name: /^(Threads,|Show participants)/ })).toHaveCount(0);
+  await expect(parentBar.getByRole("separator")).toHaveCount(0);
+  await expect(parent.getByRole("log").getByRole("separator").locator("time")).toBeInViewport();
+  await expect(parentBar).toHaveCSS("height", "48px");
+  await expect(threadMenu).toBeInViewport({ ratio: 1 });
+  await expect(parentBar.getByRole("button", { name: "Show participants" })).toBeVisible();
   await expect(pane.getByRole("button", { name: "Split view", exact: true })).toHaveText("");
   expect(await width(parent)).toBe(await width(pane));
   const participants = pane.getByRole("button", { name: "Show participants", exact: true });
@@ -111,10 +108,11 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   const top = () => thread.getByRole("log").evaluate(element => element.closest<HTMLElement>(".minu-scroll")!.scrollTop);
   await thread.getByRole("log").evaluate(element => { element.closest<HTMLElement>(".minu-scroll")!.scrollTop = 200; });
   await expect.poll(top).toBe(200);
-  await headerAction(page, thread, "Pin thread across conversations");
+  await thread.getByRole("button", { name: "Pin thread", exact: true }).click();
+  await expect(thread.getByRole("button", { name: "Unpin thread" })).toHaveAttribute("aria-pressed", "true");
   await thread.getByRole("button", { name: "Go to parent conversation Product design" }).click();
   await expect(parent.locator('[data-message-sequence="1"]')).toBeFocused();
-  await parent.getByRole("button", { name: /^Threads,/ }).click();
+  await threadMenu.click();
   await page.getByRole("button", { name: /^Build verification.*repl/ }).click();
   await expect(splitter).toBeVisible();
   await expect(tab("Build verification")).toHaveAttribute("aria-selected", "true");
@@ -129,6 +127,9 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   await expect.poll(() => width(thread)).toBe(359);
   await splitter.press("Home");
   await expect.poll(() => width(parent)).toBe(400);
+  await expect(threadMenu).toBeInViewport({ ratio: 1 });
+  await expect(participants).toBeInViewport({ ratio: 1 });
+  await expect(parentBar).toHaveCSS("height", "48px");
   const cancelHandle = (await splitter.boundingBox())!;
   await page.mouse.move(cancelHandle.x + 4, cancelHandle.y + 100); await page.mouse.down();
   await page.mouse.move(cancelHandle.x + 54, cancelHandle.y + 100);
@@ -139,10 +140,12 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   const savedWidth = await width(thread);
   await draft.fill("Looks good. Let’s ship it.");
   await expect(pane.getByRole("tabpanel")).toHaveCount(2);
-  await expect(thread.getByRole("button", { name: "Thread actions" })).toBeVisible();
-  await expect(thread.locator(".conversation-header")).toHaveCSS("height", "36px");
-  await expect(thread.locator(".conversation-header time")).toBeVisible();
-  await expect(thread.getByRole("log").getByRole("separator")).toHaveCount(0);
+  await expect(thread.getByRole("button", { name: "Pin thread", exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(thread.locator(".conversation-header")).toHaveCSS("height", "48px");
+  const day = thread.getByRole("log").getByRole("separator").locator("time");
+  await expect(day).toBeInViewport();
+  const headerBox = (await thread.locator(".conversation-header").boundingBox())!;
+  expect((await day.boundingBox())!.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
   const breadcrumb = thread.getByRole("button", { name: "Go to parent conversation Product design" });
   const title = thread.getByRole("heading", { name: "Build verification", level: 1, exact: true });
   await expect(title).toBeVisible();
@@ -155,7 +158,8 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   await expect(right.getByRole("tab")).toHaveCount(2);
   await expect(title).toHaveClass(/sr-only/);
   await expect(breadcrumb).toBeInViewport();
-  expect(Math.abs((await right.boundingBox())!.x - (await thread.boundingBox())!.x)).toBeLessThan(2);
+  const rightGroup = tabBar.locator('.work-tab-group[data-side="right"]');
+  expect(Math.abs((await rightGroup.boundingBox())!.x - (await thread.boundingBox())!.x)).toBeLessThan(2);
   await page.keyboard.press("ControlOrMeta+f");
   const search = page.getByRole("dialog", { name: "Search Design studio", exact: true });
   await expect(search.getByRole("textbox", { name: "Search in #Product design", exact: true })).toBeFocused();
@@ -168,8 +172,7 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   await expect(expand).toHaveText("");
   await expect(parent.getByRole("button", { name: "Show participants" })).toBeVisible();
   await expect(thread.getByRole("button", { name: "Show participants" })).toHaveCount(0);
-  const parentBounds = (await parent.boundingBox())!;
-  const toolbar = { x: parentBounds.x, y: parentBounds.y, width: parentBounds.width, height: 36 };
+  const toolbar = (await parentBar.boundingBox())!;
   await page.screenshot({ path: info.outputPath("participant-stack.png"), clip: toolbar });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: info.outputPath("participant-stack-dark.png"), clip: toolbar });
@@ -194,6 +197,17 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   await expect.poll(() => parentActions.calls.length).toBe(1);
   expect(parentActions.calls[0]).toMatchObject({ action: "start", identityId: builder.id });
   expect(threadActions.calls).toHaveLength(0);
+  await expect(parentRoster.getByRole("button", { name: "Bulk actions" })).toHaveText("Bulk actions");
+  const threadBulk = threadRoster.getByRole("button", { name: "Bulk actions" });
+  await expect(threadBulk).toHaveAccessibleDescription("Thread · Build verification");
+  await threadBulk.click();
+  await page.getByRole("menuitem", { name: "Stop active agents (1)" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Stop active agents?" });
+  await expect(confirmation).toContainText("Thread · Build verification");
+  await confirmation.getByRole("button", { name: "Stop active agents" }).click();
+  await expect(confirmation).toHaveCount(0);
+  expect(threadActions.calls.map(call => call.action)).toEqual(["stop-all"]);
+  expect(parentActions.calls).toHaveLength(1);
   await expect(tab("Build verification")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Escape");
   await expect(people).toHaveCount(0);
@@ -292,6 +306,49 @@ test("workspace tabs fill the view, split on thread opens and preserve drafts, s
   expect(await page.evaluate(key => localStorage.getItem(key), `minu.work-thread-pins.v1.${workspace.id}.${owner.id}`)).toBe("[]");
 });
 
+test("minimizing navigation restores a split without losing drafts or changing the phone drawer", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1100, height: 760 });
+  const { workspace, create, post } = await studio(request, "sidebar-split", true);
+  const chat = await create("Product design");
+  await post(chat.id, "The revised navigation is ready for review.");
+  await post((await create("Engineering")).id, "Working on the build.");
+  const destination = conversationBrowserPath(workspace.id, chat.id);
+  const { launchUrl } = await json(request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`));
+  await page.goto(launchUrl);
+  const pane = page.getByLabel("Conversation work pane");
+  const draft = pane.getByRole("combobox", { name: "Conversation message" }).first();
+  await draft.fill("Notes for the design review");
+  const minimize = page.getByRole("button", { name: "Minimize sidebar" });
+  const expand = page.getByRole("button", { name: "Expand sidebar" });
+  const split = pane.getByRole("button", { name: "Split view" });
+  await expect(split).toHaveCount(0);
+  await minimize.press("Enter");
+  await expect(expand).toBeFocused();
+  await expect(pane).toHaveCSS("width", "1052px");
+  await split.click();
+  await page.getByRole("menuitem", { name: "Engineering", exact: true }).click();
+  await expect(pane.getByRole("tabpanel")).toHaveCount(2);
+  await page.reload();
+  await expect(expand).toBeVisible();
+  await expect(draft).toHaveValue("Notes for the design review");
+  await expect(pane.getByRole("tabpanel")).toHaveCount(2);
+  const search = page.getByRole("button", { name: "Search Design studio", exact: true });
+  await search.click();
+  await page.getByRole("dialog", { name: "Search Design studio" }).getByRole("textbox").press("Escape");
+  await expect(search).toBeFocused();
+  await page.mouse.move(500, 250);
+  await page.screenshot({ path: info.outputPath("sidebar-minimized.png") });
+  await expand.click();
+  await expect(pane.getByRole("tabpanel")).toHaveCount(1);
+  await minimize.click();
+  await expect(pane.getByRole("tabpanel")).toHaveCount(2);
+  await expect(draft).toHaveValue("Notes for the design review");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  await expect(page.getByRole("dialog", { name: "Navigation" }).getByRole("link", { name: /Product design/ })).toBeVisible();
+  await expect(expand).toHaveCount(0);
+});
+
 test("dropping a tab creates a split and tools open in the pane that launched them", async ({ page, request }) => {
   await page.setViewportSize({ width: 1500, height: 800 });
   const { workspace, create } = await studio(request, "pane-tools");
@@ -306,12 +363,20 @@ test("dropping a tab creates a split and tools open in the pane that launched th
     await group.getByRole("button", { name: "Add work tab" }).click();
     await page.getByRole("menuitem", { name: "New preview", exact: true }).click();
   };
+  // Even with no date or messages, reserve the full toolbar below the tabs.
+  const chatBar = pane.locator(".conversation-header");
+  await expect(chatBar.getByRole("button", { name: "Show participants" })).toBeVisible();
+  expect((await chatBar.boundingBox())!.width).toBe((await pane.boundingBox())!.width);
   await add(pane);
   await pane.getByRole("textbox", { name: "Preview URL" }).fill("http://localhost:3000/notes");
   await tab(chat.name).click();
   const width = (await pane.boundingBox())!.width;
   await tab("Preview 1").dragTo(pane, { targetPosition: { x: width - 80, y: 200 } });
   await expect(right.getByRole("tab", { selected: true })).toHaveAccessibleName("Preview 1");
+  const previewBar = pane.getByRole("tabpanel", { name: "Preview 1" }).locator(".work-toolbar");
+  const previewBox = (await previewBar.boundingBox())!;
+  await expect(chatBar).toBeVisible();
+  expect(await chatBar.boundingBox()).toMatchObject({ y: previewBox.y, height: previewBox.height });
   await add(left);
   await expect(left.getByRole("tab", { selected: true })).toHaveAccessibleName("Preview 2");
   await expect(pane.getByRole("tabpanel", { name: "Preview 1" }).getByRole("textbox")).toHaveValue("http://localhost:3000/notes");
@@ -354,6 +419,9 @@ test("a crowded desktop strip reveals offscreen threads and returns keyboard foc
   await expect(list).toBeVisible();
   await expect(tab(parent.name)).toBeInViewport();
   await expect(tab(titles[0])).not.toBeInViewport();
+  const conversationBar = pane.getByRole("tabpanel", { name: parent.name }).locator(".conversation-header");
+  await expect(conversationBar.getByRole("button", { name: /^Threads,/ })).toBeInViewport({ ratio: 1 });
+  await expect(conversationBar.getByRole("button", { name: "Show participants" })).toBeInViewport({ ratio: 1 });
   await list.press("Enter");
   const entries = page.getByRole("menu", { name: "Open tabs" }).getByRole("menuitem");
   await expect(entries.first()).toHaveAccessibleName(titles[3]);
@@ -372,6 +440,7 @@ test("a crowded desktop strip reveals offscreen threads and returns keyboard foc
   await page.keyboard.press("Enter");
   await expect(tab(titles[0])).toBeFocused();
   await expect(tab(titles[0])).toBeInViewport({ ratio: 1 });
+  await pane.locator(".work-tabs-header").screenshot({ path: info.outputPath("workspace-keyboard-focus.png") });
   await expect(pane.getByRole("heading", { name: titles[0], exact: true })).toBeVisible();
   await list.click();
   await expect(entries.first()).toHaveAccessibleName(titles[0]);
@@ -440,13 +509,15 @@ test("thread pins respect human/workspace scope and navigation survives pin stor
   await page.getByRole("button", { name: /^Threads,/ }).click();
   await page.getByRole("button", { name: "Open Storage-safe thread full width" }).click();
   await expect(pane.getByText("PRIVATE_THREAD_CONTEXT", { exact: true })).toBeVisible();
-  await headerAction(page, pane, "Pin thread across conversations");
-  await expect(pane.getByRole("button", { name: "Unpin thread across conversations", exact: true })).toBeVisible();
+  const pin = pane.getByRole("button", { name: "Pin thread", exact: true });
+  const unpin = pane.getByRole("button", { name: "Unpin thread", exact: true });
+  await pin.click();
+  await expect(unpin).toBeVisible();
   await expect(pane.getByRole("alert")).toContainText("browser storage is unavailable");
   await page.setViewportSize({ width: 390, height: 844 });
-  await pane.getByRole("button", { name: "Thread actions", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Thread actions", exact: true }).getByRole("button", { name: "Unpin thread across conversations", exact: true })).toBeInViewport();
-  await page.keyboard.press("Escape");
+  await expect(unpin).toBeInViewport({ ratio: 1 });
+  await unpin.click();
+  await expect(pin).toHaveAttribute("aria-pressed", "false");
   await pane.getByRole("button", { name: "Close thread", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Pin safety A", exact: true })).toBeVisible();
   const list = pane.getByRole("button", { name: "List open tabs" });

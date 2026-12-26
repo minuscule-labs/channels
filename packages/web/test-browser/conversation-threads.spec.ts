@@ -5,19 +5,19 @@ const fixture = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}
 
 async function expectCloseLayout(panel: Locator) {
   const close = panel.getByRole("button", { name: "Close thread", exact: true });
-  const threadActions = panel.getByRole("button", { name: /^(Thread actions|Pin thread across conversations)$/ }).first();
+  const pin = panel.getByRole("button", { name: "Pin thread", exact: true });
   const closeBox = (await close.boundingBox())!;
-  const actionsBox = (await threadActions.boundingBox())!;
+  const pinBox = (await pin.boundingBox())!;
   const icon = (await close.locator("svg").boundingBox())!;
   const header = await close.evaluate((element) => {
     const header = element.closest("header")!;
     const box = header.getBoundingClientRect();
     return { right: box.right - parseFloat(getComputedStyle(header).paddingRight), top: box.top, bottom: box.bottom };
   });
-  expect(closeBox.x).toBeGreaterThanOrEqual(actionsBox.x + actionsBox.width);
+  expect(closeBox.x).toBeGreaterThanOrEqual(pinBox.x + pinBox.width);
   expect(Math.abs(closeBox.x + closeBox.width - header.right)).toBeLessThan(1);
   // Crowded headers can wrap onto a second row; actions remain aligned together.
-  expect(Math.abs(closeBox.y + closeBox.height / 2 - (actionsBox.y + actionsBox.height / 2))).toBeLessThan(1);
+  expect(Math.abs(closeBox.y + closeBox.height / 2 - (pinBox.y + pinBox.height / 2))).toBeLessThan(1);
   expect(closeBox.y).toBeGreaterThanOrEqual(header.top);
   expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(header.bottom);
   expect(Math.abs(icon.x + icon.width / 2 - (closeBox.x + closeBox.width / 2))).toBeLessThan(1);
@@ -47,7 +47,19 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
   await mainComposer.fill("Main draft remains here");
   const messageMenu = page.getByRole("button", { name: "Open actions for message 1", exact: true });
   await expect(messageMenu).toHaveCSS("border-top-width", "0px");
-  await expect(page.getByRole("button", { name: /Start thread on message/ })).toHaveCount(0);
+  const shortcut = page.getByRole("button", { name: "Start thread on message 1", exact: true });
+  const controls = page.locator("[data-message-controls]").filter({ has: shortcut });
+  await page.mouse.move(0, 0);
+  await expect(controls).toHaveCSS("opacity", "0");
+  const messageText = page.getByText("Root topic for the thread", { exact: true });
+  const beforeHover = await messageText.boundingBox();
+  await messageText.hover();
+  await expect(controls).toHaveCSS("opacity", "1");
+  expect(await messageText.boundingBox()).toEqual(beforeHover);
+  await page.screenshot({ path: testInfo.outputPath("message-hover.png") });
+  await page.mouse.move(0, 0);
+  await shortcut.focus();
+  await expect(controls).toHaveCSS("opacity", "1");
   await messageMenu.focus();
   await messageMenu.press("ArrowDown");
   const startThread = page.getByRole("menuitem", { name: "Start thread", exact: true });
@@ -76,16 +88,17 @@ test("threads keep replies and drafts separate, update counts live, and reopen a
     }
     return route.continue();
   });
-  await messageMenu.click();
-  await startThread.click();
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(messageMenu).toBeFocused();
-  await expect(page.getByRole("region", { name: "Thread", exact: true })).toHaveCount(0);
   await messageMenu.focus();
   await messageMenu.press("ArrowDown");
   await startThread.press("Enter");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(messageMenu).toBeFocused();
+  await expect(page.getByRole("region", { name: "Thread", exact: true })).toHaveCount(0);
+  await shortcut.click();
   const panel = page.getByRole("region", { name: "Thread", exact: true });
   await expect(panel).toBeVisible();
+  await expect(shortcut).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open thread for message 1" })).toBeVisible();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect.poll(() => panel.evaluate(element => element.contains(document.activeElement))).toBe(true);
   await expectCloseLayout(panel);

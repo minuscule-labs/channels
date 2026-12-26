@@ -29,7 +29,7 @@ async function openParticipantActions(page: Page, participantName: string): Prom
 
 async function openWorkspaceActions(page: Page, workspaceName: string): Promise<void> {
   const trigger = page.getByRole("button", { name: `Workspace actions for ${workspaceName}`, exact: true });
-  await expect(trigger.locator("svg")).toHaveClass(/lucide-ellipsis-vertical/);
+  await expect(trigger.locator("svg")).toHaveClass(/lucide-settings/);
   await trigger.click();
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Agents", exact: true })).toBeVisible();
@@ -220,7 +220,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   await expect(page.getByTitle("Runtime: Idle")).toBeVisible();
   const composer = page.getByRole("combobox", { name: "Conversation message" });
   await expect(composer).toHaveAttribute("rows", "1");
-  await expect(composer).toHaveAttribute("placeholder", "Message #Conversation");
+  await expect(composer).toHaveAttribute("placeholder", "Message #browser-collaboration");
   const sendButton = page.getByRole("button", { name: "Send message", exact: true });
   await expect(sendButton).toHaveText("");
   await expect(page.getByText(/@mention wakes an agent|Sending as @david/)).toHaveCount(0);
@@ -231,7 +231,7 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
     value: agent.identityId,
   });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(composer).toHaveAttribute("placeholder", "Message #Conversation");
+  await expect(composer).toHaveAttribute("placeholder", "Message #browser-collaboration");
   await expect(page.getByText("Sending as @david", { exact: true })).toHaveCount(0);
 
   const compactHeight = await composer.evaluate((element) => element.clientHeight);
@@ -757,7 +757,7 @@ test("runs Conversation-scoped bulk lifecycle with one confirmation and visible 
   await expect(page.getByRole("menuitem", { name: "Start agent", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(unboundActions).toBeFocused();
-  const actions = page.getByRole("button", { name: "Open participant actions" });
+  const actions = page.getByRole("button", { name: "Bulk actions" });
   await actions.click();
   await expect(page.getByRole("menuitem", { name: "Start eligible agents (1)" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Stop active agents (1)" }).click();
@@ -816,7 +816,7 @@ test("hides bulk lifecycle controls when the local capability is unavailable", a
   await launchAuthenticated(page, request, `/app/workspaces/${workspaceId}/conversations/${conversationId}`);
   await showParticipants(page);
   await expect(page.getByRole("heading", { name: "Participants" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open participant actions" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Bulk actions" })).toHaveCount(0);
   await openParticipantActions(page, "Builder Agent");
   await openParticipantSection(page, "Agent");
   await expect(page.getByRole("menuitem", { name: "Pause agent", exact: true })).toBeVisible();

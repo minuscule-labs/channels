@@ -56,7 +56,7 @@ async function mockAgents(page: Page, data: Fixture, state: () => LocalConversat
 
 async function startAll(page: Page) {
   await showParticipants(page);
-  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await page.getByRole("button", { name: "Bulk actions" }).click();
   await page.getByRole("menuitem", { name: "Start eligible agents (1)" }).click();
 }
 
@@ -133,7 +133,7 @@ test("starts one agent from its popup, dismisses repeat errors, and guards pendi
   await openParticipantSection(page, "Inspect");
   await expect(page.getByRole("menuitem", { name: "Refresh status", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await page.getByRole("button", { name: "Bulk actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Start eligible agents (1)" })).toBeDisabled();
   await page.keyboard.press("Escape");
   state = "idle"; requests.complete();

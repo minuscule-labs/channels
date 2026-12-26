@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { EllipsisVertical, LoaderCircle } from "lucide-react";
+import { ChevronDown, LoaderCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { useRef, useState } from "react";
 import { ErrorNotice } from "./ui/error-notice";
@@ -9,6 +9,7 @@ import { participantLabel } from "../lib/participants";
 type ConfirmedBulkAction = Exclude<BulkAgentAction, "start">;
 
 export function ParticipantActionsMenu({
+  scopeLabel,
   startEligible,
   stopEligible,
   sessionTargets = [],
@@ -22,6 +23,7 @@ export function ParticipantActionsMenu({
   onDismissError,
   onViewDiagnostics,
 }: {
+  scopeLabel: string;
   startEligible: number;
   stopEligible: number;
   sessionTargets?: readonly BulkSessionTarget[];
@@ -110,13 +112,12 @@ export function ParticipantActionsMenu({
         setMenuOpen(open);
       }}>
         <DropdownMenuTrigger asChild>
-          <button ref={triggerRef} type="button"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            aria-label="Open participant actions" title="Participant actions">
-            <EllipsisVertical className="h-4 w-4" />
+          <button ref={triggerRef} type="button" aria-description={scopeLabel}
+            className="button-secondary shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+            Bulk actions <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+        <DropdownMenuContent align="end" aria-label={`Bulk actions for ${scopeLabel}`} onCloseAutoFocus={(event) => {
           if (openingSurface.current) event.preventDefault();
           openingSurface.current = false;
         }}>
@@ -146,6 +147,7 @@ export function ParticipantActionsMenu({
           }}>
           <Dialog.Title className="text-base font-semibold">{replacing ? fresh ? "Start fresh sessions?" : "Start new sessions with context?" : "Stop active agents?"}</Dialog.Title>
           <Dialog.Description className="mt-2 text-sm leading-5 text-[var(--muted)]">
+            <span className="mb-2 block font-medium text-[var(--text)] [overflow-wrap:anywhere]">{scopeLabel}</span>
             {replacing ? fresh
               ? "Create new sessions without earlier conversation messages or a handoff. Agent and project instructions still apply."
               : "Create new sessions with bounded public conversation context. Private session memory is not preserved; a generated handoff is not guaranteed."
@@ -153,7 +155,7 @@ export function ParticipantActionsMenu({
           </Dialog.Description>
           {replacing ? <>
             <p className="mt-2 text-sm leading-5 text-[var(--muted)]">Each agent starts separately and discards pending messages up to its session’s start. Conversation history and tool or filesystem effects remain.</p>
-            <p className="mt-2 text-xs leading-5 text-[var(--muted)]">Applies only to this conversation or thread. Status and configuration are checked again for each target; unavailable targets are skipped.</p>
+            <p className="mt-2 text-xs leading-5 text-[var(--muted)]">Crew checks each agent’s status and configuration again and skips unavailable agents.</p>
             <div role="group" tabIndex={0} className="mt-3 max-h-48 space-y-3 overflow-y-auto rounded border border-[var(--border)] p-2 text-xs focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Session targets">
               <div>
                 <p className="font-medium">Eligible now ({eligible.length})</p>

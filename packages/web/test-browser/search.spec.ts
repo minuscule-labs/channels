@@ -315,7 +315,7 @@ test("Search filters: In/From/When chips, Clear filters, Back/refresh, exact rep
   }
 });
 
-test("Search: narrow screens use the search modal and shared advanced results", async ({ page, request }) => {
+test("Search: narrow screens use the search modal and shared advanced results", async ({ page, request }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const s = await seed(request, "narrow");
   try {
@@ -331,7 +331,12 @@ test("Search: narrow screens use the search modal and shared advanced results", 
     await submitAdvanced(page);
     await expect(page.getByRole("list", { name: "Search results" }).locator("[data-search-result]")).toHaveCount(4);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const filters = page.getByRole("group", { name: "Search filters" });
+    const firstFilter = (await filters.getByRole("combobox", { name: "Search content" }).boundingBox())!;
+    const lastFilter = (await filters.getByRole("combobox", { name: "Group results" }).boundingBox())!;
+    expect(lastFilter.y).toBeCloseTo(firstFilter.y, 0);
     await capture(page, "a7-narrow-results");
+    await page.screenshot({ path: info.outputPath("search-mobile.png") });
     // Filters stay usable at 390px: controls wrap without horizontal overflow and chips remain removable.
     await page.getByRole("combobox", { name: "From", exact: true }).selectOption({ label: "David Kennedy" });
     await page.getByRole("combobox", { name: "When", exact: true }).selectOption("month");
@@ -520,6 +525,7 @@ test("Unified search matches titles and messages, supports title-only lookup, an
     await expect(results.locator("[data-search-group] > h2")).toHaveText([`#${s.archived.name}`, `#${s.notes.name}`, `#${s.planning.name}`]);
     await expect(results.locator(`[data-search-group="${s.planning.id}"] [data-search-result="${s.reply.id}"]`)).toBeVisible();
     expect(new URL(page.url()).searchParams.get("sort")).toBe("conversation");
+    await expect(results.locator(`[data-search-group="${s.planning.id}"] [data-search-result]`).first()).not.toContainText(`#${s.planning.name}`);
     await page.screenshot({ path: info.outputPath("unified-search-grouped.png") });
     // Focusing search on the results page preserves the submitted type and scope.
     await page.keyboard.press("ControlOrMeta+k");

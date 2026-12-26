@@ -122,21 +122,21 @@ export function SearchPage() {
   const summary = [scope ? `in #${scopeName ?? "Conversation"}` : `in ${workspaceName}`,
     ...(filters.from ? [`from ${fromLabel ?? "Unknown participant"}`] : []), ...(searchWhenLabel(filters) ? [searchWhenLabel(filters)!.toLowerCase()] : [])];
 
-  return <section ref={scrollRef} onScroll={saveView} aria-labelledby="search-heading" className="minu-scroll h-full min-h-0 overflow-y-auto px-4 py-5 sm:px-6">
+  return <section ref={scrollRef} onScroll={saveView} aria-labelledby="search-heading" className="minu-scroll h-full min-h-0 overflow-y-auto px-2 py-3 sm:px-5">
     <div className="mx-auto max-w-4xl">
-      <h1 id="search-heading" className="mb-3 text-lg font-semibold">Search results</h1>
+      <h1 id="search-heading" className="sr-only">Search results</h1>
       <SearchFilterRow state={filters} workspaceName={workspaceName} participants={fromOptions} onApply={applyFilters}
         scopes={[...(scope && !scopeOptions.some(conversation => conversation.id === scope) ? [{ id: scope, label: "Unavailable Conversation" }] : []),
           ...scopeOptions.map(conversation => ({ id: conversation.id,
             label: `#${conversation.name}${lifecycleLabel(conversation.id) ? ` (${lifecycleLabel(conversation.id)})` : ""}` }))]} />
-      {includeTitles && (titleMatches.length || route.type === "titles" || workspaceConversations.isError) ? <section aria-label="Matching conversation titles" className="mt-4 mb-6">
+      {includeTitles && (titleMatches.length || route.type === "titles" || workspaceConversations.isError) ? <section aria-label="Matching conversation titles" className="my-3">
         <h2 className="mb-1 text-sm font-semibold">Conversations <span className="text-xs font-normal text-[var(--muted)]">{titleMatches.length}</span></h2>
         {titleMatches.length ? <ConversationSearchResults matches={titleMatches} query={query} onOpen={saveView} />
           : !workspaceConversations.isError ? <p role="status" className="py-3 text-sm text-[var(--muted)]">{!query ? "Enter a query to search conversation titles."
             : workspaceConversations.isPending ? "Searching conversation titles…" : `No conversation titles match “${query}”.`}</p> : null}
         {workspaceConversations.isError ? <p role="alert" className="text-sm">Conversation titles are unavailable. <button className="button-secondary" type="button" onClick={() => void workspaceConversations.refetch()}>Retry titles</button></p> : null}
       </section> : null}
-      <p data-search-summary className="mb-4 mt-2 text-xs text-[var(--muted)]">
+      <p data-search-summary className="my-2 px-2 text-xs text-[var(--muted)] [overflow-wrap:anywhere]">
         {query ? <>Results for <span className="font-medium text-[var(--text)]">“{query}”</span> · </> : null}
         {route.sort === "conversation" ? "Conversation A–Z" : "Newest first"} · {route.type === "titles" ? "conversation titles" : includeTitles ? "titles, messages and thread replies" : "messages and thread replies"} {summary.join(" · ")}</p>
       {route.type !== "titles" ? <>{!query ? <p className="text-sm text-[var(--muted)]">Enter a query above, then refine your search or group by conversation.</p>
@@ -153,10 +153,10 @@ export function SearchPage() {
               {hasSearchFilters(filters) ? <button type="button" className="button-secondary ml-2" onClick={() => applyFilters({})}>Clear filters</button> : null}</div>
               : <>
                 <p role="status" className="sr-only">{items.length}{results.hasNextPage ? "+" : ""} result{items.length === 1 ? "" : "s"}</p>
-                <ol aria-label="Search results" className="divide-y divide-[var(--border)]">
+                <ol aria-label="Search results" className="divide-y divide-[var(--border-subtle)]">
                   {route.group === "conversation" ? [...groups].map(([id, group]) => <li key={id} data-search-group={id}>
-                    <h2 className="sticky top-0 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-sm font-semibold">#{group.name}</h2>
-                    <ol aria-label={`Messages in ${group.name}`}>{group.messages.map(item => <li key={item.id}><SearchResultLink item={item} query={query} onOpen={saveView} /></li>)}</ol>
+                    <h2 className="sticky top-0 z-10 truncate bg-[var(--panel-muted)] px-3 py-2 text-xs font-medium" title={group.name}>#{group.name}</h2>
+                    <ol aria-label={`Messages in ${group.name}`}>{group.messages.map(item => <li key={item.id}><SearchResultLink grouped item={item} query={query} onOpen={saveView} /></li>)}</ol>
                   </li>) : items.map(item => <li key={item.id}><SearchResultLink item={item} query={query} onOpen={saveView} /></li>)}
                 </ol>
                 {results.isFetchNextPageError ? <div role="alert" className="mt-3 text-sm text-[var(--danger)]">Couldn’t load more results.

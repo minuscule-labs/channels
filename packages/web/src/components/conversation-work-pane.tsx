@@ -30,12 +30,11 @@ export interface ChatViewProps {
   visible: boolean;
   participantPanel?: RefObject<ParticipantPanel | null>;
   titleInTab: boolean;
-  threadMenuHost?: HTMLDivElement | null;
   readActive: boolean;
   viewHash: string;
   selectedThreadId?: string;
   parentName?: string;
-  threadTabActions?: ReactNode;
+  threadPin?: ReactNode;
   onReadInteraction(): void;
   onOpenThread(thread: ConversationThread, trigger: HTMLButtonElement | null): void;
   onOpenSingle?(thread: ConversationThread, trigger: HTMLButtonElement): void;
@@ -90,7 +89,6 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   const setWorkspaceHeader = useContext(WorkspaceHeaderContext);
   const [dragging, setDragging] = useState<string>();
   const participantPanel = useRef<ParticipantPanel>(null);
-  const [threadMenuHost, setThreadMenuHost] = useState<HTMLDivElement | null>(null);
   const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
   useLayoutEffect(() => {
     const media = window.matchMedia("(min-width: 1024px)");
@@ -244,9 +242,10 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   }
   function pinButton(tab: ThreadWorkTab) {
     const pinned = pins.some(item => item.id === tab.id);
-    const label = pinned ? "Unpin thread across conversations" : "Pin thread across conversations";
-    return <button data-thread-navigation type="button" className="work-chrome-button" aria-pressed={pinned}
-      aria-label={label} title={label} onClick={() => {
+    const label = pinned ? "Unpin thread" : "Pin thread";
+    const hint = pinned ? "Keep this tab open for this session only" : "Reopen this tab next time you visit this workspace";
+    return <button data-thread-navigation type="button" className="header-icon-button" aria-pressed={pinned}
+      aria-label={label} aria-description={hint} title={`${label} · ${hint}`} onClick={() => {
         if (!pinned && pins.length >= MAX_PINNED_THREADS) { setError(`Up to ${MAX_PINNED_THREADS} pinned threads.`); return; }
         if (!writeThreadPin(pinKey, tab, !pinned)) setError("Pinned tabs work for this session, but browser storage is unavailable for saving them.");
       }}>{pinned ? <PinOff /> : <Pin />}</button>;
@@ -336,7 +335,6 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
               recent={menuTabs.map(tab => items.get(tab.id)!)} focusTab={focusTab}
               onOpen={open} onClose={close} dragging={dragging} onDrag={setDragging} onMove={move}
               onCombine={tab => arrange(combinePanes(showTab(work, tab)))} />
-            {!split ? <div ref={setThreadMenuHost} className="flex shrink-0 empty:hidden" /> : null}
             {native ? <div ref={side === 0 ? setLeftLauncher : setRightLauncher} className="flex shrink-0 empty:hidden" /> : null}
             {grouped && current ? <button type="button" className="work-chrome-button" aria-label={expand} title={expand}
               onClick={() => arrange({ ...showTab(work, current), zoomed: !work.zoomed || undefined })}>
@@ -395,14 +393,13 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
             workspaceId, conversationId: ownerId(tab), visible: visible(tab.id), readActive: focused,
             participantPanel: visible(tab.id) ? participantPanel : undefined,
             titleInTab: desktop || grouped,
-            threadMenuHost: desktop && !split && visible(tab.id) && tab.kind === "conversation" ? threadMenuHost : null,
             viewHash: !focused ? "" : linkedId ? (threadMessage ? `message-${threadMessage}` : "") : location.hash,
             onReadInteraction: () => interact(tab),
             onOpenThread: openThread,
             onOpenSingle: available ? (thread, trigger) => openThread(thread, trigger, true) : undefined,
             selectedThreadId: peer?.kind === "thread" ? peer.threadId : undefined,
             onCloseThread: tab.kind === "thread" ? () => close(tab, true) : undefined,
-            threadTabActions: tab.kind === "thread" ? pinButton(tab) : undefined,
+            threadPin: tab.kind === "thread" ? pinButton(tab) : undefined,
             parentName: ownerName(tab),
             onParent: sequence => {
               if (tab.kind === "thread") void navigate({ to: route, params: { workspaceId, conversationId: tab.parentConversationId },
@@ -416,10 +413,9 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
               const restore = returnTo.current;
               if (restore?.id !== tab.id) return;
               returnTo.current = undefined;
-              // The Threads trigger moves between the toolbar and the split header.
               const trigger = restore.trigger?.isConnected ? restore.trigger
                 : restore.trigger?.hasAttribute("data-thread-menu")
-                  ? (desktop && !split ? threadMenuHost : pane)?.querySelector<HTMLButtonElement>("[data-thread-menu]")
+                  ? pane.querySelector<HTMLButtonElement>("[data-thread-menu]")
                   : pane.querySelector<HTMLButtonElement>(`button[aria-label="Open actions for message ${restore.sequence}"]`);
               if (trigger) trigger.focus();
               else focusTab(tab.id);

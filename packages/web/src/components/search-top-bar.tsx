@@ -95,7 +95,7 @@ export const SearchTopBar = forwardRef<SearchLauncher, {
     void navigate({ to: "/app/workspaces/$workspaceId/search", params: { workspaceId: workspace.id },
       search: { ...(draft.trim() ? { q: draft.trim() } : {}), ...kept, ...(scope ? { in: scope } : {}), ...(type ? { type } : {}) }, state: newSearchRun() });
   };
-  const editor = <form role="search" aria-label="Workspace search" className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--panel)] px-2.5 text-sm focus-within:border-[var(--accent)]"
+  const editor = <form role="search" aria-label="Workspace search" className={`flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md border bg-[var(--panel)] px-2.5 text-sm focus-within:border-[var(--accent)] ${open ? "border-transparent" : "border-[var(--border)]"}`}
     onSubmit={event => { event.preventDefault(); if (open) quickSearch(); else if (draft.trim()) advanced(); }}>
     <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--muted)]" />
     {scope ? <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 rounded bg-[var(--selected)] py-0.5 pl-1.5 pr-0.5 text-xs" data-search-scope={scope}>
@@ -146,21 +146,13 @@ export const SearchTopBar = forwardRef<SearchLauncher, {
             if (target?.isConnected && target.getClientRects().length) target.focus();
             else [...document.querySelectorAll<HTMLElement>('[data-workspace-search]')].find(element => element.getClientRects().length)?.focus();
           }}>
-          <div className="pane-header flex items-center justify-between px-4">
-            <Dialog.Title className="text-sm font-semibold">Search {workspace.name}</Dialog.Title>
-            <Dialog.Close className="icon-button inline-flex" aria-label="Close search"><X className="h-4 w-4" /></Dialog.Close>
+          <Dialog.Title className="sr-only">Search {workspace.name}</Dialog.Title>
+          <div className="pane-header flex items-center gap-1 pl-1 pr-2">
+            {editor}
+            <Dialog.Close className="header-icon-button" aria-label="Close search"><X aria-hidden="true" /></Dialog.Close>
           </div>
-          <div className="px-3 pb-3">{editor}</div>
-          <div className="flex items-center gap-2 px-4 pb-3 text-xs">
-            <label className="flex items-center gap-2 text-[var(--muted)]">Match
-              <select aria-label="Search content" className="rounded border border-[var(--border)] bg-[var(--panel)] px-2 py-1 text-[var(--text)]" value={type ?? "all"}
-                onChange={event => setType(event.target.value === "all" ? undefined : event.target.value as "messages" | "titles")}>
-                <option value="all">Everything</option><option value="messages">Messages</option><option value="titles">Conversation titles</option>
-              </select>
-            </label>
-          </div>
-          <div className="minu-scroll min-h-0 overflow-y-auto border-t border-[var(--border)] px-2 py-2">
-            {!draft.trim() ? <p className="px-3 py-5 text-sm text-[var(--muted)]">Find conversation titles, messages and thread replies. Use advanced search for filters and grouping.</p> : <>
+          <div className="minu-scroll min-h-0 overflow-y-auto border-t border-[var(--border)] px-2 py-1 [overflow-wrap:anywhere]">
+            {!draft.trim() ? <p className="px-3 py-3 text-sm text-[var(--muted)]">{scope ? "Search messages and thread replies here." : `Search in ${workspace.name}`}</p> : <>
               {titleMatches.length || type === "titles" ? <section aria-label="Matching conversation titles">
                 <h2 className="px-3 py-2 text-xs font-semibold text-[var(--muted)]">Conversations</h2>
                 {titleMatches.length ? <ConversationSearchResults matches={titleMatches} query={draft} onOpen={openResult} />
@@ -177,9 +169,13 @@ export const SearchTopBar = forwardRef<SearchLauncher, {
               </section> : null}
             </>}
           </div>
-          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-4 py-3">
-            <span className="text-xs text-[var(--muted)]">↓ results · Esc to close</span>
-            <button type="button" className="button-secondary" onClick={advanced}>Advanced search <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" /></button>
+          <footer className="flex items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-1.5 text-xs">
+            <select aria-label="Search content" className="h-8 min-w-0 cursor-pointer rounded-md bg-transparent px-1 text-[var(--text)] hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] [field-sizing:content]" value={type ?? "all"}
+              onChange={event => setType(event.target.value === "all" ? undefined : event.target.value as "messages" | "titles")}>
+              <option value="all">Everything</option><option value="messages">Messages</option><option value="titles">Conversation titles</option>
+            </select>
+            <span className="hidden text-[var(--muted)] sm:inline">↓ results · Esc to close</span>
+            <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 font-medium hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" onClick={advanced}>Advanced search <ArrowUpRight aria-hidden="true" className="size-3.5" /></button>
           </footer>
         </Dialog.Content>
       </Dialog.Portal>

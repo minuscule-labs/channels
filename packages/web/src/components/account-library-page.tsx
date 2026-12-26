@@ -7,6 +7,7 @@ import { localControl } from "../lib/api";
 import { queryKeys } from "../lib/query-keys";
 import { WorkspacePresetEditor } from "./workspace-preset-editor";
 import { SettingsPageLayout } from "./settings-page-layout";
+import { EditorActions, InstructionsField, NameAndDescriptionFields } from "./editor-fields";
 import { ErrorNotice } from "./ui/error-notice";
 import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 
@@ -20,7 +21,7 @@ const denied = (error: unknown) => error instanceof LocalControlClientError && [
 export function AccountLibraryPage({ kind = "skill" }: { kind?: Kind }) {
   const { itemId } = useParams({ strict: false });
   const session = useQuery({ queryKey: queryKeys.localCurrentSession(), queryFn: () => localControl.currentSession(), retry: false });
-  return <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-9 md:pt-0"><SettingsPageLayout title="Account settings" containerWidth="max-w-4xl"
+  return <SettingsPageLayout title="Account settings" containerWidth="max-w-4xl"
     actions={session.data ? <WorkspaceCreateDialog /> : undefined}>
     <nav aria-label="Account settings" className="mb-6 flex gap-3 border-b border-[var(--border)] pb-3">
       <Link to={paths["agent-template"]} aria-current={kind === "agent-template" ? "page" : undefined} className={kind === "agent-template" ? "font-semibold" : "text-[var(--muted)]"}>Agent templates</Link>
@@ -31,7 +32,7 @@ export function AccountLibraryPage({ kind = "skill" }: { kind?: Kind }) {
     {denied(session.error) ? null : session.data
       ? <AccountLibrary key={`${session.data.identityId}:${kind}:${itemId ?? "list"}`} identityId={session.data.identityId} kind={kind} itemId={itemId} />
       : !session.error ? <p role="status">Loading account…</p> : null}
-  </SettingsPageLayout></div>;
+  </SettingsPageLayout>;
 }
 
 function AccountLibrary({ identityId, kind, itemId }: { identityId: string; kind: Kind; itemId?: string }) {
@@ -66,11 +67,11 @@ function AccountLibrary({ identityId, kind, itemId }: { identityId: string; kind
   };
   if (itemId) return <section aria-label="Account library editor" className="space-y-4">
     {refreshError}
-    <Link to={paths[kind]} className="text-sm text-[var(--muted)]">← {title}</Link>
+    {kind === "workspace-preset" ? <Link to={paths[kind]} className="text-sm text-[var(--muted)]">← {title}</Link> : null}
     {itemId !== "new" && !current ? <p role="alert">Library item unavailable.</p>
       : kind === "workspace-preset" ? <WorkspacePresetEditor item={current?.kind === "workspace-preset" ? current : undefined} library={library.data} onSaved={onSaved} onDenied={onDenied} />
       : <AccountLibraryEditor kind={kind} item={current?.kind === "workspace-preset" ? undefined : current} skills={library.data.filter(item => item.kind === "skill")} onSaved={onSaved} onDenied={onDenied} />}
-    <Link to={paths[kind]} className="button-secondary inline-flex">Cancel</Link>
+    {kind === "workspace-preset" ? <Link to={paths[kind]} className="button-secondary inline-flex">Cancel</Link> : null}
   </section>;
   return <section aria-label={`Account ${title.toLowerCase()}`} className="space-y-4">
     {refreshError}
@@ -128,14 +129,13 @@ function AccountLibraryEditor({ kind, item, skills, onSaved, onDenied }: {
     const next = { ...current }; if (value) next[key] = value; else delete next[key]; return next;
   });
   const selectedSkills = configuration.accountSkillIds ?? [];
-  return <form aria-label={kind === "skill" ? "Account skill editor" : "Account agent template editor"} className="space-y-4 rounded-lg border border-[var(--border)] p-5" onSubmit={event => { event.preventDefault(); if (editable && valid && !mutation.isPending) mutation.mutate("save"); }}>
+  return <form aria-label={kind === "skill" ? "Account skill editor" : "Account agent template editor"} className="space-y-4" onSubmit={event => { event.preventDefault(); if (editable && valid && !mutation.isPending) mutation.mutate("save"); }}>
     <h2 className="text-base font-semibold">{base ? kind === "skill" ? "Edit skill" : "Edit agent template" : kind === "skill" ? "New skill" : "New agent template"}</h2>
     {base?.state === "archived" ? <p role="status">Archived</p> : null}
-    <fieldset disabled={!editable || mutation.isPending} className="min-w-0 space-y-4">
-      <label className="block text-xs font-medium">Name<input required className="settings-input mt-1" value={name} onChange={event => setName(event.target.value)} /></label>
-      <label className="block text-xs font-medium">Description<input required className="settings-input mt-1" value={description} onChange={event => setDescription(event.target.value)} /></label>
-      {kind === "skill" ? <label className="block text-xs font-medium">Instructions<textarea aria-label="Instructions" required className="settings-input mt-1 min-h-48 font-mono" value={content} onChange={event => setContent(event.target.value)} /></label> : <>
-        <label className="block text-xs font-medium">Instructions<textarea aria-label="Instructions" className="settings-input mt-1 min-h-36 font-mono" value={configuration.personaPrompt ?? ""} onChange={event => field("personaPrompt", event.target.value)} /></label>
+    <fieldset disabled={!editable || mutation.isPending} className="editor-fields min-w-0 space-y-4">
+      <NameAndDescriptionFields name={name} description={description} onNameChange={setName} onDescriptionChange={setDescription} />
+      {kind === "skill" ? <InstructionsField required value={content} onChange={setContent} /> : <>
+        <InstructionsField value={configuration.personaPrompt ?? ""} onChange={value => field("personaPrompt", value)} />
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block text-xs font-medium">Runtime adapter<input className="settings-input mt-1" value={configuration.runtimeAdapter ?? ""} onChange={event => field("runtimeAdapter", event.target.value)} /></label>
           <label className="block text-xs font-medium">Reasoning level<select aria-label="Reasoning level" className="settings-input mt-1" value={configuration.reasoningLevel ?? ""} onChange={event => setConfiguration(current => {
@@ -160,11 +160,12 @@ function AccountLibraryEditor({ kind, item, skills, onSaved, onDenied }: {
       <div className="flex flex-wrap gap-2"><button type="button" className="button-secondary" onClick={() => { apply(review); mutation.reset(); }}>Use latest</button>
         <button type="button" className="button-secondary" disabled={review.state !== "active"} onClick={() => { setBase(review); setReview(undefined); mutation.reset(); }}>Keep my edits</button></div>
     </section> : null}
-    <div className="flex flex-wrap gap-2">
-      <button type="submit" className="button-primary" disabled={!editable || !valid || mutation.isPending}>Save</button>
+    <EditorActions archive={base && editable ?
+      <button type="button" className="button-secondary" disabled={dirty || mutation.isPending} onClick={() => mutation.mutate("archive")}>Archive</button> : null}>
+      {mutation.isSuccess && !dirty ? <span role="status" className="text-xs text-[var(--success)]">Saved</span> : null}
       {base && mutation.error ? <button type="button" className="button-secondary" disabled={latest.isPending} onClick={() => latest.mutate()}>Review latest</button> : null}
-      {base && editable ? <button type="button" className="button-secondary" disabled={dirty || mutation.isPending} onClick={() => mutation.mutate("archive")}>Archive</button> : null}
-    </div>
-    {mutation.isSuccess && !dirty ? <span role="status" className="text-xs text-[var(--success)]">Saved</span> : null}
+      <Link to={paths[kind]} className="button-secondary">Cancel</Link>
+      <button type="submit" className="button-primary" disabled={!editable || !valid || mutation.isPending}>Save</button>
+    </EditorActions>
   </form>;
 }

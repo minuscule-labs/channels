@@ -282,7 +282,7 @@ test("participant popover keeps chat width, restores focus and closes on navigat
   const width = (await chat.boundingBox())!.width;
   await expect(sidebar).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("participants-desktop.png") });
-  const bulkMenu = sidebar.getByRole("button", { name: "Open participant actions" });
+  const bulkMenu = sidebar.getByRole("button", { name: "Bulk actions" });
   await expect(bulkMenu).toBeVisible();
   await bulkMenu.click();
   await expect(page.getByText(/Start eligible agents/)).toBeVisible();
@@ -535,7 +535,7 @@ for (const action of ["start", "stop"] as const) test(`inspects participants dur
   const actions = await mockActionRequests(page, data.primary.id);
   await launch(page, request, data);
   if (action === "stop") await page.getByRole("button", { name: "Show participants" }).click();
-  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await page.getByRole("button", { name: "Bulk actions" }).click();
   await page.getByRole("menuitem", { name: action === "start" ? /^Start eligible agents/ : /^Stop active agents/ }).click();
   if (action === "stop") {
     const confirmation = page.getByRole("dialog", { name: "Stop active agents?", exact: true });
@@ -698,7 +698,7 @@ test("bulk failure remains inspectable and dismissible without reopening confirm
   await mockAgent(page, data, () => view);
   const actions = await mockActionRequests(page, data.primary.id);
   await launch(page, request, data);
-  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await page.getByRole("button", { name: "Bulk actions" }).click();
   await page.getByRole("menuitem", { name: /^Stop active agents/ }).click();
   const confirmation = page.getByRole("dialog", { name: "Stop active agents?", exact: true });
   await confirmation.getByRole("button", { name: "Stop active agents", exact: true }).click();
@@ -799,7 +799,7 @@ test("bulk Fresh confirms mixed targets, preserves partial results and retries f
   const targets = await mixedSessionTargets(page, data);
   const actions = await mockActionRequests(page, data.primary.id);
   await launch(page, request, data);
-  const menu = page.getByRole("button", { name: "Open participant actions" });
+  const menu = page.getByRole("button", { name: "Bulk actions" });
   await menu.click();
   await expect(page.getByRole("menuitem", { name: "New sessions with context (4)", exact: true })).toBeEnabled();
   await page.getByRole("menuitem", { name: "Fresh sessions (4)", exact: true }).click();
@@ -909,12 +909,12 @@ test("bulk context in a mobile thread reconciles lost acceptance and replaces a 
   await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("region", { name: "Thread", exact: true }).getByRole("button", { name: /^Go to parent conversation/ })).toBeVisible();
   await page.getByRole("button", { name: "Show participants" }).click();
-  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await page.getByRole("button", { name: "Bulk actions" }).click();
   await page.getByRole("menuitem", { name: "New sessions with context (2)", exact: true }).click();
   const confirmation = page.getByRole("dialog", { name: "Start new sessions with context?", exact: true });
   await expect(confirmation).toContainText("Private session memory is not preserved");
   await expect(confirmation).toContainText("generated handoff is not guaranteed");
-  await expect(confirmation).toContainText("only to this conversation or thread");
+  await expect(confirmation).toContainText(`Thread · ${messages[0].body}`);
   await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   const box = (await confirmation.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
@@ -947,18 +947,18 @@ test("bulk session menu respects advertised modes, unavailable status and read-o
   await bulkSessionCapabilities(page, true, false);
   const actions = await mockActionRequests(page, data.primary.id);
   await launch(page, request, data);
-  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await page.getByRole("button", { name: "Bulk actions" }).click();
   await expect(page.getByRole("menuitem", { name: /^New sessions with context/ })).toHaveCount(0);
   await expect(page.getByRole("menuitem", { name: "Fresh sessions (0)", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
   view = agentView(data, "idle"); view.capabilities.replace = true;
   await page.reload();
   await showParticipants(page);
-  await page.getByRole("button", { name: "Open participant actions" }).click();
+  await page.getByRole("button", { name: "Bulk actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Fresh sessions (1)", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
   await launch(page, request, data, "member");
-  await expect(page.getByRole("button", { name: "Open participant actions" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Bulk actions" })).toHaveCount(0);
   expect(actions.calls).toHaveLength(0);
 });
 
@@ -969,7 +969,7 @@ test("sleeping and waking labels survive reload and refresh to verified idle", a
   await launch(page, request, data);
   await expect(page.getByTitle("Runtime: Sleeping · wakes on mention", { exact: true })).toBeVisible();
   await expect(page.getByText("Sleeping · wakes on mention", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Open participant actions", exact: true }).click();
+  await page.getByRole("button", { name: "Bulk actions", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Stop active agents (1)", exact: true })).toBeEnabled();
   await page.keyboard.press("Escape");
   await page.reload();

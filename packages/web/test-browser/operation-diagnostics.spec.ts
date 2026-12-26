@@ -556,7 +556,7 @@ for (const kind of ["individual", "bulk"] as const) test(`timeline/report remain
     await openParticipantSection(page, "Agent");
     await page.getByRole("menuitem", { name: "Pause agent", exact: true }).click();
   } else {
-    await page.getByRole("button", { name: "Open participant actions" }).click();
+    await page.getByRole("button", { name: "Bulk actions" }).click();
     await page.getByRole("menuitem", { name: /^Stop active agents/ }).click();
   }
   const confirmation = page.getByRole("dialog", { name: kind === "individual" ? `Pause ${data.agent.displayName}?` : "Stop active agents?", exact: true });

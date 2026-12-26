@@ -166,15 +166,16 @@ export function MemberRoster({
   const sessionTargets = bulkSessionTargets(participants, localAgents, localStatus === "available");
   const startEligible = agentValues.filter(({ state }) => state === "unbound" || state === "stopped").length;
   const stopEligible = agentValues.filter(({ state }) => state === "idle" || state === "sleeping" || state === "running" || state === "disconnected" || state === "offline").length;
-  const participantActionsMenu = !readOnly && visibleParticipants.some(p => p.type !== "human") && (onStartAllAgents || onStopAllAgents || onReplaceAllAgents || onFreshAllAgents) ? (
+  const participantActionsMenu = scope && !readOnly && sessionTargets.length > 0 && (onStartAllAgents || onStopAllAgents || onReplaceAllAgents || onFreshAllAgents) ? (
     <ParticipantActionsMenu
+      scopeLabel={`${scope.parentId ? "Thread" : "Conversation"} · ${scope.title}`}
       startEligible={startEligible}
       stopEligible={stopEligible}
       sessionTargets={sessionTargets}
       sessionActionNotice={sessionActionNotice}
       pendingAction={pendingActions.bulk?.action}
       disabled={Boolean(pendingActions.individuals?.size)}
-      onViewDiagnostics={visibleParticipants.some(({ type }) => type === "agent" || type === "service") ? openBulkDiagnostics : undefined}
+      onViewDiagnostics={openBulkDiagnostics}
       onStart={onStartAllAgents}
       onStop={onStopAllAgents}
       onReplace={onReplaceAllAgents}

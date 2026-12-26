@@ -7,8 +7,12 @@ import { activityKey } from "../lib/inbox";
 import { queryKeys } from "../lib/query-keys";
 import { uniqueActivityItems } from "../lib/activity";
 import type { ActivityView } from "@minu/channels-core";
+import { MessageSummary } from "./message-summary";
 
 const views = ["all", "mentions", "threads", "unread"] as const;
+const emptyLabels: Record<ActivityView, string> = {
+  all: "No activity yet.", mentions: "No mentions yet.", threads: "No thread replies yet.", unread: "You’re all caught up.",
+};
 type ActivityViewState = { key: string; identityId: string; workspaceId: string; view: ActivityView; pages: number; top: number };
 
 export function ActivityPage() {
@@ -60,31 +64,35 @@ export function ActivityPage() {
     }
     saveView();
   }, [viewKey, pageCount, needsMore, session.isSuccess, activity.isSuccess, saveView]);
-  return <section ref={scrollRef} onScroll={saveView} className="minu-scroll h-full overflow-y-auto p-5" aria-labelledby="activity-heading">
-    <h1 id="activity-heading" className="mb-5 text-xl font-semibold">Activity</h1>
-    <div role="tablist" aria-label="Activity views" className="mb-4 flex gap-1 overflow-x-auto border-b border-[var(--border)]">
-      {views.map(tab => <Link key={tab} id={`activity-tab-${tab}`} role="tab" aria-selected={view === tab} aria-controls="activity-feed"
-        tabIndex={view === tab ? 0 : -1} to="/app/workspaces/$workspaceId/activity" params={{ workspaceId }}
-        search={{ view: tab === "all" ? undefined : tab }} onClick={saveView}
-        onKeyDown={event => {
-          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-          event.preventDefault();
-          saveView();
-          const index = event.key === "Home" ? 0 : event.key === "End" ? views.length - 1
-            : (views.indexOf(tab) + (event.key === "ArrowRight" ? 1 : views.length - 1)) % views.length;
-          const next = views[index]!;
-          void navigate({ to: "/app/workspaces/$workspaceId/activity", params: { workspaceId }, search: { view: next === "all" ? undefined : next } });
-          document.getElementById(`activity-tab-${next}`)?.focus();
-        }}
-        className={`shrink-0 border-b-2 px-3 py-2 text-sm capitalize ${view === tab ? "border-[var(--accent)] font-semibold" : "border-transparent text-[var(--muted)]"}`}>{tab[0].toUpperCase() + tab.slice(1)}</Link>)}
-    </div>
-    <div id="activity-feed" role="tabpanel" aria-labelledby={`activity-tab-${view}`}>
+  return <section ref={scrollRef} onScroll={saveView} className="minu-scroll h-full scroll-pt-14 overflow-y-auto" aria-labelledby="activity-heading">
+    <header className="sticky top-0 z-10 border-b border-[var(--border)] bg-[var(--panel-muted)]">
+      <div className="mx-auto flex min-h-12 max-w-4xl flex-wrap items-center gap-x-4 px-3 py-1.5 sm:px-5">
+        <h1 id="activity-heading" className="text-sm font-semibold">Activity</h1>
+        <div role="tablist" aria-label="Activity views" className="flex min-w-0 gap-0.5 overflow-x-auto">
+          {views.map(tab => <Link key={tab} id={`activity-tab-${tab}`} role="tab" aria-selected={view === tab} aria-controls="activity-feed"
+            tabIndex={view === tab ? 0 : -1} to="/app/workspaces/$workspaceId/activity" params={{ workspaceId }}
+            search={{ view: tab === "all" ? undefined : tab }} onClick={saveView}
+            onKeyDown={event => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              saveView();
+              const index = event.key === "Home" ? 0 : event.key === "End" ? views.length - 1
+                : (views.indexOf(tab) + (event.key === "ArrowRight" ? 1 : views.length - 1)) % views.length;
+              const next = views[index]!;
+              void navigate({ to: "/app/workspaces/$workspaceId/activity", params: { workspaceId }, search: { view: next === "all" ? undefined : next } });
+              document.getElementById(`activity-tab-${next}`)?.focus();
+            }}
+            className="shrink-0 rounded-lg border border-transparent px-2 py-2 text-xs text-[var(--muted)] hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)] aria-selected:border-[var(--border)] aria-selected:bg-[var(--panel-elevated)] aria-selected:font-medium aria-selected:text-[var(--text)] sm:px-3">{tab[0].toUpperCase() + tab.slice(1)}</Link>)}
+        </div>
+      </div>
+    </header>
+    <div className="mx-auto max-w-4xl px-1 py-2 sm:px-2" id="activity-feed" role="tabpanel" aria-labelledby={`activity-tab-${view}`}>
     {session.isError || activity.isError ? <div role="alert">
       <p>Unable to load Activity.</p>
       <button className="button-secondary" onClick={() => void (session.isError ? session.refetch() : activity.refetch())}>Retry</button>
     </div> : session.isPending || activity.isPending ? <p role="status">Loading Activity…</p> : <>
-      {view === "unread" ? <p className="mb-3 text-sm text-[var(--muted)]">All unread messages in this Workspace, including conversations and threads.</p> : null}
-      {!items.length ? <p className="text-sm text-[var(--muted)]">{view === "unread" ? "You’re all caught up." : "No activity yet."}</p> : <ul className="divide-y divide-[var(--border)]">
+      {view === "unread" ? <p className="sr-only">All unread messages in this Workspace, including conversations and threads.</p> : null}
+      {!items.length ? <p role="status" className="px-3 py-8 text-center text-sm text-[var(--muted)]">{emptyLabels[view]}</p> : <ul className="divide-y divide-[var(--border-subtle)]">
         {items.map(item => <li key={item.parentConversationId ? item.conversationId : item.id} data-activity-id={item.id} data-activity-conversation={item.conversationId}>
           <Link onClick={saveView} to="/app/workspaces/$workspaceId/conversations/$conversationId"
             params={{ workspaceId: item.workspaceId, conversationId: item.parentConversationId ?? item.conversationId }}
@@ -92,15 +100,17 @@ export function ActivityPage() {
               threadMessage: item.parentConversationId ? item.firstUnreadSequence ?? item.sequence : undefined }}
             hash={item.parentConversationId ? (item.rootSequence ? `message-${item.rootSequence}` : "")
               : `message-${item.firstUnreadSequence ?? item.sequence}`}
-            className="block rounded p-3 hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              {item.unread ? <span aria-label="Unread" className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" /> : null}
-              <span className={`min-w-0 break-words ${item.unread ? "font-semibold" : ""}`}>{item.authorName}{(item.authorCount ?? 1) > 1 ? ` +${item.authorCount! - 1}` : ""}</span>
-              {(item.unreadCount ?? 0) > 0 ? <span className="ml-auto rounded-full bg-[var(--accent)] px-1.5 text-xs font-semibold text-white" aria-label={`${item.unreadCount} unread notification${item.unreadCount === 1 ? "" : "s"}`}>{item.unreadCount}</span> : null}
-              <time dateTime={item.createdAt} className="text-xs text-[var(--muted)]">{new Date(item.createdAt).toLocaleString()}</time>
-            </div>
-            <p className="mt-1 text-xs text-[var(--muted)]">{item.kind === "mention" ? "Mention" : item.kind === "thread-reply" ? "Thread reply" : "Message"} · {item.channelName}{item.threadPreview !== undefined ? ` · ${item.threadPreview || item.conversationName}` : ""}</p>
-            <p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.preview}</p>
+            className="block rounded-md px-3 py-2.5 hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+            <MessageSummary
+              author={item.authorName + ((item.authorCount ?? 1) > 1 ? ` +${item.authorCount! - 1}` : "")}
+              createdAt={item.createdAt}
+              marker={item.unread ? <span aria-label="Unread" className="inline-flex shrink-0">
+                {(item.unreadCount ?? 0) > 1
+                  ? <span className="sidebar-count" data-highlight="" aria-label={`${item.unreadCount} unread notifications`}>{item.unreadCount}</span>
+                  : <span className="size-2 rounded-full bg-[var(--accent)]" aria-label="1 unread notification" />}
+              </span> : null}
+              context={<span className="truncate">{item.kind === "mention" ? "Mention" : item.kind === "thread-reply" ? "Thread reply" : "Message"} · {item.channelName}{item.threadPreview !== undefined ? ` · ${item.threadPreview || item.conversationName}` : ""}</span>}
+            >{item.preview}</MessageSummary>
           </Link>
         </li>)}
       </ul>}

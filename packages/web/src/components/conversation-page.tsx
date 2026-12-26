@@ -28,14 +28,12 @@ import { CreateFocusedTaskDialog } from "./create-focused-task-dialog";
 import { ConversationTimeline } from "./conversation-timeline";
 import { ParticipantSource } from "./conversation-participants";
 import { ParticipantDetailsDialog } from "./participant-details-dialog";
-import { createPortal } from "react-dom";
 import { ErrorNotice } from "./ui/error-notice";
 import { isFindShortcut, isMacPlatform, useSearchLauncher } from "../lib/search";
 import { mergeMessages } from "../lib/messages";
 import { latestEditablePendingMessage, withDeliveries } from "../lib/steering";
 import { resolvePendingMessageControl, resolveSteeringControl } from "../lib/steering-control";
 import { MessageDeliveryControls, type MessageDeliveryContext } from "./steering-controls";
-import { CompactHeaderActions } from "./compact-header-actions";
 import { ConversationWorkPane, type ChatViewProps } from "./conversation-work-pane";
 import { optionalLocalStorage } from "../lib/browser-storage";
 
@@ -49,11 +47,10 @@ export function ConversationPage() {
   return <ConversationWorkPane key={JSON.stringify([workspaceId, session.data.identityId])} workspaceId={workspaceId} identityId={session.data.identityId} renderChat={props => <ConversationPageContent {...props} />} />;
 }
 
-function ConversationPageContent({ workspaceId, conversationId, onCloseThread, onOpenThread, onOpenSingle, threadTabActions,
-  viewHash, readActive, visible, participantPanel, threadMenuHost, titleInTab, onReadInteraction, parentName, onParent, selectedThreadId, onReady }: ChatViewProps) {
+function ConversationPageContent({ workspaceId, conversationId, onCloseThread, onOpenThread, onOpenSingle, threadPin,
+  viewHash, readActive, visible, participantPanel, titleInTab, onReadInteraction, parentName, onParent, selectedThreadId, onReady }: ChatViewProps) {
   const queryClient = useQueryClient();
   const threadTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [dayHost, setDayHost] = useState<HTMLDivElement | null>(null);
   const [taskDraft, setTaskDraft] = useState<{ message: ConversationMessage; trigger: HTMLButtonElement }>();
   const [taskCloseError,setTaskCloseError]=useState<string>();
   const [taskClosing,setTaskClosing]=useState(false);
@@ -678,7 +675,6 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
     onToggleBulkResults={() => setBulkResultsExpanded((expanded) => !expanded)}
     onDismissBulkResults={dismissBulkFeedback}
   /> : null;
-  const tabTitle = threadMenuHost && !lifecycleLabel && connection !== "disconnected";
   return (
     <>
       <section className="conversation-primary flex min-h-0 min-w-0 flex-1 flex-col" aria-label={activeThread ? "Thread" : "Conversation"} tabIndex={-1}
@@ -691,8 +687,8 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
         }}
         onPointerDownCapture={activateReadPane} onFocusCapture={activateReadPane}
         onWheelCapture={activateReadPane} onKeyDownCapture={activateReadPane}>
-        <header className="conversation-header pane-header flex items-center gap-2 px-4" data-tab-title={tabTitle || undefined}>
-          <div className={tabTitle || (titleInTab && !activeThread) ? "sr-only" : "conversation-heading flex min-w-0 flex-1 items-center gap-1.5 text-xs"}>
+        <header className="work-toolbar conversation-header">
+          <div className={titleInTab && !activeThread ? "sr-only" : "conversation-heading flex min-w-0 flex-1 items-center gap-1.5 text-xs"}>
             {activeThread ? <>
               <button type="button" data-thread-navigation className={`thread-parent flex h-9 min-w-0 items-center gap-1.5 ${titleInTab ? "" : "max-w-[42%] shrink-0"}`}
                 aria-label={`Go to parent conversation ${parentName ?? ""}`.trim()}
@@ -705,8 +701,6 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
             <h1 className={titleInTab ? "sr-only" : "truncate font-medium"} title={heading}>{heading}</h1>
             <span className="sr-only" role="status" aria-label={`Live updates ${connection}`}>Live updates {connection}</span>
           </div>
-          {titleInTab && !lifecycleLabel && connection !== "disconnected" ?
-            <div ref={setDayHost} className="conversation-day min-w-0 flex-1 empty:hidden" /> : null}
           <div className="conversation-actions ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
             {connection === "disconnected" ? (
               <button className="button-secondary" type="button" onClick={retry}>
@@ -717,10 +711,11 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
             {!metadata.data.deletionPending && !activeThread && canOpenDiagnostics && lifecycle.data && lifecycle.data.state !== "active" ? (
               <button className="button-secondary" type="button" disabled={lifecycleAction.isPending} onClick={() => lifecycleAction.mutate("active")}>Reopen</button>
             ) : null}
-            {threadMenuHost ? createPortal(threadMenu, threadMenuHost) : threadMenu}
+            {threadMenu}
             {participantControl}
-            {threadTabActions ? <CompactHeaderActions label="Thread actions">{threadTabActions}</CompactHeaderActions> : null}
-            {onCloseThread ? <button data-thread-navigation type="button" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" aria-label="Close thread" onClick={onCloseThread}><X aria-hidden="true" className="h-4 w-4" /></button> : null}
+            {threadPin}
+            {onCloseThread ? <button data-thread-navigation type="button" className="header-icon-button"
+              aria-label="Close thread" title="Close thread (Esc)" onClick={onCloseThread}><X aria-hidden="true" /></button> : null}
           </div>
         </header>
         {copyFeedback ? <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">{copyFeedback}</p> : null}
@@ -765,7 +760,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
           {sessionUpdates.unavailable ? <>Session updates unavailable. <button type="button" className="underline" onClick={sessionUpdates.refresh}>Refresh session updates</button></>
             : <button type="button" className="underline" disabled={sessionUpdates.fetching} onClick={() => void sessionUpdates.loadMore()}>Load earlier session updates</button>}
         </div> : null}
-        <div className="conversation-timeline-container relative min-h-0 flex-1">
+        <div className="relative min-h-0 flex-1">
           <div
             ref={scrollRef}
             className="minu-scroll absolute inset-0 overflow-y-auto bg-[var(--bg)]"
@@ -787,7 +782,6 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
           >
             <div>
             <ConversationTimeline
-              dayHost={dayHost}
               messages={timelineMessages}
               renderMessageDelivery={(message, row) => "delivery" in message || (pendingControl && viewerId && message.participantId === viewerId)
                 ? <MessageDeliveryControls key={`${message.id}:${viewerId ?? ""}`} message={message} context={deliveryContext} row={row} /> : null}
@@ -796,7 +790,9 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
               hideEmptyState={activeThread}
               onStartFocusedTask={!hostedPage() && !activeThread && !settled && canManageAgents && currentParticipant?.type === "human" && currentParticipant.status !== "disabled" && participants.some(p => p.type === "agent" && p.status !== "disabled")
                 ? (message, trigger) => setTaskDraft({ message, trigger }) : undefined}
-              canStartThread={!settled && !openThread.isPending && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"}
+              threadCreation={!settled && currentParticipant?.type === "human" && currentParticipant.status !== "disabled"
+                ? openThread.isPending ? "pending" : "ready"
+                : undefined}
               onCopy={async(message,kind)=>{
                 let text=message.body;
                 if(kind==="link"){
@@ -849,6 +845,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
         </div>
         <ConversationComposer
           key={`${conversationId}:${currentSession.data?.identityId ?? currentSession.status}`}
+          conversationName={heading}
           participants={participants}
           workspaceId={workspaceId}
           conversationId={conversationId}
