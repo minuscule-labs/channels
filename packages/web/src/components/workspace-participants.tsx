@@ -60,10 +60,10 @@ export function ParticipantChoices({
   existingParticipantIds,
   onToggle,
   showHeading = true,
-  minimal = false,
+  compact = false,
 }: {
   showHeading?: boolean;
-  minimal?: boolean;
+  compact?: boolean;
   participants: WorkspaceParticipant[];
   selected: Set<string>;
   currentHumanIdentityId?: string;
@@ -73,19 +73,19 @@ export function ParticipantChoices({
   const choices = participants.filter(({ identity }) =>
     hostedPage() || isConversationParticipantChoice(identity, currentHumanIdentityId, existingParticipantIds));
   return (
-    <fieldset>
+    <fieldset className="min-w-0 @container">
       <legend className={showHeading ? "text-xs font-medium" : "sr-only"}>Participants</legend>
-      {!minimal ? <p className="mt-1 text-[11px] leading-4 text-[var(--muted)]">
+      {!compact ? <p className="mt-1 text-[11px] leading-4 text-[var(--muted)]">
         {hostedPage()?"Choose Workspace teammates and configured agents.":"Choose existing Workspace agents."} You are included automatically, and existing participants remain editable.
       </p> : null}
-      <div className="mt-3 max-h-72 space-y-1 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2">
+      <div className={`minu-scroll max-h-72 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] ${compact ? "mt-1.5 grid gap-1 p-1 @xl:grid-cols-2" : "mt-3 space-y-1 p-2"}`}>
         {choices.map(({ identity, member }) => {
           const available = identity.status === "active" && member.status === "active";
           const isCurrentHuman = identity.id === currentHumanIdentityId;
           return (
             <label
               key={identity.id}
-              className={`flex items-center gap-3 rounded-md px-2.5 py-2 ${available && !isCurrentHuman ? "cursor-pointer hover:bg-[var(--hover)]" : ""} ${!available ? "opacity-50" : ""}`}
+              className={`flex min-w-0 items-center gap-3 rounded-md px-2.5 ${compact ? "py-1.5" : "py-2"} ${available && !isCurrentHuman ? "cursor-pointer hover:bg-[var(--hover)]" : ""} ${!available ? "opacity-50" : ""}`}
             >
               {isCurrentHuman ? (
                 <span className="grid h-4 w-4 place-items-center text-[var(--success)]" aria-hidden="true"><Check className="h-3.5 w-3.5" /></span>
@@ -102,9 +102,9 @@ export function ParticipantChoices({
                 {(identity.displayName ?? member.mentionHandle).slice(0, 1).toUpperCase()}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{identity.displayName ?? `@${member.mentionHandle}`}</span>
+                <span title={identity.displayName ?? member.mentionHandle} className="block truncate text-sm font-medium">{identity.displayName ?? `@${member.mentionHandle}`}</span>
                 <span className="block truncate font-mono text-[11px] text-[var(--muted)]">
-                  @{member.mentionHandle} · {identity.type}{!minimal && member.roleLabel ? ` · ${member.roleLabel}` : ""}
+                  @{member.mentionHandle} · {identity.type}{(currentHumanIdentityId || !compact) && member.roleLabel ? ` · ${member.roleLabel}` : ""}
                 </span>
                 {isCurrentHuman ? <span className="mt-1 block text-[10px] text-[var(--muted)]">You are included automatically.</span> : null}
               </span>

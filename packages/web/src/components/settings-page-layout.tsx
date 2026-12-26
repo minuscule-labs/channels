@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 export function SettingsPageLayout({ title, description, actions, children, containerWidth = "max-w-6xl" }: {
-  title: string; description?: string; actions?: ReactNode; children: ReactNode; containerWidth?: string;
+  title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; containerWidth?: string;
 }) {
   return <main className="minu-scroll min-h-0 min-w-0 flex-1 overflow-y-auto" aria-label={title}>
     <div className={`mx-auto w-full ${containerWidth} px-5 py-7 sm:px-8`}>

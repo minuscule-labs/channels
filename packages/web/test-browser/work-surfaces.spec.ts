@@ -13,6 +13,9 @@ async function launchAuthenticated(page: Page, request: APIRequestContext, desti
 test.use({ extraHTTPHeaders: {} });
 
 test("real terminal serves an isolated preview, survives detach, and explicitly stops", async ({ page, request, context }, testInfo) => {
+  // One session exercises two real PTYs, two previews and server shutdown.
+  // Allow for slower CI workers without relaxing the individual assertions.
+  test.setTimeout(60_000);
   const workspaces = (await (await request.get(`${conversationsBase}/workspaces`, { headers: { authorization: "Bearer browser-fixture-service-token" } })).json() as { workspaces: Array<{ id: string }> }).workspaces;
   const workspaceId = workspaces[0]!.id;
   const conversation = (await (await request.get(`${conversationsBase}/workspaces/${workspaceId}/conversations`, { headers: { authorization: "Bearer browser-fixture-service-token" } })).json() as { conversations: Array<{ id: string; name: string }> }).conversations.find(item => item.name === "browser-collaboration")!;
@@ -43,7 +46,8 @@ test("real terminal serves an isolated preview, survives detach, and explicitly 
   await terminal.locator("textarea").pressSequentially("printf '%s%s\\n' __RESIZED_ PTY__");
   await terminal.locator("textarea").press("Enter");
   await expect(terminal.locator(".xterm-rows")).toContainText("__RESIZED_PTY__");
-  await pane.getByRole("button", { name: "Exit split view" }).click();
+  await pane.locator('.work-tab-group[data-side="right"]').getByRole("button", { name: "List open tabs" }).click();
+  await page.getByRole("menuitem", { name: "Combine panes" }).click();
   await expect(pane.getByRole("tab", { name: "Terminal 1", exact: true })).toHaveAttribute("aria-selected", "true");
   expect(created).toHaveLength(1);
   await expect(page.getByLabel("Interactive terminal").locator(".xterm-rows")).toContainText("__BROWSER_PTY__");

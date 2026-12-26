@@ -52,7 +52,7 @@ test("workspace sidebar, page-scoped Conversation tabs, preset editor and creati
   await page.getByRole("link", { name: "New preset", exact: true }).click();
   await expect(navigation.getByRole("link", { name: /Conversation presets/ })).toHaveAttribute("aria-current", "page");
   await expect(navigation.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(content.locator(":scope > div > header > div > p")).toHaveText("Conversation presets");
+  await expect(content.getByRole("link", { name: "← Conversation presets", exact: true })).toBeVisible();
   await page.getByLabel("Preset name", { exact: true }).fill("Research team");
   await page.screenshot({ path: info.outputPath("preset-new-desktop.png") });
   await page.getByRole("checkbox", { name: /Builder Agent/ }).check();
@@ -69,6 +69,10 @@ test("workspace sidebar, page-scoped Conversation tabs, preset editor and creati
   await expect(page.getByLabel("Preset name", { exact: true })).toHaveValue("Research team");
   await page.screenshot({ path: info.outputPath("preset-edit-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
+  const savePreset = page.getByRole("button", { name: "Save preset", exact: true });
+  const cancel = page.getByRole("link", { name: "Cancel", exact: true });
+  await expect(savePreset).toBeInViewport({ ratio: 1 });
+  expect(Math.abs((await savePreset.boundingBox())!.y - (await cancel.boundingBox())!.y)).toBeLessThan(1);
   await page.screenshot({ path: info.outputPath("preset-edit-mobile.png") });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -116,7 +120,12 @@ test("workspace sidebar, page-scoped Conversation tabs, preset editor and creati
   await expect(creation.getByRole("link", { name: "Manage presets", exact: true })).toHaveCount(0);
   await expect(creation.getByRole("button", { name: /preset/i })).toHaveCount(0);
   await creation.getByRole("combobox", { name: "Folder", exact: true }).selectOption(filingFolder.id);
-  await creation.getByLabel("Working folder", { exact: true }).fill("/tmp");
+  const folderPicker = creation.getByLabel("Working folder", { exact: true });
+  await expect(folderPicker).toBeHidden();
+  await creation.locator("summary").filter({ hasText: "Working folder" }).click();
+  await folderPicker.fill("/tmp");
+  await creation.locator("summary").filter({ hasText: "/tmp" }).click();
+  await expect(folderPicker).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
   await creation.getByRole("button", { name: "Create Conversation", exact: true }).scrollIntoViewIfNeeded();
   await expect(creation.getByRole("button", { name: "Create Conversation", exact: true })).toBeInViewport();
@@ -142,6 +151,7 @@ test("workspace sidebar, page-scoped Conversation tabs, preset editor and creati
   await expect(settings.getByRole("button", { name: "Save Conversation settings", exact: true })).toHaveCount(0);
   await expect(settings.getByLabel("Turn timeout", { exact: true })).toHaveCount(0);
   await expect(settings.getByLabel("Idle agent sleep", { exact: true })).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Save participants" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("conversation-settings.png") });
   expect((await local(`/local/conversations/${conversation.id}/settings`)).body.settings).toMatchObject({ guidance: "Check in after discovery.", revision: 0 });
   expect((await local(`/local/conversations/${conversation.id}/creation-setup`)).body.setup).toEqual(original);
@@ -361,6 +371,7 @@ test("creation preset selection copies participants and instructions without aut
   await expect(creation.getByRole("link", { name: /preset/i })).toHaveCount(0);
   await expect(creation.getByRole("button", { name: /preset/i })).toHaveCount(0);
   await expect(creation.getByLabel("Preset name", { exact: true })).toHaveCount(0);
+  await expect(creation.getByRole("button", { name: "Create Conversation", exact: true })).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath("creation-preset-selection-desktop.png") });
   await creation.getByRole("link", { name: "Cancel", exact: true }).click();
   expect((await local(path)).body).toEqual(before);

@@ -10,6 +10,7 @@ import { conversations, localControl } from "../lib/api";
 import { cacheConversationMetadata } from "../lib/conversation-folders";
 import { queryKeys } from "../lib/query-keys";
 import { optionalLocalStorage } from "../lib/browser-storage";
+import { EditorActions } from "./editor-fields";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { AdministrationState, useWorkspacePageData } from "./workspace-settings-page";
 import { ParticipantChoices, type WorkspaceParticipant } from "./workspace-participants";
@@ -25,7 +26,7 @@ function useConversationCache() {
 export function CreateConversationPage() {
   const data = useWorkspacePageData();
   const { folderId } = useSearch({ from: "/app/workspaces/$workspaceId/conversations/new" });
-  return <SettingsPageLayout title="Create a Conversation" description={`Name it, choose your team, and set a folder${data.workspace.data ? ` in ${data.workspace.data.name}` : ""}.`}>
+  return <SettingsPageLayout title="Create a Conversation" description={data.workspace.data?.name} containerWidth="max-w-[60rem]">
     <AdministrationState pending={data.pending || data.workspace.isPending} error={data.error ?? data.workspace.error} canAdminister={data.canAdminister}>
       <CreateConversationForm key={`${data.workspaceId}:${folderId ?? "unfiled"}`} initialFolderId={folderId} workspaceId={data.workspaceId} participants={data.participants} humanId={data.session.data?.identityId} />
     </AdministrationState>
@@ -54,27 +55,28 @@ function CreateConversationForm({ workspaceId, participants, humanId, initialFol
   } });
   const ready = Boolean(name.trim()) && setup.participants.length <= 16 && setup.participants.every(({ identityId, role }) => (role === undefined || Boolean(role.trim())) && participants.some(({ identity, member }) => identity.id === identityId && identity.status === "active" && member.status === "active"));
   const busy = mutation.isPending || picker.isPending || folders.isPending;
-  return <form className="max-w-3xl space-y-6" onSubmit={(event) => {
+  return <form className="@container space-y-4" onSubmit={(event) => {
     event.preventDefault();
     const path = folder.trim();
     if (ready && !busy) mutation.mutate({ ...copySetup(setup), id, name: name.trim(), folderId: folderId || null, ...(path ? { workingFolder: path.startsWith("/") || path.startsWith("file:") || /^[a-z]:[\\/]/i.test(path) ? { path } : { relativePath: path } } : {}) });
   }}>
-    <fieldset disabled={busy} className="space-y-6">
-      <section className="rounded-lg border border-[var(--border)] p-5"><label className="block text-sm font-medium">Conversation name<input autoFocus className="settings-input mt-2" value={name} maxLength={100} placeholder="e.g. Website refresh" onChange={(event) => setName(event.target.value)} /></label>
-        <label className="mt-4 block text-xs font-medium">Folder
+    <fieldset disabled={busy} className="editor-fields min-w-0 space-y-4">
+      <div className="grid gap-4 @lg:grid-cols-[2fr_1fr]">
+        <label className="min-w-0 text-xs font-medium">Conversation name
+          <input autoFocus className="settings-input" value={name} maxLength={100} placeholder="e.g. Website refresh" onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="min-w-0 text-xs font-medium">Folder
           <select aria-label="Folder" className="settings-input mt-1.5" value={folderId} onChange={(event) => setFolderId(event.target.value)}>
             <option value="">Unfiled</option>
             {folderId && !folders.data?.some((entry) => entry.id === folderId) ? <option value={folderId}>Unavailable folder</option> : null}
             {folders.data?.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
           </select>
         </label>
-        <p className="mt-2 text-xs text-[var(--muted)]">Organize this Conversation in the sidebar.</p>
+      </div>
         {folders.error ? <p role="alert" className="mt-2 text-xs">Could not load folders. <button type="button" className="underline" onClick={() => void folders.refetch()}>Retry folders</button></p> : null}
-      </section>
-      <section className="space-y-5 rounded-lg border border-[var(--border)] p-5">
-        <h2 className="text-sm font-semibold">Participants</h2>
-        {!hostedPage() ? <ConversationPresetPicker workspaceId={workspaceId} onChange={setSetup} /> : null}
-        <ParticipantChoices showHeading={false} participants={participants} selected={new Set([...(humanId ? [humanId] : []), ...setup.participants.flatMap(({ identityId }) => identityId ? [identityId] : [])])} currentHumanIdentityId={humanId} onToggle={(identityId) => setSetup((current) => {
+      {!hostedPage() ? <ConversationPresetPicker workspaceId={workspaceId} onChange={setSetup} /> : null}
+      <div className="space-y-2">
+        <ParticipantChoices compact participants={participants} selected={new Set([...(humanId ? [humanId] : []), ...setup.participants.flatMap(({ identityId }) => identityId ? [identityId] : [])])} currentHumanIdentityId={humanId} onToggle={(identityId) => setSetup((current) => {
           if (current.participants.some((entry) => entry.identityId === identityId)) return { ...current, participants: current.participants.filter((entry) => entry.identityId !== identityId) };
           const empty = current.participants.findIndex((entry) => !entry.identityId);
           if (empty >= 0) return { ...current, participants: current.participants.map((entry, position) => position === empty ? { ...entry, identityId } : entry) };
@@ -83,15 +85,22 @@ function CreateConversationForm({ workspaceId, participants, humanId, initialFol
         {setup.participants.some(({ identityId }) => !identityId) ? <p role="status" className="text-xs text-[var(--muted)]">Select an agent for each preset role: {setup.participants.filter(({ identityId }) => !identityId).map(({ role }) => role).join(", ")}. Select agents above to fill them.</p> : null}
         {setup.participants.some(({ identityId }) => identityId && !participants.some(({ identity, member }) => identity.id === identityId && identity.status === "active" && member.status === "active")) ? <p role="alert" className="text-xs">This preset includes an unavailable agent. Remove it below or choose another preset.</p> : null}
         {setup.participants.filter(({ identityId }) => identityId && !participants.some(({ identity, member }) => identity.id === identityId && identity.status === "active" && member.status === "active")).map((entry) => <button type="button" key={entry.identityId} className="button-secondary" onClick={() => setSetup({ ...setup, participants: setup.participants.filter((candidate) => candidate !== entry) })}>Remove unavailable {entry.role}</button>)}
-      </section>
-      {!hostedPage() ? <section className="rounded-lg border border-[var(--border)] p-5">
-        <label className="block text-sm font-medium" htmlFor="creation-folder">Working folder</label><p className="mt-1 text-xs leading-5 text-[var(--muted)]">Use the Workspace source folder or choose a folder inside it.</p>
+      </div>
+      {!hostedPage() ? <details className="text-xs">
+        <summary className="cursor-pointer font-medium">Working folder
+          <span className="ml-2 font-normal text-[var(--muted)] [overflow-wrap:anywhere]">{folder.trim() || "Workspace source"}</span>
+        </summary>
+        <label className="sr-only" htmlFor="creation-folder">Working folder</label>
+        <p className="mt-2 text-[var(--muted)]">Use the workspace source folder or choose a folder inside it.</p>
         <div className="mt-3 flex gap-2"><input id="creation-folder" className="settings-input min-w-0 flex-1" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="Workspace source (default)" /><button type="button" className="button-secondary" onClick={() => picker.mutate()}><FolderOpen className="h-4 w-4" />Browse</button></div>
         {picker.error ? <ErrorNotice onDismiss={picker.reset} className="mt-3">{picker.error.message}</ErrorNotice> : null}
-      </section> : null}
+      </details> : null}
     </fieldset>
     {mutation.error ? <ErrorNotice onDismiss={mutation.reset}>{mutation.error.message} <button type="button" className="underline" onClick={() => { setId(createResourceId("conversation")); mutation.reset(); }}>Start a new draft</button></ErrorNotice> : null}
-    <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border)] pt-5">{returnConversation ? <Link to="/app/workspaces/$workspaceId/conversations/$conversationId" params={{ workspaceId, conversationId: returnConversation.id }} className="button-secondary">Cancel</Link> : <Link to="/app/workspaces/$workspaceId/agents" params={{ workspaceId }} className="button-secondary">Cancel</Link>}<button type="submit" className="button-primary" disabled={!ready || busy || folders.isError}><Plus className="h-4 w-4" />{mutation.isPending ? "Creating…" : "Create Conversation"}</button></div>
+    <EditorActions>
+      {returnConversation ? <Link to="/app/workspaces/$workspaceId/conversations/$conversationId" params={{ workspaceId, conversationId: returnConversation.id }} className="button-secondary">Cancel</Link> : <Link to="/app/workspaces/$workspaceId/agents" params={{ workspaceId }} className="button-secondary">Cancel</Link>}
+      <button type="submit" className="button-primary" disabled={!ready || busy || folders.isError}><Plus className="h-4 w-4" />{mutation.isPending ? "Creating…" : "Create Conversation"}</button>
+    </EditorActions>
   </form>;
 }
 
@@ -112,7 +121,7 @@ function RosterForm({ conversation, participants, humanId }: { conversation: Con
   const queryClient = useQueryClient();
   const save = useMutation({ mutationFn: () => conversations.updateConversationParticipants(conversation.id, { actorIdentityId: humanId, participantIds: [...new Set([...selected, humanId])], expectedRosterRevision: conversation.rosterRevision }), onSuccess: (updated) => { cache(updated); void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversation.id) }); } });
   return <form className="rounded-lg border border-[var(--border)] p-5" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
-    <h2 className="mb-4 text-sm font-semibold">Participants</h2><fieldset disabled={save.isPending}><ParticipantChoices participants={participants} selected={selected} currentHumanIdentityId={humanId} existingParticipantIds={new Set(conversation.participants.map(({ id }) => id))} onToggle={(id) => setSelected((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })} /></fieldset>
+    <h2 className="mb-4 text-sm font-semibold">Participants</h2><fieldset disabled={save.isPending}><ParticipantChoices showHeading={false} participants={participants} selected={selected} currentHumanIdentityId={humanId} existingParticipantIds={new Set(conversation.participants.map(({ id }) => id))} onToggle={(id) => setSelected((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })} /></fieldset>
     <div className="mt-4 flex items-center justify-end gap-3">{save.error ? <ErrorNotice onDismiss={save.reset}>{save.error.message} <button type="button" className="underline" onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.conversation(conversation.id) })}>Reload participants</button></ErrorNotice> : null}<button className="button-primary" disabled={save.isPending}>Save participants</button></div>
   </form>;
 }

@@ -59,9 +59,11 @@ test("navigation unread synchronization reports initial failure, stale refresh a
     // click waits for actionability instead of dropping Enter on a disabled button.
     await expect.poll(() => failedInboxRequests).toBeGreaterThanOrEqual(2);
     await expect(status.getByRole("button", { name: "Retry unread counts", exact: true })).toBeEnabled();
+    await page.getByRole("button", { name: "Minimize sidebar" }).click();
     failInbox = false;
     await status.getByRole("button", { name: "Retry unread counts", exact: true }).click();
     await expect(status).toHaveCount(0);
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
     await expect(backgroundLink.getByLabel(/1 unread message/)).toBeVisible();
     failInbox = true;
     // A live inbox hint exercises a real background refresh rather than reload,

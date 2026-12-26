@@ -144,7 +144,7 @@ for (const mobile of [false, true]) {
     }
     if (mobile) await page.getByRole("button", { name: "Open navigation" }).click();
     const actions = page.getByRole("button", { name: `Workspace actions for ${workspace.name}`, exact: true });
-    await expect(actions.locator("svg")).toHaveClass(/lucide-ellipsis-vertical/);
+    await expect(actions.locator("svg")).toHaveClass(/lucide-settings/);
     const quickCreate = page.getByRole("button", { name: `Quick create Conversation in ${workspace.name}`, exact: true });
     const folderActions = page.getByRole("button", { name: "Folder actions for Unfiled", exact: true });
     const conversationActions = page.getByRole("button", { name: `Conversation actions for ${primary.name}`, exact: true });
@@ -238,6 +238,8 @@ test("workspace navigation supports all sections, deep links and browser history
   const navigation = page.getByRole("navigation", { name: "Workspace settings", exact: true });
   await expect(navigation.getByRole("link", { name: "Skills", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(navigation.getByRole("link", { name: "People & permissions", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Minimize sidebar" }).click();
+  await expect(navigation.locator("..")).toHaveCSS("width", "48px");
   for (const [label, target] of [["General", root], ["Agents", `/app/workspaces/${workspace.id}/agents`], ["Conversation presets", `${root}/presets`], ["Defaults & timeouts", `${root}/defaults`], ["Integrations", `${root}/integrations`], ["Instructions", `${root}/instructions`], ["Skills", `${root}/skills`]]) {
     const link = navigation.getByRole("link", { name: label === "Conversation presets" ? /Conversation presets/ : label, exact: true });
     await link.click();
@@ -249,6 +251,7 @@ test("workspace navigation supports all sections, deep links and browser history
   }
   await page.reload();
   await expect(navigation.getByRole("link", { name: "Skills", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
   await page.goBack();
   await expect(navigation.getByRole("link", { name: "Instructions", exact: true })).toHaveAttribute("aria-current", "page");
   await page.goForward();
@@ -288,7 +291,9 @@ test("Back to workspace uses valid conversation fallbacks and retains settings o
   expect(response.ok()).toBe(true);
   const { workspace: empty } = await response.json();
   expect((await request.post(`${conversationsBase}/workspaces/${empty.id}/members`, { data: { identityId: owner.identityId, mentionHandle: "owner", accessRole: "owner" } })).ok()).toBe(true);
+  await page.getByRole("button", { name: "Minimize sidebar" }).click();
   await page.goto(`/app/workspaces/${empty.id}/settings`);
+  await expect(page.getByRole("button", { name: "Minimize sidebar" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Workspace settings", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Back to workspace", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);

@@ -52,6 +52,7 @@ function readDraft(workspaceId: string, conversationId: string, authorIdentityId
 
 export function ConversationComposer({
   participants,
+  conversationName,
   workspaceId,
   conversationId,
   currentHumanIdentityId,
@@ -66,6 +67,7 @@ export function ConversationComposer({
   onEditLatestPending,
 }: {
   participants: Participant[];
+  conversationName: string;
   workspaceId: string;
   conversationId: string;
   currentHumanIdentityId?: string;
@@ -155,6 +157,16 @@ export function ConversationComposer({
   const publicationEnabled = capabilities.data?.features.authoredSkillPublication === true;
   const recipientInvalid = recipients.invalid.length > 0 || targets.some((id) => id !== "@conversation"
     && !participants.some((participant) => participant.id === id && participant.status !== "disabled"));
+  const destination = thread ? conversationName : `#${conversationName}`;
+  const addressed = !recipientInvalid && authorReady ? targets.map(id => {
+    if (id === "@conversation") return hasChannelMentionCollision(participants) ? "@conversation" : "@channel";
+    return `@${participantHandle(participants.find(person => person.id === id), id)}`;
+  }).join(", ") : "";
+  const prompt = thread
+    ? `Reply${addressed ? ` to ${addressed}` : ""} in ${destination}`
+    : addressed ? `Message ${addressed} in ${destination}` : `Message ${destination}`;
+  const sendDestination = recipientInvalid ? "Check the recipients before sending"
+    : `${addressed ? `to ${addressed} ` : ""}in ${destination}`;
   const steeringKey = `${storageKey}.steering`;
   const currentSteeringKey = useRef(steeringKey);
   currentSteeringKey.current = steeringKey;
@@ -687,7 +699,7 @@ export function ConversationComposer({
             aria-activedescendant={showSkillPicker && selectableSkills.length ? `${skillListId}-${activeSkillIndex}` : suggestions.length ? `${mentionListId}-${activeSuggestionIndex}` : undefined}
             role="combobox"
             placeholder={readOnlyReason ?? (authorReady
-              ? thread ? "Reply in thread" : "Message #Conversation"
+              ? prompt
               : identityStatus === "loading"
                 ? "Loading your browser identity…"
                 : identityStatus === "unavailable"
@@ -697,7 +709,7 @@ export function ConversationComposer({
             readOnly={mutation.isPending || skillMutation.isPending || steeringBusy}
             aria-busy={mutation.isPending || skillMutation.isPending || steeringBusy}
             aria-keyshortcuts={steeringReadiness.offered ? "Meta+Shift+Enter Control+Shift+Enter" : undefined}
-            className="block w-full resize-none overflow-y-hidden bg-transparent px-3 py-2 text-sm leading-5 outline-none placeholder:text-[var(--muted)]"
+            className="block w-full resize-none overflow-y-hidden bg-transparent px-3 py-2 text-sm leading-5 outline-none placeholder:text-[var(--muted)] enabled:placeholder-shown:truncate"
           />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 px-2.5 py-1.5">
@@ -728,7 +740,8 @@ export function ConversationComposer({
                   className="button-primary composer-send-button"
                   type="button"
                   aria-label={skill ? skillMutation.isPending ? "Submitting skill" : "Send skill" : mutation.isPending ? "Sending message" : queueLabelled ? "Queue message" : "Send message"}
-                  title={skill ? "Send skill" : mutation.isPending ? "Sending message" : queueLabelled ? `Queue for ${steerHandle} after its current turn` : "Send message"}
+                  aria-description={sendDestination}
+                  title={recipientInvalid ? sendDestination : mutation.isPending ? "Sending message" : queueLabelled ? `Queue for ${steerHandle} after its current turn` : `${skill ? "Send skill" : "Send message"} ${sendDestination}`}
                   data-label={queueLabelled ? "queue" : undefined}
                   disabled={!canSubmit}
                   onClick={() => submit()}

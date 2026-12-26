@@ -4,14 +4,14 @@ import type { ConversationFolder, ConversationLifecycleState, ConversationMetada
 import { Link } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, LoaderCircle, MessageSquare, Pencil, Settings, Search, SquarePen, X } from "lucide-react";
+import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, LoaderCircle, MessageSquare, Pencil, RefreshCw, Settings, SquarePen, X } from "lucide-react";
 import { folderCollapseKey, folderUnread, groupConversationFolders, readFolderCollapsed, type ConversationFolderGroup } from "../lib/conversation-folders";
 import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conversation-folder-dialog";
 import type { NotificationSound } from "../lib/conversation-notifications";
 import { CreateConversationDialog, EditConversationParticipantsDialog } from "./conversation-administration-dialog";
 import { WorkspaceSettingsDialog } from "./workspace-settings-dialog";
 import { navigationUnreadLabel, type NavigationUnread } from "../lib/conversation-discovery";
-import { useSearchLauncher } from "../lib/search";
+import { SidebarHeader, type DesktopSidebar } from "./sidebar-header";
 import { optionalLocalStorage } from "../lib/browser-storage";
 
 function snoozeAt(minutes: number): string {
@@ -100,12 +100,12 @@ function ConversationNavigationLink({
     ["Next week", nextMondayMorning()],
   ];
   return (
-    <li key={conversation.id} className="relative">
+    <li className="sidebar-row relative">
       <Link
         to="/app/workspaces/$workspaceId/conversations/$conversationId"
         params={{ workspaceId, conversationId: conversation.id }}
         onClick={onNavigate}
-        className={`flex min-h-9 items-center gap-2 rounded-md py-1 pl-2.5 pr-10 text-[13px] font-normal transition-colors ${
+        className={`flex min-h-9 items-center gap-2 rounded-md py-1 pl-2.5 text-[13px] font-normal transition-colors ${onLifecycleChange ? "pr-10" : "pr-2.5"} ${
           active
             ? "bg-[var(--selected)] text-[var(--text)]"
             : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
@@ -114,13 +114,13 @@ function ConversationNavigationLink({
         aria-describedby={working ? workingDescriptionId : undefined}
       >
         <Hash className="h-3.5 w-3.5 shrink-0" />
-        <span className={`min-w-0 flex-1 truncate ${unreadState?.count ? "font-medium" : ""}`}>{conversation.name}</span>
+        <span title={conversation.name} className={`min-w-0 flex-1 truncate ${unreadState?.count ? "font-medium text-[var(--text)]" : ""}`}>{conversation.name}</span>
         {working ? <span data-working-indicator className="inline-flex shrink-0 text-[var(--muted)]" aria-hidden="true" title="Agents working in this conversation or its threads">
           <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
         </span> : null}
         {unreadState?.count ? (
           <span
-            className={`min-w-5 rounded-full px-1.5 text-center text-[10px] font-semibold ${unreadState.mentionCount ? "bg-[var(--accent)] text-white" : "bg-[var(--border)] text-[var(--text)]"}`}
+            className="sidebar-count" data-highlight={!!unreadState.mentionCount || undefined}
             aria-label={navigationUnreadLabel(unreadState)}
             title={navigationUnreadLabel(unreadState)}
           >
@@ -136,7 +136,8 @@ function ConversationNavigationLink({
         }}>
           <Popover.Trigger asChild>
             <button
-              className="absolute inset-y-0 right-1 flex h-9 w-9 self-center items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)]"
+              className="sidebar-actions header-icon-button absolute inset-y-0 right-1 my-auto"
+              title="Conversation actions"
               type="button"
               aria-label={`Conversation actions for ${conversation.name}`}
               data-conversation-actions={conversation.id}
@@ -238,15 +239,15 @@ function FolderConversationGroup({ group, workspace, identityId, actorIdentityId
   const aggregate = folderUnread(group.conversations, unread);
   return (
     <section aria-label={group.folder ? `Folder ${name}` : "Unfiled Conversations"} className="mt-0.5">
-      <div className="relative flex items-center gap-0.5 rounded-md hover:bg-[var(--hover)]">
-        <button type="button" className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-2 pr-11 text-[13px] font-medium text-[var(--text)]" aria-label={group.folder ? `Toggle folder ${name}` : "Toggle Unfiled"} aria-expanded={!collapsed} aria-controls={listId} disabled={!key} onClick={() => { if (key) onFolderCollapseChange(key, !collapsed); }}>
+      <div className="sidebar-row relative flex items-center gap-0.5 rounded-md hover:bg-[var(--hover)]">
+        <button type="button" className={`flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-2 text-[13px] font-medium text-[var(--text)] ${actorIdentityId ? "pr-10" : "pr-2.5"}`} aria-label={group.folder ? `Toggle folder ${name}` : "Toggle Unfiled"} aria-expanded={!collapsed} aria-controls={listId} disabled={!key} onClick={() => { if (key) onFolderCollapseChange(key, !collapsed); }}>
           <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-[var(--muted)] transition-transform ${collapsed ? "" : "rotate-90"}`} aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate text-left">{name}</span>
-          {collapsed && aggregate.count > 0 ? <span className={`rounded-full px-1.5 text-[10px] ${aggregate.mentionCount ? "bg-[var(--accent)] text-white" : "bg-[var(--border)] text-[var(--text)]"}`} aria-label={`${aggregate.count} unread messages, ${aggregate.mentionCount} direct mentions`}>{aggregate.count}</span> : null}
+          <span title={name} className="min-w-0 flex-1 truncate text-left">{name}</span>
+          {collapsed && aggregate.count > 0 ? <span className="sidebar-count" data-highlight={!!aggregate.mentionCount || undefined} aria-label={`${aggregate.count} unread messages, ${aggregate.mentionCount} direct mentions`}>{aggregate.count}</span> : null}
         </button>
         {actorIdentityId ? <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
           <Popover.Trigger asChild>
-            <button ref={actionsRef} className="absolute inset-y-0 right-1 my-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" type="button" aria-label={`Folder actions for ${name}`} title="Folder actions"><EllipsisVertical className="h-4 w-4" aria-hidden="true" /></button>
+            <button ref={actionsRef} className="sidebar-actions header-icon-button absolute inset-y-0 right-1 my-auto" type="button" aria-label={`Folder actions for ${name}`} title="Folder actions"><EllipsisVertical className="h-4 w-4" aria-hidden="true" /></button>
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content side="right" align="start" sideOffset={4} collisionPadding={12} className="z-[60] w-44 rounded-md border border-[var(--border)] bg-[var(--panel)] p-1 shadow-xl outline-none">
@@ -283,7 +284,7 @@ function WorkspaceHeaderActions({ workspace, activeAgents, onNavigate, sound, on
   return (
     <>
       <CreateConversationDialog workspace={workspace} open={createOpen} onOpenChange={setCreateOpen} trigger={actorIdentityId ? (
-        <button ref={createTriggerRef} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]" type="button" aria-label={`Quick create Conversation in ${workspace.name}`} title="Create Conversation" onClick={() => { createFromMenuRef.current = false; }}>
+        <button ref={createTriggerRef} className="header-icon-button" type="button" aria-label={`Quick create Conversation in ${workspace.name}`} title="Create Conversation" onClick={() => { createFromMenuRef.current = false; }}>
           <SquarePen className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       ) : null} onNavigate={onNavigate} onCloseAutoFocus={event => { event.preventDefault(); (createFromMenuRef.current ? menuTriggerRef : createTriggerRef).current?.focus(); }} />
@@ -291,12 +292,12 @@ function WorkspaceHeaderActions({ workspace, activeAgents, onNavigate, sound, on
         <Popover.Trigger asChild>
           <button
             ref={menuTriggerRef}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            className="header-icon-button"
             type="button"
             aria-label={`Workspace actions for ${workspace.name}`}
-            title="Workspace actions"
+            title="Workspace settings and actions"
           >
-            <EllipsisVertical className="h-4 w-4" aria-hidden="true" />
+            <Settings className="h-4 w-4" aria-hidden="true" />
           </button>
         </Popover.Trigger>
         <Popover.Portal>
@@ -350,6 +351,7 @@ function WorkspaceHeaderActions({ workspace, activeAgents, onNavigate, sound, on
 }
 
 export function NavigationSidebar({
+  desktop,
   items,
   identityId,
   actorIdentityId,
@@ -372,6 +374,7 @@ export function NavigationSidebar({
   onLifecycleChange,
   pendingLifecycleConversationId,
 }: {
+  desktop?: DesktopSidebar;
   items: WorkspaceNavigationItem[];
   identityId?: string;
   actorIdentityId?: string;
@@ -397,20 +400,24 @@ export function NavigationSidebar({
   ): void;
   pendingLifecycleConversationId?: string;
 }) {
-  const search = useSearchLauncher();
+  const collapsed = desktop?.collapsed;
+  const unreadMessage = unreadStatus === "loading" ? "Loading unread counts…"
+    : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable.";
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [movingConversation, setMovingConversation] = useState<ConversationMetadata>();
   return (
-    <aside className="flex h-full min-h-0 w-full flex-col border-r border-[var(--border)] bg-[var(--panel-muted)] md:w-72">
-      <div className="pane-header flex items-center justify-between gap-2 border-b border-[var(--border)] px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+    <aside className={`flex h-full min-h-0 flex-col border-r border-[var(--border)] bg-[var(--panel-muted)] ${collapsed ? "w-12" : "w-full md:w-72"}`}>
+      <SidebarHeader desktop={desktop} workspaceName={workspaces.find(workspace => workspace.id === selectedWorkspaceId)?.name ?? "Workspace"} onClose={onClose}
+        closeButton={onClose ? <button className="icon-button inline-flex" type="button" onClick={onClose} aria-label="Close navigation">
+          <X className="h-4 w-4" />
+        </button> : null}>
           <label className="sr-only" htmlFor="workspace-switcher">Selected Workspace</label>
           <select
             id="workspace-switcher"
             value={selectedWorkspaceId ?? ""}
             onChange={(event) => onSelectWorkspace(event.target.value)}
-            className="min-w-0 w-full bg-transparent text-sm font-medium outline-none"
+            className="w-full min-w-0 truncate rounded bg-transparent text-sm font-medium focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
           >
             {workspaces.map((workspace) => (
               <option key={workspace.id} value={workspace.id}>
@@ -418,38 +425,27 @@ export function NavigationSidebar({
               </option>
             ))}
           </select>
-        </div>
-        <div className="flex items-center gap-1">
-          {search ? <button type="button" className="header-icon-button" data-workspace-search={onClose ? "mobile" : "desktop"}
-            aria-label={`Search ${workspaces.find(workspace => workspace.id === selectedWorkspaceId)?.name ?? "Workspace"}`} title="Search messages (⌘K / Ctrl+K)"
-            onClick={event => {
-              const returnFocus = event.currentTarget;
-              onClose?.();
-              requestAnimationFrame(() => search.open({ returnFocus }));
-            }}><Search aria-hidden="true" className="h-4 w-4" /></button> : null}
-          {onClose ? (
-            <button className="icon-button inline-flex md:hidden" type="button" onClick={onClose} aria-label="Close navigation">
-              <X className="h-4 w-4" />
-            </button>
-          ) : null}
-        </div>
-      </div>
-      <nav className="minu-scroll min-h-0 flex-1 overflow-y-auto p-3" aria-label="Workspaces and Conversations">
-        {unreadStatus ? <div role="status" aria-label="Unread synchronization" className="mb-3 px-2 text-xs text-[var(--muted)]">
-          <span>{unreadStatus === "loading" ? "Loading unread counts…" : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable."}</span>
-          {unreadStatus !== "loading" && onRetryUnread ? <button type="button" className="ml-2 underline underline-offset-2 disabled:opacity-50" disabled={unreadRefreshing} onClick={onRetryUnread}>Retry unread counts</button> : null}
+      </SidebarHeader>
+      <nav className={`minu-scroll flex min-h-0 flex-1 flex-col overflow-y-auto ${collapsed ? "p-1.5" : "p-3"}`} aria-label="Workspaces and Conversations">
+        {unreadStatus ? <div role="status" aria-label="Unread synchronization" className={collapsed ? "mb-1" : "mb-3 px-2 text-xs text-[var(--muted)]"}>
+          <span className={collapsed ? "sr-only" : undefined}>{unreadMessage}</span>
+          {unreadStatus !== "loading" && onRetryUnread ? <button type="button"
+            className={collapsed ? "header-icon-button" : "ml-2 underline underline-offset-2 disabled:opacity-50"}
+            title={`${unreadMessage} Retry unread counts`} aria-label="Retry unread counts" disabled={unreadRefreshing} onClick={onRetryUnread}>
+            {collapsed ? <RefreshCw aria-hidden="true" className="text-[var(--warning)]" /> : "Retry unread counts"}
+          </button> : null}
         </div> : null}
-        {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} className="mb-3 flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-[var(--hover)]" activeProps={{ className: "bg-[var(--hover)] font-medium" }}>
-          <Bell className="h-4 w-4" aria-hidden="true" />Activity
+        {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} title={collapsed ? "Activity" : undefined} className={`relative mb-3 flex min-h-9 shrink-0 items-center gap-2 rounded-md p-2 text-sm hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`} activeProps={{ className: "bg-[var(--hover)] font-medium" }}>
+          <Bell className="h-4 w-4" aria-hidden="true" /><span className={collapsed ? "sr-only" : undefined}>Activity</span>
           {activityUnread > 0 ? <span
-            className="ml-auto min-w-5 rounded-full bg-[var(--accent)] px-1.5 text-center text-[10px] font-semibold text-white"
+            className={`sidebar-count ${collapsed ? "absolute -right-1 -top-1" : "ml-auto"}`} data-highlight
             aria-label={`${activityUnread} unread Activity notification${activityUnread === 1 ? "" : "s"}`}
-          >{activityUnread}</span> : null}
+          >{collapsed && activityUnread > 99 ? "99+" : activityUnread}</span> : null}
         </Link> : null}
-        {items.length === 0 ? (
+        {!collapsed && items.length === 0 ? (
           <p className="px-2 py-6 text-sm text-[var(--muted)]">No Workspaces yet.</p>
         ) : null}
-        <div className="flex min-h-full flex-col">
+        <div className={collapsed ? "hidden" : "flex flex-auto flex-col"}>
           <div className="space-y-5">
             {items.map(({ workspace, conversations, folders = [], loading, lifecycle, unread, workingConversations }) => {
               const groups = groupConversationFolders(folders, conversations, lifecycle);
@@ -527,9 +523,13 @@ export function NavigationSidebar({
           </div>
         </div>
       </nav>
-      {hostedPage() ? <a href="/team" className="flex min-h-12 items-center gap-2 border-t border-[var(--border)] px-5 py-3 text-sm hover:bg-[var(--hover)]">@{hostedPage()!.session.account.accountName} · Team & sign out</a> : identityId ? <Link to="/app/account/settings" onClick={onNavigate} className="flex min-h-12 items-center gap-2 border-t border-[var(--border)] px-5 py-3 text-sm text-[var(--muted)] hover:bg-[var(--hover)]">
-        <Settings className="h-4 w-4" aria-hidden="true" />Account settings
-      </Link> : null}
+      {hostedPage() || identityId ? <div className={`flex min-h-12 items-center border-t border-[var(--border)] text-sm text-[var(--muted)] hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`}>
+        {hostedPage() ? <a href="/team" title="Team & sign out" className="flex min-w-0 items-center gap-2 px-4 py-3">
+          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" /><span className={collapsed ? "sr-only" : "truncate"}>@{hostedPage()!.session.account.accountName} · Team & sign out</span>
+        </a> : <Link to="/app/account/settings" title="Account settings" onClick={onNavigate} className={`flex items-center gap-2 py-3 ${collapsed ? "justify-center" : "px-5"} w-full`}>
+          <Settings className="h-4 w-4" aria-hidden="true" /><span className={collapsed ? "sr-only" : undefined}>Account settings</span>
+        </Link>}
+      </div> : null}
       {movingConversation && actorIdentityId ? <MoveConversationFolderDialog conversation={movingConversation} actorIdentityId={actorIdentityId} onClose={() => setMovingConversation(undefined)} onMoved={updated => {
         if (identityId) onFolderCollapseChange(folderCollapseKey(identityId, updated.workspaceId, updated.folderId), false);
       }} onCloseAutoFocus={event => {

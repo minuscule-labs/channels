@@ -56,6 +56,9 @@ test("Unread includes ordinary messages and all threads, while opening a thread 
     await expect(page.locator(`[data-activity-id="${ordinary.id}"]`)).toContainText("Message · Unread discovery");
     await expect(delegatedRow).toContainText("DELEGATED_PROGRESS_REPLY");
     await expect(page.getByText("READ_AGENT_STARTING_MESSAGE", { exact: true })).toHaveCount(0);
+    const title = (await page.getByRole("heading", { name: "Activity", exact: true }).boundingBox())!;
+    const bar = (await page.getByRole("tablist", { name: "Activity views" }).boundingBox())!;
+    expect(title.y + title.height / 2).toBeCloseTo(bar.y + bar.height / 2, 0);
     await page.screenshot({ path: info.outputPath("activity-unread.png") });
     await tab("Threads").click();
     await expect(rows).toHaveCount(0); // Unjoined, unmentioned threads stay out of the personal feed.
@@ -93,7 +96,7 @@ test("Unread includes ordinary messages and all threads, while opening a thread 
   }
 });
 
-test("Activity tabs group replies without changing notification counts, read scopes or workspace isolation", async ({ page, request }) => {
+test("Activity tabs group replies without changing notification counts, read scopes or workspace isolation", async ({ page, request }, info) => {
   const { identities } = await (await request.get(`${api}/identities`)).json();
   const human = identities.find((person: { displayName: string }) => person.displayName === "Workspace Member");
   const other = identities.find((person: { displayName: string }) => person.displayName === "David Kennedy");
@@ -199,6 +202,7 @@ test("Activity tabs group replies without changing notification counts, read sco
     await page.setViewportSize({ width: 390, height: 844 });
     for (const name of ["All", "Mentions", "Threads", "Unread"]) await expect(tab(name)).toBeVisible();
     await expect(grouped).toContainText(longName);
+    await page.screenshot({ path: info.outputPath("activity-mobile.png") });
     expect(await page.getByRole("region", { name: "Activity", exact: true }).evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.locator(`[data-activity-id="${parentMention.id}"]`).getByRole("link").click();

@@ -1,6 +1,6 @@
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import { describe, expect, it } from "vitest";
-import { addTabs, dismissTab, matchesOwner, recentTabs, restoreWorkspaceTabs, saveWorkspaceTabs, showTab, workspaceTabsKey,
+import { addTabs, combinePanes, dismissTab, matchesOwner, moveTab, paneTabs, recentTabs, restoreWorkspaceTabs, saveWorkspaceTabs, showTab, workspaceTabsKey,
   type ConversationTab, type ToolTab, type WorkspaceTabs } from "../src/lib/workspace-tabs";
 import type { ThreadWorkTab } from "../src/lib/work-surfaces";
 
@@ -51,17 +51,50 @@ describe("workspace navigation", () => {
     expect(showTab(next, terminal, other.id).split).toEqual([other.id, terminal.id]);
   });
 
-  it("prefers the visible peer on close, then the thread parent or a neighboring tab", () => {
+  it("selects the most recent sibling on close, collapsing only the empty group", () => {
     const split = showTab(showTab(start, other), thread, other.id);
     expect(dismissTab(split, parent.id).split).toEqual(split.split);
-    expect(dismissTab(split, other.id)).toMatchObject({ activeId: thread.id, split: undefined });
+    expect(dismissTab(split, other.id)).toMatchObject({ activeId: thread.id, split: [parent.id, thread.id] });
     expect(dismissTab(split, thread.id)).toMatchObject({ activeId: other.id, split: undefined });
     expect(dismissTab({ ...split, split: undefined }, thread.id).activeId).toBe(parent.id);
     expect(dismissTab(start, parent.id).activeId).toBeUndefined();
   });
+
+  it("switches inside the tab's own group, even when the other group has focus", () => {
+    const split = showTab(showTab(start, thread, parent.id), terminal);
+    const left = showTab(split, parent);
+    expect(showTab(left, thread).split).toEqual([parent.id, thread.id]);
+    expect(showTab(left, other, undefined, 1).split).toEqual([parent.id, other.id]);
+    const zoom = { ...split, zoomed: true };
+    expect(showTab(zoom, thread).zoomed).toBe(true);
+    expect(showTab(zoom, parent).zoomed).toBeUndefined();
+    expect(combinePanes(zoom)).toMatchObject({ split: undefined, zoomed: undefined, activeId: terminal.id });
+  });
+
+  it("reorders locally without focusing and moves across groups without losing either selection", () => {
+    const split = showTab(showTab(start, thread, parent.id), terminal);
+    const ordered = moveTab(split, terminal.id, 1, thread.id);
+    expect(paneTabs(ordered, 1)).toEqual([terminal, thread]);
+    expect(ordered.recentIds).toEqual(split.recentIds);
+    const moved = moveTab(ordered, terminal.id, 0, parent.id);
+    expect(moved.split).toEqual([terminal.id, thread.id]);
+    expect(paneTabs(moved, 0)).toEqual([terminal, parent]);
+    expect(moveTab(moved, thread.id, 0)).toMatchObject({ split: undefined, activeId: thread.id, tabs: [terminal, parent, thread] });
+  });
 });
 
 describe("workspace tab storage", () => {
+  it("restores grouped order and zoom, repairing missing, conflicting and stale group IDs", () => {
+    const state = moveTab(showTab(showTab(start, thread, parent.id), terminal), terminal.id, 1, thread.id);
+    const raw = saveWorkspaceTabs({ ...state, zoomed: true });
+    const restored = restoreWorkspaceTabs(raw, "crew.localhost", true);
+    expect(paneTabs(restored, 1).map(tab => tab.id)).toEqual([terminal.id, thread.id]);
+    expect(restored.zoomed).toBe(true);
+    for (const rightIds of [undefined, [parent.id, "foreign", null]]) {
+      const legacy = restoreWorkspaceTabs(JSON.stringify({ ...JSON.parse(raw), rightIds }), "crew.localhost", true);
+      expect(legacy.rightIds).toEqual([terminal.id]);
+    }
+  });
   it("restores focus history using only valid open IDs and falls back to strip order for older sessions", () => {
     const state = showTab(showTab(showTab(start, thread), other), parent);
     const saved = JSON.parse(saveWorkspaceTabs(state));

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.66
+
+See [Split panes and workspace navigation](docs/releases/v0.0.66.md).
+
+- Give each pane its own tabs. Drag a tab to split the workspace, move it between panes or reorder it. Open a thread beside its parent when space allows.
+- Minimize the sidebar, open participants from the avatar stack and manage agents from the conversation or thread toolbar.
+- See the destination of each draft, start threads directly from messages and scan more results in Activity and Search.
+
 ## 0.0.65
 
 See [Workspace tabs and hosted updates](docs/releases/v0.0.65.md).

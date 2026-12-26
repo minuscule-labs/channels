@@ -202,14 +202,17 @@ test("split-view read ownership follows parent/thread interaction without acknow
     await painted();
     expect((await summary(second.id))?.count).toBe(1);
     await panel.getByRole("button", { name: "Close thread", exact: true }).click();
+    // Closing one tab reveals the other thread in this group. It stays inactive.
+    await expect(panel.getByRole("heading", { name: "PANE_PARENT_ROOT" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "PANE_SECOND_ROOT" })).toHaveCount(0);
+    await panel.getByRole("button", { name: "Close thread", exact: true }).click();
     await expect(panel).toHaveCount(0);
     await painted();
     expect(reads.filter(read => read.id === second.id && read.sequence >= closingHeld.sequence)).toEqual([]);
     expect((await summary(second.id))?.count, "closing an inactive thread is navigation, not reading its pending reply").toBe(1);
     await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
-    await page.getByRole("button", { name: "Split view", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Pane read state", exact: true }).click();
+    await expect(page.getByRole("separator", { name: "Resize conversation panes" })).toBeVisible();
     await threadComposer.click();
     await parentLog.evaluate(element => { const scroll = element.closest<HTMLElement>(".minu-scroll")!; scroll.scrollTop = scroll.scrollHeight; });
     const parentBox = await parentLog.boundingBox();
@@ -226,8 +229,7 @@ test("split-view read ownership follows parent/thread interaction without acknow
     expect((await summary(second.id))?.count).toBe(1);
     await parentLog.getByRole("button", { name: `Open thread for message ${secondRoot.sequence}`, exact: true }).click();
     await expect.poll(async () => (await summary(second.id))?.count).toBe(0);
-    await page.getByRole("button", { name: "Split view", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Pane read state", exact: true }).click();
+    await expect(page.getByRole("separator", { name: "Resize conversation panes" })).toBeVisible();
     await threadComposer.click();
     // Opening the earlier thread root can scroll the parent away from its end once badges add height.
     await parentLog.evaluate(element => { const scroll = element.closest<HTMLElement>(".minu-scroll")!; scroll.scrollTop = scroll.scrollHeight; });

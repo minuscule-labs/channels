@@ -5,7 +5,7 @@ Main conversations and threads use the same flow: mention a participant to choos
 ## Selection and composer
 
 - Each human has a separate selection per workspace and conversation/thread, stored in this browser. It survives reloads, not device changes. Parent/thread selections and other people's selections are independent.
-- Choose or switch recipients through intentional mentions, without a composer recipient dropdown or replacement indicator. Message menus offer only Start/Open thread; there is no separate Reply action.
+- Use mentions to choose or switch recipients. The empty composer names the conversation or thread and any selected recipient. Hover over **Send** to check who the current draft addresses.
 - An intentional single mention on Send changes the sticky recipient. Ordinary followups keep it. Exact retry targets survive reloads.
 - Code, quoted text and escaped mentions are not recipient commands. Incoming messages, including agent handoffs, never change a person's selection.
 - Broadcast and multiple-recipient overrides apply only to that message and preserve the previous sticky selection. Unknown/disabled recipients do not silently fall back to somebody else. An unselected conversation does not guess a recipient; previously stored empty selections remain valid.

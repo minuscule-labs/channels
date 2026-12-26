@@ -21,6 +21,7 @@ import { NavigationSidebar, type WorkspaceNavigationItem } from "./navigation-si
 import { NotificationPreferencesContext } from "./notification-preferences";
 import { WorkspaceCreateDialog } from "./workspace-create-dialog";
 import { WorkspaceSettingsSidebar } from "./workspace-settings-sidebar";
+import { useDesktopSidebar } from "./sidebar-header";
 import { SearchTopBar, WorkspaceHeaderContext } from "./search-top-bar";
 import { SearchLauncherContext, SearchLifecycleContext, type SearchLauncher } from "../lib/search";
 import { optionalLocalStorage, readKnownConversations, rememberWorkspaceConversations, writeKnownConversations } from "../lib/browser-storage";
@@ -159,6 +160,7 @@ export function AppShell() {
     lifecycleAction.mutate({ conversationId, ...input });
   };
   const routeConversationId = routeParams.conversationId;
+  const desktopSidebar = useDesktopSidebar(currentSession.data?.identityId, selectedWorkspaceId);
   const selectedConversationId = routeConversationId === "new" ? undefined : routeConversationId;
   const activeConversationId = /\/conversations\/[^/]+\/?$/.test(pathname) ? selectedConversationId : undefined;
   useEffect(() => {
@@ -579,11 +581,13 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
       <div className="hidden md:block">
         {settingsWorkspaceId ? <WorkspaceSettingsSidebar
+          desktop={desktopSidebar}
           key={settingsWorkspaceId}
           workspaceId={settingsWorkspaceId}
           pathname={pathname}
           onBack={() => selectWorkspace(settingsWorkspaceId, true)}
         /> : <NavigationSidebar
+          desktop={desktopSidebar}
           items={navigationItems}
           identityId={currentSession.data?.identityId}
           actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}

@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { hasSearchFilters, isCalendarDate, localCalendarDate, searchWhenLabel, type MessageSearchFilterState } from "../lib/search";
 
@@ -10,17 +10,19 @@ function FilterPill({ name, applied, onRemove, children }: { name: string; appli
   return <span data-search-filter={name.toLowerCase()} data-applied={applied ? "" : undefined}
     className={`inline-flex h-8 max-w-full min-w-0 items-center rounded-full border text-xs ${applied
       ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]" : "border-[var(--border)] bg-[var(--panel)]"}`}>
-    <label className="flex h-full min-w-0 items-center gap-1 pl-3 pr-1">
-      <span className="shrink-0 text-[var(--muted)]">{name}</span>
+    <label className={`relative flex h-full min-w-0 items-center gap-1 rounded-full has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--accent)] has-[:disabled]:opacity-50 ${applied
+      ? "pl-2.5 text-[var(--muted)]" : "px-1.5 sm:pl-2.5 sm:pr-2 hover:bg-[var(--hover)] [&_select]:absolute [&_select]:inset-0 [&_select]:w-full [&_select]:opacity-0"}`}>
+      <span className="shrink-0">{name}</span>
+      {!applied ? <ChevronDown className="size-3 text-[var(--muted)]" aria-hidden="true" /> : null}
       {children}
     </label>
     {applied ? <button type="button" aria-label={`Remove ${name} filter`} onClick={onRemove}
       className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
-      <X aria-hidden="true" className="h-3.5 w-3.5" /></button> : <span className="w-2" />}
+      <X aria-hidden="true" className="h-3.5 w-3.5" /></button> : null}
   </span>;
 }
 
-const selectClass = "h-full min-w-0 max-w-48 cursor-pointer truncate bg-transparent pr-1 font-medium text-[var(--text)] outline-none focus-visible:underline";
+const selectClass = "h-full min-w-0 max-w-48 [field-sizing:content] cursor-pointer truncate bg-transparent pr-1 font-medium text-[var(--text)] outline-none disabled:cursor-default";
 
 /**
  * Compact filter row above results. Choosing a value from In/From/When is an explicit action and applies immediately
@@ -55,7 +57,7 @@ export function SearchFilterRow({ state, workspaceName, scopes, participants, on
   const rangeChanged = draft.start !== (state.start ?? "") || draft.end !== (state.end ?? "");
 
   return <div role="group" aria-label="Search filters" className="flex flex-col gap-2">
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
       <FilterPill name="Match" applied={Boolean(state.type)} onRemove={() => apply({ type: undefined })}>
         <select aria-label="Search content" className={selectClass} value={state.type ?? "all"} onChange={event => apply({ type: event.target.value === "all" ? undefined : event.target.value as "messages" | "titles" })}>
           <option value="all">Everything</option><option value="messages">Messages</option><option value="titles">Conversation titles</option>

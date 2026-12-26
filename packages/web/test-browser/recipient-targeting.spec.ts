@@ -59,6 +59,7 @@ async function setup(page: Page, request: APIRequestContext) {
 test("composer keeps attachment left and Send right without a recipient control or replacement text", async ({ page, request }, info) => {
   const f = await setup(page, request);
   const composer = page.locator(".composer").filter({ has: f.main });
+  await expect(f.main).toHaveAttribute("placeholder", "Message #recipient-targeting");
   async function checkLayout(box: typeof composer) {
     await expect(box.locator("select")).toHaveCount(0);
     await expect(box.getByRole("button")).toHaveCount(2);
@@ -76,12 +77,19 @@ test("composer keeps attachment left and Send right without a recipient control 
   for (const [name, width] of [["desktop", 1280], ["mobile", 390]] as const) {
     await page.setViewportSize({ width, height: 900 });
     await checkLayout(composer);
+    if (name === "mobile") {
+      await expect(page.locator("[data-message-controls]")).toHaveCSS("opacity", "1");
+      await expect(page.getByRole("button", { name: "Start thread on message 1" })).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath("mobile-message-actions.png") });
+    }
     await composer.screenshot({ path: info.outputPath(`composer-${name}.png`) });
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   await f.openThread();
   const child = panel(page).locator(".composer");
   await checkLayout(child);
+  await expect(child.getByRole("combobox")).toHaveAttribute("placeholder", `Reply to @${f.agent.handle} in ROOT_FOR_THREAD`);
+  await page.screenshot({ path: info.outputPath("composer-destinations.png") });
   await child.screenshot({ path: info.outputPath("composer-thread.png") });
   await expect(page.getByRole("combobox", { name: "Message recipient", exact: true })).toHaveCount(0);
 });
@@ -90,6 +98,14 @@ test("targeting: main followups stay selected; human mentions switch; broadcasts
   const f = await setup(page, request);
   expect((await f.send("Shared only, nobody selected")).to).toEqual([]);
   expect((await f.send(`@${f.agent.handle} First selected question`)).to).toEqual([f.agent.id]);
+  await expect(f.main).toHaveAttribute("placeholder", `Message @${f.agent.handle} in #recipient-targeting`);
+  const sendButton = page.getByRole("button", { name: "Send message", exact: true });
+  await f.main.fill("@channel A broadcast draft");
+  await expect(sendButton).toHaveAccessibleDescription("to @channel in #recipient-targeting");
+  await f.main.fill(`@${f.agent.handle} @${f.peerHandle} A shared draft`);
+  await expect(sendButton).toHaveAccessibleDescription(`to @${f.agent.handle}, @${f.peerHandle} in #recipient-targeting`);
+  await f.main.fill("Ordinary draft");
+  await expect(sendButton).toHaveAttribute("title", `Send message to @${f.agent.handle} in #recipient-targeting`);
   for (let i = 1; i <= 3; i++) expect((await f.send(`Followup ${i}`)).to).toEqual([f.agent.id]);
   expect((await f.send(`@${f.peerHandle} Select a human`)).to).toEqual([f.peer.id]);
   expect((await f.send("Followup for the selected human")).to).toEqual([f.peer.id]);

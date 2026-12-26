@@ -2,7 +2,8 @@ import { type ConversationPreset, type LocalConversationPresets, type SaveConver
 import { createResourceId } from "@minu/channels-core/ids";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { EllipsisVertical, Plus } from "lucide-react";
+import { EditorActions, InstructionsField } from "./editor-fields";
+import { Copy, EllipsisVertical, Plus, Trash2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "./ui/dropdown-menu";
 import { useEffect, useRef, useState } from "react";
 import { localControl } from "../lib/api";
@@ -50,7 +51,7 @@ function PresetList({ workspaceId, presets, onReload }: { workspaceId: string; p
         <colgroup><col /><col className="w-1/3" /><col className="w-14" /></colgroup>
         <thead className="bg-[var(--panel)] text-left text-xs text-[var(--muted)]"><tr><th scope="col" className="px-3 py-2 font-medium">Name</th><th scope="col" className="px-3 py-2 font-medium">Team</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>{presets.map(preset => <tr key={preset.id} className="border-t border-[var(--border)] align-top">
-          <td className="break-words px-3 py-3 font-medium">{preset.name}</td><td className="px-3 py-3 text-[var(--muted)]">{preset.participants.length} participants</td>
+          <td className="break-words px-3 py-3 font-medium">{preset.name}</td><td className="px-3 py-3 text-[var(--muted)]">{preset.participants.length} {preset.participants.length === 1 ? "participant" : "participants"}</td>
           <td className="px-2 py-2"><DropdownMenu><DropdownMenuTrigger asChild><button type="button" className="icon-button inline-flex" aria-label={`Preset actions for ${preset.name}`} disabled={remove.isPending}><EllipsisVertical className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger>
             <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => void navigate({ to: "/app/workspaces/$workspaceId/settings/presets/$presetId", params: { workspaceId, presetId: preset.id } })}>Edit</DropdownMenuItem><DropdownMenuItem tone="danger" onSelect={() => { remove.reset(); setConfirmation(preset); }}>Remove</DropdownMenuItem></DropdownMenuContent>
           </DropdownMenu></td>
@@ -104,35 +105,35 @@ function PresetForm({ workspaceId, preset, participants }: { workspaceId: string
   const busy = save.isPending || remove.isPending || reload.isPending;
   const valid = Boolean(name.trim()) && setup.participants.length <= 16 && setup.participants.every(({ identityId }) => Boolean(identityId));
   return <form onSubmit={(event) => { event.preventDefault(); if (valid && !busy) { pendingTarget.current = id; save.mutate({ targetId: id, input: { ...copyPreset(setup), name: name.trim(), expectedRevision: revision } }); } }} className="max-w-4xl space-y-5">
-    <div><Link to="/app/workspaces/$workspaceId/settings/presets" params={{ workspaceId }} className="text-xs text-[var(--muted)] hover:underline">← Conversation presets</Link><h2 className="mt-3 text-lg font-semibold">{preset ? "Edit preset" : "Create preset"}</h2></div>
-    <fieldset disabled={busy} className="space-y-5">
-      <section className="space-y-4 rounded-lg border border-[var(--border)] p-5">
-        <label className="block text-xs font-medium">Preset name<input className="settings-input mt-1.5" autoFocus value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="Feature team" /></label>
-
-      </section>
-      <section className="rounded-lg border border-[var(--border)] p-5">
-        <ParticipantChoices minimal participants={participants} selected={new Set(setup.participants.map(({ identityId }) => identityId))} onToggle={(identityId) => {
+    <h2 className="text-base font-semibold">{preset ? "Edit preset" : "Create preset"}</h2>
+    <fieldset disabled={busy} className="editor-fields min-w-0 space-y-4">
+      <label className="block text-xs font-medium">Preset name
+        <input className="settings-input" autoFocus value={name} maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="Feature team" />
+      </label>
+      <div>
+        <ParticipantChoices compact participants={participants} selected={new Set(setup.participants.map(({ identityId }) => identityId))} onToggle={(identityId) => {
           setSetup(current => ({ ...current, participants: current.participants.some(entry => entry.identityId === identityId)
             ? current.participants.filter(entry => entry.identityId !== identityId) : [...current.participants, { identityId }] }));
         }} />
         {setup.participants.filter(({ identityId }) => !participants.some(({ identity, member }) => identity.id === identityId && identity.status === "active" && member.status === "active")).map(({ identityId }) =>
           <button key={identityId} type="button" className="button-secondary mt-3" onClick={() => setSetup(current => ({ ...current, participants: current.participants.filter(entry => entry.identityId !== identityId) }))}>Remove unavailable {identityId}</button>)}
-      </section>
-      <section className="rounded-lg border border-[var(--border)] p-5">
-        <label className="block text-xs font-medium">Instructions<textarea className="settings-input mt-1.5 min-h-32" maxLength={16000} value={setup.guidance ?? ""} onChange={event => setSetup({ ...setup, guidance: event.target.value })} /></label>
-      </section>
+      </div>
+      <InstructionsField maxLength={16000} value={setup.guidance ?? ""} onChange={guidance => setSetup({ ...setup, guidance })} />
     </fieldset>
     {save.error || remove.error || reload.error ? <ErrorNotice onDismiss={() => { save.reset(); remove.reset(); reload.reset(); }}>{(save.error ?? remove.error ?? reload.error)!.message} <button type="button" className="underline" disabled={busy} onClick={() => reload.mutate()}>Reload presets</button></ErrorNotice> : null}
     {save.isSuccess ? <p role="status" className="text-xs text-[var(--success)]">Preset saved.</p> : null}
-    <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border)] pt-5">
-      {revision !== null ? <button type="button" className="button-secondary mr-auto" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete preset</button> : null}
-      {preset ? <button className="button-secondary" type="button" disabled={!valid || busy} onClick={() => {
+    <EditorActions archive={revision !== null ? <div className="flex items-center gap-1">
+      <button type="button" className="header-icon-button" aria-label="Delete preset" title="Delete preset" disabled={busy} onClick={() => setConfirmDelete(true)}>
+        <Trash2 aria-hidden="true" />
+      </button>
+      {preset ? <button className="header-icon-button" type="button" aria-label="Save as new preset" title="Save as new preset" disabled={!valid || busy} onClick={() => {
         pendingTarget.current = copyId;
         save.mutate({ targetId: copyId, input: { ...copyPreset(setup), name: name.trim(), expectedRevision: null } });
-      }}>Save as new preset</button> : null}
+      }}><Copy aria-hidden="true" /></button> : null}
+    </div> : null}>
       <Link className="button-secondary" to="/app/workspaces/$workspaceId/settings/presets" params={{ workspaceId }}>Cancel</Link>
       <button className="button-primary" type="submit" disabled={!valid || busy}>{busy ? "Saving…" : "Save preset"}</button>
-    </div>
+    </EditorActions>
     {confirmDelete ? <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--danger)] p-4 text-xs"><p className="mr-auto">Delete “{preset?.name ?? name}”? Existing Conversations keep their settings.</p><button type="button" className="button-secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>Keep preset</button><button type="button" className="button-primary" disabled={busy} onClick={() => { pendingTarget.current = id; remove.mutate(revision!); }}>Confirm delete</button></div> : null}
   </form>;
 }
@@ -143,7 +144,9 @@ export function ConversationPresetPage() {
   const isNew = !presetId;
   const presets = useQuery({ queryKey: queryKeys.conversationPresets(data.workspaceId), queryFn: () => localControl.listConversationPresets(data.workspaceId), enabled: !isNew && data.canAdminister === true });
   const preset = presets.data?.presets.find(({ id }) => id === presetId);
-  return <WorkspaceSettingsLayout><AdministrationState pending={data.pending || (!isNew && data.canAdminister === true && presets.isPending)} error={data.error ?? presets.error} canAdminister={data.canAdminister}>
+  return <WorkspaceSettingsLayout description={
+    <Link to="/app/workspaces/$workspaceId/settings/presets" params={{ workspaceId: data.workspaceId }} className="hover:underline">← Conversation presets</Link>
+  }><AdministrationState pending={data.pending || (!isNew && data.canAdminister === true && presets.isPending)} error={data.error ?? presets.error} canAdminister={data.canAdminister}>
     {isNew || preset ? <PresetForm key={`${data.workspaceId}:${presetId ?? "new"}`} workspaceId={data.workspaceId} participants={data.participants} preset={preset} /> : <p role="alert" className="text-sm">This preset is no longer available. <Link to="/app/workspaces/$workspaceId/settings/presets" params={{ workspaceId: data.workspaceId }} className="underline">Back to presets</Link></p>}
   </AdministrationState></WorkspaceSettingsLayout>;
 }

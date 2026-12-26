@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { LocalWorkspaceAgentConfiguration } from "@minu/channels-control/contracts";
-import { openParticipantSection } from "./participant-menu";
+import { openParticipantSection, showParticipants } from "./participant-menu";
 
 const conversationsBase = `http://127.0.0.1:${process.env.MINU_TEST_CHANNELS_PORT ?? 58410}`;
 const fixtureBase = `http://127.0.0.1:${process.env.MINU_TEST_FIXTURE_PORT ?? 58413}`;
@@ -76,7 +76,7 @@ test("model and effort are visible in mentions, participant details and the agen
   const destination = `/app/workspaces/${workspace.id}/conversations/${conversation.id}`;
   const { launchUrl } = await (await request.get(`${fixtureBase}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
   await page.goto(launchUrl);
-  const sidebar = page.getByRole("complementary", { name: "Participants sidebar" }).filter({ visible: true });
+  const sidebar = await showParticipants(page);
   await expect(sidebar.getByText("Observed: gpt-observed · Low effort", { exact: true })).toBeVisible();
   const composer = page.getByRole("combobox", { name: "Conversation message", exact: true });
   await composer.fill("@");
@@ -89,6 +89,7 @@ test("model and effort are visible in mentions, participant details and the agen
   expect(Math.abs(model!.y - handle!.y)).toBeLessThan(4);
   await page.getByRole("listbox", { name: "Mention suggestions" }).screenshot({ path: testInfo.outputPath("channels-mention-popup.png") });
   await composer.press("Escape");
+  await showParticipants(page);
   await sidebar.getByRole("button", { name: "Open actions for Builder Agent", exact: true }).click();
   await openParticipantSection(page, "Inspect");
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
