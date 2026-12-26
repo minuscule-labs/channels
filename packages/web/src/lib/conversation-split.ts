@@ -2,7 +2,7 @@ export const SPLIT_MIN_WIDTH = 900;
 export const MIN_CONVERSATION_WIDTH = 400;
 export const MIN_SIDE_WIDTH = 360;
 
-export const conversationSplitKey = (workspaceId: string, identityId: string) => `minu.conversation-split.v1.${workspaceId}.${identityId}`;
+export const conversationSplitKey = (workspaceId: string, identityId: string, home: string) => `minu.conversation-split.v2.${workspaceId}.${identityId}.${home}`;
 
 export function decodeSplitRatio(raw: string | null): number | undefined {
   if (!raw?.trim()) return;

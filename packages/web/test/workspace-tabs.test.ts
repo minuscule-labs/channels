@@ -1,5 +1,6 @@
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import { describe, expect, it } from "vitest";
+import { importConversationTabs, layoutHome, layoutKey, layoutState } from "../src/lib/conversation-layouts";
 import { addTabs, combinePanes, dismissTab, matchesOwner, moveTab, paneTabs, recentTabs, restoreWorkspaceTabs, saveWorkspaceTabs, showTab, workspaceTabsKey,
   type ConversationTab, type ToolTab, type WorkspaceTabs } from "../src/lib/workspace-tabs";
 import type { ThreadWorkTab } from "../src/lib/work-surfaces";
@@ -10,6 +11,32 @@ const other = chat("other");
 const thread: ThreadWorkTab = { kind: "thread", id: "thread:reply", threadId: "reply", parentConversationId: "parent", title: "Private root" };
 const terminal: ToolTab = { kind: "terminal", id: "terminal:pty", sessionId: "pty", conversationId: "parent", title: "Terminal 1" };
 const start = showTab({ tabs: [] }, parent);
+
+describe("conversation layouts", () => {
+  it("scopes saved tabs and the history entry to their person and workspace", () => {
+    const state = layoutState("w", "me", "parent");
+    expect(layoutHome(state, "w", "me")).toBe("parent");
+    expect(layoutHome(state, "w", "you")).toBeUndefined();
+    expect(layoutHome(state, "elsewhere", "me")).toBeUndefined();
+    expect(layoutHome(layoutState("w", "me", "../bad"), "w", "me")).toBeUndefined();
+    const keys = [layoutKey("w", "me", "parent"), layoutKey("w", "me", "other"),
+      layoutKey("w", "you", "parent"), layoutKey("elsewhere", "me", "parent")];
+    expect(new Set(keys).size).toBe(4);
+  });
+
+  it("migrates a workspace strip with its own threads, their tools and only intact splits", () => {
+    const tool = { ...terminal, conversationId: thread.threadId };
+    const shared = addTabs(showTab(start, thread, parent.id), [other, tool]);
+    const own = importConversationTabs(shared, "parent");
+    expect(own.tabs).toEqual([parent, thread, tool]);
+    expect(own.split).toEqual([parent.id, thread.id]);
+    expect(own.activeId).toBe(thread.id);
+    expect(importConversationTabs(shared, "other")).toMatchObject({ tabs: [other], split: undefined, activeId: undefined });
+    const mixed = showTab(shared, other, parent.id);
+    expect(importConversationTabs(mixed, "parent").split).toBeUndefined();
+    expect(importConversationTabs(mixed, "parent").recentIds).toEqual([thread.id, parent.id]);
+  });
+});
 
 describe("workspace navigation", () => {
   it("opens each target once, with no split until requested", () => {

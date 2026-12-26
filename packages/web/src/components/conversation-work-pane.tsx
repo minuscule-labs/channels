@@ -1,19 +1,20 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useLocation, useMatch, useNavigate } from "@tanstack/react-router";
 import type { ConversationMetadata, ConversationThread } from "@minu/channels-core/types";
 import { Columns2, Globe, Hash, Maximize2, MessageSquare, Minimize2, Pin, PinOff, Terminal } from "lucide-react";
 import { conversations } from "../lib/api";
-import { optionalSessionStorage as storage } from "../lib/browser-storage";
+import { layoutHome, layoutState, tabLocation } from "../lib/conversation-layouts";
+import { useConversationLayouts } from "./use-conversation-layouts";
 import { conversationSplitKey } from "../lib/conversation-split";
 import { hostedPage } from "../lib/hosted-scope";
 import { useInboxQuery } from "../lib/inbox";
 import { queryKeys } from "../lib/query-keys";
-import { readThreadSelection, threadSelectionStorageKey } from "../lib/thread-selection";
+import { conversationThreadSearch } from "../lib/thread-selection";
 import { MAX_PINNED_THREADS, readThreadPins, subscribeThreadPins, threadPinsKey, writeThreadPin } from "../lib/thread-tab-pins";
-import { decodeThreadWorkTab, MAX_WORK_TABS, restoreWorkTabs, type ThreadWorkTab } from "../lib/work-surfaces";
-import { addTabs, chatTab, combinePanes, dismissTab, matchesOwner, moveTab, ownerId, paneOf, paneTabs, recentTabs, restoreWorkspaceTabs, saveWorkspaceTabs, showTab, tabTitle,
-  workspaceTabsKey, type Pane, type ToolTab, type WorkspaceTab, type WorkspaceTabs } from "../lib/workspace-tabs";
+import { MAX_WORK_TABS, type ThreadWorkTab } from "../lib/work-surfaces";
+import { addTabs, chatTab, combinePanes, dismissTab, matchesOwner, moveTab, ownerId, paneOf, paneTabs, recentTabs, showTab, tabTitle,
+  type Pane, type ToolTab, type WorkspaceTab, type WorkspaceTabs } from "../lib/workspace-tabs";
 import { ConversationParticipants, type ParticipantPanel } from "./conversation-participants";
 import { ConversationSplit } from "./conversation-split";
 import { ConversationTools } from "./conversation-tools";
@@ -59,32 +60,16 @@ function RetainedView({ visible, children }: { visible: boolean; children: React
 export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   workspaceId: string; identityId: string; renderChat(props: ChatViewProps): ReactNode;
 }) {
-  const { conversationId } = useParams({ from: route });
-  const { threadId, threadTabId, threadMessage, workTab } = useSearch({ from: route });
+  const { params: { conversationId }, pathname, search } = useMatch({ from: route });
+  const { threadId, threadTabId, threadMessage, workTab } = search;
   const location = useLocation();
   const navigate = useNavigate();
   const client = useQueryClient();
   const native = !hostedPage();
   const pinKey = threadPinsKey(workspaceId, identityId);
-  const storageKey = workspaceTabsKey(workspaceId, identityId);
+  const home = layoutHome(location.state, workspaceId, identityId) ?? conversationId;
   const [pins, setPins] = useState(() => readThreadPins(pinKey));
-  const [work, setWork] = useState<WorkspaceTabs>(() => {
-    const raw = storage.getItem(storageKey);
-    const state = restoreWorkspaceTabs(raw, window.location.hostname, native);
-    if (!raw) {
-      // Import the previous one-conversation layout as background tabs. An
-      // old selection must never take focus from the requested URL.
-      const previous = readThreadSelection(threadSelectionStorageKey(workspaceId, conversationId, identityId));
-      const remembered = decodeThreadWorkTab({ kind: "thread", threadId: previous, parentConversationId: conversationId });
-      if (remembered) state.tabs.push(remembered);
-      const legacy = restoreWorkTabs(storage.getItem(`minu.work-tabs.v2.${workspaceId}.${identityId}.${conversationId}`), window.location.hostname);
-      for (const tab of legacy.tabs) {
-        if (tab.kind === "thread") state.tabs.push(tab);
-        else if (native && tab.id.startsWith(`${tab.kind}:`)) state.tabs.push({ ...tab, conversationId });
-      }
-    }
-    return addTabs(state, pins);
-  });
+  const { work, setWork, retained, isCurrent } = useConversationLayouts(workspaceId, identityId, home, native, pins);
   const [available, setAvailable] = useState(false);
   const setWorkspaceHeader = useContext(WorkspaceHeaderContext);
   const [dragging, setDragging] = useState<string>();
@@ -108,7 +93,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   const unread = new Map((inbox.isError ? [] : inbox.data ?? []).map(item => [item.conversationId, item.count]));
   const list = useQuery({ queryKey: queryKeys.workspaceConversations(workspaceId), queryFn: () => conversations.listWorkspaceConversations(workspaceId) });
   const workspaceChats = (list.data ?? []).filter(item => item.workspaceId === workspaceId && !item.thread);
-  const ids = [...new Set([conversationId, ...work.tabs.map(ownerId)])];
+  const ids = [...new Set([conversationId, ...retained.map(ownerId)])];
   const queries = useQueries({ queries: ids.map(id => ({
     queryKey: queryKeys.conversation(id), queryFn: () => conversations.getConversation(id), retry: false,
   })) });
@@ -127,23 +112,23 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   const tool = native && workTab ? work.tabs.find(tab => tab.id === workTab && ownerId(tab) === conversationId) : undefined;
   const target = linkedId ? (linked ? chatTab(linked) : undefined) : tool ?? directTab;
   const applied = useRef<string | undefined>(undefined);
-  // Params and search commit together. The pending history key can change earlier.
-  const navigation = JSON.stringify([conversationId, threadId, threadTabId, threadMessage, workTab]);
+  // History state can advance before the matched route. Never put the outgoing
+  // conversation or thread into the incoming layout during that transition.
+  const matched = location.pathname === pathname
+    && (location.search.threadId || null) === (threadId ?? null) && location.search.threadTabId === threadTabId
+    && conversationThreadSearch({ workTab: location.search.workTab }).workTab === workTab;
+  const navigation = JSON.stringify([home, conversationId, threadId, threadTabId, threadMessage, workTab]);
   // The URL owns navigation, including Back, search and notification links.
   // Never activate the parent while a linked reply is resolving.
   useLayoutEffect(() => {
-    if (applied.current === navigation || !directTab || !target) return;
+    if (!matched || applied.current === navigation || !directTab || !target) return;
     applied.current = navigation;
     setWork(current => {
       const withParent = linked && !current.tabs.some(tab => tab.id === target.id) ? addTabs(current, [directTab]) : current;
       return showTab(withParent, target);
     });
-  }, [navigation, directTab, target, linked]);
-  useEffect(() => subscribeThreadPins(pinKey, next => {
-    setPins(next);
-    setWork(current => addTabs(current, next));
-  }), [pinKey]);
-  useEffect(() => { storage.setItem(storageKey, saveWorkspaceTabs(work)); }, [storageKey, work]);
+  }, [matched, navigation, directTab, target, linked]);
+  useEffect(() => subscribeThreadPins(pinKey, setPins), [pinKey]);
   function focusTab(id: string) {
     const button = document.getElementById(`${prefix}-tab-${id}`);
     (button?.offsetWidth ? button : button?.closest(".work-tab-area")?.querySelector<HTMLButtonElement>(".work-tab-list"))?.focus({ preventScroll: true });
@@ -155,7 +140,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
     }
   }, [work]);
 
-  const ready = validRoute && Boolean(target);
+  const ready = matched && validRoute && Boolean(target);
   // Resolving a thread link can temporarily hide panel content. Keep the tab
   // strips mounted so a right-pane selection retains keyboard focus.
   const grouped = available && Boolean(work.split);
@@ -197,20 +182,20 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
     return [ownerName(tab), pins.some(pin => pin.id === tab.id) && "Pinned", count && `${count} unread`].filter(Boolean).join(", ") || undefined;
   }
   function go(tab: WorkspaceTab, replace = false, hash = "") {
-    const isThread = tab.kind === "thread";
-    void navigate({ to: route, params: { workspaceId, conversationId: isThread ? tab.parentConversationId : ownerId(tab) },
-      search: isThread ? { threadId: tab.threadId } : tab.kind === "conversation" ? {} : { workTab: tab.id },
-      hash, replace, resetScroll: false });
+    const { conversationId, search } = tabLocation(tab);
+    void navigate({ to: route, params: { workspaceId, conversationId }, search,
+      state: layoutState(workspaceId, identityId, home), hash, replace, resetScroll: false });
   }
   function open(tab: WorkspaceTab, { beside, focus = true, sequence, destination, fullWidth }: {
     beside?: string; focus?: boolean; sequence?: number; destination?: Pane; fullWidth?: boolean;
   } = {}) {
     if (!beside && !sequence && tab.id === work.activeId && tab.id === target?.id) return;
-    if (focus) focusTarget.current = tab.id;
+    if (focus && isCurrent()) focusTarget.current = tab.id;
     setWork(current => {
       const next = showTab(current, tab, beside, destination);
       return fullWidth && next.split ? { ...next, zoomed: true } : next;
     });
+    if (!isCurrent()) return;
     const thread = tab.kind === "thread" ? metadata.get(tab.threadId)?.data?.thread : undefined;
     const root = thread?.context.find(message => message.id === thread.rootMessageId);
     go(tab, false, sequence || root ? `message-${sequence ?? root?.sequence}` : "");
@@ -251,7 +236,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
       }}>{pinned ? <PinOff /> : <Pin />}</button>;
   }
 
-  const tools = work.tabs.filter((tab): tab is ToolTab => tab.kind !== "thread" && tab.kind !== "conversation" && valid(tab));
+  const tools = retained.filter((tab): tab is ToolTab => tab.kind !== "thread" && tab.kind !== "conversation" && valid(tab));
   const sides: Pane[] = split ? [0, 1] : [grouped ? paneOf(work, work.activeId) : 0];
   const launchers = sides.flatMap(side => {
     const element = side === 0 ? leftLauncher : rightLauncher;
@@ -322,7 +307,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
   }
   const unavailable = validRoute && linkedId && !linked && (direct.data?.thread || (threads.isSuccess && !threads.isFetching));
   return <main className="work-pane" aria-label="Conversation work pane">
-    <ConversationSplit storageKey={conversationSplitKey(workspaceId, identityId)} enabled={ready && Boolean(split)} onAvailable={setAvailable}>
+    <ConversationSplit storageKey={conversationSplitKey(workspaceId, identityId, home)} enabled={ready && Boolean(split)} onAvailable={setAvailable}>
       <header ref={setWorkspaceHeader} className="work-tabs-header pane-header">
         {sides.map(side => {
           const current = split ? work.tabs.find(tab => tab.id === split[side]) : active;
@@ -367,7 +352,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
       {!validRoute && !direct.isPending ? <ErrorNotice className="p-4" dismissLabel="Retry Conversation" onDismiss={() => void direct.refetch()}>Unable to open Conversation</ErrorNotice> : null}
       {chatIds.length ? <ConversationParticipants ref={participantPanel} ids={chatIds} desktop={desktop} /> : null}
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        {work.tabs.map(tab => {
+        {retained.map(tab => {
           const query = metadata.get(ownerId(tab))!;
           if (!valid(tab)) return panel(tab, query.isPending ? <p className="p-4 text-sm">Loading…</p> :
             <ErrorNotice className="p-4" dismissLabel="Retry tab" onDismiss={() => void query.refetch()}>{title(tab)}. It may have been deleted or access may have changed.</ErrorNotice>);
@@ -403,7 +388,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
             parentName: ownerName(tab),
             onParent: sequence => {
               if (tab.kind === "thread") void navigate({ to: route, params: { workspaceId, conversationId: tab.parentConversationId },
-                search: { threadId: null }, hash: sequence ? `message-${sequence}` : "", resetScroll: false });
+                state: layoutState(workspaceId, identityId, home), search: { threadId: null }, hash: sequence ? `message-${sequence}` : "", resetScroll: false });
             },
             onReady: pane => {
               if (focusThread.current === tab.id) {
@@ -422,7 +407,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
             },
           }));
         })}
-        {native ? [...toolOwners].sort().map(id => <ConversationTools key={id} conversationId={id} tabs={tools.filter(tab => tab.conversationId === id)}
+        {native ? [...toolOwners].sort().map(id => <ConversationTools key={id} conversationId={id} opened={opened} tabs={tools.filter(tab => tab.conversationId === id)}
           ownerName={chatTab(metadata.get(id)!.data!).title} launchers={launchers.filter(item => item.owner === id)} full={tools.length >= MAX_WORK_TABS}
           openTool={(tab, side) => open(tab, { destination: side })} visible={visible} renderPanel={panel}
           update={next => setWork(current => ({ ...current, tabs: current.tabs.map(tab => tab.id === next.id ? next : tab) }))} />) : null}

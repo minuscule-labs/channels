@@ -1,9 +1,10 @@
 import {hostedPage} from "../lib/hosted-scope";
 import { DeleteConversationDialog } from "./delete-conversation-dialog";
 import type { ConversationFolder, ConversationLifecycleState, ConversationMetadata, Workspace } from "@minu/channels-core/types";
-import { Link } from "@tanstack/react-router";
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
+import { Link, useNavigate } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, LoaderCircle, MessageSquare, Pencil, RefreshCw, Settings, SquarePen, X } from "lucide-react";
 import { folderCollapseKey, folderUnread, groupConversationFolders, readFolderCollapsed, type ConversationFolderGroup } from "../lib/conversation-folders";
 import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conversation-folder-dialog";
@@ -12,6 +13,8 @@ import { CreateConversationDialog, EditConversationParticipantsDialog } from "./
 import { WorkspaceSettingsDialog } from "./workspace-settings-dialog";
 import { navigationUnreadLabel, type NavigationUnread } from "../lib/conversation-discovery";
 import { SidebarHeader, type DesktopSidebar } from "./sidebar-header";
+import { ConversationLayoutsContext } from "./use-conversation-layouts";
+import { conversationDestination } from "../lib/conversation-layouts";
 import { optionalLocalStorage } from "../lib/browser-storage";
 
 function snoozeAt(minutes: number): string {
@@ -65,7 +68,7 @@ function ConversationNavigationLink({
   lifecycleState,
   onLifecycleChange,
   pendingLifecycle,
-  onNavigate,
+  selectConversation,
   onMove,
 }: {
   conversation: ConversationMetadata;
@@ -79,7 +82,7 @@ function ConversationNavigationLink({
     input: { state: ConversationLifecycleState; snoozedUntil?: string },
   ): void;
   pendingLifecycle?: boolean;
-  onNavigate?(): void;
+  selectConversation(conversation: ConversationMetadata, additional: boolean): void;
   onMove?(conversation: ConversationMetadata): void;
 }) {
   const active = conversation.id === activeConversationId;
@@ -101,10 +104,14 @@ function ConversationNavigationLink({
   ];
   return (
     <li className="sidebar-row relative">
-      <Link
-        to="/app/workspaces/$workspaceId/conversations/$conversationId"
-        params={{ workspaceId, conversationId: conversation.id }}
-        onClick={onNavigate}
+      {/* The current sidebar layout can differ from the focused tab's URL. */}
+      <a
+        href={conversationBrowserPath(workspaceId, conversation.id)}
+        onClick={event => {
+          if (event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          selectConversation(conversation, event.metaKey || event.ctrlKey);
+        }}
         className={`flex min-h-9 items-center gap-2 rounded-md py-1 pl-2.5 text-[13px] font-normal transition-colors ${onLifecycleChange ? "pr-10" : "pr-2.5"} ${
           active
             ? "bg-[var(--selected)] text-[var(--text)]"
@@ -127,7 +134,7 @@ function ConversationNavigationLink({
             {unreadState.count}
           </span>
         ) : null}
-      </Link>
+      </a>
       {working ? <span id={workingDescriptionId} className="sr-only">Agents working in this conversation or its threads</span> : null}
       {onLifecycleChange ? (
         <Popover.Root open={menuOpen} onOpenChange={(open) => {
@@ -148,6 +155,8 @@ function ConversationNavigationLink({
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content side="right" align="start" sideOffset={4} collisionPadding={12} className="z-[60] w-40 rounded-md border border-[var(--border)] bg-[var(--panel)] p-1 shadow-xl outline-none">
+              {activeConversationId && !active ? <button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]"
+                onClick={() => { setMenuOpen(false); selectConversation(conversation, true); }}>Open in new tab</button> : null}
               {lifecycleState === "active" ? <>
                 <Popover.Root open={snoozeOpen} onOpenChange={setSnoozeOpen}>
                   <Popover.Trigger asChild>
@@ -401,6 +410,15 @@ export function NavigationSidebar({
   pendingLifecycleConversationId?: string;
 }) {
   const collapsed = desktop?.collapsed;
+  const navigate = useNavigate();
+  const layouts = useContext(ConversationLayoutsContext);
+  function selectConversation(conversation: ConversationMetadata, additional: boolean) {
+    const { workspaceId, id } = conversation;
+    const home = additional && activeConversationId ? activeConversationId : id;
+    const target = additional || activeConversationId === id ? id : undefined;
+    onNavigate?.();
+    void navigate({ ...conversationDestination(workspaceId, identityId, home, layouts, target), resetScroll: false });
+  }
   const unreadMessage = unreadStatus === "loading" ? "Loading unread counts…"
     : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable.";
   const [snoozedOpen, setSnoozedOpen] = useState(false);
@@ -465,7 +483,7 @@ export function NavigationSidebar({
                   {groups.map(group => (
                     <FolderConversationGroup key={group.folder?.id ?? "unfiled"} group={group} workspace={workspace} identityId={identityId} actorIdentityId={actorIdentityId} activeConversationId={activeConversationId} unread={unread} collapsedFolders={collapsedFolders} onFolderCollapseChange={onFolderCollapseChange} onNavigate={onNavigate}>
                       {group.conversations.map(conversation => (
-                        <ConversationNavigationLink key={conversation.id} conversation={conversation} workspaceId={workspace.id} activeConversationId={activeConversationId} unread={unread} working={workingConversations?.has(conversation.id)} lifecycleState="active" onLifecycleChange={onLifecycleChange} pendingLifecycle={pendingLifecycleConversationId === conversation.id} onNavigate={onNavigate} onMove={actorIdentityId ? setMovingConversation : undefined} />
+                        <ConversationNavigationLink selectConversation={selectConversation} key={conversation.id} conversation={conversation} workspaceId={workspace.id} activeConversationId={activeConversationId} unread={unread} working={workingConversations?.has(conversation.id)} lifecycleState="active" onLifecycleChange={onLifecycleChange} pendingLifecycle={pendingLifecycleConversationId === conversation.id} onMove={actorIdentityId ? setMovingConversation : undefined} />
                       ))}
                     </FolderConversationGroup>
                   ))}
@@ -480,6 +498,7 @@ export function NavigationSidebar({
               if (snoozed.length === 0 && settled.length === 0) return null;
               const link = (conversation: ConversationMetadata) => (
                 <ConversationNavigationLink
+                  selectConversation={selectConversation}
                   key={conversation.id}
                   conversation={conversation}
                   workspaceId={workspace.id}
@@ -489,7 +508,6 @@ export function NavigationSidebar({
                   lifecycleState={lifecycle?.get(conversation.id) ?? "active"}
                   onLifecycleChange={onLifecycleChange}
                   pendingLifecycle={pendingLifecycleConversationId === conversation.id}
-                  onNavigate={onNavigate}
                   onMove={actorIdentityId ? setMovingConversation : undefined}
                 />
               );

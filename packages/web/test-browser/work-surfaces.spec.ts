@@ -36,6 +36,15 @@ test("real terminal serves an isolated preview, survives detach, and explicitly 
   await terminal.locator("textarea").press("Enter");
   await expect(terminal.locator(".xterm-rows")).toContainText("__BROWSER_PTY__");
 
+  // A sidebar visit should hide the entire strip without starting a new PTY.
+  await page.getByRole("link", { name: /^alternate-collaboration/ }).first().click();
+  await expect(pane.getByRole("tab", { name: "alternate-collaboration" })).toBeVisible();
+  await expect(pane.getByRole("tab", { name: "Terminal 1" })).toHaveCount(0);
+  await page.getByRole("link", { name: /^browser-collaboration/ }).first().click();
+  await expect(terminal).toBeVisible();
+  await expect(terminal.locator(".xterm-rows")).toContainText("__BROWSER_PTY__");
+  expect(created).toHaveLength(1);
+
   const chat = pane.getByRole("tab", { name: conversation.name, exact: true });
   await chat.click();
   await expect(terminal).toBeHidden();
