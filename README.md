@@ -190,7 +190,11 @@ pnpm web:test agent-actions
 pnpm web:test:browser participant-sidebar.spec.ts --grep "uncertain participants"
 ```
 
-See [development verification guidance](AGENTS.md). Rerun failing/affected checks while iterating; use required CI for broad integration evidence rather than duplicating every CI run locally. Draft PRs skip all CI runner jobs; use focused local checks while drafting. Marking a PR ready for review triggers full backend, browser, and package verification; every push to `main` also retains those checks. Web unit tests run on Linux only; backend tests retain Linux/macOS coverage. Browser CI uses three isolated, single-worker shards in a version-matched Playwright image and cancels superseded pull-request runs. Its timing reports are uploaded as `browser-results-1`, `browser-results-2`, and `browser-results-3` artifacts.
+Follow the [development verification guidance](AGENTS.md) for focused local checks. Draft PRs skip CI runners. Ready PRs run Linux backend, web, browser and package checks. Browser CI uses three isolated, single-worker shards and uploads timing reports as `browser-results-1`, `browser-results-2` and `browser-results-3`. New PR pushes cancel superseded runs.
+
+On `main`, **Check PR results** links to the passing run if the merged files match the tested PR. Otherwise the full Linux suite runs. See [release verification](docs/releasing.md) for the matching rules.
+
+For macOS backend, terminal and sandboxed browser checks, select **Actions → CI → Run workflow** and choose the branch, or run `gh workflow run ci.yml --ref <branch>`. This manual run is independent of PR and release checks.
 
 The unfiltered commands below remain available for integration checks, not as a per-edit checklist:
 

@@ -11,7 +11,8 @@
 
 ## Integration and release
 
-- Use required CI for broad integration verification once the combined change is ready. Draft PRs skip all CI runner jobs; use focused local checks while drafting. Mark the PR ready for review to trigger full verification; every `main` push also runs it. Reuse applicable same-target CI results rather than automatically repeating them locally.
+- Keep PRs in draft while iterating. Drafts skip CI runners. Mark the PR ready for Linux, browser and package checks once the combined change is ready. Each push to `main` verifies the passing PR results against the merged tree and runs those checks again if verification fails.
+- Use `gh workflow run ci.yml --ref <branch>` for manual macOS verification, especially for native code, terminal persistence and sandboxed browser changes. Manual runs do not satisfy the main release gate.
 - A focused pass is not a full-suite pass. Report what ran and what remains for CI.
 - Required merge/release gates still apply. Follow `docs/releasing.md`; do not run `release:check`, tag dry-runs, or packaging smoke as routine development checks.
 - Keep browser workers at one per fixture instance. CI shards have separate runners and fixture data; increasing local workers is not a safe shortcut.

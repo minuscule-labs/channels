@@ -1,6 +1,12 @@
 name: CI
+# The API's head_sha identifies the PR branch, while github.sha identifies the tested merge.
+run-name: >-
+  ${{ github.event_name == 'pull_request' &&
+      format('PR #{0} · {1} · {2}', github.event.pull_request.number, github.sha, github.event.pull_request.title) ||
+      github.event_name == 'workflow_dispatch' && 'Manual macOS verification' || '' }}
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -10,16 +16,38 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  reuse:
+    name: Check PR results
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      verified: ${{ steps.check.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/check-pr-ci.mjs
+
   verify:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: reuse
+    # The reuse job is skipped on PRs and manual runs.
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.reuse.outputs.verified != 'true' }}
     strategy:
-      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ["${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'ubuntu-latest' }}"]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -119,7 +147,8 @@ jobs:
         if: ${{ matrix.os == 'ubuntu-latest' }}
 
   browser-shards:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: reuse
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && !github.event.pull_request.draft && needs.reuse.outputs.verified != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -191,7 +220,7 @@ jobs:
 
   # Keep the existing check name; it passes only when every isolated shard passes.
   browser:
-    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ always() && needs.browser-shards.result != 'skipped' }}
     needs: browser-shards
     runs-on: ubuntu-latest
     steps:
@@ -201,7 +230,8 @@ jobs:
         run: test "$SHARDS_RESULT" = success
 
   release-package:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    needs: reuse
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && !github.event.pull_request.draft && needs.reuse.outputs.verified != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

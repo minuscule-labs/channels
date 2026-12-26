@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { verifiedPR } from "./check-pr-ci.mjs";
 import { checkReleaseCi, successfulMainCiRun } from "./check-release-ci.mjs";
 
 const expected = { repository: "minuscule-labs/channels", sha: "a".repeat(40) };
@@ -97,9 +98,11 @@ const jobCondition = (name) => {
   assert.ok(match, `Missing condition for CI job: ${name}`);
   return match[1];
 };
-const evaluateCondition = (condition, eventName, draft, os = "ubuntu-latest") => runInNewContext(condition, {
-  github: { event_name: eventName, event: eventName === "pull_request" ? { pull_request: { draft } } : {} },
+const evaluateCondition = (condition, eventName, draft, os = "ubuntu-latest", verified) => runInNewContext(condition, {
+  github: { event_name: eventName, event: { pull_request: { draft } } },
   matrix: { os },
+  needs: { reuse: { outputs: { verified } } },
+  cancelled: () => false,
   always: () => true,
 });
 
@@ -109,16 +112,30 @@ test("CI responds to PR readiness changes and cancels superseded PR runs", () =>
   assert.match(ci, /cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \}\}/);
 });
 
-test("all CI jobs skip draft PRs and retain full verification for ready PRs and main", () => {
-  const jobs = [...ci.slice(ci.indexOf("\njobs:\n")).matchAll(/^  ([a-z][a-z-]*):\n/gm)].map((match) => match[1]);
-  assert.deepEqual(jobs, ["verify", "browser-shards", "browser", "release-package"]);
+test("drafts skip CI, main reuses only positive evidence and manual runs select macOS alone", () => {
+  const allJobs = [...ci.slice(ci.indexOf("\njobs:\n")).matchAll(/^  ([a-z][a-z-]*):\n/gm)].map(match => match[1]);
+  assert.deepEqual(allJobs, ["reuse", "verify", "browser-shards", "browser", "release-package"]);
   assert.match(ciJob("verify"), /- run: pnpm check\n/);
   assert.match(ciJob("verify"), /- run: pnpm test\n        env:/);
-  for (const [eventName, draft, expected] of [["pull_request", true, false], ["pull_request", false, true], ["push", undefined, true]]) {
-    for (const name of jobs) {
-      const condition = jobCondition(name);
-      assert.equal(evaluateCondition(condition, eventName, draft), expected, `${name}, ${eventName}, draft=${draft}: ${condition}`);
-    }
+  assert.match(ci, /  workflow_dispatch:/);
+  assert.match(ci, /format\('PR #\{0\} · \{1\} · \{2\}', github.event.pull_request.number, github.sha,/);
+  assert.match(ciJob("reuse"), /run: node scripts\/check-pr-ci.mjs/);
+  assert.match(ciJob("reuse"), /verified: \$\{\{ steps.check.outputs.verified \}\}/);
+  const platform = ciJob("verify").match(/os: \["\$\{\{ (.+) \}\}"\]/)?.[1];
+  assert.ok(platform);
+  const linux = ["verify", "browser-shards", "release-package"];
+  for (const name of linux) assert.match(ciJob(name), /needs: reuse/);
+  for (const [event, draft, verified, expectedJobs] of [
+    ["pull_request", true, undefined, []],
+    ["pull_request", false, undefined, linux],
+    ["push", undefined, "true", ["reuse"]],
+    ["push", undefined, "false", ["reuse", ...linux]],
+    ["push", undefined, undefined, ["reuse", ...linux]],
+    ["workflow_dispatch", undefined, undefined, ["verify"]],
+  ]) {
+    const jobs = ["reuse", ...linux].filter(name => evaluateCondition(jobCondition(name), event, draft, undefined, verified));
+    assert.deepEqual(jobs, expectedJobs, event);
+    assert.equal(evaluateCondition(platform, event), event === "workflow_dispatch" ? "macos-latest" : "ubuntu-latest");
   }
 });
 
@@ -136,11 +153,6 @@ test("verification prepares the pinned sibling Runtime before testing Channels",
   assert.doesNotMatch(verify, /continue-on-error:/);
 });
 
-test("verification lets Linux and macOS report independent results", () => {
-  const verify = ciJob("verify");
-  assert.match(verify, /strategy:\n      fail-fast: false\n      matrix:\n        os: \[ubuntu-latest, macos-latest\]/);
-});
-
 test("web type and unit checks run on Linux only during full verification", () => {
   for (const command of ["web:check", "web:test"]) {
     const condition = ciJob("verify").match(new RegExp(`- run: pnpm ${command}\\n        if: \\$\\{\\{ (.+) \\}\\}`))?.[1];
@@ -153,7 +165,7 @@ test("web type and unit checks run on Linux only during full verification", () =
 });
 
 test("browser aggregation remains fail-closed for full verification", () => {
-  assert.match(jobCondition("browser"), /^always\(\) &&/);
+  assert.match(jobCondition("browser"), /^always\(\) && needs\.browser-shards\.result != 'skipped'$/);
   assert.match(ciJob("browser"), /needs: browser-shards/);
   assert.match(ciJob("browser"), /SHARDS_RESULT: \$\{\{ needs\.browser-shards\.result \}\}/);
   assert.match(ciJob("browser"), /run: test "\$SHARDS_RESULT" = success/);
@@ -172,7 +184,7 @@ test("browser image matches locked Playwright and avoids OS/browser installation
 });
 
 
-test("managed adapters have an explicit required sandboxed integration path outside root shards", () => {
+test("manual macOS runs retain sandboxed managed adapter coverage outside root shards", () => {
   const verify = ciJob("verify");
   assert.match(verify, /name: Provision sandboxed managed adapters\n        if: \$\{\{ matrix.os == 'macos-latest' \}\}/);
   assert.match(verify, /command -v tmux/);
@@ -187,4 +199,47 @@ test("managed adapters have an explicit required sandboxed integration path outs
   const config = readFileSync(new URL("../packages/web/playwright.config.ts", import.meta.url), "utf8");
   assert.match(config, /managedFixture = process.env.MINU_TEST_MANAGED_SURFACES === "1"/);
   assert.match(config, /managedFixture \? \[\] : \["\*\*\/managed-work-surfaces.spec.ts"\]/);
+});
+
+test("main reuses a passing same-repository PR only for its tested merge tree", () => {
+  const repository = expected.repository;
+  const repo = { full_name: repository };
+  const [commit, before, head, tree, tested] = "abcde".split("").map(c => c.repeat(40));
+  const input = { repository, commit, before, tree, parents: [before, head] };
+  const pull = { number: 204, merged_at: "2026-12-26T16:22:45Z", merge_commit_sha: commit,
+    base: { ref: "main", repo }, head: { sha: head, repo } };
+  const prRun = run({ head_sha: head, event: "pull_request", head_branch: "feature",
+    display_title: `PR #204 · ${tested} · Feature` });
+  const merge = { sha: tested, tree: { sha: tree }, parents: [{ sha: before }, { sha: head }] };
+  const jobs = ["verify (ubuntu-latest)", "browser", "browser-shards (1)", "browser-shards (2)",
+    "browser-shards (3)", "release-package"].map(name => ({ name, conclusion: "success" }));
+  function check({ push = {}, prs = [pull], runs = [prRun], checkout = merge, results = jobs } = {}) {
+    const responses = {
+      [`commits/${commit}/pulls`]: prs,
+      [`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=1`]: { workflow_runs: runs },
+      [`git/commits/${tested}`]: checkout,
+      "actions/runs/10/jobs": { jobs: results },
+    };
+    return verifiedPR({ ...input, ...push }, path => responses[path]);
+  }
+  assert.equal(check(), 10);
+  for (const [description, options] of Object.entries({
+    direct: { push: { parents: [before] } },
+    batch: { push: { before: head } },
+    unassociated: { prs: [] },
+    differentMerge: { prs: [{ ...pull, merge_commit_sha: tested }] },
+    fork: { prs: [{ ...pull, head: { sha: head, repo: { full_name: "fork/channels" } } }] },
+    missing: { runs: [] },
+    wrongPR: { runs: [{ ...prRun, display_title: `PR #205 · ${tested} · Feature` }] },
+    oldWorkflow: { runs: [{ ...prRun, display_title: "Feature" }] },
+    stale: { runs: [{ ...prRun, head_sha: before }] },
+    manual: { runs: [{ ...prRun, event: "workflow_dispatch" }] },
+    cancelled: { runs: [{ ...prRun, conclusion: "cancelled" }, prRun] },
+    pending: { runs: [{ ...prRun, status: "in_progress" }] },
+    changed: { checkout: { ...merge, tree: { sha: head } } },
+    otherBase: { checkout: { ...merge, parents: [{ sha: head }, { sha: head }] } },
+    draft: { results: jobs.map(job => ({ ...job, conclusion: "skipped" })) },
+    incomplete: { results: jobs.slice(0, -1) },
+    failedShard: { results: jobs.map((job, i) => i === 2 ? { ...job, conclusion: "failure" } : job) },
+  })) assert.equal(check(options), undefined, description);
 });
