@@ -18,7 +18,11 @@ pnpm release:tag:dry-run
 
 This is a lightweight metadata/source check, not a test or packaging run. It refuses a dirty tree, duplicate tag, missing license, missing changelog entry, invalid Runtime source pin, or source that differs from freshly fetched `origin/main`. It does not query GitHub CI locally or require a GitHub CLI login. A successful dry run does not claim tests passed or authorize publication.
 
-Full type, backend, web, browser and pinned Runtime verification remains in required ready-for-review PR/post-merge CI. Draft PRs skip all CI runner jobs; marking a PR ready triggers full verification. Do not repeat `release:check` locally just to tag an already CI-verified commit; it remains available for diagnosing packaging or integration problems when needed.
+Draft PRs skip CI runners. Ready PRs run type, backend, web, browser, pinned Runtime and package checks on Linux. Run `gh workflow run ci.yml --ref <branch>` for macOS backend and managed terminal and browser integration checks. A manual run cannot authorize a release.
+
+On a push to `main`, **Check PR results** looks for a merged PR from this repository and the latest CI run for its head. The PR run title records the temporary merge commit that Actions checked out. Its tree and both parents must match the final merge, and Linux verification, all three browser shards, the browser summary and packaging must have passed. The job summary links to the reused run. Direct pushes, squash merges, changed trees, missing results and API errors all trigger full Linux verification.
+
+Wait for the resulting `main` run to pass. Do not repeat `release:check` locally just to tag a verified commit. It remains available for diagnosing packaging or integration problems.
 
 `release:pack` recreates the ignored `release/artifacts/` directory. Archive accepted artifacts and their evidence before running validation.
 
@@ -30,7 +34,7 @@ pnpm release:tag:push
 
 The command creates and pushes the annotated tag after the metadata/source checks above. GitHub Actions verifies that the tag matches `package.json` and requires the latest main push run of `.github/workflows/ci.yml` for the **exact tagged commit** to have completed successfully in this repository. Missing, pending, failed, cancelled, wrong-commit, pull-request, fork or other-workflow results do not authorize a release. Wait for or fix CI before rerunning a blocked release workflow; never substitute another commit's green result.
 
-The workflow uses its own Actions token with `actions: read`; no new local credentials or GitHub CLI requirement is added. After that gate, it builds from the tag and pinned Runtime, runs the package/privacy/checksum and installed-package smoke path, and uploads the `.tgz` plus `SHA256SUMS` to a draft. It reuses the exact-commit CI source-test result rather than rerunning Runtime/Channels source suites. Required PR/post-merge coverage is unchanged.
+The workflow uses its own Actions token with `actions: read`. After that gate, it builds from the tag and pinned Runtime, runs the package, privacy, checksum and installed-package smoke checks, and uploads the `.tgz` and `SHA256SUMS` to a draft. The release workflow builds a fresh package even when main CI reuses PR results.
 
 If you create the tag without `--push`, publish it later with:
 
