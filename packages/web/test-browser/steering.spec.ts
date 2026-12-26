@@ -273,15 +273,15 @@ test("keeps pending thread edits and unavailable steering in the thread pane", a
   const threadData = await threadResponse.json();
   const threadId = threadData.thread?.id ?? threadData.conversation?.id;
   expect(threadId).toBeTruthy();
-  // Open a thread tab where Escape would otherwise dismiss the view.
-  await page.goto(`/app/workspaces/${data.workspaceId}/conversations/${data.conversationId}?threadId=${threadId}`);
-  const reply = page.getByRole("combobox", { name: "Thread reply", exact: true });
-  // Escape in a thread's inline editor ends the edit without closing the thread pane.
+  // Seed the edit target before navigation so it is part of the initial thread snapshot.
   const threadQueued = await request.post(`${api}/conversations/${threadId}/messages`, {
     data: { participantId: data.authorId, to: [data.agentId], body: "Queued thread reply" },
   });
   expect(threadQueued.ok()).toBe(true);
   const threadSequence = (await threadQueued.json()).message.sequence as number;
+  // Escape in a thread's inline editor ends the edit without closing the thread pane.
+  await page.goto(`/app/workspaces/${data.workspaceId}/conversations/${data.conversationId}?threadId=${threadId}`);
+  const reply = page.getByRole("combobox", { name: "Thread reply", exact: true });
   const threadPane = page.getByRole("region", { name: "Thread", exact: true });
   const threadRow = threadPane.locator(`article[data-message-sequence="${threadSequence}"]`);
   await expect(threadRow.getByText("Queued", { exact: true })).toBeVisible();

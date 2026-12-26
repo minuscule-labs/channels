@@ -13,6 +13,9 @@ async function launchAuthenticated(page: Page, request: APIRequestContext, desti
 test.use({ extraHTTPHeaders: {} });
 
 test("real terminal serves an isolated preview, survives detach, and explicitly stops", async ({ page, request, context }, testInfo) => {
+  // One session exercises two real PTYs, two previews and server shutdown.
+  // Allow for slower CI workers without relaxing the individual assertions.
+  test.setTimeout(60_000);
   const workspaces = (await (await request.get(`${conversationsBase}/workspaces`, { headers: { authorization: "Bearer browser-fixture-service-token" } })).json() as { workspaces: Array<{ id: string }> }).workspaces;
   const workspaceId = workspaces[0]!.id;
   const conversation = (await (await request.get(`${conversationsBase}/workspaces/${workspaceId}/conversations`, { headers: { authorization: "Bearer browser-fixture-service-token" } })).json() as { conversations: Array<{ id: string; name: string }> }).conversations.find(item => item.name === "browser-collaboration")!;
