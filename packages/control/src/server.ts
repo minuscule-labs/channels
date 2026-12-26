@@ -72,6 +72,7 @@ import { AGENT_MESSAGES_PATH, AGENT_MESSAGE_SEARCH_PATH, type AgentMessageReads 
 import { handleAgentMessagesHttp } from "./agent-messages-http.ts";
 import { AGENT_INSPECTION_PATH, handleAgentInspectionHttp } from "./agent-inspection-http.ts";
 import type { AgentStatusInspection } from "./agent-inspection-status.ts";
+import type { RoutineService } from "./routines.ts";
 import type { AgentCredentialService } from "./agent-credentials.ts";
 import type { LocalAgentSessionInspections } from "./agent-session-inspection.ts";
 import type { LocalDeliveryReads } from "./delivery-reads.ts";
@@ -1216,6 +1217,23 @@ export class LocalControlService {
     return this.presentAgent(conversation, identityId, participant.status, records);
   }
 
+  /** Check pending Relay work and Stop again after the runtime probe. No UI capability probes during a send. */
+  async routineAgentStatus(conversation: ConversationMetadata, identityId: string) {
+    const { lifecycle, bindings } = this.options;
+    await lifecycle?.refreshConversationWorkSnapshot?.(conversation.id);
+    const records = await bindings.listConversationBindings(conversation.id);
+    const participant = conversation.participants.find(p => p.id === identityId);
+    const agent = await this.presentAgentStatus(conversation, identityId, participant?.status, records, this.readRuntimeStatus.bind(this));
+    if (agent.state === "idle" || agent.state === "sleeping") {
+      const work = lifecycle?.agentWorkSnapshot?.(conversation.id, identityId);
+      if (!work || work.stopRequested || !work.queuedTurnsExact || !lifecycle?.isAttached?.(conversation.id, identityId)) {
+        return { state: "uncertain" as const };
+      }
+      if (work.activeTurns || work.queuedTurns) return { state: "running" as const };
+    }
+    return agent;
+  }
+
   async listConversationAgents(conversationId: string): Promise<LocalConversationAgentsResponse> {
     const [conversation, records] = await Promise.all([
       this.options.conversations.getConversation(conversationId),
@@ -1655,6 +1673,7 @@ export interface LocalControlHttpServerOptions {
   /** Required by the real daemon; optional for isolated read-only fixtures. */
   browserSessions?: LocalControlBrowserSessions;
   selectLocalFolder?: () => Promise<string | undefined>;
+  routines?: RoutineService;
   agentCredentials?: AgentCredentialService;
   agentInspection?: AgentStatusInspection;
   agentMessages?: AgentMessageReads;
@@ -1798,6 +1817,7 @@ export async function createLocalControlHttpServer(
       || (publicationMatch !== null && options.service.authoredSkillPublicationEnabled)
       || /^\/local\/conversations\/[^/]+\/messages$/.test(requestPath)
       || requestPath === "/local/folders/select"
+      || /^\/local\/workspaces\/[^/]+\/routines$/.test(requestPath)
       || requestPath === "/local/workspaces"
       || requestPath === "/local/account/library"
       || requestPath === "/local/workspace-compositions"
@@ -1874,6 +1894,42 @@ export async function createLocalControlHttpServer(
       if (path === "/local/capabilities" && request.method === "GET") {
         const capabilities = options.service.capabilities();
         json(response, 200, agentApi ? { ...capabilities, agentApi } : capabilities, origin);
+        return;
+      }
+      const routineMatch = path.match(/^\/local\/workspaces\/([^/]+)\/routines(?:\/([a-f0-9-]{36}))?(\/runs)?$/);
+      if (routineMatch) {
+        if (!options.routines) { json(response, 404, { error: "Routines unavailable" }, origin); return; }
+        if (!browserSession || request.headers.authorization) {
+          json(response, 401, { error: "Local browser session required" }, origin); return;
+        }
+        if (url.search) throw new LocalConfigurationRequestError("Invalid routine query", 400, "invalid");
+        const [, workspaceId, id, runs] = routineMatch;
+        const actor = browserSession.identityId;
+        const requireSession = () => {
+          const fresh = options.browserSessions?.authenticate(request.headers.cookie);
+          if (!fresh || fresh.scope !== browserSession.scope || fresh.identityId !== actor) {
+            throw new LocalConfigurationRequestError("Local browser session required", 401, "forbidden");
+          }
+        };
+        let result: unknown;
+        if (request.method === "GET" && runs) {
+          result = await options.routines.history(workspaceId, actor, id);
+        } else if (request.method === "GET" && !id) {
+          result = await options.routines.list(workspaceId, actor);
+        } else if (request.method === "POST" && !id && !runs) {
+          const body = await readJson(request);
+          requireSession();
+          result = await options.routines.create(workspaceId, actor, body);
+        } else if (request.method === "PATCH" && id && !runs) {
+          const body = await readJson(request);
+          requireSession();
+          result = await options.routines.change(workspaceId, actor, id, body, requireSession);
+        } else {
+          json(response, 405, { error: "Method not allowed" }, origin); return;
+        }
+        await options.routines.authorize(workspaceId, actor);
+        requireSession();
+        json(response, request.method === "POST" ? 201 : result === undefined ? 204 : 200, result, origin);
         return;
       }
       const workspaceActivityMatch = path.match(/^\/local\/workspaces\/([^/]+)\/activity$/);

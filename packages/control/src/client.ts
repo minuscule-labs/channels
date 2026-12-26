@@ -8,6 +8,7 @@ import type {
   CreateMessageInput,
 } from "@minu/channels-core/types";
 import type {
+  CreateRoutineInput, LocalRoutine, RoutineChange, RoutineRun,
   WorkspaceCompositionPlan, WorkspaceCompositionRequest, WorkspaceComposition, WorkspaceCompositionSummary,
   CreateWorkspaceAgentFromAccountTemplateInput,
   CreateWorkspaceAgentFromAccountTemplateResult,
@@ -609,6 +610,25 @@ export class LocalControlClient {
     const result = await this.request<{ credential: LocalAgentCredentialSummary }>(`${this.agentCredentialPath(workspaceId, credentialId)}/revoke`,
       { method: "POST", body: JSON.stringify({ expectedRevision }) });
     return result.credential;
+  }
+
+  listRoutines(workspaceId: string): Promise<LocalRoutine[]> {
+    return this.get(`/local/workspaces/${encodeURIComponent(workspaceId)}/routines`);
+  }
+
+  routineHistory(workspaceId: string, id?: string): Promise<RoutineRun[]> {
+    const routine = id === undefined ? "" : `/${encodeURIComponent(id)}`;
+    return this.get(`/local/workspaces/${encodeURIComponent(workspaceId)}/routines${routine}/runs`);
+  }
+
+  createRoutine(workspaceId: string, input: CreateRoutineInput): Promise<LocalRoutine> {
+    return this.request(`/local/workspaces/${encodeURIComponent(workspaceId)}/routines`,
+      { method: "POST", body: JSON.stringify(input) });
+  }
+
+  changeRoutine(workspaceId: string, id: string, input: RoutineChange): Promise<Pick<RoutineRun, "outcome"> | void> {
+    return this.request(`/local/workspaces/${encodeURIComponent(workspaceId)}/routines/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify(input) });
   }
 
   private agentCredentialPath(workspaceId: string, credentialId?: string): string {

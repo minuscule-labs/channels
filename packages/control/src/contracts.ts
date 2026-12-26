@@ -740,3 +740,45 @@ export interface LocalConversationSessionMarkers {
   nextCursor?: string;
   coverage: { explicitActions: true; automaticTransitions: false; compaction: false; retentionLimit: number };
 }
+
+export interface RoutineSchedule {
+  firstDueAtMs: number;
+  rrule: string;
+  tzid: string;
+}
+
+export interface RoutineDefinition extends RoutineSchedule {
+  name: string;
+  kind: "prompt" | "playbook" | "workflow";
+  instructions: string;
+}
+
+export interface CreateRoutineInput extends RoutineDefinition {
+  requestId: string;
+  conversationId: string;
+  agentIdentityId: string;
+  paused: boolean;
+}
+
+export interface LocalRoutine extends CreateRoutineInput {
+  id: string;
+  revision: number;
+  nextDueAtMs: number;
+}
+
+export type RoutineChange = { expectedRevision: number } & (
+  | { action: "edit"; definition: RoutineDefinition }
+  | { action: "run_now"; requestId: string }
+  | { action: "turn_on" | "turn_off" | "delete" }
+);
+
+export interface RoutineRun {
+  id: number;
+  routineId: string;
+  revision: number;
+  dueAtMs: number | null;
+  observedAtMs: number;
+  skippedCount: number;
+  outcome: "dry_run" | "access_revoked" | "conversation_inactive" | "sent" | "delivery_unknown"
+    | "agent_busy" | "agent_unavailable" | "agent_muted" | "canceled" | "failed";
+}

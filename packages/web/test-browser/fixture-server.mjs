@@ -21,6 +21,7 @@ import { ConversationService } from "../../core/dist/src/conversation-service.js
 import { ConversationClient } from "../../core/dist/src/client.js";
 import { InMemoryRelayBindingStore } from "../../relay/dist/src/binding-store.js";
 import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "../../relay-storage-drizzle/dist/src/storage.js";
+import { RoutineService } from "../../control/dist/src/routines.js";
 import { AgentCredentialService } from "../../control/dist/src/agent-credentials.js";
 import { AgentInspectionAuthorization } from "../../control/dist/src/agent-inspection-authorization.js";
 import { AgentStatusInspection } from "../../control/dist/src/agent-inspection-status.js";
@@ -338,6 +339,8 @@ const localControl = await createLocalControlHttpServer({
     if (identityId !== human.id || !metadata.participants.some(participant => participant.id === human.id && participant.status === "active")) throw new Error("Forbidden");
     return { workspaceId: metadata.workspaceId, conversationId, cwd: process.cwd() };
   },
+  routines: new RoutineService({ client: conversationClient, store: credentialStore.routines,
+    agentStatus: controlService.routineAgentStatus.bind(controlService), createMessage: service.createMessage.bind(service) }),
   agentCredentials,
   agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: conversationClient,
     async canCreateTarget(principalIdentityId, target) {

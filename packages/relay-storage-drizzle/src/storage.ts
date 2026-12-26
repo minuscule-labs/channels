@@ -48,6 +48,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "./schema.ts";
 import { AccountPrincipalStorage } from "./account-principals.ts";
+import { RoutineStorage } from "./routines.ts";
 import { AgentCredentialStorage } from "./agent-credentials.ts";
 
 export interface DrizzleLibSqlRelayStorageOptions {
@@ -355,6 +356,7 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
       if (documents.length) await tx.delete(schema.authoredDocumentRevisions)
         .where(inArray(schema.authoredDocumentRevisions.documentId, documents.map(r => r.id)));
       await tx.delete(schema.authoredDocuments).where(inArray(schema.authoredDocuments.conversationId, conversationIds));
+      await tx.delete(schema.routines).where(inArray(schema.routines.conversationId, conversationIds));
       await tx.delete(schema.conversationCreationSetups).where(inArray(schema.conversationCreationSetups.conversationId, conversationIds));
       await tx.delete(schema.conversationSettings).where(inArray(schema.conversationSettings.conversationId, conversationIds));
       await tx.delete(schema.conversationWorkingFolders).where(inArray(schema.conversationWorkingFolders.conversationId, conversationIds));
@@ -386,6 +388,7 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
   readonly sharedExecution: SharedExecutionStorage;
   readonly teamAuth: TeamAuthStorage;
   readonly accountPrincipals: AccountPrincipalStorage;
+  readonly routines: RoutineStorage;
   readonly agentCredentials: AgentCredentialStorage;
 
   private constructor(
@@ -395,6 +398,7 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     this.sharedExecution = new SharedExecutionStorage(database);
     this.teamAuth = new TeamAuthStorage(database);
     this.accountPrincipals = new AccountPrincipalStorage(database);
+    this.routines = new RoutineStorage(database);
     this.agentCredentials = new AgentCredentialStorage(database);
   }
 
