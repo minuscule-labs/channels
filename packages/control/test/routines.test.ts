@@ -207,8 +207,13 @@ test("local daemon checks overdue routines on startup without a browser or Runti
     const reader = await f.open();
     const history = () => reader.service.history(f.ws, f.owner, routine.id);
     const deadline = Date.now() + 3_000;
-    while (!(await history()).length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 15));
-    assert.deepEqual((await history()).map(run => [run.dueAtMs, run.skippedCount, run.outcome]), [
+    // The daemon records a claim before checking agent availability.
+    let runs = await history();
+    while ((!runs.length || runs[0].outcome === "delivery_unknown") && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 15));
+      runs = await history();
+    }
+    assert.deepEqual(runs.map(run => [run.dueAtMs, run.skippedCount, run.outcome]), [
       [first + 30 * minute, 2, "agent_unavailable"],
     ]);
     assert.deepEqual(await f.client.listMessages(f.conversation.id), []);
