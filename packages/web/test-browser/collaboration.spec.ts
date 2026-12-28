@@ -302,6 +302,58 @@ test("sends idempotently, refreshes rosters, and catches up after reconnect", as
   expect(new Set(messageAuthors)).toEqual(new Set([human.identityId]));
 });
 
+test("signing in again after an unconfirmed authentication failure retains the draft and exact send key", async ({ page, request }) => {
+  const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json();
+  const workspaceId = workspaces[0].id;
+  const { members } = await (await request.get(`${conversationsBase}/workspaces/${workspaceId}/members`)).json();
+  const human = members.find((member: { mentionHandle: string }) => member.mentionHandle === "david");
+  const agent = members.find((member: { mentionHandle: string }) => member.mentionHandle === "builder");
+  const created = await request.post(`${conversationsBase}/conversations`, { data: {
+    workspaceId, name: "browser-session-expiry", participantIds: [human.identityId, agent.identityId], actorIdentityId: human.identityId,
+  } });
+  expect(created.ok()).toBe(true);
+  const { conversation } = await created.json();
+  const destination = `/app/workspaces/${workspaceId}/conversations/${conversation.id}`;
+  const body = "@builder Browser session expiry original question.";
+  const keys: string[] = [], actions: string[] = [];
+  page.on("request", outgoing => {
+    if (outgoing.method() !== "POST") return;
+    if (outgoing.url().endsWith(`/conversations/${conversation.id}/messages`)) keys.push(outgoing.headers()["idempotency-key"]!);
+    if (outgoing.url().endsWith("/agent-actions")) actions.push(outgoing.postDataJSON().action);
+  });
+  await launchAuthenticated(page, request, destination);
+  const composer = page.getByRole("combobox", { name: "Conversation message" });
+  await expect(composer).toBeEnabled();
+  await page.route(`**/local/conversations/${conversation.id}/messages`, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch({ url: `${controlBase}/local/conversations/${conversation.id}/messages` });
+    expect(response.status()).toBe(201);
+    // Model a committed send whose response arrives after authentication is lost.
+    // Real server-side expiry before/after persistence is covered by the HTTP tests.
+    await page.context().clearCookies();
+    await route.fulfill({ status: 401, json: { error: "Local browser session required" } });
+  }, { times: 1 });
+  await composer.fill(body);
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Your draft was preserved");
+  await expect(composer).toHaveValue(body);
+  expect(keys).toHaveLength(1); expect(keys[0]).toBeTruthy();
+  const saved = (await (await request.get(`${conversationsBase}/conversations/${conversation.id}/messages`)).json()).messages
+    .filter((message: { body: string }) => message.body === body);
+  expect(saved).toHaveLength(1);
+
+  await launchAuthenticated(page, request, destination);
+  await expect(composer).toHaveValue(body);
+  expect(keys).toHaveLength(1); // Restoring authentication never automatically replays a mutation.
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(composer).toHaveValue("");
+  expect(keys).toEqual([keys[0], keys[0]]);
+  const observed = (await (await request.get(`${conversationsBase}/conversations/${conversation.id}/messages`)).json()).messages
+    .filter((message: { body: string }) => message.body === body);
+  expect(observed).toHaveLength(1); expect(observed[0].id).toBe(saved[0].id);
+  expect(actions).toEqual([]);
+});
+
 test("keeps Workspace navigation responsive with more Conversations than the browser connection limit", async ({ page, request }) => {
   const { workspaces } = await (await request.get(`${conversationsBase}/workspaces`)).json() as {
     workspaces: Array<{ id: string; name: string }>;

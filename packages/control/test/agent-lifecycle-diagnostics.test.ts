@@ -488,6 +488,66 @@ async function queuedFixture(options: { leaseMs?: number; now?: () => Date; idle
   return { ...f, runtime: f.runtime as ObservedFakeRuntime & LocalManagedRuntimePort, host, binding, send, async close() { await host.close(); await f.close(); } };
 }
 
+for (const expiry of ["before admission", "after persistence"] as const) {
+  test(`browser auth expiry ${expiry} preserves the same queued request and Runtime session`, async () => {
+    const f = await queuedFixture();
+    exactQueuedTurns(f);
+    f.runtime.resumeFailure = true;
+    await f.runtime.suspend(f.binding.runtimeSessionId, f.binding.runtimeOwnerId!);
+    let clock = Date.now();
+    const sessions = new LocalControlBrowserSessions({ browserUrl: "http://127.0.0.1:5174/", currentHumanIdentityId: f.owner.id,
+      sessionKey: Buffer.alloc(32, 7), sessionTtlMs: 1_000, now: () => new Date(clock) });
+    const service = new LocalControlService({ conversations: f.client, bindings: f.store, runtimes: { fake: f.runtime }, lifecycle: f.host,
+      configuration: new LocalAgentHostConfiguration({ client: f.client, store: f.store }) });
+    const save = service.postConversationMessage.bind(service);
+    let expireAfterSave = expiry === "after persistence";
+    service.postConversationMessage = async (...args) => {
+      const message = await save(...args);
+      if (expireAfterSave) { expireAfterSave = false; clock += 2_000; }
+      return message;
+    };
+    const server = await createLocalControlHttpServer({ service, port: 0, browserSessions: sessions, allowedOrigins: [sessions.browserOrigin] });
+    const signIn = async () => {
+      const response = await fetch(sessions.issueLaunchUrl(server.endpoint), { redirect: "manual" });
+      assert.equal(response.status, 303);
+      return response.headers.get("set-cookie")!.split(";", 1)[0]!;
+    };
+    const send = (cookie: string) => fetch(`${server.endpoint}/local/conversations/${f.conversation.id}/messages`, {
+      method: "POST", headers: { cookie, origin: sessions.browserOrigin, "content-type": "application/json", "idempotency-key": "auth-expiry-original-request" },
+      body: JSON.stringify({ participantId: f.owner.id, to: [f.agent.id], body: "Original authentication expiry question" }),
+    });
+    try {
+      await f.host.restore();
+      const cookie = await signIn(), originalScope = sessions.authenticate(cookie)!.scope;
+      if (expiry === "before admission") clock += 2_000;
+      const failed = await send(cookie);
+      assert.equal(failed.status, 401);
+      assert.deepEqual(await failed.json(), { error: "Local browser session required" });
+      const saved = (await f.client.listMessages(f.conversation.id)).filter(message => message.body === "Original authentication expiry question");
+      assert.equal(saved.length, expiry === "after persistence" ? 1 : 0);
+      assert.equal(await f.store.getCursor(f.conversation.id, f.agent.id), 0);
+      assert.deepEqual(f.runtime.sentInputs, []);
+      assert.equal(sessions.authenticate(cookie), undefined, "expired credentials never regain authority");
+
+      const renewed = await signIn();
+      assert.notEqual(sessions.authenticate(renewed)!.scope, originalScope);
+      f.runtime.resumeFailure = false;
+      const retried = await send(renewed);
+      assert.equal(retried.status, 201);
+      const { message } = await retried.json();
+      if (saved.length) assert.equal(message.id, saved[0]!.id, "a 401 after commit is not proof the send failed");
+      await until(async () => await f.store.getCursor(f.conversation.id, f.agent.id) >= message.sequence);
+      assert.equal((await f.client.listMessages(f.conversation.id)).filter(item => item.body === "Original authentication expiry question").length, 1);
+      assert.equal(f.runtime.sentInputs.length, 1);
+      const current = (await f.store.getBinding(f.binding.id))!;
+      assert.equal(current.runtimeSessionId, f.binding.runtimeSessionId); assert.equal(current.runtimeOwnerId, f.binding.runtimeOwnerId);
+      assert.equal(current.generation, f.binding.generation);
+      assert.equal(f.runtime.starts, 1); assert.equal(f.runtime.interrupts, 0);
+      assert.deepEqual(f.runtime.forceStops, []); assert.deepEqual(f.runtime.destructions, []);
+    } finally { await server.close(); await f.close(); }
+  });
+}
+
 function exactQueuedTurns(f: Awaited<ReturnType<typeof queuedFixture>>) {
   const turns = new Map<string, { id: string; input: string; status: "completed"; response: { role: "assistant"; content: string } }>();
   Object.assign(f.runtime, {
