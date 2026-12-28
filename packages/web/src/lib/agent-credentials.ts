@@ -65,6 +65,9 @@ export function scopeGrants(scope: AgentCredentialScopeInput): AgentCredentialGr
 export function capabilityLabel(credential: Pick<LocalAgentCredentialSummary, "capabilities">): string {
   return [credential.capabilities.includes("conversation.inspect") ? "Inspect status" : undefined,
     credential.capabilities.includes("conversation.read") ? "Read messages" : undefined,
+    credential.capabilities.includes("routine.read") ? "Read routines" : undefined,
+    credential.capabilities.includes("routine.create") ? "Create routines" : undefined,
+    credential.capabilities.includes("routine.manage") ? "Manage routines" : undefined,
     credential.capabilities.includes("conversation.thread.create") ? "Create threads" : undefined,
     credential.capabilities.includes("terminal.control") ? "Control terminals" : undefined,
     credential.capabilities.includes("browser.control") ? "Control browser" : undefined].filter(Boolean).join(" + ") || "Access off";
@@ -92,13 +95,16 @@ export interface AccessDraft {
   inspect: boolean;
   read: boolean;
   createThreads: boolean;
+  readRoutines?: boolean;
+  createRoutines?: boolean;
+  manageRoutines?: boolean;
   terminalControl?: boolean;
   browserControl?: boolean;
   expiry: ExpiryChoice;
 }
 
 export function newDraft(): AccessDraft {
-  return { name: "", externalAgentName: "", mode: "generic", grants: [], inspect: true, read: false, createThreads: false, terminalControl: false, browserControl: false, expiry: { kind: "days", days: DEFAULT_EXPIRY_DAYS } };
+  return { name: "", externalAgentName: "", mode: "generic", grants: [], inspect: true, read: false, createThreads: false, readRoutines: false, createRoutines: false, manageRoutines: false, terminalControl: false, browserControl: false, expiry: { kind: "days", days: DEFAULT_EXPIRY_DAYS } };
 }
 
 export function draftFromCredential(credential: LocalAgentCredentialSummary): AccessDraft {
@@ -109,6 +115,9 @@ export function draftFromCredential(credential: LocalAgentCredentialSummary): Ac
     grants: scopeGrants(credential.scope).map(grant => ({ ...grant })),
     inspect: credential.capabilities.includes("conversation.inspect"),
     read: credential.capabilities.includes("conversation.read"),
+    readRoutines: credential.capabilities.includes("routine.read"),
+    createRoutines: credential.capabilities.includes("routine.create"),
+    manageRoutines: credential.capabilities.includes("routine.manage"),
     createThreads: credential.capabilities.includes("conversation.thread.create"),
     terminalControl: credential.capabilities.includes("terminal.control"),
     browserControl: credential.capabilities.includes("browser.control"),
@@ -194,7 +203,8 @@ export function buildCreateInput(draft: AccessDraft, requestId: string, now: num
 }
 
 function draftCapabilities(draft: AccessDraft): CreateLocalAgentCredentialInput["capabilities"] {
-  return [...(draft.inspect ? ["conversation.inspect" as const] : []), ...(draft.read ? ["conversation.read" as const] : []), ...(draft.createThreads ? ["conversation.thread.create" as const] : []), ...(draft.terminalControl ? ["terminal.control" as const] : []), ...(draft.browserControl ? ["browser.control" as const] : [])];
+  return [...(draft.inspect ? ["conversation.inspect" as const] : []), ...(draft.read ? ["conversation.read" as const] : []), ...(draft.createThreads ? ["conversation.thread.create" as const] : []), ...(draft.readRoutines ? ["routine.read" as const] : []), ...(draft.createRoutines ? ["routine.create" as const] : []), ...(draft.manageRoutines ? ["routine.manage" as const] : []),
+    ...(draft.terminalControl ? ["terminal.control" as const] : []), ...(draft.browserControl ? ["browser.control" as const] : [])];
 }
 
 function sameGrants(a: AgentCredentialGrant[], b: AgentCredentialGrant[]): boolean {
@@ -226,6 +236,9 @@ export function rebaseDraft(draft: AccessDraft, opened: LocalAgentCredentialSumm
     externalAgentName: draft.externalAgentName !== base.externalAgentName ? draft.externalAgentName : latest.externalAgentName,
     inspect: draft.inspect !== base.inspect ? draft.inspect : latest.inspect,
     read: draft.read !== base.read ? draft.read : latest.read,
+    readRoutines: !!draft.readRoutines !== !!base.readRoutines ? draft.readRoutines : latest.readRoutines,
+    createRoutines: !!draft.createRoutines !== !!base.createRoutines ? draft.createRoutines : latest.createRoutines,
+    manageRoutines: !!draft.manageRoutines !== !!base.manageRoutines ? draft.manageRoutines : latest.manageRoutines,
     createThreads: draft.createThreads !== base.createThreads ? draft.createThreads : latest.createThreads,
     terminalControl: !!draft.terminalControl !== !!base.terminalControl ? draft.terminalControl : latest.terminalControl,
     browserControl: !!draft.browserControl !== !!base.browserControl ? draft.browserControl : latest.browserControl,
@@ -269,6 +282,9 @@ export function buildUpdateInput(draft: AccessDraft, credential: LocalAgentCrede
   if (externalName !== undefined && externalName !== (credential.externalAgent?.displayName ?? "External agent")) input.externalAgentName = externalName;
   const inspect = credential.capabilities.includes("conversation.inspect");
   if (draft.inspect !== inspect || draft.read !== credential.capabilities.includes("conversation.read")
+    || !!draft.readRoutines !== credential.capabilities.includes("routine.read")
+    || !!draft.createRoutines !== credential.capabilities.includes("routine.create")
+    || !!draft.manageRoutines !== credential.capabilities.includes("routine.manage")
     || draft.createThreads !== credential.capabilities.includes("conversation.thread.create")
     || !!draft.terminalControl !== credential.capabilities.includes("terminal.control") || !!draft.browserControl !== credential.capabilities.includes("browser.control")) input.capabilities = draftCapabilities(draft);
   if (!sameScope(scope.scope!, credential.scope)) input.scope = scope.scope;

@@ -3,7 +3,8 @@ import type { LocalConversationSessionMarkers } from "./contracts.ts";
 import { handleSurfaceHttp, type WorkSurfaceHost } from "./browser-http.ts";
 import { createSurfaceSockets } from "./terminal-websocket.ts";
 import { AGENT_THREAD_CREATE_PATH, type AgentThreadCreates } from "./agent-threads.ts";
-import { handleAgentThreadHttp } from "./agent-threads-http.ts";
+import { routineOperation, type AgentRoutines } from "./agent-routines.ts";
+import { handleAgentOperationHttp } from "./agent-threads-http.ts";
 import type {
   ConversationMetadata,
   ConversationMessage,
@@ -1678,6 +1679,7 @@ export interface LocalControlHttpServerOptions {
   agentInspection?: AgentStatusInspection;
   agentMessages?: AgentMessageReads;
   agentThreads?: AgentThreadCreates;
+  agentRoutines?: AgentRoutines;
   workSurfaces?: WorkSurfaceHost;
   terminalSessions?: TerminalSessions;
   resolveTerminalDirectory?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
@@ -1778,8 +1780,8 @@ export async function createLocalControlHttpServer(
       return;
     }
     if (requestPath === "/api/agent" || requestPath.startsWith("/api/agent/")) {
-      if (requestPath === AGENT_THREAD_CREATE_PATH) {
-        void handleAgentThreadHttp(request, response, { threads: options.agentThreads, origin });
+      if (requestPath === AGENT_THREAD_CREATE_PATH || routineOperation(requestPath)) {
+        void handleAgentOperationHttp(request, response, { threads: options.agentThreads, routines: options.agentRoutines, origin });
       } else if (requestPath === AGENT_MESSAGES_PATH || requestPath === AGENT_MESSAGE_SEARCH_PATH) {
         void handleAgentMessagesHttp(request, response, { messages: options.agentMessages, origin });
       } else void handleAgentInspectionHttp(request, response, { inspection: options.agentInspection, origin });

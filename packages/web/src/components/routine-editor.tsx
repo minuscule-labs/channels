@@ -1,5 +1,5 @@
 import type { LocalRoutine, RoutineSchedule } from "@minu/channels-control/contracts";
-import { calendarStart, repeatPattern, routineSchedule, sameSchedule, wallTime, weekdays, workweek } from "@minu/channels-control/routine-calendar";
+import { calendarEnd, calendarStart, repeatPattern, routineSchedule, sameSchedule, wallTime, weekdays, workweek } from "@minu/channels-control/routine-calendar";
 import { createResourceId } from "@minu/channels-core/ids";
 import type { ConversationMetadata, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -44,7 +44,7 @@ export function scheduleLabel(routine: LocalRoutine) {
   return `${label} at ${start.slice(11)} ${routine.tzid}`;
 }
 
-function preview(start: string, rrule: string, zone: string, routine?: LocalRoutine) {
+function preview(start: string, end: string, rrule: string, zone: string, routine?: LocalRoutine) {
   try {
     const elapsed = repeatPattern(rrule).kind === "interval";
     const tzid = elapsed ? "UTC" : zone;
@@ -55,10 +55,16 @@ function preview(start: string, rrule: string, zone: string, routine?: LocalRout
     const schedule: RoutineSchedule = { firstDueAtMs, rrule, tzid };
     const calculator = routineSchedule(schedule);
     const now = Date.now();
+    const endZone = elapsed ? localZone : tzid;
+    const originalEnd = routine?.endsAtMs;
+    const endsAtMs = !end ? null : originalEnd != null && wallTime(originalEnd, endZone) === end
+      ? originalEnd : calendarEnd(end, endZone);
+    if (endsAtMs !== null && endsAtMs <= Math.max(firstDueAtMs, now)) return undefined;
     const next = calculator.next(now);
     const first = routine && sameSchedule(schedule, routine) ? Math.max(next, routine.nextDueAtMs) : next;
     const format = elapsed ? routineTime : new Intl.DateTimeFormat(undefined, { timeZone: tzid, dateStyle: "medium", timeStyle: "short" });
-    return { schedule, immediate: !routine && firstDueAtMs <= now, first, second: calculator.next(first), format };
+    const upcoming = [first, calculator.next(first)].filter(ms => endsAtMs === null || ms < endsAtMs);
+    return { schedule: { ...schedule, endsAtMs }, immediate: !routine && firstDueAtMs <= now, upcoming, format };
   } catch { return undefined; }
 }
 
@@ -70,7 +76,7 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
   const [requestId] = useState(() => crypto.randomUUID());
   const [draftId] = useState(() => createResourceId("conversation"));
   const [name, setName] = useState(routine?.name ?? "");
-  const [paused, setPaused] = useState(routine?.paused ?? false);
+  const [paused, setPaused] = useState(!!(routine?.paused || routine?.ended));
   // Preserve the type of drafts saved before the editor was simplified.
   const kind = routine?.kind ?? "prompt";
   const [instructions, setInstructions] = useState(routine?.instructions ?? "");
@@ -87,6 +93,7 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
   const calendar = routine && pattern?.kind !== "interval" ? routine : undefined;
   const [start, setStart] = useState(() => calendar ? wallTime(calendar.firstDueAtMs, calendar.tzid)
     : localInput(routine?.firstDueAtMs ?? Date.now() + 15 * 60_000));
+  const [end, setEnd] = useState(() => routine?.endsAtMs == null ? "" : wallTime(routine.endsAtMs, calendar?.tzid ?? localZone));
   const [repeat, setRepeat] = useState<keyof typeof repeats>(routine?.rrule === workweek ? "weekdays" : pattern?.kind ?? "interval");
   const [zone, setZone] = useState(calendar?.tzid ?? localZone);
   const [days, setDays] = useState(() => pattern?.kind === "weekly" ? pattern.days : []);
@@ -95,7 +102,7 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
   const rrule = repeat === "interval" ? `FREQ=MINUTELY;INTERVAL=${Number(minutes)}`
     : repeat === "weekly" ? `FREQ=WEEKLY;BYDAY=${weekdays.filter(day => days.includes(day)).join(",")}`
     : repeat === "weekdays" ? workweek : repeat === "monthly" ? "FREQ=MONTHLY" : "FREQ=DAILY";
-  const times = preview(start, rrule, zone, routine);
+  const times = preview(start, end, rrule, zone, routine);
   const valid = times && name.trim() && instructions.trim() && agents.some(agent => agent.id === agentIdentityId);
   const save = useMutation({
     mutationFn: async () => {
@@ -166,9 +173,11 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
                 placeholder={kind === "prompt" ? "Summarize yesterday’s discussion and flag open questions." : undefined}
                 onChange={e => setInstructions(e.target.value)} />
             </label>
-            <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="min-w-0">Starts<input className="settings-input mt-1" type="datetime-local" required value={start} onChange={e => setStart(e.target.value)} /></label>
-              <label>Repeat<select className="settings-input mt-1" value={repeat} onChange={e => {
+              <label className="min-w-0">Ends (optional)<input className="settings-input mt-1" type="datetime-local" value={end} onChange={e => setEnd(e.target.value)} /></label>
+            </div>
+            <label>Repeat<select className="settings-input mt-1" value={repeat} onChange={e => {
                 if (e.target.value === "weekly" && !days.length && start) {
                   const day = new Date(`${start.slice(0, 10)}T00:00Z`).getUTCDay();
                   setDays([weekdays[(day + 6) % 7]]);
@@ -176,8 +185,7 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
                 setRepeat(e.target.value as keyof typeof repeats);
               }}>
                 {Object.entries(repeats).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-              </select></label>
-            </div>
+            </select></label>
             {repeat === "weekly" && <fieldset className="flex flex-wrap gap-3">
               <legend className="sr-only">Repeat on</legend>
               {weekdays.map(day => <label className="flex items-center gap-1" key={day}>
@@ -193,8 +201,9 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
               <CalendarClock aria-hidden className="mt-0.5 size-4 shrink-0 text-[var(--accent)]" />
               {times ? <div>
                 <p className="font-medium">{paused ? "Schedule when on" : "Upcoming runs"} · {times.format.resolvedOptions().timeZone}</p>
-                <p className="text-[var(--muted)]">{!paused && times.immediate && "One catch-up run, then "}{times.format.format(times.first)} · {times.format.format(times.second)}</p>
-              </div> : <span>{repeat === "weekly" && !days.length ? "Select a day." : "Choose a valid schedule and start time."}</span>}
+                <p className="text-[var(--muted)]">{!paused && times.immediate && (times.upcoming.length ? "One catch-up run, then " : "One catch-up run")}
+                  {times.upcoming.map(ms => times.format.format(ms)).join(" · ") || ((paused || !times.immediate) && "No upcoming runs")}</p>
+              </div> : <span>{repeat === "weekly" && !days.length ? "Select a day." : "Choose a valid schedule and time range."}</span>}
               {!routine && <div className="ml-auto"><ScheduleSwitch on={!paused} toggle={() => setPaused(!paused)} /></div>}
             </div>
           </fieldset>}

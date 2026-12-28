@@ -11,7 +11,7 @@ import type { AgentCredentialIssue } from "../../src/agent-credentials.ts";
 import { createLocalControlDaemon } from "../../src/daemon.ts";
 
 /** Disposable real daemon/credential HTTP/SQLite fixture; never opens the installed product. */
-export async function createMcpInspectionFixture(options: { capabilities?: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create">; includeThreads?: boolean; persistentConversations?: boolean } = {}) {
+export async function createMcpInspectionFixture(options: { capabilities?: AgentCredentialIssue["credential"]["capabilities"]; includeThreads?: boolean; persistentConversations?: boolean; now?: () => Date } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "channels-local-mcp-"));
   let conversations: DrizzleLibSqlConversationStorage | undefined;
   let core: Awaited<ReturnType<typeof createConversationHttpServer>> | undefined;
@@ -34,7 +34,7 @@ export async function createMcpInspectionFixture(options: { capabilities?: Array
     const denied = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id], name: "Not granted" });
     const relayPath = join(directory, "relay.db");
     store = await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(relayPath) });
-    daemon = await createLocalControlDaemon({ currentHumanIdentityId: owner.id, conversationsEndpoint: core.endpoint,
+    daemon = await createLocalControlDaemon({ currentHumanIdentityId: owner.id, now: options.now, conversationsEndpoint: core.endpoint,
       conversationsServiceToken: core.serviceToken, relayDatabasePath: relayPath, webUrl: "http://127.0.0.1:5174", port: 0,
       runtimes: {}, recordAgentDiagnostics: false, autoResumeOfflineAgents: false });
     const bootstrap = await fetch(daemon.issueBrowserLaunchUrl(), { redirect: "manual" });

@@ -1,6 +1,7 @@
 import { BrowserSessions } from "./browser-sessions.ts";
 import { AgentWorkSurfaces } from "./agent-work-surfaces.ts";
 import { deleteConversationSessions, retryConversationDeletions } from "./conversation-deletion.ts";
+import { AgentRoutines, delegatedRoutineName } from "./agent-routines.ts";
 import { AgentThreadCreates } from "./agent-threads.ts";
 import type { ConversationService } from "@minu/channels-core";
 import { ConversationClient } from "@minu/channels-core/client";
@@ -186,6 +187,8 @@ export async function createLocalControlDaemon(
     const routines = new RoutineService({
       client: routineClient, store: store.routines, now: options.now,
       agentStatus: service.routineAgentStatus.bind(service),
+      delegatedName: async row => delegatedRoutineName(row, await store.agentCredentials.get(row.delegation!.credentialId),
+        options.now?.().getTime() ?? Date.now()),
       // The standalone control CLI only has HTTP access to Conversations.
       createMessage: options.createMessage ?? (async (id, input, idempotencyKey, admit) => {
         await admit?.();
@@ -223,6 +226,7 @@ export async function createLocalControlDaemon(
       resolveTerminalDirectory: (conversationId, identityId) => configuration.resolveConversationWorkingDirectory(conversationId, identityId),
       routines,
       agentCredentials,
+      agentRoutines: new AgentRoutines({ credentials: agentCredentials, conversations: routineClient, routines }),
       agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: client,
         async canCreateTarget(principalIdentityId, target) {
           // Explicit local owner/admin resource entitlement; active parent participation is also required.

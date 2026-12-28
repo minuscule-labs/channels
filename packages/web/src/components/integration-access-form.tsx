@@ -75,6 +75,18 @@ export function IntegrationAccessForm({ draft, onChange, catalog, currentExpires
         Create threads
       </label>
       <p className="mt-2 text-xs text-[var(--muted)]">Create or reopen message threads as the external agent, with your authorization. Requires your participation in the selected parent Conversation.</p>
+      <label className="mt-3 flex items-center gap-1.5 text-xs">
+        <input type="checkbox" checked={!!draft.readRoutines} onChange={event => update({ readRoutines: event.target.checked })} />
+        Read routines and run history
+      </label>
+      <label className="mt-3 flex items-center gap-1.5 text-xs">
+        <input type="checkbox" checked={!!draft.createRoutines} onChange={event => update({ createRoutines: event.target.checked })} />
+        Create routines that post as you
+      </label>
+      <label className="mt-3 flex items-center gap-1.5 text-xs">
+        <input type="checkbox" checked={!!draft.manageRoutines} onChange={event => update({ manageRoutines: event.target.checked })} />
+        Edit, delete and run routines as you
+      </label>
     </div>
 
     <div className="mt-4 rounded-md border border-[var(--border)] p-3">

@@ -138,6 +138,89 @@ test("validates definitions, current admin, agent, participation and ownership",
   await assert.rejects(service.change(ws, admin, id, { action: "turn_off", expectedRevision: 1 }), { status: 404 });
 });
 
+test("expiry is exclusive, survives restart and blocks overdue, manual and resumed sends but not deletion", async t => {
+  const f = await fixture(t);
+  const { ws, owner, input, service, at, client } = f;
+  const endsAtMs = first + 30 * minute;
+  for (const invalid of [first - 1, first, first + 0.5, 8.64e15 + 1]) {
+    await assert.rejects(service.create(ws, owner, { ...input, endsAtMs: invalid }), { status: 400 });
+  }
+  const { id } = await service.create(ws, owner, { ...input, endsAtMs });
+  const paused = await service.create(ws, owner, { ...input, requestId: randomUUID(), endsAtMs, paused: true });
+  const missed = await service.create(ws, owner, { ...input, requestId: randomUUID(), endsAtMs, firstDueAtMs: endsAtMs - 1 });
+  at(30 - 2 / minute);
+  await service.tick();
+  assert.equal((await service.history(ws, owner, id))[0].dueAtMs, first + 15 * minute);
+  assert.equal((await service.list(ws, owner)).find(r => r.id === id)?.ended, false);
+  await f.close(f.db);
+  at(30);
+  const { service: restarted, db } = await f.open();
+  for await (const row of db.routines.due(endsAtMs)) assert.fail(`expired routine ${row.id} was due`);
+  await restarted.tick();
+  assert.ok((await restarted.list(ws, owner)).every(r => r.ended && r.endsAtMs === endsAtMs));
+  await assert.rejects(restarted.change(ws, owner, id, { action: "run_now", requestId: randomUUID(), expectedRevision: 1 }), { status: 409 });
+  await assert.rejects(restarted.change(ws, owner, paused.id, { action: "turn_on", expectedRevision: 1 }), { status: 409 });
+  at(90);
+  await restarted.tick();
+  assert.deepEqual(await restarted.history(ws, owner, missed.id), []);
+  assert.equal((await restarted.history(ws, owner)).length, 1);
+  await restarted.change(ws, owner, id, { action: "delete", expectedRevision: 1 });
+  assert.deepEqual(await restarted.history(ws, owner), []);
+  assert.equal((await client.listMessages(input.conversationId)).length, 1);
+});
+
+test("omitting a deadline preserves it; explicitly reopening an ended routine leaves it off", async t => {
+  const { service, ws, owner, input, definition, at } = await fixture(t);
+  const endsAtMs = first + minute;
+  const { id } = await service.create(ws, owner, { ...input, endsAtMs });
+  await service.change(ws, owner, id, { action: "edit", expectedRevision: 1, definition });
+  assert.equal((await service.list(ws, owner))[0].endsAtMs, endsAtMs);
+  at(1);
+  await assert.rejects(service.change(ws, owner, id, { action: "edit", expectedRevision: 2, definition }), { status: 400 });
+  await service.change(ws, owner, id, { action: "edit", expectedRevision: 2, definition: { ...definition, endsAtMs: null } });
+  const [updated] = await service.list(ws, owner);
+  assert.equal(updated.endsAtMs, null);
+  assert.equal(updated.ended, false);
+  assert.equal(updated.paused, true);
+  await service.change(ws, owner, id, { action: "turn_on", expectedRevision: updated.revision });
+  assert.equal((await service.list(ws, owner))[0].nextDueAtMs, first + 15 * minute);
+});
+
+test("crossing the deadline in final message admission cancels both manual and scheduled sends", async t => {
+  const { service, ws, owner, input, client, delivery, at } = await fixture(t);
+  const endsAtMs = first + minute;
+  const { id } = await service.create(ws, owner, { ...input, endsAtMs });
+  let checks = 0;
+  delivery.agentStatus = async () => {
+    if (++checks === 2) at(1);
+    return { state: "idle", wakePolicy: "mentions" };
+  };
+  at(0);
+  await service.tick();
+  assert.equal((await service.history(ws, owner, id))[0].outcome, "canceled");
+  const manual = await service.create(ws, owner, { ...input, requestId: randomUUID(), paused: true, endsAtMs: first + 2 * minute });
+  delivery.agentStatus = async () => { at(2); return { state: "idle", wakePolicy: "mentions" }; };
+  assert.deepEqual(await service.change(ws, owner, manual.id, { action: "run_now", requestId: randomUUID(), expectedRevision: 1 }),
+    { outcome: "canceled" });
+  assert.deepEqual(await client.listMessages(input.conversationId), []);
+});
+
+test("Manage Channels does not let an agent schedule as a human or control the owner's routines", async t => {
+  const { service, ws, owner, agent, input, client } = await fixture(t);
+  const approved = await client.updateWorkspaceMember(ws, agent, { actorIdentityId: owner, manageChannels: true });
+  assert.equal(approved.manageChannels, true);
+  await assert.rejects(service.create(ws, agent, input), { status: 403 });
+  const routine = await service.create(ws, owner, { ...input, paused: true });
+  await assert.rejects(service.list(ws, agent), { status: 403 });
+  await assert.rejects(service.history(ws, agent, routine.id), { status: 403 });
+  for (const change of [{ action: "turn_on" }, { action: "run_now", requestId: randomUUID() }, { action: "delete" }]) {
+    await assert.rejects(service.change(ws, agent, routine.id, { ...change, expectedRevision: 1 }), { status: 403 });
+  }
+  assert.deepEqual(await service.list(ws, owner), [routine]);
+  assert.deepEqual(await service.history(ws, owner), []);
+  assert.deepEqual(await client.listMessages(input.conversationId), []);
+});
+
 test("settled conversations skip, revoked participation pauses, conversation purge removes all routine data", async t => {
   const { service, ws, owner, member, input, conversation, client, at, db } = await fixture(t);
   const { id } = await service.create(ws, owner, input);
@@ -222,15 +305,15 @@ test("local daemon checks overdue routines on startup without a browser or Runti
   }
 });
 
-test("Off stops the schedule and Run now delivers once through the daemon to a fake managed agent", async t => {
+async function managedRoutine(t: test.TestContext, paused: boolean) {
   const f = await fixture(t);
   const { db, directory, ws, owner, agent, input, core, client } = f;
   const now = new Date().toISOString();
   await db.putWorkspaceConfig({ workspaceId: ws, rootUri: directory, createdAt: now, updatedAt: now });
   await db.putAgentConfig({ id: "test", workspaceId: ws, agentIdentityId: agent, runtimeAdapter: "fake",
     status: "active", createdAt: now, updatedAt: now });
-  const routine = await f.service.create(ws, owner, { ...input, name: "Health log", instructions: "Ask for a check-in.",
-    firstDueAtMs: Date.now() - minute, paused: true });
+  const routine = await f.service.create(ws, owner, { ...input, name: "Health log", instructions: "Ask for a check-in.", paused });
+  if (paused) f.at(1); // Already due, but Off must prevent the startup poll from sending.
   await f.close(db);
   const prompts: string[] = [];
   const replies: Array<{ role: "assistant"; content: string }> = [];
@@ -245,11 +328,12 @@ test("Off stops the schedule and Run now delivers once through the daemon to a f
     },
     async messages() { return [...replies]; },
   };
-  const daemon = await createLocalControlDaemon({
+  const start = () => createLocalControlDaemon({
     currentHumanIdentityId: owner, conversationsEndpoint: core.endpoint, conversationsServiceToken: core.serviceToken,
-    createMessage: core.service.createMessage.bind(core.service), relayDatabasePath: f.databasePath,
+    createMessage: core.service.createMessage.bind(core.service), relayDatabasePath: f.databasePath, now: f.now,
     port: 0, webUrl: "http://127.0.0.1:5174", runtimes: { fake: runtime }, recordAgentDiagnostics: false,
   });
+  const daemon = await start();
   try {
     const launch = await fetch(daemon.issueBrowserLaunchUrl(), { redirect: "manual" });
     const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
@@ -258,17 +342,78 @@ test("Off stops the schedule and Run now delivers once through the daemon to a f
     });
     await browser.startConversationAgent(input.conversationId, agent);
     assert.deepEqual(await browser.routineHistory(ws, routine.id), []);
+    const checkDelivery = async () => {
+      const deadline = Date.now() + 5_000;
+      while ((await client.listMessages(input.conversationId)).length < 2 && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.equal(prompts.length, 1);
+      assert.match(prompts[0], /Ask for a check-in/);
+      const messages = await client.listMessages(input.conversationId);
+      assert.deepEqual(messages.map(m => m.participantId), [owner, agent]);
+      assert.deepEqual(messages[0].to, [agent]);
+    };
+    return { ...f, routine, daemon, start, browser, checkDelivery };
+  } catch (error) { await daemon.close(); throw error; }
+}
+
+test("Off stops the schedule and Run now delivers once through the daemon to a fake managed agent", async t => {
+  const { ws, routine, daemon, browser, checkDelivery } = await managedRoutine(t, true);
+  try {
     await browser.changeRoutine(ws, routine.id, { action: "run_now", requestId: randomUUID(), expectedRevision: 1 });
     assert.equal((await browser.routineHistory(ws, routine.id))[0].outcome, "sent");
-    const deadline = Date.now() + 5_000;
-    while ((await client.listMessages(input.conversationId)).length < 2 && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    assert.equal(prompts.length, 1);
-    assert.match(prompts[0], /Ask for a check-in/);
-    assert.deepEqual((await client.listMessages(input.conversationId)).map(m => m.participantId), [owner, agent]);
+    await checkDelivery();
     assert.deepEqual(await browser.listRoutines(ws), [routine]);
   } finally { await daemon.close(); }
+});
+
+test("Off while delegated Run now is rechecking admission cancels the pending message", async t => {
+  const { service, input, ws, owner, client } = await fixture(t);
+  const row = await service.create(ws, owner, input);
+  let checks = 0;
+  const outcome = await service.change(ws, owner, row.id, { action: "run_now", requestId: randomUUID(), expectedRevision: 1 },
+    undefined, { conversationId: input.conversationId, credentialId: "integration", displayName: "Monitor",
+      async verify() {
+        if (++checks === 2) await service.change(ws, owner, row.id, { action: "turn_off", expectedRevision: 1 });
+      },
+    });
+  assert.deepEqual(outcome, { outcome: "canceled" });
+  assert.deepEqual(await client.listMessages(input.conversationId), []);
+});
+
+test("delegated Run now sends once via the named integration without adopting the owner's schedule", async t => {
+  const { ws, routine, daemon, browser, checkDelivery, client } = await managedRoutine(t, true);
+  try {
+    const { conversationId } = routine;
+    const key = await browser.createAgentCredential(ws, { name: "Private label", externalAgentName: "Monitor",
+      capabilities: ["routine.manage"], requestId: randomUUID(), scope: { mode: "locked", conversationId, includeThreads: false } });
+    const requestId = randomUUID();
+    const send = () => fetch(daemon.endpoint + "/api/agent/v1/routines/change", { method: "POST",
+      headers: { authorization: "Bearer " + key.secret, "content-type": "application/json" },
+      body: JSON.stringify({ conversationId, routineId: routine.id, change: { action: "run_now", requestId, expectedRevision: 1 } }) });
+    const result = await send();
+    assert.equal(result.status, 200);
+    assert.equal((await result.json()).outcome, "sent");
+    assert.equal((await send()).status, 409);
+    await checkDelivery();
+    assert.equal((await client.listMessages(conversationId))[0].body, "Routine via Monitor · Health log\n\nAsk for a check-in.");
+    assert.deepEqual(await browser.listRoutines(ws), [routine]);
+  } finally { await daemon.close(); }
+});
+
+test("startup delivers only the latest missed prompt to a restored fake agent without a browser", async t => {
+  const f = await managedRoutine(t, false);
+  await f.daemon.close();
+  f.at(31);
+  const restarted = await f.start();
+  try {
+    await f.checkDelivery();
+    await restarted.waitForQuiesced();
+    const { service } = await f.open();
+    const runs = await service.history(f.ws, f.owner, f.routine.id);
+    assert.deepEqual(runs.map(r => [r.dueAtMs, r.skippedCount, r.outcome]), [[first + 30 * minute, 2, "sent"]]);
+    assert.equal((await service.list(f.ws, f.owner))[0].nextDueAtMs, first + 45 * minute);
+  } finally { await restarted.close(); }
 });
 
 test("temporary metadata failure leaves a retryable occurrence and cleanup invalidates a concurrent create", async t => {
@@ -407,7 +552,7 @@ test("calendar runs keep local time, coalesce missed weekdays and persist the cu
   assert.equal((await f.client.listMessages(input.conversationId)).length, 1);
 });
 
-async function upgradeFrom(t: test.TestContext, version: 35 | 36 | 37, seed?: (legacy: DatabaseSync) => void) {
+async function upgradeFrom(t: test.TestContext, version: 35 | 36 | 37 | 38, seed?: (legacy: DatabaseSync) => void) {
   const directory = await mkdtemp(join(tmpdir(), "crew-routine-migration-"));
   const migrations = defaultRelayMigrationsFolder();
   const previous = join(directory, "previous");
@@ -430,6 +575,23 @@ async function upgradeFrom(t: test.TestContext, version: 35 | 36 | 37, seed?: (l
   assert.deepEqual(await db.getWorkspaceConfig("existing"), saved);
   return db;
 }
+
+test("0039 leaves active 0038 schedules unbounded and preserves their cursor and delivery history", async t => {
+  const db = await upgradeFrom(t, 38, legacy => {
+    legacy.prepare(`INSERT INTO routines (id,workspace_id,owner_identity_id,request_id,conversation_id,agent_identity_id,
+      name,kind,instructions,first_due_at_ms,revision,paused,next_due_at_ms,rrule,tzid)
+      VALUES ('r','existing','owner','request','c','a','Daily','prompt','Check',?,4,0,?,'FREQ=DAILY','UTC')`)
+      .run(first, first + 86_400_000);
+    legacy.prepare(`INSERT INTO routine_runs VALUES (1,'r',4,?,?,0,'delivered','sent')`).run(first, first);
+  });
+  const [row] = await db.routines.list("existing", "owner");
+  assert.equal(row.endsAtMs, null);
+  assert.equal(row.delegation, null);
+  assert.equal(row.revision, 4);
+  assert.equal(row.nextDueAtMs, first + 86_400_000);
+  assert.deepEqual((await db.routines.due(row.nextDueAtMs).next()).value, row);
+  assert.equal((await db.routines.history(row))[0].outcome, "sent");
+});
 
 test("0038 switches scheduled dry runs off without losing the prompt or run history", async t => {
   const db = await upgradeFrom(t, 37, legacy => {

@@ -89,7 +89,7 @@ export interface UpdateLocalRuntimeModelPolicyInput {
 }
 
 /** Browser-facing agent API credential administration contract; summaries never include secrets or digests. */
-export type AgentCredentialCapability = "conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control";
+export type AgentCredentialCapability = "conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control" | "routine.read" | "routine.create" | "routine.manage";
 export interface AgentCredentialGrant { conversationId: string; includeThreads: boolean }
 export type AgentCredentialScopeInput =
   | { mode: "generic"; grants: AgentCredentialGrant[] }
@@ -748,6 +748,8 @@ export interface RoutineSchedule {
 }
 
 export interface RoutineDefinition extends RoutineSchedule {
+  /** Exclusive deadline. Omit to preserve on edit; null explicitly removes it. */
+  endsAtMs?: number | null;
   name: string;
   kind: "prompt" | "playbook" | "workflow";
   instructions: string;
@@ -762,6 +764,8 @@ export interface CreateRoutineInput extends RoutineDefinition {
 
 export interface LocalRoutine extends CreateRoutineInput {
   id: string;
+  endsAtMs: number | null;
+  ended: boolean;
   revision: number;
   nextDueAtMs: number;
 }
