@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import * as schema from "./schema.ts";
 
@@ -21,6 +21,12 @@ export class RoutineStorage {
     return this.db.select().from(routines).where(owned(workspaceId, ownerIdentityId)).orderBy(routines.name, routines.id);
   }
 
+  page(workspaceId: string, ownerIdentityId: string, conversationId: string, after: string | undefined, limit: number) {
+    return this.db.select().from(routines).where(and(owned(workspaceId, ownerIdentityId),
+      eq(routines.conversationId, conversationId), after ? gt(routines.id, after) : undefined))
+      .orderBy(routines.id).limit(limit);
+  }
+
   async get(workspaceId: string, ownerIdentityId: string, id: string) {
     const [row] = await this.db.select().from(routines).where(and(owned(workspaceId, ownerIdentityId), eq(routines.id, id)));
     return row;
@@ -32,8 +38,8 @@ export class RoutineStorage {
   }
 
   async update(row: RoutineRecord, changes: { paused: true } | {
-    paused: boolean; name: string; kind: RoutineRecord["kind"]; instructions: string;
-    firstDueAtMs: number; rrule: string; tzid: string; nextDueAtMs: number;
+    delegation: RoutineRecord["delegation"]; paused: boolean; name: string; kind: RoutineRecord["kind"]; instructions: string;
+    firstDueAtMs: number; endsAtMs: number | null; rrule: string; tzid: string; nextDueAtMs: number;
   }) {
     const [updated] = await this.db.update(routines).set({ ...changes, revision: row.revision + 1 })
       // Turning off must still win if a run advanced the cursor after the switch was clicked.
@@ -51,7 +57,8 @@ export class RoutineStorage {
     const size = 50;
     while (true) {
       const rows: RoutineRecord[] = await this.db.select().from(routines)
-        .where(and(eq(routines.paused, false), lte(routines.nextDueAtMs, now), after && or(
+        .where(and(eq(routines.paused, false), lte(routines.nextDueAtMs, now),
+          or(isNull(routines.endsAtMs), gt(routines.endsAtMs, now)), after && or(
           gt(routines.nextDueAtMs, after.nextDueAtMs),
           and(eq(routines.nextDueAtMs, after.nextDueAtMs), gt(routines.id, after.id)),
         )))
@@ -62,9 +69,10 @@ export class RoutineStorage {
     }
   }
 
-  history({ workspaceId, ownerIdentityId, id }: { workspaceId: string; ownerIdentityId: string; id?: string }) {
+  history({ workspaceId, ownerIdentityId, id, conversationId }: { workspaceId: string; ownerIdentityId: string; id?: string; conversationId?: string }) {
     const visible = this.db.select({ id: routines.id }).from(routines)
-      .where(and(owned(workspaceId, ownerIdentityId), id === undefined ? undefined : eq(routines.id, id)));
+      .where(and(owned(workspaceId, ownerIdentityId), id === undefined ? undefined : eq(routines.id, id),
+        conversationId === undefined ? undefined : eq(routines.conversationId, conversationId)));
     return this.db.select().from(routineRuns).where(inArray(routineRuns.routineId, visible))
       .orderBy(desc(routineRuns.id)).limit(50);
   }

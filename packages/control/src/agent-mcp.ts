@@ -1,3 +1,4 @@
+import { routineInputs, routinePaths, routineResponseBytes, routineResults } from "./routine-contract.ts";
 import { AGENT_THREAD_CREATE_PATH, AGENT_THREAD_BOUNDS, agentThreadInputSchema, agentThreadResultSchema } from "./agent-threads.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -48,17 +49,18 @@ export function agentMcpConfiguration(env: NodeJS.ProcessEnv = process.env): Age
   return { apiOrigin: url.origin, apiKey };
 }
 
-function failure(error: "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable"): CallToolResult {
+function failure(error: OperationErrorCode): CallToolResult {
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ error }) }], structuredContent: { error } };
 }
 
-type OperationErrorCode = "unauthenticated" | "invalid_request" | "target_unavailable" | "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable";
+type Unavailable = "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable" | "routines_unavailable";
+type OperationErrorCode = "unauthenticated" | "invalid_request" | "target_unavailable" | "routine_conflict" | Unavailable;
 class AgentOperationFailure extends Error {
   constructor(readonly code: OperationErrorCode) { super(code); }
 }
 
 /** Own the request/response until settlement; abort destroys actual I/O, including a partial body. */
-function requestOperation(config: AgentMcpConfiguration, input: Record<string, unknown>, path: string, signal: AbortSignal, limit: number, unavailableCode: "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable"): Promise<unknown> {
+function requestOperation(config: AgentMcpConfiguration, input: Record<string, unknown>, path: string, signal: AbortSignal, limit: number, unavailableCode: Unavailable): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let request: ClientRequest | undefined;
     let response: IncomingMessage | undefined;
@@ -83,7 +85,8 @@ function requestOperation(config: AgentMcpConfiguration, input: Record<string, u
       incoming.once("close", () => { if (!incoming.complete) abort(); });
       if (incoming.statusCode !== 200) {
         finish(new AgentOperationFailure(incoming.statusCode === 401 ? "unauthenticated"
-          : incoming.statusCode === 404 ? "target_unavailable" : incoming.statusCode === 400 ? "invalid_request" : unavailableCode));
+          : incoming.statusCode === 404 ? "target_unavailable" : incoming.statusCode === 400 ? "invalid_request"
+          : incoming.statusCode === 409 && unavailableCode === "routines_unavailable" ? "routine_conflict" : unavailableCode));
         return;
       }
       if (incoming.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json"
@@ -115,13 +118,13 @@ export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpS
   const config = agentMcpConfiguration({ CHANNELS_API_URL: configuration.apiOrigin, CHANNELS_API_KEY: configuration.apiKey });
   const lifetime = new AbortController();
   let active = 0;
-  const server = new McpServer({ name: "minu-channels", version: "1.2.0" }, {
-    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. Thread creation requires conversation.thread.create and the key owner’s active participation. It creates/reopens one existing message thread without starting workers. New threads are attributed to the key’s external-agent identity; the human key owner authorizes access. A failed write may have committed: retry the same parent/root. No posting or agent lifecycle actions.",
-    maxToolInputElements: 8,
+  const server = new McpServer({ name: "minu-channels", version: "1.3.0" }, {
+    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. Thread creation requires conversation.thread.create and the key owner’s active participation. It creates/reopens one existing message thread without starting workers. New threads are attributed to the key’s external-agent identity; the human key owner authorizes access. A failed write may have committed: retry the same parent/root. Routines are delegated by the human owner and can send prompts as them. Only write on explicit request. Never automatically retry routine writes.",
+    maxToolInputElements: 24,
   });
   server.server.onclose = () => lifetime.abort();
   const run = async (input: Record<string, unknown> & { conversationId: string }, requestSignal: AbortSignal,
-    path: string, schema: z.ZodType, limit: number, unavailableCode: "inspection_unavailable" | "messages_unavailable" | "thread_create_unavailable"): Promise<CallToolResult> => {
+    path: string, schema: z.ZodType, limit: number, unavailableCode: Unavailable): Promise<CallToolResult> => {
     if (active >= AGENT_INSPECTION_BOUNDS.activeInspections || lifetime.signal.aborted || requestSignal.aborted) {
       return failure(unavailableCode);
     }
@@ -165,6 +168,24 @@ export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpS
     inputSchema: agentThreadInputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, (input, extra) => run(input, extra.signal, AGENT_THREAD_CREATE_PATH, agentThreadResultSchema, AGENT_THREAD_BOUNDS.responseBytes, "thread_create_unavailable"));
+  server.registerTool("routine_list", {
+    description: "List the key owner’s routines in a granted top-level Conversation. Requires routine.read. Pass returned after for the next page.",
+    inputSchema: routineInputs.list, annotations,
+  }, (input, extra) => run(input, extra.signal, routinePaths.list, routineResults.list, routineResponseBytes, "routines_unavailable"));
+  server.registerTool("routine_runs", {
+    description: "Latest 50 runs in a granted Conversation, optionally for one routine. Requires routine.read. Sent means accepted, not completed.",
+    inputSchema: routineInputs.runs, annotations,
+  }, (input, extra) => run(input, extra.signal, routinePaths.runs, routineResults.runs, routineResponseBytes, "routines_unavailable"));
+  server.registerTool("routine_create", {
+    description: "Create a prompt routine for one participating agent with routine.create. Can send as the owner. Use a fresh UUID requestId; never change it after uncertainty. Elapsed FREQ=MINUTELY;INTERVAL=N uses UTC. FREQ=DAILY, FREQ=WEEKLY;BYDAY=MO,WE or FREQ=MONTHLY use IANA tzid and a matching minute start. Optional endsAtMs is exclusive.",
+    inputSchema: routineInputs.create,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, (input, extra) => run(input, extra.signal, routinePaths.create, routineResults.create, routineResponseBytes, "routines_unavailable"));
+  server.registerTool("routine_change", {
+    description: "Requires routine.manage and current expectedRevision. Edit the definition (omit endsAtMs to preserve, null to clear), turn_off, turn_on, delete including history, or run_now even while off. Can send as the owner. Use a fresh run_now requestId UUID; after uncertainty inspect history, never retry with a new ID.",
+    inputSchema: routineInputs.change,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, (input, extra) => run(input, extra.signal, routinePaths.change, routineResults.change, routineResponseBytes, "routines_unavailable"));
   return server;
 }
 
@@ -173,13 +194,13 @@ export const createAgentInspectionMcpServer = createAgentMcpServer;
 
 export const AGENT_MCP_HELP = `Usage: minu-channels mcp
 
-Serve conversation_inspect, conversation_messages, conversation_search and conversation_thread_create over stdio. Start MinuCrew separately.
+Serve conversation_inspect, conversation_messages, conversation_search, conversation_thread_create, routine_list, routine_runs, routine_create and routine_change over stdio. Start MinuCrew separately.
 CHANNELS_API_KEY  Required. Supply an API key privately through the client environment.
 CHANNELS_API_URL  Numeric-loopback control origin (default: http://127.0.0.1:47411).
 
 Status requires conversation.inspect; message reads/search require conversation.read.
 Thread creation requires conversation.thread.create and active owner participation. Failed writes may have committed; retry the same parent/root.
-Message and thread tools require the updated API. No hosted listener or message posting.
+Routine tools require routine.read, routine.create or routine.manage. Writes can send prompts as the human owner. No hosted listener.
 `;
 
 export async function runAgentInspectionMcp(args: string[]): Promise<void> {

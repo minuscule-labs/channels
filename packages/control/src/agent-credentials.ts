@@ -9,7 +9,7 @@ export interface AgentCredentialCreate {
   requestId: string;
   name: string;
   externalAgentName?: string;
-  capabilities: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control">;
+  capabilities: AgentCredentialRecord["capabilities"];
   scope: AgentCredentialScope;
   expiresAt?: string;
 }
@@ -17,7 +17,7 @@ export interface AgentCredentialUpdate {
   expectedRevision: number;
   name?: string;
   externalAgentName?: string;
-  capabilities?: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control">;
+  capabilities?: AgentCredentialRecord["capabilities"];
   scope?: AgentCredentialScope;
   expiresAt?: string;
 }
@@ -45,9 +45,9 @@ function revision(value: unknown): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) >= Number.MAX_SAFE_INTEGER) invalid();
   return value as number;
 }
-function capabilities(value: unknown): Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control"> {
-  if (!Array.isArray(value) || value.length > 5 || new Set(value).size !== value.length || value.some(item => !["conversation.inspect", "conversation.read", "conversation.thread.create", "terminal.control", "browser.control"].includes(item))) invalid();
-  return [...value] as Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control">;
+function capabilities(value: unknown): AgentCredentialRecord["capabilities"] {
+  if (!Array.isArray(value) || value.length > 8 || new Set(value).size !== value.length || value.some(item => !["conversation.inspect", "conversation.read", "conversation.thread.create", "terminal.control", "browser.control", "routine.read", "routine.create", "routine.manage"].includes(item))) invalid();
+  return [...value] as AgentCredentialRecord["capabilities"];
 }
 function grant(value: unknown): { conversationId: string; includeThreads: boolean } {
   const input = object(value, ["conversationId", "includeThreads"]);

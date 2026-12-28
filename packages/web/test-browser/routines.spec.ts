@@ -93,6 +93,56 @@ test("a new conversation survives a save retry and Run now sends once while off"
   expect(messages[0]).toMatchObject({ to: [agent.id], body: "Routine · Foreman review\n\nFlag blockers." });
 });
 
+test("an ended monitor cannot run and extending it requires an explicit restart", async ({ page, request }) => {
+  const { workspaces } = await (await request.get(`${api}/workspaces`, { headers })).json();
+  const workspace = workspaces.find((w: { name: string }) => w.name === "Browser Test");
+  const { conversations } = await (await request.get(`${api}/workspaces/${workspace.id}/conversations`, { headers })).json();
+  const target = conversations.find((c: { name: string }) => c.name === "browser-collaboration");
+  const agent = target.participants.find((p: { type: string }) => p.type === "agent");
+  const destination = `/app/workspaces/${workspace.id}/settings/routines`;
+  const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
+  await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("button", { name: "Create routine" })).toBeVisible();
+
+  // Use the real service clock and a sub-minute deadline instead of waiting for the editor's next minute.
+  const url = `/local/workspaces/${workspace.id}/routines`;
+  const name = `Temporary monitor ${Date.now()}`;
+  const created = await page.evaluate(async ({ url, name, conversationId, agentIdentityId }) => {
+    const now = Date.now();
+    const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ requestId: crypto.randomUUID(), conversationId, agentIdentityId, name, kind: "prompt",
+        instructions: "Check status.", paused: false, firstDueAtMs: now - 60_000, endsAtMs: now + 2_000,
+        rrule: "FREQ=MINUTELY;INTERVAL=15", tzid: "UTC" }) });
+    if (!response.ok) throw new Error(`Create failed: ${response.status}`);
+    return response.json();
+  }, { url, name, conversationId: target.id, agentIdentityId: agent.id });
+  await expect.poll(() => page.evaluate(async ({ url, id }) => {
+    const rows = await (await fetch(url)).json();
+    return rows.find((r: { id: string }) => r.id === id)?.ended;
+  }, { url, id: created.id })).toBe(true);
+  await page.reload();
+  const row = page.getByRole("article", { name });
+  await expect(row.getByText("Ended", { exact: true })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Run now" })).toBeDisabled();
+  await expect(row.getByRole("switch")).toHaveCount(0);
+  await expect(row).not.toContainText("Next ");
+  await row.getByRole("button", { name: "Edit" }).click();
+  const editor = page.getByRole("dialog");
+  const save = editor.getByRole("button", { name: "Save changes" });
+  await expect(save).toBeDisabled();
+  await editor.getByLabel("Ends (optional)").fill(new Date(Date.now() + 3_600_000).toISOString().slice(0, 16));
+  await save.click();
+  const schedule = row.getByRole("switch");
+  await expect(schedule).not.toBeChecked();
+  await schedule.click();
+  await expect(schedule).toBeChecked();
+  await expect(row).toContainText("Next ");
+  await row.getByRole("button", { name: "Edit" }).click();
+  await editor.getByRole("button", { name: "Delete routine" }).click();
+  await editor.getByRole("button", { name: "Confirm deletion" }).click();
+  await expect(row).toHaveCount(0);
+});
+
 test("workspace owner can switch an existing conversation schedule off and on and edit its timing", async ({ page, request }) => {
   const { workspaces } = await (await request.get(`${api}/workspaces`, { headers })).json();
   const workspace = workspaces.find((w: { name: string }) => w.name === "Browser Test");
@@ -142,20 +192,37 @@ test("workspace owner can switch an existing conversation schedule off and on an
   const friday = `${date(sunday - 2)}T09:00`;
   await editor.getByLabel("Starts").fill(friday);
   await repeat.selectOption("weekdays");
-  await expect(editor).toContainText(`Mar ${sunday - 2}, ${year}, 9:00 AM · Mar ${sunday + 1}, ${year}, 9:00 AM`);
-  await editor.getByRole("button", { name: "Save changes" }).click();
+  const monday = `Mar ${sunday + 1}, ${year}, 9:00 AM`;
+  await expect(editor).toContainText(`Mar ${sunday - 2}, ${year}, 9:00 AM · ${monday}`);
+  const end = editor.getByLabel("Ends (optional)");
+  const save = editor.getByRole("button", { name: "Save changes" });
+  await end.fill(friday);
+  await expect(save).toBeDisabled();
+  await end.fill(`${date(sunday)}T02:30`);
+  await expect(save).toBeDisabled();
+  // End on Sunday after the DST transition, not on the next matching weekday.
+  const deadline = `${date(sunday)}T03:00`;
+  await end.fill(deadline);
+  await expect(editor).toContainText(`Mar ${sunday - 2}, ${year}, 9:00 AM`);
+  await expect(editor).not.toContainText(monday);
+  await save.click();
   await expect(row).toContainText("Weekdays at 09:00 America/New_York");
   await expect(row).toContainText(`Next Mar ${sunday - 2}, ${year}, 2:00 PM`);
+  await expect(row).toContainText(`Ends Mar ${sunday}, ${year}, 7:00 AM`);
   await page.reload();
   await row.getByRole("button", { name: "Edit" }).click();
   await expect(prompt).toHaveValue("Check for stalled work.");
   await expect(repeat).toHaveValue("weekdays");
   await expect(zone).toHaveValue("America/New_York");
   await expect(editor.getByLabel("Starts")).toHaveValue(friday);
+  await expect(end).toHaveValue(deadline);
+  await end.fill("");
+  await expect(editor).toContainText(monday);
   await repeat.selectOption("weekly");
   await editor.getByLabel("Sat", { exact: true }).check();
   await editor.getByRole("button", { name: "Save changes" }).click();
   await expect(row).toContainText("Mon, Tue, Wed, Thu, Fri, Sat at 09:00");
+  await expect(row).not.toContainText("Ends");
   await row.getByRole("button", { name: "Edit" }).click();
   await editor.getByRole("button", { name: "Delete routine" }).click();
   await editor.getByRole("button", { name: "Confirm deletion" }).click();

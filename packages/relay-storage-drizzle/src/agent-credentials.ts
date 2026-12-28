@@ -14,7 +14,7 @@ export interface AgentCredentialRecord {
   externalAgent?: { id: string; displayName: string };
   requestId: string;
   name: string;
-  capabilities: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control">;
+  capabilities: Array<"conversation.inspect" | "conversation.read" | "conversation.thread.create" | "terminal.control" | "browser.control" | "routine.read" | "routine.create" | "routine.manage">;
   scope: AgentCredentialScope;
   revision: number;
   secretGeneration: number;

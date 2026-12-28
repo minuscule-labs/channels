@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.69
+
+See [Routine expiry and integration access](docs/releases/v0.0.69.md).
+
+- Set an optional end time for a routine. After it ends, Crew keeps its history and blocks scheduled, catch-up and manual sends.
+- Grant trusted integrations separate access to read, create or manage routines through the local Agent API and MCP. Existing keys gain no permissions.
+- Prompts sent through an integration show its public name. Crew checks the integration’s permission again before delivery.
+
 ## 0.0.68
 
 See [Conversation layouts](docs/releases/v0.0.68.md).

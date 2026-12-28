@@ -11,7 +11,7 @@ Legacy keys resolve a deterministic actor ID and the neutral name **External
 agent** until renamed. This metadata read does not create a participant, change
 membership or wake a worker. Private key labels are never used as public names.
 
-The currently supported external write is thread creation. New thread metadata
+For [delegated routines](agent-api-credentials.md#delegated-routines), Crew sends the prompt as the approving human with the integration’s public name in the message header. This does not grant general external posting or change the sender identity. Thread creation uses structured attribution instead. New thread metadata
 records `createdBy.identityId` as the external actor ID, its public identity
 snapshot, `authorizedByIdentityId` as the human principal, and the transport.
 The thread banner says **Started by Codex via MCP**. The collapsed **Thread
