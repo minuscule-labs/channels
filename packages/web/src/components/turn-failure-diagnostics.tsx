@@ -15,6 +15,7 @@ function failureLabel(category: LocalTurnFailureDiagnostic["causeCategory"]): st
     case "claude_skills_unavailable": return "Claude Code did not report one or more selected skills";
     case "claude_skill_discovery_failed": return "Claude Code skill discovery failed";
     case "runtime_rejected": return "Runtime rejected the turn";
+    case "authentication_required": return "Provider sign-in required";
     case "response_delivery_failed": return "Response delivery failed";
     case "unknown": return "Unknown Runtime failure";
   }

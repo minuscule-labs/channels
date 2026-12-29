@@ -7,6 +7,7 @@ import type { ConversationMessage, ConversationMetadata, Participant, Conversati
 import {
   ConversationRuntimeRelay,
   DEFAULT_TURN_TIMEOUT_MS,
+  runtimeOperationTimeoutMs,
   conversationAgentConfiguration,
   captureAuthoredContext,
   captureSelectedSkills,
@@ -82,10 +83,19 @@ export interface ManagedRuntimeSession {
   ownerId?: string;
 }
 
+/** Private Runtime lifecycle evidence; never expose through diagnostics/model input. */
+export interface ManagedRuntimeSuspendReceipt {
+  sessionId: string;
+  ownerId: string;
+  generation: string;
+  receiptId: string;
+}
+
 export interface LocalManagedRuntimePort extends LocalControlRuntimePort, Partial<Omit<AgentRuntimePort, "status">> {
   start?(config: ManagedRuntimeStartConfig): Promise<ManagedRuntimeSession>;
   startManaged?(config: ManagedRuntimeStartConfig, ownerId: string): Promise<ManagedRuntimeSession & { ownerId: string }>;
-  suspend?(managedSessionId: string, ownerId: string): Promise<void>;
+  suspend?(managedSessionId: string, ownerId: string): Promise<void | ManagedRuntimeSuspendReceipt>;
+  confirmIdleSuspend?(managedSessionId: string, ownerId: string, receipt: ManagedRuntimeSuspendReceipt): Promise<void>;
   forceStopManaged?(managedSessionId: string, ownerId: string): Promise<void>;
   destroy?(managedSessionId: string, ownerId: string): Promise<void>;
   configureHostTools?(managedSessionId: string, ownerId: string, target: { origin: string; token: string } | undefined): Promise<void>;
@@ -136,7 +146,7 @@ function resumeFailureMessage(result: AttachmentResult): string {
 }
 
 export interface LocalAgentHostDiagnosticEvent {
-  category: "binding_restore" | "binding_lease" | "turn_failure";
+  category: "binding_restore" | "binding_lease" | "queued_message" | "turn_failure";
   outcome: "attached" | "reattached" | "retrying" | "offline" | "uncertain" | "conflict" | "invalid" | "failed" | "recorded" | "finalized";
   conversationId: string;
   agentIdentityId: string;
@@ -186,6 +196,7 @@ interface ConversationRunner {
   ready: Promise<void>;
   resolveReady(): void;
   pendingAttaches: Set<string>;
+  unavailableDuringAttach: Set<AgentConversationBinding>;
   /** One independently renewed lease holder per attached Runtime binding. */
   restored: Map<string, RestoredConversationBindings>;
 }
@@ -208,7 +219,7 @@ export interface LocalAgentHostOptions {
   idleSleepTimeoutMs?: number;
   idleSleepCheckIntervalMs?: number;
   recoveryBackoffMs?: readonly number[];
-  /** Startup may reopen the same owner-scoped session, never create a replacement. */
+  /** Startup and queued delivery may reopen the same owner-scoped session, never create a replacement. */
   autoResumeOfflineAgents?: boolean;
   diagnostics?: LifecycleDiagnostics;
   onAudit?(event: LocalControlAuditEvent): void;
@@ -281,6 +292,10 @@ function remediationLabel(code: TurnFailureDiagnosticRecord["remediationCode"]):
     case "retry_skill_discovery": return "Retry skill discovery before starting a new session";
     case "open_runtime_diagnostic": return "Open Runtime diagnostic";
     case "check_connection_and_retry": return "Check connection and retry";
+    case "sign_in_claude": return "Sign in using claude or renew the configured provider credentials, then send a new request";
+    case "sign_in_codex": return "Use codex login for OpenAI or renew the configured provider credentials, then send a new request";
+    case "sign_in_pi": return "Open pi and use /login or renew the configured provider credentials, then send a new request";
+    case "sign_in_runtime": return "Sign in to the native harness, then send a new request";
   }
 }
 
@@ -402,7 +417,7 @@ export class LocalAgentHost {
   private readonly conversationAdmissionFences = new Map<string, number>();
   private readonly startingBindings = new Set<string>();
   private nativeTools?: ReturnType<typeof createNativeThreadTools>;
-  private readonly nativeScopes = new Map<string, { operationId: string; trigger: ConversationMessage; verifyFocused?: () => Promise<void>; leaseExpiresAt?: string }>();
+  private readonly nativeScopes = new Map<string, { operationId: string; trigger: ConversationMessage; verifyFocused?: () => Promise<void>; leaseOwner?: string; leaseExpiresAt?: string }>();
   private readonly focusedRuns = new Map<string, Promise<ThreadExecutionReceipt>>();
   private readonly recoveryBackoffMs: readonly number[];
   private readonly startedSessions = new Map<string, {
@@ -603,6 +618,7 @@ export class LocalAgentHost {
       if (!runtime?.suspend || !runtime.resume || (!runtime.getManagedSession && !runtime.listManagedSessions) || !binding.verifyLease) return;
 
       const reconcileInner = async (): Promise<boolean> => {
+        await this.authorizeSharedBinding(current);
         if (this.closed || this.quiescing || this.conversationAdmissionFences.has(current.conversationId)
           || !await binding.verifyLease!()) return false;
         const latest = await this.options.store.getBinding(current.id);
@@ -665,14 +681,32 @@ export class LocalAgentHost {
         }
 
         let suspendCompleted = false;
+        let idleConfirmed = !runtime.confirmIdleSuspend;
         suspendAttempted = true;
         try {
-          await this.withTimeout(
+          const receipt = await this.withTimeout(
             runtime.suspend!(latest.runtimeSessionId, latest.runtimeOwnerId!),
             30_000,
             "Managed Runtime suspend timed out",
           );
           suspendCompleted = true;
+          if (runtime.confirmIdleSuspend) {
+            if (!receipt || receipt.sessionId !== latest.runtimeSessionId || receipt.ownerId !== latest.runtimeOwnerId
+              || !receipt.generation || !receipt.receiptId) throw new Error("Managed Runtime idle receipt is unavailable");
+            await this.authorizeSharedBinding(latest);
+            if (this.closed || this.quiescing || this.conversationAdmissionFences.has(current.conversationId)
+              || !await binding.verifyLease!()) return durableSleeping;
+            const admitted = await this.options.store.getBinding(current.id);
+            if (!admitted || admitted.generation !== current.generation || admitted.state !== "sleeping"
+              || admitted.runtimeSessionId !== latest.runtimeSessionId || admitted.runtimeOwnerId !== latest.runtimeOwnerId
+              || admitted.leaseOwner !== this.leaseOwner || !admitted.leaseExpiresAt
+              || admitted.leaseExpiresAt <= this.now().toISOString()) return durableSleeping;
+            // This is the only confirmation call site. Retirement, shutdown and
+            // task closure discard receipts and cannot grant automatic cold wake.
+            await this.withTimeout(runtime.confirmIdleSuspend(latest.runtimeSessionId, latest.runtimeOwnerId!, receipt),
+              this.options.runtimeStatusTimeoutMs ?? 2_000, "Managed Runtime idle confirmation timed out");
+            idleConfirmed = true;
+          }
         } catch {
           this.options.onError?.(new Error("Managed Runtime suspend did not complete cleanly"));
         }
@@ -688,7 +722,7 @@ export class LocalAgentHost {
           // Keep the durable sleeping fence when Runtime state cannot be verified.
           return durableSleeping;
         }
-        if (observed?.state === "suspended") {
+        if (observed?.state === "suspended" && idleConfirmed) {
           const confirmedAt = this.now().toISOString();
           const confirmed = await this.options.store.updateBindingState(
             latest.id,
@@ -899,13 +933,23 @@ export class LocalAgentHost {
         }
         const existingBindings = bindings.filter((binding) => binding.agentIdentityId === agentIdentityId);
         if (initialMessageId) {
-          // Any existing binding, including Stop/uncertainty/retirement, prevents
-          // implicit resume or replacement. Automatic startup requires a saved human send.
-          if (existingBindings.length) return;
           const trigger = (await this.options.client.listMessages(conversationId)).find(({ id }) => id === initialMessageId);
           if (!trigger || trigger.participantId !== actorIdentityId || !trigger.to.includes(agentIdentityId)
             || trigger.to.includes("@conversation")) {
             throw new LocalConfigurationRequestError("Automatic startup requires an addressed saved message", 409, "unavailable");
+          }
+          // A local send supplies an authoritative head even if an old event
+          // connection went stale during sleep. Relay still applies its ordinary
+          // cursor, wake-policy and lease fences; this does not replay a turn.
+          if (existingBindings.length) {
+            if (existingBindings.length === 1) {
+              const existing = existingBindings[0]!;
+              if (["connected", "offline", "sleeping", "waking"].includes(existing.state)) {
+                this.runners.get(conversationId)?.relay.observeConversationHead(agentIdentityId, trigger.sequence);
+              }
+              this.scheduleQueuedRecovery(existing);
+            }
+            return;
           }
           if (await this.options.client.getCursor(conversationId, agentIdentityId) >= trigger.sequence) return;
         }
@@ -1862,7 +1906,7 @@ export class LocalAgentHost {
     try {
       await this.authorizeSharedBinding(binding, actorIdentityId);
       const resumed = await this.withTimeout(resumeManagedRuntimeSession(runtime, binding.runtimeSessionId, binding.runtimeOwnerId!, { allowStopped: true }),
-        this.options.managedSessionWakeTimeoutMs ?? 30_000, "Managed Runtime resume timed out");
+        this.options.managedSessionWakeTimeoutMs ?? runtimeOperationTimeoutMs(runtime, "resumeMs", 30_000), "Managed Runtime resume timed out");
       if (resumed.id !== binding.runtimeSessionId || resumed.ownerId !== binding.runtimeOwnerId) return "runtime_uncertain";
     } catch { return "session_resume_failed"; }
     return await this.runtimeStatus(runtime, binding.runtimeSessionId).catch(() => "offline") === "idle" ? "attached" : "runtime_uncertain";
@@ -2158,7 +2202,7 @@ export class LocalAgentHost {
       || !current || current.state !== "connected" || current.generation !== record.generation
       || current.workspaceId !== record.workspaceId || current.conversationId !== record.conversationId || current.agentIdentityId !== record.agentIdentityId
       || current.runtimeAdapter !== record.runtimeAdapter || current.runtimeSessionId !== record.runtimeSessionId || current.runtimeOwnerId !== record.runtimeOwnerId
-      || current.leaseOwner !== this.leaseOwner || !current.leaseExpiresAt || current.leaseExpiresAt <= this.now().toISOString()
+      || current.leaseOwner !== (scope.leaseOwner ?? this.leaseOwner) || !current.leaseExpiresAt || current.leaseExpiresAt <= this.now().toISOString()
       || this.nativeScopes.get(`${record.id}:${record.generation}`) !== scope) throw new Error("Native tool scope unavailable");
     scope.leaseExpiresAt = current.leaseExpiresAt;
     return scope;
@@ -2378,8 +2422,27 @@ export class LocalAgentHost {
     let binding: ConversationAgentBindingRecord | undefined, runtime: LocalManagedRuntimePort | undefined;
     let resultBody: string, completed = false, launchUncertain = false, stopUnconfirmed = false;
     let focusedNativeKey: string | undefined;
+    let focusedRegistrationKey: string | undefined;
     let focusedNativeBridge: Awaited<ReturnType<typeof createNativeThreadTools>> | undefined;
-    let nativeLease = false;
+    let nativeLease = false, leaseLost = false, leaseStopped = false;
+    // A late renewal must never match a later run or the normal Conversation route.
+    const focusedLeaseOwner = `${this.leaseOwner}:focused:${randomUUID()}`;
+    let leaseRenewalTimer: ReturnType<typeof setInterval> | undefined;
+    let leaseRenewal: Promise<void> | undefined;
+    const revokeFocusedScope = () => {
+      if (focusedNativeKey && this.nativeScopes.get(focusedNativeKey)?.leaseOwner === focusedLeaseOwner) {
+        this.nativeScopes.delete(focusedNativeKey);
+      }
+      // Registration keys belong to one run, not the reusable binding generation.
+      if (focusedRegistrationKey) focusedNativeBridge?.revoke(focusedRegistrationKey);
+    };
+    const stopLeaseRenewal = () => {
+      leaseStopped = true;
+      if (leaseRenewalTimer) { clearInterval(leaseRenewalTimer); leaseRenewalTimer = undefined; }
+      revokeFocusedScope();
+      // Do not await physical store work here: shutdown must remain reachable even
+      // when it ignores its deadline. Its result is observed, but can grant no authority.
+    };
     const parentId = child.thread.parentConversationId;
     try {
       const records = await this.options.store.listConversationBindings(child.id);
@@ -2428,42 +2491,74 @@ export class LocalAgentHost {
       const owned = binding, worker = runtime;
       const turnId = `focused-task:${child.id}:${task.inputMessageId}`;
       const leaseMs = this.options.bindingLeaseDurationMs ?? 30_000;
-      const current = async (full = true) => {
-        if (this.closed || this.quiescing || signal?.aborted || this.conversationAdmissionFences.has(child.id)
-          || this.conversationAdmissionFences.has(parentId)) throw new Error("Task host unavailable");
+      const proofWaitMs = () => Math.max(1, Math.min(5_000, Math.floor(leaseMs / 3)));
+      const checkBinding = async (full = true) => {
+        if (this.closed || this.quiescing || signal?.aborted || leaseLost || leaseStopped
+          || this.conversationAdmissionFences.has(child.id) || this.conversationAdmissionFences.has(parentId)) throw new Error("Task host or lease unavailable");
         if (full) { await guard(); await this.assertConversationAdmission(parentId); }
         else await progress();
         const fresh = await this.options.store.getBinding(owned.id);
-        if (!fresh || fresh.generation !== owned.generation || fresh.state !== "connected" || fresh.runtimeSessionId !== owned.runtimeSessionId
-          || fresh.runtimeOwnerId !== owned.runtimeOwnerId || fresh.leaseOwner !== (nativeLease ? this.leaseOwner : owned.leaseOwner)
-          || (fresh.leaseOwner && (!fresh.leaseExpiresAt || fresh.leaseExpiresAt<=this.now().toISOString()))) throw new Error("Task binding changed");
-        if (nativeLease) {
-          const now = this.now();
-          if (fresh.leaseOwner !== this.leaseOwner || !fresh.leaseExpiresAt || fresh.leaseExpiresAt <= now.toISOString()) throw new Error("Task lease changed");
-          if (Date.parse(fresh.leaseExpiresAt) - now.getTime() < leaseMs / 2
-            && !await this.options.store.renewBindingLease(owned.id, owned.generation, this.leaseOwner, now.toISOString(), new Date(now.getTime()+leaseMs).toISOString())) throw new Error("Task lease lost");
+        if (this.closed || this.quiescing || signal?.aborted || leaseLost || leaseStopped
+          || this.conversationAdmissionFences.has(child.id) || this.conversationAdmissionFences.has(parentId)
+          || !fresh || fresh.generation !== owned.generation || fresh.state !== "connected" || fresh.runtimeSessionId !== owned.runtimeSessionId
+          || fresh.runtimeOwnerId !== owned.runtimeOwnerId || fresh.leaseOwner !== (nativeLease ? focusedLeaseOwner : owned.leaseOwner)
+          || (fresh.leaseOwner && (!fresh.leaseExpiresAt || fresh.leaseExpiresAt <= this.now().toISOString()))) {
+          if (nativeLease) leaseLost = true;
+          throw new Error("Task binding or lease changed");
         }
+      };
+      const current = async (full = true) => {
+        // Only the heartbeat renews. Admission joins its one bounded proof and
+        // checks again after every await; a stale successful read cannot hide loss.
+        do {
+          if (leaseRenewal) await this.withTimeout(leaseRenewal, proofWaitMs(), "Task lease proof timed out");
+          await this.withTimeout(checkBinding(full), proofWaitMs(), "Task binding check timed out");
+          if (leaseLost || leaseStopped) throw new Error("Task lease lost");
+        } while (leaseRenewal);
       };
       await current();
       if (worker.configureHostTools) {
         const now = this.now();
-        const leased = await this.options.store.acquireBindingLease(owned.id, this.leaseOwner, now.toISOString(), new Date(now.getTime()+leaseMs).toISOString(), { generation: owned.generation, state: "connected" });
+        const leased = await this.options.store.acquireBindingLease(owned.id, focusedLeaseOwner, now.toISOString(), new Date(now.getTime()+leaseMs).toISOString(), { generation: owned.generation, state: "connected" });
         if (!leased) throw new Error("Task lease unavailable");
         nativeLease = true;
+        leaseRenewalTimer = setInterval(() => {
+          if (leaseRenewal || leaseLost || leaseStopped) return;
+          const waitMs = proofWaitMs();
+          const renew = Promise.resolve().then(async () => {
+            await checkBinding(false);
+            if (leaseLost || leaseStopped) throw new Error("Task lease lost");
+            const now = this.now();
+            if (!await this.options.store.renewBindingLease(owned.id, owned.generation, focusedLeaseOwner,
+              now.toISOString(), new Date(now.getTime() + leaseMs).toISOString())) throw new Error("Task lease lost");
+            await checkBinding(false);
+          });
+          const waiting = this.withTimeout(renew, waitMs, "Task lease renewal timed out").catch(() => {
+            if (leaseStopped) return; // A retired heartbeat has no authority over later turns.
+            leaseLost = true;
+            revokeFocusedScope();
+            throw new Error("Task lease lost");
+          });
+          leaseRenewal = waiting;
+          void waiting.finally(() => { if (leaseRenewal === waiting) leaseRenewal = undefined; }).catch(() => {});
+        }, Math.max(1, Math.floor(leaseMs / 3)));
+        leaseRenewalTimer.unref();
         focusedNativeKey = `${owned.id}:${owned.generation}`;
+        focusedRegistrationKey = `${focusedNativeKey}:${focusedLeaseOwner}`;
         focusedNativeBridge = await (this.nativeTools ??= createNativeThreadTools());
         const activation = (await this.options.store.getSessionInspectionRecords(child.workspaceId, child.id, task.agentIdentityId)).activation;
         const currentContract = activation?.bindingId === owned.id && activation.bindingGeneration === owned.generation
           && activation.managedSessionId === owned.runtimeSessionId && activation.runtimeOwnerId === owned.runtimeOwnerId
           && activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION;
-        const target = focusedNativeBridge.register(focusedNativeKey, (call, signal) => this.invokeNativeTool(owned, call, signal), !currentContract);
+        const target = focusedNativeBridge.register(focusedRegistrationKey, (call, signal) => this.invokeNativeTool(owned, call, signal), !currentContract);
         const trigger = child.thread.context.find(message => message.id === task.inputMessageId);
         if (!trigger) throw new Error("Task root unavailable");
-        this.nativeScopes.set(focusedNativeKey, { operationId: turnId, trigger, verifyFocused: current });
+        this.nativeScopes.set(focusedNativeKey, { operationId: turnId, trigger, verifyFocused: current, leaseOwner: focusedLeaseOwner });
         await worker.configureHostTools(owned.runtimeSessionId, owned.runtimeOwnerId!, target);
       }
       // Pin the workspace's normal turn budget for this execution, just as Relay does.
       const timeoutMs = (await this.workspaceTimeoutPolicy(child.workspaceId))?.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
+      const deadline = timeoutMs === 0 ? Infinity : performance.now() + timeoutMs;
       let turn = await this.withTimeout(worker.turn!(owned.runtimeSessionId,turnId),5000,"Task observation timed out");
       if (!turn) {
         if (task.state !== "pending") throw new Error("Task dispatch is uncertain; work was not repeated");
@@ -2485,38 +2580,50 @@ export class LocalAgentHost {
         }
         await current();
         await this.authorizeSharedBinding(owned, task.creatorIdentityId);
+        await current(false); // Policy I/O must not hide cancellation or a lease takeover.
         if (this.closed || this.quiescing || signal?.aborted) throw new Error("Task admission canceled");
-        turn = await this.withTimeout(worker.startTurn!(owned.runtimeSessionId,turnId,taskSeed(root),images.length ? images : undefined),10000,"Task dispatch uncertain");
+        const dispatchMs = Math.min(runtimeOperationTimeoutMs(worker, "startTurnMs", 10_000), deadline - performance.now());
+        if (dispatchMs <= 0) throw new Error("Task time budget elapsed");
+        turn = await this.withTimeout(worker.startTurn!(owned.runtimeSessionId,turnId,taskSeed(root),images.length ? images : undefined),dispatchMs,"Task dispatch uncertain");
       }
-      const deadline = timeoutMs === 0 ? Infinity : performance.now()+timeoutMs;
       while (turn.status === "running") {
         await current(false); if (performance.now() >= deadline) throw new Error("Task time budget elapsed");
         await new Promise(resolve => setTimeout(resolve,250));
         const observed = await this.withTimeout(worker.turn!(owned.runtimeSessionId,turnId),5000,"Task observation timed out");
         if (!observed) throw new Error("Task turn unavailable"); turn = observed;
       }
-      if (turn.status !== "completed" || !turn.response?.content) throw new Error("Task did not complete");
-      await current(false);
-      // Preserve ordinary final text as the canonical result message; no JSON form is required.
-      if (!turn.response.content.trim() || Buffer.byteLength(turn.response.content) > 64 * 1024 || turn.response.content.includes("\0")) throw new Error("Thread result exceeds message bounds");
-      resultBody = turn.response.content;
-      completed = true;
+      if (performance.now() >= deadline) throw new Error("Task time budget elapsed");
+      if (turn.status === "failed" && turn.failureCode === "authentication_required") {
+        await current(false);
+        const code = owned.runtimeAdapter === "claude-code" ? "sign_in_claude" : owned.runtimeAdapter === "codex" ? "sign_in_codex"
+          : owned.runtimeAdapter === "pi" ? "sign_in_pi" : "sign_in_runtime";
+        // A confirmed auth failure is blocked work, not an uncertain live worker.
+        // Retain its session and result; do not force Stop or start another execution.
+        resultBody = `Provider authentication required. ${remediationLabel(code)}. The existing session is preserved.`;
+      } else {
+        if (turn.status !== "completed" || !turn.response?.content) throw new Error("Task did not complete");
+        await current(false); // A terminal acknowledgement must still prove ownership and cancellation.
+        // Preserve ordinary final text as the canonical result message; no JSON form is required.
+        if (!turn.response.content.trim() || Buffer.byteLength(turn.response.content) > 64 * 1024 || turn.response.content.includes("\0")) throw new Error("Thread result exceeds message bounds");
+        resultBody = turn.response.content;
+        completed = true;
+      }
     } catch {
+      stopLeaseRenewal();
       if (binding?.runtimeOwnerId && runtime?.forceStopManaged) {
-        await runtime.forceStopManaged(binding.runtimeSessionId,binding.runtimeOwnerId).then(async () => {
-          const current = await this.options.store.getBinding(binding!.id);
-          if (current?.generation === binding!.generation && current.runtimeSessionId === binding!.runtimeSessionId
-            && current.runtimeOwnerId === binding!.runtimeOwnerId) {
-            const cursor = await this.options.store.getCursor(child.id,task.agentIdentityId);
-            if (!await this.options.store.pauseBinding(current.id,current.generation,cursor,this.now().toISOString()))
-              throw new Error("Task binding changed during cleanup");
-          }
+        await this.withTimeout(runtime.forceStopManaged(binding.runtimeSessionId,binding.runtimeOwnerId), 90_000, "Task Runtime shutdown timed out").then(async () => {
+          const cursor = await this.withTimeout(this.options.store.getCursor(child.id,task.agentIdentityId), 5_000, "Task cleanup cursor timed out");
+          // Owner, generation and lease validity are checked by the pause mutation,
+          // not a separate read that another host can race before this write.
+          await this.withTimeout(this.options.store.pauseBinding(binding!.id,binding!.generation,cursor,this.now().toISOString(),
+            nativeLease ? focusedLeaseOwner : null), 5_000, "Task cleanup pause timed out");
         }).catch(() => { stopUnconfirmed = true; });
       }
       resultBody = "The delegated work could not produce a confirmed result. Inspect the child execution/session state before further work. No automatic second execution was started.";
     } finally {
-      if (focusedNativeKey) { this.nativeScopes.delete(focusedNativeKey); focusedNativeBridge?.revoke(focusedNativeKey); }
-      if (nativeLease && binding) await this.options.store.releaseBindingLease(binding.id, binding.generation, this.leaseOwner);
+      stopLeaseRenewal();
+      if (nativeLease && binding) await this.withTimeout(this.options.store.releaseBindingLease(binding.id, binding.generation, focusedLeaseOwner),
+        5_000, "Task lease release timed out").catch(() => { stopUnconfirmed = true; });
     }
     const state = launchUncertain ? "starting" : stopUnconfirmed ? "running" : completed ? "completed" : "blocked";
     const retained = await this.options.client.transitionFocusedTask(child.id,{ actorIdentityId:task.creatorIdentityId,
@@ -3199,7 +3306,7 @@ export class LocalAgentHost {
       await this.authorizeSharedBinding(binding, actorIdentityId);
       const resumed = await this.withTimeout(
         resumeManagedRuntimeSession(runtime, binding.runtimeSessionId, binding.runtimeOwnerId),
-        30_000,
+        this.options.managedSessionWakeTimeoutMs ?? runtimeOperationTimeoutMs(runtime, "resumeMs", 30_000),
         "Managed Runtime resume timed out",
       );
       if (resumed.id !== binding.runtimeSessionId || resumed.ownerId !== binding.runtimeOwnerId) throw new Error("Managed resume identity mismatch");
@@ -3401,13 +3508,19 @@ export class LocalAgentHost {
         .filter((binding) => binding.state === "offline" && binding.runtimeOwnerId && !binding.managedSessionMissingAt)
         .map(async (binding) => {
           try {
+            if (await this.hasQueuedRequest(binding)) {
+              // Queued work must use the leased path even on the first startup attempt.
+              await this.recoverBinding(binding, 0, "queued_message");
+              return;
+            }
             if (await this.resumeManagedBinding(binding)) {
               if (await this.attachBinding(conversationId, binding.id) !== "attached") {
                 throw new Error("Resumed managed session could not be attached");
               }
             }
           } catch {
-            // A failed resume must never change identity, generation, context, or cursor.
+            // A saved request may already be waiting when the host starts.
+            this.scheduleQueuedRecovery(binding);
           }
         }));
     } catch {
@@ -3431,12 +3544,35 @@ export class LocalAgentHost {
       }));
   }
 
+  private handleUnavailableBinding(conversationId: string, binding: AgentConversationBinding): void {
+    const participant = binding.participantId;
+    void this.exclusive(this.bindingKey(conversationId, participant), async () => {
+      const runner = this.runners.get(conversationId);
+      const route = runner?.restored.get(participant);
+      if (!route?.bindings.includes(binding)) {
+        // Catch-up can discover a disconnect before attach publishes its route.
+        // Keep that exact notification until publication, never apply it to a
+        // later binding with the same participant ID.
+        if (runner?.pendingAttaches.has(participant)) runner.unavailableDuringAttach.add(binding);
+        return;
+      }
+      await this.retireBinding(conversationId, participant);
+      const ref = binding.diagnosticBinding;
+      const latest = ref && await this.options.store.getBinding(ref.id);
+      if (latest && latest.generation === ref.generation && latest.runtimeSessionId === binding.sessionId
+        && latest.runtimeOwnerId === ref.runtimeOwnerId) this.scheduleQueuedRecovery(latest);
+    }).catch(() => {
+      this.options.onError?.(new Error("Unavailable managed binding could not be detached"));
+    });
+  }
+
   private async attachBinding(
     conversationId: string,
     bindingId: string,
     resumePaused = false,
     expectedBinding?: Pick<ConversationAgentBindingRecord, "id" | "generation" | "runtimeSessionId" | "runtimeOwnerId">,
     actorIdentityId?: string,
+    resumeQueued = false,
   ): Promise<AttachmentResult> {
     const conversation = await this.options.client.getConversation(conversationId);
     if (conversation.thread?.task && (!taskTerminal(conversation.thread.task) || conversation.thread.task.closedAt)) return "lease_unavailable";
@@ -3476,6 +3612,7 @@ export class LocalAgentHost {
         bindingIds: [bindingId],
         expectedBinding,
         resumePaused,
+        resumeQueued,
         markConnected: false,
         leaseOwner: this.leaseOwner,
         leaseDurationMs: this.options.bindingLeaseDurationMs,
@@ -3548,17 +3685,15 @@ export class LocalAgentHost {
                 elapsedMs: event.elapsedMs,
                 attemptCount: event.attemptCount,
               }),
-              onBindingUnavailable: (attachedBinding) => {
-                void this.retireBinding(conversationId, attachedBinding.participantId).catch(() => {
-                  this.options.onError?.(new Error("Unavailable managed binding could not be detached"));
-                });
-              },
+              recoverQueuedOffline: this.options.autoResumeOfflineAgents,
+              onBindingUnavailable: attachedBinding => this.handleUnavailableBinding(conversationId, attachedBinding),
               onError: (_binding, error) => this.options.onError?.(error),
             }),
             readiness: "starting",
             ready,
             resolveReady,
             pendingAttaches: new Set(),
+            unavailableDuringAttach: new Set(),
             restored: new Map(),
           };
           this.runners.set(conversationId, current);
@@ -3601,6 +3736,7 @@ export class LocalAgentHost {
       });
       this.cancelRecovery(bindingId);
       this.startIdleSleepScheduler();
+      if (runner.unavailableDuringAttach.delete(binding)) this.handleUnavailableBinding(conversationId, binding);
       return "attached";
     } catch (error) {
       if (attached && runner) await runner.relay.retire(
@@ -3611,6 +3747,8 @@ export class LocalAgentHost {
         if (!runner || this.runners.get(conversationId) !== runner) return;
         const participantId = restored?.bindings[0]?.participantId;
         if (participantId) runner.pendingAttaches.delete(participantId);
+        const failedBinding = restored?.bindings[0];
+        if (failedBinding) runner.unavailableDuringAttach.delete(failedBinding);
         if (ownsStartup || (runner.restored.size === 0 && runner.pendingAttaches.size === 0)) {
           runner.readiness = "stopping";
           runner.resolveReady();
@@ -3628,12 +3766,40 @@ export class LocalAgentHost {
     }
   }
 
+  private scheduleQueuedRecovery(record: ConversationAgentBindingRecord): void {
+    if (!this.options.autoResumeOfflineAgents || !record.runtimeOwnerId || record.managedSessionMissingAt
+      || record.wakePolicy === "muted" || (record.state !== "connected" && record.state !== "offline")
+      || this.isAttached(record.conversationId, record.agentIdentityId)) return;
+    this.scheduleRecovery(record, 0, "queued_message");
+  }
+
+  private async hasQueuedRequest(record: ConversationAgentBindingRecord): Promise<boolean> {
+    const { conversationId, agentIdentityId } = record;
+    if (!record.runtimeOwnerId || record.managedSessionMissingAt || record.wakePolicy === "muted"
+      || (record.state !== "connected" && record.state !== "offline")) return false;
+    const [conversation, cursor, publicCursor] = await Promise.all([
+      this.options.client.getConversation(conversationId), this.options.store.getCursor(conversationId, agentIdentityId),
+      this.options.client.getCursor(conversationId, agentIdentityId),
+    ]);
+    if (!conversation.participants.some(p => p.id === agentIdentityId && p.status === "active")) return false;
+    const humans = new Set(conversation.participants.filter(p => p.type === "human" && p.status === "active").map(p => p.id));
+    const messages = await this.options.client.listMessages(conversationId, { afterSequence: Math.max(cursor, publicCursor) });
+    return messages.some(message => humans.has(message.participantId) && message.to.includes(agentIdentityId)
+      && message.delivery?.kind !== "steering" && message.delivery?.state !== "canceled");
+  }
+
   private handleAttachmentResult(
     record: ConversationAgentBindingRecord,
     result: AttachmentResult,
     category: LocalAgentHostDiagnosticEvent["category"],
     attempt = 0,
   ): void {
+    if (category === "queued_message" && result !== "attached") {
+      if (attempt < this.recoveryBackoffMs.length && result !== "invalid_binding" && result !== "runtime_unavailable"
+        && result !== "session_transcript_invalid") this.scheduleRecovery(record, attempt, category, result);
+      else this.diagnostic({ category, outcome: "offline", conversationId: record.conversationId, agentIdentityId: record.agentIdentityId });
+      return;
+    }
     switch (result) {
       case "attached":
         this.cancelRecovery(record.id);
@@ -3648,6 +3814,9 @@ export class LocalAgentHost {
       case "invalid_binding":
       case "runtime_unavailable":
         this.cancelRecovery(record.id);
+        // Initial restore has its own resume pass. A later lease/attachment
+        // retry may have raced a saved send while the route was detached.
+        if (result === "runtime_offline" && (category === "binding_lease" || attempt > 0)) this.scheduleQueuedRecovery(record);
         this.diagnostic({
           category,
           outcome: result === "runtime_offline"
@@ -3730,7 +3899,11 @@ export class LocalAgentHost {
       }
       let result: AttachmentResult;
       try {
-        result = await this.attachBinding(current.conversationId, current.id);
+        const queued = category === "queued_message";
+        if (queued && (current.runtimeSessionId !== expected.runtimeSessionId || current.runtimeOwnerId !== expected.runtimeOwnerId
+          || current.agentIdentityId !== expected.agentIdentityId || current.conversationId !== expected.conversationId
+          || !await this.hasQueuedRequest(current) || this.closed || this.quiescing)) return;
+        result = await this.attachBinding(current.conversationId, current.id, false, current, undefined, queued);
       } catch {
         result = "failed";
       }

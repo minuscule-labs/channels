@@ -7,6 +7,7 @@ import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES, validateImag
 import { safeDiagnosticObservation, type DiagnosticObservation, type DiagnosticStage, type DiagnosticEvent } from "./diagnostics.ts";
 import { safeDeliveryObservation, type DeliveryObservation } from "./delivery-diagnostics.ts";
 import { AuthoredInvocationLeaseLostError } from "./authored-invocation-delivery.ts";
+import { getManagedRuntimeSession } from "./managed-sessions.ts";
 export interface RuntimePortImage {
   type: "image";
   data: string;
@@ -26,7 +27,7 @@ export interface RuntimePortTurn {
   input: string;
   response?: RuntimePortMessage;
   error?: string;
-  failureCode?: "claude_skills_unavailable" | "claude_skill_discovery_failed";
+  failureCode?: "claude_skills_unavailable" | "claude_skill_discovery_failed" | "authentication_required";
   createdAt: string;
   updatedAt: string;
 }
@@ -50,6 +51,8 @@ export interface ManagedRuntimeSessionSummary {
 }
 
 export interface AgentRuntimePort {
+  /** Adapter-provided acknowledgement allowances, not execution deadlines. */
+  readonly operationTimeouts?: { startTurnMs?: number; resumeMs?: number };
   /** Exact metadata-only lookup; resume, not status polling, validates transcript contents. */
   getManagedSession?(managedSessionId: string, ownerId: string, options?: { signal?: AbortSignal }): Promise<ManagedRuntimeSessionSummary | undefined>;
   /** Owner-scoped operations for Runtime-managed sessions; absent on legacy adapters. */
@@ -74,6 +77,14 @@ export interface AgentRuntimePort {
   messages(sessionId: string): Promise<RuntimePortMessage[]>;
 }
 
+/** Older adapters retain existing limits; malformed hints cannot remove a bound. */
+export function runtimeOperationTimeoutMs(runtime: Pick<AgentRuntimePort, "operationTimeouts">,
+  operation: "startTurnMs" | "resumeMs", fallback: number): number {
+  const allowance = runtime.operationTimeouts?.[operation];
+  return Number.isSafeInteger(allowance) && allowance! > 0 && allowance! <= 2_147_483_647
+    ? Math.max(fallback, allowance!) : fallback;
+}
+
 export type WakePolicy = "mentions" | "direct_mentions" | "all_messages" | "muted";
 export type RuntimeSessionContextMode = "with_context" | "fresh";
 
@@ -87,6 +98,7 @@ export type TurnFailureCauseCategory =
   | "runtime_request_timeout"
   | "runtime_offline"
   | "runtime_rejected"
+  | "authentication_required"
   | "claude_skills_unavailable"
   | "claude_skill_discovery_failed"
   | "response_delivery_failed"
@@ -104,7 +116,11 @@ export type TurnFailureRemediationCode =
   | "open_runtime_diagnostic"
   | "review_agent_skills"
   | "retry_skill_discovery"
-  | "check_connection_and_retry";
+  | "check_connection_and_retry"
+  | "sign_in_claude"
+  | "sign_in_codex"
+  | "sign_in_pi"
+  | "sign_in_runtime";
 
 export interface TurnFailureDiagnosticInput {
   conversationId: string;
@@ -210,6 +226,8 @@ export interface ConversationRuntimeRelayOptions {
     callback: () => void,
     milliseconds: number,
   ): { cancel(): void };
+  /** Return a confirmed offline route to the host only before any dispatch. */
+  recoverQueuedOffline?: boolean;
   onBindingUnavailable?(binding: AgentConversationBinding): void;
   onAgentResponse?(binding: AgentConversationBinding, message: ConversationMessage): void;
   onTurnDelivery?(binding: AgentConversationBinding, trigger: { id: string; sequence: number }): DeliveryObservation | undefined;
@@ -231,7 +249,22 @@ const EMPTY_REPLY_NOTICE = "Finished without a written reply.";
 class PermanentTurnError extends Error {}
 export class RuntimeRejectedError extends Error {}
 class ClaudeSkillFailure extends RuntimeRejectedError {
-  constructor(readonly code: NonNullable<RuntimePortTurn["failureCode"]>) { super(code); }
+  constructor(readonly code: Exclude<NonNullable<RuntimePortTurn["failureCode"]>, "authentication_required">) { super(code); }
+}
+export class RuntimeAuthenticationRequiredError extends RuntimeRejectedError {
+  readonly remediationCode: TurnFailureRemediationCode;
+  constructor(adapter?: string) {
+    super("Provider authentication required");
+    this.remediationCode = adapter === "claude-code" ? "sign_in_claude" : adapter === "codex" ? "sign_in_codex" : adapter === "pi" ? "sign_in_pi" : "sign_in_runtime";
+  }
+}
+function authenticationGuidance(code: TurnFailureRemediationCode): string {
+  switch (code) {
+    case "sign_in_claude": return "Sign in using claude or renew the configured provider credentials, then send a new request";
+    case "sign_in_codex": return "Use codex login for OpenAI or renew the configured provider credentials, then send a new request";
+    case "sign_in_pi": return "Open pi and use /login or renew the configured provider credentials, then send a new request";
+    default: return "Sign in to the native harness, then send a new request";
+  }
 }
 export class RuntimeOfflineError extends Error {}
 export class RuntimeRequestTimeoutError extends Error {}
@@ -241,7 +274,7 @@ class RetryDeadlineExceededError extends Error {}
 export class TurnTimeoutError extends RetryDeadlineExceededError {}
 class FencedTurnError extends Error {}
 class DeferredWakeError extends Error {}
-class MissingManagedSessionError extends Error {}
+class ManagedRouteUnavailableError extends Error {}
 
 const WAKE_RETRY_BACKOFF_MS = [1_000, 2_000, 5_000, 15_000, 30_000] as const;
 
@@ -250,6 +283,7 @@ const FAILURE_CLASSIFICATION_PRECEDENCE: readonly TurnFailureCauseCategory[] = [
   "turn_timeout",
   "runtime_request_timeout",
   "runtime_offline",
+  "authentication_required",
   "claude_skills_unavailable",
   "claude_skill_discovery_failed",
   "runtime_rejected",
@@ -267,7 +301,8 @@ export function classifyTerminalFailure(error: unknown): TurnFailureCauseCategor
     if (candidate instanceof TurnTimeoutError) found.add("turn_timeout");
     if (candidate instanceof RuntimeRequestTimeoutError) found.add("runtime_request_timeout");
     if (candidate instanceof RuntimeOfflineError) found.add("runtime_offline");
-    if (candidate instanceof ClaudeSkillFailure) found.add(candidate.code);
+    if (candidate instanceof RuntimeAuthenticationRequiredError) found.add("authentication_required");
+    else if (candidate instanceof ClaudeSkillFailure) found.add(candidate.code);
     else if (candidate instanceof RuntimeRejectedError) found.add("runtime_rejected");
     if (candidate instanceof AggregateError) candidate.errors.forEach(visit);
     if (candidate instanceof Error && "cause" in candidate) visit(candidate.cause);
@@ -281,6 +316,7 @@ function safeTurnOperatorError(error: unknown): Error {
     case "turn_timeout": return new Error("Timed out waiting for agent turn");
     case "runtime_request_timeout": return new Error("Runtime request timed out");
     case "runtime_offline": return new Error("Agent Runtime is offline");
+    case "authentication_required": return new Error("Provider authentication required; sign in to the agent’s native harness");
     case "claude_skills_unavailable": return new Error("Claude Code did not report one or more selected skills");
     case "claude_skill_discovery_failed": return new Error("Claude Code skill discovery failed");
     case "runtime_rejected": return new Error("Runtime turn was rejected");
@@ -296,6 +332,7 @@ export function remediationForFailure(
     case "turn_timeout": return "retry_or_start_new_session";
     case "runtime_request_timeout": return "retry_request";
     case "runtime_offline": return "reconnect_agent";
+    case "authentication_required": return "sign_in_runtime";
     case "response_delivery_failed": return "check_connection_and_retry";
     case "claude_skills_unavailable": return "review_agent_skills";
     case "claude_skill_discovery_failed": return "retry_skill_discovery";
@@ -383,6 +420,7 @@ interface BindingState {
   stopObservation?: TurnObservation;
   stopRequested?: boolean;
   stopError?: boolean;
+  runtimeDispatchRequested?: boolean;
   runtimeTurnAccepted?: boolean;
   interruptIssued?: boolean;
   interruptPromise?: Promise<boolean>;
@@ -1665,7 +1703,7 @@ export class ConversationRuntimeRelay {
         state.delivery?.event("wake_deferred");
         completed = false;
         state.wakeRetryAttempt += 1;
-      } else if (error instanceof MissingManagedSessionError) {
+      } else if (error instanceof ManagedRouteUnavailableError) {
         state.delivery?.finish("unknown");
         completed = false;
         state.wakeUnavailable = true;
@@ -1748,13 +1786,31 @@ export class ConversationRuntimeRelay {
         await this.handle(state, message, deadline);
         return;
       } catch (error) {
-        if (error instanceof DeferredWakeError || error instanceof MissingManagedSessionError) throw error;
+        if (error instanceof DeferredWakeError || error instanceof ManagedRouteUnavailableError) throw error;
         if (!this.states.includes(state) || error instanceof FencedTurnError) return;
         // A cancellation owns the outcome even when Runtime publishes a failed turn
         // while its interrupt acknowledgement is pending; do not mirror that as error.
         if (state.phase === "canceling") {
           await this.completeCancellation(state, message, deadline);
           return;
+        }
+        // A disconnected worker can reject the exact-turn lookup before status is
+        // checked. Only hand off an undispatched human request; a lost dispatch
+        // acknowledgement must be reconciled on the original route, never restarted.
+        const { runtime, sessionId, diagnosticBinding } = state.binding;
+        if (this.options.recoverQueuedOffline && this.options.onBindingUnavailable && diagnosticBinding?.runtimeOwnerId
+          && !state.runtimeDispatchRequested && !state.runtimeTurnAccepted && !state.stopRequested && !this.quiescing
+          && !(error instanceof PermanentTurnError) && message.to.includes(state.binding.participantId)
+          && this.roster?.participants.some(p => p.id === message.participantId && p.type === "human" && p.status === "active")) {
+          const status = error instanceof RuntimeOfflineError ? "offline" : await this.awaitRuntime(
+            runtime.status(sessionId), "verify disconnected Runtime", undefined, deadline,
+          ).catch(() => undefined);
+          // Some adapters reject status when suspended. A failed read alone
+          // is never evidence of disconnection; require exact owner metadata.
+          const offline = status === "offline" || (status === undefined && this.monotonicNow() < deadline
+            && await this.awaitRuntime(getManagedRuntimeSession(runtime, sessionId, diagnosticBinding.runtimeOwnerId),
+              "verify suspended Runtime", undefined, deadline).then(session => session?.state === "suspended", () => false));
+          if (offline && !state.stopRequested && !this.isCanceling(state)) throw new ManagedRouteUnavailableError();
         }
         this.options.onError?.(state.binding, safeTurnOperatorError(error));
         if (error instanceof CommittedResponseCursorError) {
@@ -1826,7 +1882,7 @@ export class ConversationRuntimeRelay {
         startedAt: state.startedAt ?? new Date().toISOString(),
         failedAt: new Date().toISOString(),
         causeCategory,
-        remediationCode: remediationForFailure(causeCategory),
+        remediationCode: error instanceof RuntimeAuthenticationRequiredError ? error.remediationCode : remediationForFailure(causeCategory),
         elapsedMs: Math.max(0, Math.floor(
           this.monotonicNow() - (state.startedMonotonicAt ?? this.monotonicNow()),
         )),
@@ -1862,7 +1918,9 @@ export class ConversationRuntimeRelay {
         }
         await this.commitResponse(state, {
           participantId: state.binding.participantId,
-          body: "I couldn't complete this request because the Runtime turn failed. The agent remains available; retry or use New session if the problem continues.",
+          body: diagnostic.causeCategory === "authentication_required"
+            ? `Provider authentication required. ${authenticationGuidance(diagnostic.remediationCode)}. The existing session is preserved.`
+            : "I couldn't complete this request because the Runtime turn failed. The agent remains available; retry or use New session if the problem continues.",
           triggerMessageId: trigger.id,
           triggerSequence: trigger.sequence,
         }, deadline, true);
@@ -1931,6 +1989,7 @@ export class ConversationRuntimeRelay {
     state.turnTimeoutMs = undefined;
     state.interruptedTriggerId = undefined;
     state.cancelActorId = undefined;
+    state.runtimeDispatchRequested = undefined;
     state.runtimeTurnAccepted = undefined;
     state.interruptIssued = undefined;
     state.interruptPromise = undefined;
@@ -2001,9 +2060,9 @@ export class ConversationRuntimeRelay {
     if (state.sleeping || binding.isSleeping) {
       try {
         if (!binding.ensureAwake) throw new Error("Managed Runtime wake is unavailable");
-        if (await binding.ensureAwake(trigger.participantId) === "missing") throw new MissingManagedSessionError();
+        if (await binding.ensureAwake(trigger.participantId) === "missing") throw new ManagedRouteUnavailableError();
       } catch (error) {
-        if (error instanceof MissingManagedSessionError) throw error;
+        if (error instanceof ManagedRouteUnavailableError) throw error;
         throw new DeferredWakeError("Managed Runtime wake is pending");
       }
       state.sleeping = false;
@@ -2137,11 +2196,12 @@ export class ConversationRuntimeRelay {
         }
         if (!this.isActiveParticipant(binding.participantId)) throw new FencedTurnError("Agent participant was removed");
         this.assertBeforeDeadline(deadline);
+        state.runtimeDispatchRequested = true;
         state.delivery?.event("dispatch_requested");
         turn = await this.awaitRuntime(
           binding.runtime.startTurn(binding.sessionId, turnId, prompt, images),
           `start turn for ${binding.participantId}`,
-          undefined,
+          runtimeOperationTimeoutMs(binding.runtime, "startTurnMs", this.options.runtimeRequestTimeoutMs ?? DEFAULT_RUNTIME_REQUEST_TIMEOUT_MS),
           deadline,
         );
       }
@@ -2157,6 +2217,7 @@ export class ConversationRuntimeRelay {
       }
       if (turn.status === "failed") {
         state.delivery?.event("runtime_failed");
+        if (turn.failureCode === "authentication_required") throw new RuntimeAuthenticationRequiredError(binding.diagnosticBinding?.runtimeAdapter);
         if (turn.failureCode === "claude_skills_unavailable" || turn.failureCode === "claude_skill_discovery_failed") {
           throw new ClaudeSkillFailure(turn.failureCode);
         }

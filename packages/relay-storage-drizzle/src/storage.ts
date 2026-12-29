@@ -1151,6 +1151,7 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
     expectedGeneration: number,
     conversationSequence: number,
     updatedAt: string,
+    expectedLeaseOwner?: string | null,
   ): Promise<ConversationAgentBindingRecord | undefined> {
     return this.database.transaction(async (transaction) => {
       const rows = await transaction.update(schema.conversationAgentBindings).set({
@@ -1165,6 +1166,13 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
         eq(schema.conversationAgentBindings.generation, expectedGeneration),
         ne(schema.conversationAgentBindings.state, "disabled"),
         or(ne(schema.conversationAgentBindings.state, "stopping"), isNull(schema.conversationAgentBindings.leaseOwner)),
+        expectedLeaseOwner === undefined ? undefined : and(
+          eq(schema.conversationAgentBindings.state, "connected"),
+          expectedLeaseOwner === null ? isNull(schema.conversationAgentBindings.leaseOwner) : and(
+            eq(schema.conversationAgentBindings.leaseOwner, expectedLeaseOwner),
+            gt(schema.conversationAgentBindings.leaseExpiresAt, updatedAt),
+          ),
+        ),
       )).returning();
       if (!rows[0]) return undefined;
       await transaction.insert(schema.agentHostCursors).values({

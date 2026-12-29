@@ -54,11 +54,23 @@ These notes are not messages: they do not add unread counts, sounds, agent promp
 
 ## Claude Code skill selection
 
-**Use Claude Code defaults** follows native skill discovery for new sessions. An explicit selection stays fixed, even if it is empty or matches every skill reported today. Existing lists are not migrated. If discovery fails, retry discovery rather than inferring that skills were removed. If Claude Code does not report selected skills, review **Manage agents → Skills** and either revise the list or explicitly switch to defaults.
+Claude Code, Codex and Pi skip unavailable saved skills at native launch and resume. No cleanup or reset is needed. Default profiles use the harness defaults. Explicit lists stay saved, including empty lists, so returning skills can be used again without enabling other skills. A failed discovery is different from a missing skill: retry discovery rather than deleting the selection.
 
-A missing-skills warning offers **Restore Claude Code defaults**, **Restore Codex defaults**, or **Use all available Pi skills** when Pi reports skills. Restore saves only the skill selection after checking the saved harness and selection again; it does not silently migrate profiles or start a session. **Review session** links lead to assigned Conversations without performing an agent action.
+An upgrade does not reopen a session whose native creation never finished. **Start** cannot safely resume that incomplete session. After confirming shutdown, choose **New session with context**. This retains public history but does not replay pending work through the replacement boundary.
 
-A saved profile change does not repair a paused session. If native creation never finished, **Start** cannot safely resume it. After confirming shutdown and saving the corrected profile, choose **New session with context**. Guided recovery and failed-start notices offer this existing replacement action with explicit confirmation. This retains public history but does not replay pending work through the new activation boundary.
+## Queued message recovery
+
+When a directly addressed human message is waiting, the local host can reconnect a detached managed agent or resume the same suspended session. It checks both delivery cursors, the current binding and its lease. A busy agent keeps working. If a connection drops before dispatch, the original request stays queued. After dispatch, a lost acknowledgement is reconciled against the original turn, not treated as permission to restart it.
+
+Disconnects discovered during attachment or a later pre-dispatch retry use the same recovery path. A local saved send also refreshes the attached route's catch-up watermark, so a stale Conversation event connection does not strand it. After computer sleep expires a delivery lease, lease recovery retires the old route and opens a fresh subscription for the same binding; queued messages remain behind the durable cursor until verified delivery. An accepted turn is reconciled by its original ID, without interrupting the worker or redispatching its input.
+
+Claude Code automatic cold resume additionally requires confirmed intentional idle suspension. Runtime returns private completion evidence first; only the idle scheduler acknowledges it after successful suspension and current-lease verification. Unconfirmed creation or cleanup remains blocked rather than relying on cleanup retries. Retirement and task closure never enable automatic wake, and Stop revokes the confirmation.
+
+Queued recovery retries transient failures with increasing delays (five retries by default). It never creates a replacement, overrides Stop or Pause, or resumes a missing session. If recovery cannot be verified, use **Reconnect** to retry the saved session. There is no need to resend the message.
+
+## Provider sign-in required
+
+Provider authentication is separate from a disconnected Runtime or an expired browser session. A confirmed provider-auth failure shows fixed Claude Code, Codex or Pi sign-in guidance instead of recommending a new session. Sign in to the native harness (or renew its configured provider credentials), then explicitly request further work. The failed request and session history remain retained; authentication recovery does not automatically resend it, replace the session or interrupt an active native retry. Focused tasks retain a blocked result and their existing session without forcing shutdown for a confirmed auth failure.
 
 ## Manual Runtime recovery
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.0.70
+
+See [Agent recovery and sign-in guidance](docs/releases/v0.0.70.md).
+
+- Reconnect queued work after disconnection, agent idle sleep or computer sleep while retaining the existing session. Preserve intentional Stop and never replay an accepted turn automatically.
+- Show safe Claude Code, Codex and Pi sign-in guidance for confirmed provider authentication failures. Keep failed requests retained; signing in does not silently resend them.
+- Correct Pi failure reporting after intermediate tool output, preserve authentication guidance for image requests and avoid stale Claude authentication classification after native retries.
+- Bound Claude startup preparation separately from normal turn execution, and require positive confirmation before automatically waking an intentionally idle-suspended Claude session.
+- Preserve harness defaults, explicit skill selections and unavailable saved skill IDs without enabling unselected plugins.
+
 ## 0.0.69
 
 See [Routine expiry and integration access](docs/releases/v0.0.69.md).

@@ -103,11 +103,15 @@ export class LocalAgentDiagnosticReads {
               } catch { operationRelation = "unavailable"; failuresUnavailable = true; }
             }
             // Explicit projection. Never include private binding/trigger references or raw errors.
-            const causes = ["turn_timeout", "runtime_request_timeout", "runtime_offline", "runtime_rejected", "claude_skills_unavailable", "claude_skill_discovery_failed", "response_delivery_failed", "unknown"] as const;
+            const causes = ["turn_timeout", "runtime_request_timeout", "runtime_offline", "runtime_rejected", "authentication_required", "claude_skills_unavailable", "claude_skill_discovery_failed", "response_delivery_failed", "unknown"] as const;
             const deliveries = ["pending", "delivered", "delivery_rejected", "delivery_timed_out", "cursor_commit_failed"] as const;
             const remediations = { retry_or_start_new_session: "Retry or start a new session", retry_request: "Retry request",
               review_agent_skills: "Review the agent’s Skills before starting a new session",
               retry_skill_discovery: "Retry skill discovery before starting a new session",
+              sign_in_claude: "Sign in using claude or renew the configured provider credentials, then send a new request",
+              sign_in_codex: "Use codex login for OpenAI or renew the configured provider credentials, then send a new request",
+              sign_in_pi: "Open pi and use /login or renew the configured provider credentials, then send a new request",
+              sign_in_runtime: "Sign in to the native harness, then send a new request",
               reconnect_agent: "Reconnect agent", open_runtime_diagnostic: "Open Runtime diagnostic", check_connection_and_retry: "Check connection and retry" };
             if (!causes.includes(record.causeCategory) || !deliveries.includes(record.deliveryOutcome)
               || !Object.hasOwn(remediations, record.remediationCode) || !Number.isSafeInteger(record.elapsedMs) || record.elapsedMs < 0

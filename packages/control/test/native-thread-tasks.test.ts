@@ -15,11 +15,11 @@ import { LocalAgentSessionInspections } from "../src/agent-session-inspection.ts
 
 const title = "Focused feature check";
 const resultBody = "Focused check failed on fixture revision abc. See [test evidence](https://example.com/check). Full suite not run.";
-async function until(check: () => boolean | Promise<boolean>) {
-  const deadline = Date.now()+7000;
+async function until(check: () => boolean | Promise<boolean>, timeoutMs = 7000) {
+  const deadline = Date.now()+timeoutMs;
   while (!await check()) { assert.ok(Date.now()<deadline,"native condition timed out"); await new Promise(resolve=>setTimeout(resolve,10)); }
 }
-async function fixture(options: { untitled?: boolean; output?: string; sharedExecution?: boolean; childLookup?: { entered(): void; promise: Promise<void> } } = {}) {
+async function fixture(options: { untitled?: boolean; output?: string; leaseMs?: number; sharedExecution?: boolean; childLookup?: { entered(): void; promise: Promise<void> } } = {}) {
   const directory = await realpath(await mkdtemp(join(tmpdir(),"channels-native-task-")));
   const server = await createConversationHttpServer({port:0}); const client = new ConversationClient(server.endpoint,{serviceToken:server.serviceToken});
   const store = new InMemoryRelayBindingStore();
@@ -71,7 +71,7 @@ async function fixture(options: { untitled?: boolean; output?: string; sharedExe
   const privateStore = options.sharedExecution ? await DrizzleLibSqlRelayStorage.open({ url: localRelayLibSqlUrl(join(directory,"private.db")) }) : undefined;
   const executionPolicy = privateStore ? await createSharedExecutionPolicy({ client, bindingStore: store, store: privateStore.sharedExecution,
     profiles: [{ workspace: (await store.getWorkspaceConfig(workspace.id))!, agent: (await store.getAgentConfig("agent-config"))!, cwd: directory, label: "Shared native builder" }] }) : undefined;
-  const host = new LocalAgentHost({client,store,runtimes:{fake:runtime},executionPolicy,onError:error=>errors.push(error)});
+  const host = new LocalAgentHost({client,store,runtimes:{fake:runtime},executionPolicy,bindingLeaseDurationMs:options.leaseMs,onError:error=>errors.push(error)});
   return {client,store,owner,agent,parent,host,runtime,starts,turns,sessions,targets,parentResults,errors,executionPolicy,childReads:()=>childReads,setRootMessageId(value:string){selectedRootMessageId=value;},setHoldChild(value:boolean){holdChild=value;},setHoldParent(value:boolean){holdParent=value;},
     async close(){await host.close();await privateStore?.close();await server.close();await rm(directory,{recursive:true,force:true});}};
 }
@@ -116,8 +116,16 @@ test("native main turn delegates child with normal thread context, publishes one
     assert.equal(f.sessions.get(ownBinding.runtimeSessionId)?.status,"idle","Close must reject before suspending any worker");
     assert.equal((await f.client.getConversation(children[0].id)).thread?.task?.closedAt,undefined);
     await f.store.deleteBinding(additional.id);
+    const suspend = f.runtime.suspend!.bind(f.runtime);
+    let receipts = 0, confirmations = 0;
+    Object.assign(f.runtime, {
+      async suspend(id: string, ownerId: string) { await suspend(id, ownerId); receipts++;
+        return { sessionId: id, ownerId, generation: "closed-task-generation", receiptId: "closed-task-receipt" }; },
+      async confirmIdleSuspend() { confirmations++; },
+    });
     await f.host.closeConversationTask(children[0].id,f.owner.id);
     assert.ok((await f.client.getConversation(children[0].id)).thread?.task?.closedAt);
+    assert.equal(receipts, 1); assert.equal(confirmations, 0, "task closure must never grant automatic cold wake");
   } finally {await f.close();}
 });
 
@@ -161,6 +169,367 @@ test("restored legacy parent sessions keep their identity but require explicit r
     assert.deepEqual(f.errors,[]);
   } finally { await restored?.close(); await f.close(); }
 });
+
+test("focused dispatch allowance does not extend the overall turn limit or repeat execution", async () => {
+  const f = await fixture();
+  const dispatch = f.runtime.startTurn!.bind(f.runtime);
+  Object.assign(f.runtime, { operationTimeouts: { startTurnMs: 14_000 } });
+  let calls = 0;
+  f.runtime.startTurn = async (...args) => {
+    calls++;
+    const turn = await dispatch(...args);
+    await new Promise(resolve => setTimeout(resolve, 250));
+    return turn;
+  };
+  try {
+    await f.store.putWorkspaceConfig({ ...(await f.store.getWorkspaceConfig(f.parent.workspaceId))!, turnTimeoutMs: 80 });
+    const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "one bounded input", to: [] });
+    const child = await f.host.createConversationTask(f.parent.id, f.owner.id, {
+      requestId: "bounded-focused-allowance-0001", agentIdentityId: f.agent.id, rootMessageId: root.id,
+    });
+    await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+    assert.equal((await f.client.getConversation(child.id)).thread?.task?.state, "blocked");
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(calls, 1);
+    assert.equal(f.starts.length, 1);
+    assert.equal([...f.sessions.values()][0].status, "offline");
+  } finally { await f.close(); }
+});
+
+test("focused provider authentication failure retains its session and blocked result without forced shutdown or replay", async () => {
+  const f = await fixture();
+  let calls = 0, stops = 0;
+  const stop = f.runtime.forceStopManaged!.bind(f.runtime);
+  f.runtime.forceStopManaged = async (...args) => { stops++; return stop(...args); };
+  f.runtime.startTurn = async (_id, turnId, input) => {
+    calls++;
+    const time = new Date().toISOString();
+    const turn: RuntimePortTurn = { id: turnId, input, status: "failed", failureCode: "authentication_required", error: "PRIVATE_AUTH_DIAGNOSTIC", createdAt: time, updatedAt: time };
+    f.turns.set(turnId, turn); return turn;
+  };
+  try {
+    const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "Retain this failed task", to: [] });
+    const input = { requestId: "auth-focused-request-0001", agentIdentityId: f.agent.id, rootMessageId: root.id };
+    const child = await f.host.createConversationTask(f.parent.id, f.owner.id, input);
+    await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+    const task = (await f.client.getConversation(child.id)).thread!.task!;
+    assert.equal(task.state, "blocked");
+    const result = (await f.client.listMessages(child.id)).find(message => message.id === task.resultMessageId)!;
+    assert.match(result.body, /Provider authentication required/); assert.doesNotMatch(result.body, /PRIVATE_|New session|Restart/);
+    const binding = (await f.store.listConversationBindings(child.id))[0];
+    assert.equal(f.sessions.get(binding.runtimeSessionId)?.status, "idle");
+    await f.host.createConversationTask(f.parent.id, f.owner.id, input);
+    assert.equal(calls, 1); assert.equal(stops, 0); assert.equal(f.starts.length, 1);
+    assert.equal((await f.store.listConversationBindings(child.id))[0].runtimeSessionId, binding.runtimeSessionId);
+  } finally { await f.close(); }
+});
+
+test("focused startup renews its binding lease beyond thirty seconds without duplicate dispatch", { timeout: 45000 }, async () => {
+  const f = await fixture();
+  const dispatch = f.runtime.startTurn!.bind(f.runtime), renew = f.store.renewBindingLease.bind(f.store);
+  Object.assign(f.runtime, { operationTimeouts: { startTurnMs: 40_000 } });
+  let calls = 0, renewals = 0;
+  f.store.renewBindingLease = async (...args) => {
+    const renewed = await renew(...args);
+    if (renewed) renewals++;
+    return renewed;
+  };
+  f.runtime.startTurn = async (...args) => {
+    calls++;
+    const before = (await f.store.listConversationBindings((await f.client.listThreads(f.parent.id))[0].id))[0];
+    await new Promise(resolve => setTimeout(resolve, 31_000));
+    const after = (await f.store.getBinding(before.id))!;
+    assert.equal(after.generation, before.generation);
+    assert.equal(after.leaseOwner, before.leaseOwner);
+    assert.ok(after.leaseExpiresAt! > new Date().toISOString(), "lease remains valid before native dispatch");
+    assert.ok(renewals >= 2, "pending startup renews more than once before the original lease expires");
+    return dispatch(...args);
+  };
+  try {
+    const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "one slow focused input", to: [] });
+    const child = await f.host.createConversationTask(f.parent.id, f.owner.id, {
+      requestId: "slow-focused-allowance-0001", agentIdentityId: f.agent.id, rootMessageId: root.id,
+    });
+    await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId), 40_000);
+    assert.equal((await f.client.getConversation(child.id)).thread?.task?.state, "completed");
+    assert.equal(calls, 1);
+    assert.equal((await f.client.listMessages(child.id)).length, 1);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test("focused admission joins the single renewal and cannot outlive a refused proof", { timeout: 5000 }, async () => {
+  const f = await fixture({ leaseMs: 900 });
+  let releaseSetup!: () => void, releaseRenewal!: (value: boolean) => void;
+  const setup = new Promise<void>(resolve => { releaseSetup = resolve; });
+  const renewal = new Promise<boolean>(resolve => { releaseRenewal = resolve; });
+  const configure = f.runtime.configureHostTools!.bind(f.runtime), dispatch = f.runtime.startTurn!.bind(f.runtime);
+  let entered = false, renewals = 0, dispatches = 0;
+  f.runtime.configureHostTools = async (...args) => { await configure(...args); entered = true; await setup; };
+  f.runtime.startTurn = async (...args) => { dispatches++; return dispatch(...args); };
+  f.store.renewBindingLease = async () => { renewals++; return renewal; };
+  try {
+    const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "one serialized input", to: [] });
+    const child = await f.host.createConversationTask(f.parent.id, f.owner.id, {
+      requestId: "serialized-renewal-proof-0001", agentIdentityId: f.agent.id, rootMessageId: root.id,
+    });
+    await until(() => entered && renewals === 1);
+    const binding = (await f.store.listConversationBindings(child.id))[0];
+    const scopes = (f.host as unknown as { nativeScopes: Map<string, { verifyFocused?: () => Promise<void> }> }).nativeScopes;
+    const verify = scopes.get(`${binding.id}:${binding.generation}`)!.verifyFocused!;
+    // Past half-life, the old eager path could launch competing renewals here.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const joined = Promise.allSettled([verify(), verify()]);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(renewals, 1);
+    releaseRenewal(false);
+    const proofs = await joined;
+    assert.ok(proofs.every(proof => proof.status === "rejected"));
+    releaseSetup();
+    await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+    assert.equal((await f.client.getConversation(child.id)).thread?.task?.state, "blocked");
+    assert.equal(dispatches, 0);
+    assert.equal(f.starts.length, 1);
+  } finally { releaseRenewal(false); releaseSetup(); await f.close(); }
+});
+
+test("stalled renewal cannot block deadline shutdown or mutate the next route's lease", { timeout: 5000 }, async () => {
+  const f = await fixture({ leaseMs: 600 });
+  let releaseRenewal!: () => void, releaseDispatch!: () => void;
+  const renewalGate = new Promise<void>(resolve => { releaseRenewal = resolve; });
+  const dispatchGate = new Promise<void>(resolve => { releaseDispatch = resolve; });
+  const renew = f.store.renewBindingLease.bind(f.store), dispatch = f.runtime.startTurn!.bind(f.runtime);
+  const stop = f.runtime.forceStopManaged!.bind(f.runtime);
+  let renewals = 0, dispatches = 0, stopped = false, lateRenewal: boolean | undefined;
+  f.store.renewBindingLease = async (...args) => {
+    renewals++;
+    await renewalGate;
+    lateRenewal = await renew(...args);
+    return lateRenewal;
+  };
+  f.runtime.startTurn = async (...args) => { dispatches++; const turn = await dispatch(...args); await dispatchGate; return turn; };
+  f.runtime.forceStopManaged = async (...args) => { stopped = true; return stop(...args); };
+  try {
+    await f.store.putWorkspaceConfig({ ...(await f.store.getWorkspaceConfig(f.parent.workspaceId))!, turnTimeoutMs: 280 });
+    const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "one deadline input", to: [] });
+    const child = await f.host.createConversationTask(f.parent.id, f.owner.id, {
+      requestId: "stalled-renewal-deadline-0001", agentIdentityId: f.agent.id, rootMessageId: root.id,
+    });
+    await until(() => renewals === 1);
+    await until(() => stopped, 1500);
+    await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId), 1500);
+    assert.equal((await f.client.getConversation(child.id)).thread?.task?.state, "blocked");
+    const binding = (await f.store.listConversationBindings(child.id))[0];
+    // The normal route on this same host must not reuse the focused renewal token.
+    const hostOwner = (f.host as unknown as { leaseOwner: string }).leaseOwner;
+    const now = new Date();
+    const winner = await f.store.acquireBindingLease(binding.id, hostOwner, now.toISOString(),
+      new Date(now.getTime() + 60_000).toISOString(), { generation: binding.generation, state: binding.state });
+    assert.ok(winner);
+    releaseRenewal(); releaseDispatch();
+    await until(() => lateRenewal !== undefined);
+    assert.equal(lateRenewal, false);
+    const after = (await f.store.getBinding(binding.id))!;
+    assert.equal(after.leaseOwner, winner.leaseOwner);
+    assert.equal(after.leaseExpiresAt, winner.leaseExpiresAt);
+    assert.equal(dispatches, 1);
+    assert.equal(renewals, 1);
+    assert.equal(f.starts.length, 1);
+  } finally { releaseRenewal(); releaseDispatch(); await f.close(); }
+});
+
+test("retired focused heartbeat cannot revoke the following normal turn's native tools", { timeout: 10000 }, async t => {
+  const f = await fixture({ leaseMs: 9000 });
+  const dispatch = f.runtime.startTurn!.bind(f.runtime), read = f.store.getBinding.bind(f.store);
+  let focusedCompleted = false, finalProofSeen = false, heartbeatQueued = false;
+  let heartbeat: (() => void) | undefined, rejectHeartbeat!: (error: Error) => void;
+  const delayedFailure = new Promise<void>((_resolve, reject) => { rejectHeartbeat = reject; });
+  void delayedFailure.catch(() => {});
+  const clock = performance.now.bind(performance), interval = globalThis.setInterval;
+  const host = f.host as unknown as { withTimeout<T>(operation: Promise<T>, ms: number, label: string): Promise<T>;
+    nativeScopes: Map<string, { operationId: string; leaseOwner?: string }> };
+  const wait = host.withTimeout.bind(host);
+  t.mock.method(globalThis, "setInterval", ((callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    if (ms === 3000 && !heartbeat) heartbeat = () => callback(...args);
+    return interval(callback, ms, ...args);
+  }) as typeof setInterval);
+  t.mock.method(host, "withTimeout", <T>(operation: Promise<T>, ms: number, label: string): Promise<T> => {
+    if (label === "Task lease renewal timed out") {
+      void operation.catch(() => {});
+      return delayedFailure as Promise<T>;
+    }
+    return wait(operation, ms, label);
+  });
+  t.mock.method(performance, "now", () => {
+    const now = clock();
+    if (finalProofSeen && !heartbeatQueued) {
+      heartbeatQueued = true;
+      assert.ok(heartbeat);
+      heartbeat(); // An admitted heartbeat begins between final proof and task retirement.
+    }
+    return now;
+  });
+  f.runtime.startTurn = async (...args) => {
+    const turn = await dispatch(...args);
+    if (args[1].startsWith("focused-task:")) focusedCompleted = true;
+    return turn;
+  };
+  f.store.getBinding = async id => {
+    const value = await read(id);
+    if (focusedCompleted && value?.leaseOwner?.includes(":focused:")) finalProofSeen = true;
+    return value;
+  };
+  let normalId: string | undefined, sessionId: string | undefined;
+  try {
+    const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "complete one focused task", to: [] });
+    const child = await f.host.createConversationTask(f.parent.id, f.owner.id, {
+      requestId: "retired-heartbeat-tools-0001", agentIdentityId: f.agent.id, rootMessageId: root.id,
+    });
+    await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+    assert.equal((await f.client.getConversation(child.id)).thread?.task?.state, "completed");
+    assert.ok(heartbeatQueued);
+    const binding = (await f.store.listConversationBindings(child.id))[0];
+    sessionId = binding.runtimeSessionId;
+    f.setHoldChild(true);
+    const followup = await f.client.postMessage(child.id, { participantId: f.owner.id, body: "normal Conversation after focused work", to: [f.agent.id] });
+    normalId = `conversation:${child.id}:${f.agent.id}:${followup.id}`;
+    await until(() => f.turns.has(normalId!));
+    const target = f.targets.get(sessionId)!;
+    const key = `${binding.id}:${binding.generation}`, scope = host.nativeScopes.get(key)!;
+    assert.equal(scope.operationId, normalId);
+    assert.equal(scope.leaseOwner, undefined, "the normal route is not the originating task scope");
+    const invoke = (toolCallId: string) => fetch(target.origin + "/invoke", { method: "POST",
+      headers: { authorization: `Bearer ${target.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ toolName: "channels_read_messages", toolCallId, operationId: normalId,
+        arguments: { conversationId: child.id, limit: 5 } }) });
+    const before = await invoke("normal-before-retired-heartbeat");
+    assert.equal(before.status, 200);
+    await before.json();
+    rejectHeartbeat(new Error("retired heartbeat fixture failure"));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(host.nativeScopes.get(key), scope, "retired failure must not delete the new scope");
+    const after = await invoke("normal-after-retired-heartbeat");
+    assert.equal(after.status, 200, "normal native capability must remain registered and authorized");
+    await after.json();
+    assert.equal(f.starts.length, 1, "no replacement session was needed");
+    assert.equal([...f.turns.keys()].filter(id => id.startsWith("focused-task:")).length, 1);
+  } finally {
+    rejectHeartbeat(new Error("fixture cleanup"));
+    if (normalId && f.turns.has(normalId)) f.turns.get(normalId)!.status = "interrupted";
+    if (sessionId) f.sessions.get(sessionId)!.status = "idle";
+    await f.close();
+  }
+});
+
+test("focused cleanup atomically refuses a lease takeover immediately before pause", async () => {
+  const f = await fixture();
+  const pause = f.store.pauseBinding.bind(f.store);
+  let winner: Awaited<ReturnType<typeof f.store.getBinding>>, calls = 0;
+  f.runtime.startTurn = async () => { calls++; throw new Error("Local fixture dispatch failure"); };
+  f.store.pauseBinding = async (...args) => {
+    const before = (await f.store.getBinding(args[0]))!;
+    await f.store.releaseBindingLease(before.id, before.generation, before.leaseOwner!);
+    const now = new Date();
+    winner = await f.store.acquireBindingLease(before.id, "cleanup-winner", now.toISOString(),
+      new Date(now.getTime() + 60_000).toISOString(), { generation: before.generation, state: before.state });
+    assert.ok(winner);
+    return pause(...args);
+  };
+  try {
+    const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "one failed input", to: [] });
+    const child = await f.host.createConversationTask(f.parent.id, f.owner.id, {
+      requestId: "atomic-focused-cleanup-0001", agentIdentityId: f.agent.id, rootMessageId: root.id,
+    });
+    await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+    const after = (await f.store.getBinding(winner!.id))!;
+    assert.equal(after.state, "connected");
+    assert.equal(after.generation, winner!.generation);
+    assert.equal(after.leaseOwner, winner!.leaseOwner);
+    assert.equal(after.leaseExpiresAt, winner!.leaseExpiresAt);
+    assert.equal(await f.store.getCursor(child.id, f.agent.id), 0);
+    assert.equal(calls, 1);
+    assert.equal(f.starts.length, 1);
+  } finally { await f.close(); }
+});
+
+for (const loss of ["owner-before-dispatch", "generation-during-dispatch", "renewal-refused"] as const) {
+  test(`focused startup respects lease revocation without repeat dispatch: ${loss}`, async () => {
+    const f = await fixture({ leaseMs: 300 });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let entered = false, calls = 0, renewalRefused = false, revocationSeen = false;
+    const stops: string[] = [];
+    const stop = f.runtime.forceStopManaged!.bind(f.runtime);
+    f.runtime.forceStopManaged = async (...args) => { stops.push(args[0]); return stop(...args); };
+    const dispatch = f.runtime.startTurn!.bind(f.runtime);
+    f.runtime.startTurn = async (...args) => {
+      calls++;
+      const turn = await dispatch(...args);
+      entered = true;
+      await gate;
+      return turn;
+    };
+    if (loss === "owner-before-dispatch") {
+      const configure = f.runtime.configureHostTools!.bind(f.runtime);
+      f.runtime.configureHostTools = async (...args) => { await configure(...args); entered = true; await gate; };
+    }
+    try {
+      const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "one revocable input", to: [] });
+      const child = await f.host.createConversationTask(f.parent.id, f.owner.id, {
+        requestId: `revoked-focused-${loss}-0001`, agentIdentityId: f.agent.id, rootMessageId: root.id,
+      });
+      await until(() => entered);
+      const before = (await f.store.listConversationBindings(child.id))[0];
+      const read = f.store.getBinding.bind(f.store), renew = f.store.renewBindingLease.bind(f.store);
+      let winner: typeof before | undefined;
+      if (loss === "renewal-refused") {
+        f.store.renewBindingLease = async (...args) => {
+          if (args[0] === before.id) { renewalRefused = true; return false; }
+          return renew(...args);
+        };
+        await until(() => renewalRefused);
+        f.store.renewBindingLease = renew; // A transient refusal must still fence this execution permanently.
+      } else {
+        let candidate = before;
+        if (loss === "generation-during-dispatch") {
+          f.sessions.set("replacement-session", { ownerId: before.runtimeOwnerId!, status: "idle", messages: [] });
+          candidate = (await f.store.replaceBindingSession(before.id, before.generation, before.runtimeAdapter,
+            "replacement-session", new Date().toISOString(), before.runtimeOwnerId))!;
+        } else await f.store.releaseBindingLease(before.id, before.generation, before.leaseOwner!);
+        const now = new Date();
+        const leased = await f.store.acquireBindingLease(candidate.id, "other-focused-host", now.toISOString(),
+          new Date(now.getTime() + 60_000).toISOString(), { generation: candidate.generation, state: candidate.state });
+        assert.ok(leased);
+        winner = leased.state === "replacing"
+          ? (await f.store.updateBindingState(leased.id, leased.generation, "other-focused-host", "connected", now.toISOString(), now.toISOString(), "replacing"))!
+          : leased;
+        f.store.getBinding = async id => {
+          const value = await read(id);
+          if (id === before.id && value?.leaseOwner === "other-focused-host") revocationSeen = true;
+          return value;
+        };
+        await until(() => revocationSeen);
+      }
+      await new Promise(resolve => setTimeout(resolve, 10));
+      release();
+      await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+      assert.equal((await f.client.getConversation(child.id)).thread?.task?.state, "blocked");
+      assert.equal(calls, loss === "owner-before-dispatch" ? 0 : 1);
+      assert.equal(f.starts.length, 1, "lease loss never starts a replacement");
+      assert.deepEqual(stops, [before.runtimeSessionId], "cleanup targets only the original Runtime session");
+      assert.ok(!(await f.client.listMessages(child.id)).some(message => message.body === resultBody));
+      if (winner) {
+        const after = (await read(before.id))!;
+        assert.equal(after.generation, winner.generation);
+        assert.equal(after.runtimeSessionId, winner.runtimeSessionId);
+        assert.equal(after.leaseOwner, winner.leaseOwner, "loser must not release the winner's lease");
+        assert.equal(after.leaseExpiresAt, winner.leaseExpiresAt, "loser must not renew the winner's lease");
+        assert.equal(after.state, "connected", "loser must not pause the winner's binding");
+      }
+      if (loss === "generation-during-dispatch") assert.equal(f.sessions.get("replacement-session")!.status, "idle");
+    } finally { release(); await f.close(); }
+  });
+}
 
 test("an untitled native run returns bounded text while retaining the full normal result message", {timeout:15000}, async () => {
   const output = "x".repeat(65536);
