@@ -423,6 +423,8 @@ export const routines = sqliteTable("routines", {
   kind: text("kind", { enum: ["prompt", "playbook", "workflow"] }).notNull(),
   instructions: text("instructions").notNull(),
   firstDueAtMs: integer("first_due_at_ms").notNull(),
+  endsAtMs: integer("ends_at_ms"),
+  delegation: text("delegation", { mode: "json" }).$type<{ credentialId: string; capability: "routine.create" | "routine.manage" }>(),
   rrule: text("rrule").notNull().default(""),
   tzid: text("tzid").notNull().default("UTC"),
   revision: integer("revision").notNull(),

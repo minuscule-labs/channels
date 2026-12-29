@@ -34,13 +34,14 @@ function RoutineRow({ routine, target, edit, ...scope }: Scope & {
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.routines(scope.workspaceId, scope.identityId) }),
   });
   const paused = routine.paused;
-  const runnable = !!agent && routine.kind === "prompt";
+  const runnable = !routine.ended && !!agent && routine.kind === "prompt";
+  const showNext = !paused && !routine.ended && (routine.endsAtMs == null || routine.nextDueAtMs < routine.endsAtMs);
   return <article aria-label={routine.name} className="rounded-lg border border-[var(--border)] bg-[var(--panel)]">
     <div className="p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="break-words text-base font-semibold [overflow-wrap:anywhere]">{routine.name}</h3>
-        <div className="ml-auto"><ScheduleSwitch on={!paused} disabled={action.isPending || (paused && !runnable)}
-          toggle={() => action.mutate(paused ? "turn_on" : "turn_off")} /></div>
+        <div className="ml-auto">{routine.ended ? "Ended" : <ScheduleSwitch on={!paused} disabled={action.isPending || (paused && !runnable)}
+          toggle={() => action.mutate(paused ? "turn_on" : "turn_off")} />}</div>
       </div>
       <p className="mt-1 break-words text-sm text-[var(--muted)]">
         {routine.kind !== "prompt" && `${routineLabels[routine.kind]} · `}
@@ -51,7 +52,8 @@ function RoutineRow({ routine, target, edit, ...scope }: Scope & {
       <p className="mt-3 flex items-center gap-2 text-sm">
         <CalendarClock aria-hidden className="size-4 shrink-0 text-[var(--accent)]" />
         <span>{scheduleLabel(routine)}
-          {!paused && <span className="text-[var(--muted)]"> · Next {routineTime.format(routine.nextDueAtMs)}</span>}
+          {showNext && <span className="text-[var(--muted)]"> · Next {routineTime.format(routine.nextDueAtMs)}</span>}
+          {routine.endsAtMs != null && <span className="text-[var(--muted)]"> · {routine.ended ? "Ended" : "Ends"} {routineTime.format(routine.endsAtMs)}</span>}
         </span>
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -112,7 +114,7 @@ function RoutineList({ workspaceAgents, ...scope }: Scope & { workspaceAgents: P
         </div>}
         {routines.data.map(routine => <RoutineRow key={routine.id} {...scope} routine={routine}
           target={targets.find(c => c.id === routine.conversationId)} edit={() => setEditor(routine)} />)}
-        <p className="text-xs leading-5 text-[var(--muted)]">Next runs shown in {routineTime.resolvedOptions().timeZone}. Crew skips busy or unavailable agents. Only the latest missed run is attempted on restart.</p>
+        <p className="text-xs leading-5 text-[var(--muted)]">Next runs and end times shown in {routineTime.resolvedOptions().timeZone}. Crew skips busy or unavailable agents. Only the latest missed run is attempted on restart.</p>
         {editor && <RoutineEditor workspaceId={workspaceId} routine={editor === "new" ? undefined : editor} targets={targets} workspaceAgents={workspaceAgents}
           close={() => setEditor(undefined)} onSaved={() => client.invalidateQueries({ queryKey })} />}
       </section>}

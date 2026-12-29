@@ -130,9 +130,9 @@ The production app binds its sockets to `127.0.0.1` and advertises `http://minu-
 
 A one-time browser bootstrap enforces Host and Origin policy and protects direct collaboration traffic with a private service credential. Agent instructions, source paths, Runtime sessions, and credentials are not exposed through public collaboration metadata.
 
-## Local MCP reads
+## Local MCP
 
-The local stdio adapter exposes status inspection, scoped message retrieval/search and delegated-human message-thread creation using keys managed in Workspace Settings → Integrations. **Read messages** is an independent opt-in permission; existing inspection keys gain no content access. **Create threads** is a separate opt-in permission requiring the key owner’s active parent participation. The tools use the same loopback API and never start agents or post messages. See [private client setup and source usage](docs/local-mcp.md). Inspection works with the v0.0.48 API; content and thread tools require the updated source API. The installed release is unchanged until a packaged update.
+The local stdio adapter exposes status inspection, scoped message retrieval/search and delegated-human message-thread creation using keys managed in Workspace Settings → Integrations. **Read messages** is an independent opt-in permission; existing inspection keys gain no content access. **Create threads** is a separate opt-in permission requiring the key owner’s active parent participation. The tools use the same loopback API. Separate, default-off routine permissions allow listing routines and runs, scheduling prompts, or managing and running them as the human owner in selected Conversations. See [private client setup and source usage](docs/local-mcp.md). Inspection works with the v0.0.48 API; content and thread tools require the updated source API. The installed release is unchanged until a packaged update.
 
 ## Architecture
 

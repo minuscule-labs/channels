@@ -3,29 +3,17 @@ import { ConversationConflictError, ConversationValidationError, type Conversati
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import { ConversationClientError, type ConversationClient } from "@minu/channels-core/client";
 import type { RoutineRecord, RoutineStorage } from "@minu/channels-relay-storage-drizzle";
-import { z } from "zod";
+import { creation, identifier, mutation, routinePageSize } from "./routine-contract.ts";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import type { LocalConversationAgent, LocalRoutine, RoutineDefinition, RoutineRun } from "./contracts.ts";
 import { routineSchedule, sameSchedule } from "./routine-calendar.ts";
 
-const identifier = z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/);
-const definition = z.strictObject({
-  name: z.string().trim().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/),
-  kind: z.enum(["prompt", "playbook", "workflow"]),
-  instructions: z.string().trim().min(1).max(16_000).refine(value => !value.includes("\0")),
-  firstDueAtMs: z.int(),
-  rrule: z.string().min(1).max(64),
-  tzid: z.string().min(1).max(80),
-});
-const creation = definition.extend({
-  kind: z.literal("prompt"), conversationId: identifier, agentIdentityId: identifier, requestId: z.uuid(), paused: z.boolean(),
-});
-const expectedRevision = z.int().positive();
-const mutation = z.union([
-  z.strictObject({ action: z.literal("edit"), expectedRevision, definition }),
-  z.strictObject({ action: z.literal("run_now"), requestId: z.uuid(), expectedRevision }),
-  z.strictObject({ action: z.enum(["turn_off", "turn_on", "delete"]), expectedRevision }),
-]);
+export interface RoutineAccess {
+  conversationId: string;
+  credentialId: string;
+  displayName: string;
+  verify(): Promise<void>;
+}
 
 type Resources = Pick<ConversationClient, "getIdentity" | "getWorkspace" | "listWorkspaceMembers"
   | "getConversation" | "getConversationLifecycle">;
@@ -38,11 +26,17 @@ function conflict(): never {
   throw new LocalConfigurationRequestError("The routine has changed. Refresh and try again.", 409, "unavailable");
 }
 
-function summary({ workspaceId, ownerIdentityId, ...routine }: RoutineRecord): LocalRoutine {
-  return routine;
+function ended(row: RoutineRecord, now: number) {
+  return row.endsAtMs !== null && now >= row.endsAtMs;
+}
+
+function summary(row: RoutineRecord, now: number): LocalRoutine {
+  const { workspaceId, ownerIdentityId, delegation, ...routine } = row;
+  return { ...routine, ended: ended(row, now) };
 }
 
 function future(def: RoutineDefinition, observedAtMs: number) {
+  if (def.endsAtMs != null && def.endsAtMs <= Math.max(def.firstDueAtMs, observedAtMs)) invalid();
   try {
     const schedule = routineSchedule(def);
     const nextDueAtMs = schedule.next(observedAtMs);
@@ -64,6 +58,7 @@ export class RoutineService {
     client: Resources; store: RoutineStorage; now?: () => Date;
     agentStatus(conversation: ConversationMetadata, identityId: string): Promise<Pick<LocalConversationAgent, "state" | "wakePolicy">>;
     createMessage: ConversationService["createMessage"];
+    delegatedName?(row: RoutineRecord): Promise<string | undefined>;
   }) {}
 
   private creationGeneration = 0;
@@ -128,58 +123,77 @@ export class RoutineService {
 
   async list(workspaceId: string, actor: string) {
     await this.authorize(workspaceId, actor);
-    return (await this.options.store.list(workspaceId, actor)).map(summary);
+    const rows = await this.options.store.list(workspaceId, actor);
+    const now = this.now();
+    return rows.map(row => summary(row, now));
   }
 
-  private async load(workspaceId: string, actor: string, id: string) {
+  async page(workspaceId: string, actor: string, conversationId: string, after?: string) {
+    await this.authorize(workspaceId, actor);
+    const rows = await this.options.store.page(workspaceId, actor, conversationId, after, routinePageSize + 1);
+    const now = this.now();
+    const routines = rows.slice(0, routinePageSize).map(row => {
+      const { conversationId, ...item } = summary(row, now);
+      return item;
+    });
+    return { routines, ...(rows.length > routinePageSize ? { after: routines.at(-1)!.id } : {}) };
+  }
+
+  private async load(workspaceId: string, actor: string, id: string, conversationId?: string) {
     await this.authorize(workspaceId, actor);
     const row = await this.options.store.get(workspaceId, actor, id);
-    if (!row) throw new LocalConfigurationRequestError("Routine unavailable.", 404, "unavailable");
+    if (!row || (conversationId !== undefined && row.conversationId !== conversationId)) throw new LocalConfigurationRequestError("Routine unavailable.", 404, "unavailable");
     return row;
   }
 
-  async history(workspaceId: string, actor: string, id?: string): Promise<RoutineRun[]> {
+  async history(workspaceId: string, actor: string, id?: string, conversationId?: string): Promise<RoutineRun[]> {
     if (id === undefined) await this.authorize(workspaceId, actor);
-    else await this.load(workspaceId, actor, id);
-    const rows = await this.options.store.history({ workspaceId, ownerIdentityId: actor, id });
+    else await this.load(workspaceId, actor, id, conversationId);
+    const rows = await this.options.store.history({ workspaceId, ownerIdentityId: actor, id, conversationId });
     return rows.map(({ deliveryKey, ...run }) => run);
   }
 
-  async create(workspaceId: string, actor: string, body: unknown) {
+  async create(workspaceId: string, actor: string, body: unknown, access?: RoutineAccess) {
     await this.authorize(workspaceId, actor);
     const parsed = creation.safeParse(body);
     if (!parsed.success) invalid();
     const input = parsed.data;
+    if (access && access.conversationId !== input.conversationId) invalid();
     future(input, this.now());
     const row: RoutineRecord = {
       ...input, id: randomUUID(), workspaceId, ownerIdentityId: actor,
-      revision: 1, nextDueAtMs: input.firstDueAtMs,
+      delegation: access ? { credentialId: access.credentialId, capability: "routine.create" } : null,
+      revision: 1, nextDueAtMs: input.firstDueAtMs, endsAtMs: input.endsAtMs ?? null,
     };
     const generation = this.creationGeneration;
     await this.requireTarget(row);
+    if (access) await access.verify();
     if (generation !== this.creationGeneration) conflict();
     const created = await this.options.store.create(row);
     if (!created) throw new LocalConfigurationRequestError("This creation request was already saved.", 409, "invalid");
-    return summary(created);
+    return summary(created, this.now());
   }
 
-  async change(workspaceId: string, actor: string, id: string, body: unknown, requireSession?: () => void): Promise<Pick<RoutineRun, "outcome"> | void> {
-    const row = await this.load(workspaceId, actor, id);
+  async change(workspaceId: string, actor: string, id: string, body: unknown, requireSession?: () => void, access?: RoutineAccess): Promise<Pick<RoutineRun, "outcome"> | void> {
+    const row = await this.load(workspaceId, actor, id, access?.conversationId);
     const parsed = mutation.safeParse(body);
     if (!parsed.success) invalid();
     const change = parsed.data;
     if (change.expectedRevision !== row.revision) conflict();
+    if ((change.action === "run_now" || change.action === "turn_on") && ended(row, this.now())) conflict();
     const { store } = this.options;
     switch (change.action) {
       case "delete":
+        if (access) await access.verify();
         if (!await store.remove(row)) conflict();
         return;
       case "turn_off":
+        if (access) await access.verify();
         if (row.paused || !await store.update(row, { paused: true })) conflict();
         return;
       case "run_now": {
         if (row.kind !== "prompt") invalid();
-        const outcome = await this.run(row, { dueAtMs: null, requestId: change.requestId }, this.now(), undefined, requireSession);
+        const outcome = await this.run(row, { dueAtMs: null, requestId: change.requestId }, this.now(), undefined, requireSession, access);
         if (!outcome) conflict();
         return { outcome };
       }
@@ -188,24 +202,37 @@ export class RoutineService {
         if (change.action === "turn_on" && (!row.paused || row.kind !== "prompt")) conflict();
         if (change.action === "edit" && change.definition.kind !== row.kind) invalid();
         await this.requireTarget(row);
-        const { name, kind, instructions, firstDueAtMs, rrule, tzid } = change.action === "edit" ? change.definition : row;
-        const def = { name, kind, instructions, firstDueAtMs, rrule, tzid };
-        const next = future(def, this.now());
+        const { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs = row.endsAtMs } =
+          change.action === "edit" ? change.definition : row;
+        const def = { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs };
+        if (access) await access.verify();
+        const now = this.now();
+        const next = future(def, now);
+        // Changing only the deadline does not move the recurrence grid or replay an occurrence.
         const sameGrid = sameSchedule(def, row);
         // Never reinterpret missed ticks using edited instructions, or move a cursor back after rollback.
-        if (!await store.update(row, { ...def, paused: change.action === "edit" && row.paused,
+        if (!await store.update(row, { ...def,
+          // A human editing the name or deadline does not silently remove the integration's grant check.
+          delegation: access ? { credentialId: access.credentialId, capability: "routine.manage" }
+            : change.action === "turn_on" ? null : row.delegation,
+          paused: change.action === "edit" && (row.paused || ended(row, now)),
           nextDueAtMs: sameGrid ? Math.max(next, row.nextDueAtMs) : next })) conflict();
       }
     }
   }
 
-  private async run(row: RoutineRecord, occurrence: Occurrence, observedAtMs: number, signal?: AbortSignal, requireSession?: () => void): Promise<RoutineRun["outcome"] | false> {
+  private async run(row: RoutineRecord, occurrence: Occurrence, observedAtMs: number, signal?: AbortSignal, requireSession?: () => void, access?: RoutineAccess): Promise<RoutineRun["outcome"] | false> {
     const { store, createMessage } = this.options;
     const { workspaceId, ownerIdentityId, conversationId, agentIdentityId } = row;
     const deliveryKey = occurrence.dueAtMs === null ? `routine:${row.id}:manual:${occurrence.requestId}`
       : `routine:${row.id}:${row.revision}:${occurrence.dueAtMs}`;
-    const skip = await this.checkTarget(row);
-    if (signal?.aborted) return false;
+    if (ended(row, this.now())) return false;
+    // Manual runs use the caller's authority, not the recurring schedule's grant.
+    const delegated = occurrence.dueAtMs !== null && row.delegation !== null;
+    const via = delegated ? await this.options.delegatedName?.(row) : access?.displayName;
+    const skip = delegated && !via ? "access_revoked" : await this.checkTarget(row);
+    if (access) await access.verify();
+    if (signal?.aborted || ended(row, this.now())) return false;
     requireSession?.();
     // Claim before sending. A crash or lost receipt leaves an uncertain run, never a new send.
     if (!await store.record(row, { ...occurrence, observedAtMs, deliveryKey, outcome: skip ?? "delivery_unknown" })) return false;
@@ -216,14 +243,19 @@ export class RoutineService {
       if (row.kind !== "prompt" || signal?.aborted) throw new SkipDelivery("canceled");
       const unavailable = await this.checkTarget(row, true);
       if (unavailable) throw new SkipDelivery(unavailable);
+      if (delegated && !await this.options.delegatedName?.(row)) throw new SkipDelivery("access_revoked");
+      if (access) {
+        try { await access.verify(); } catch { throw new SkipDelivery("canceled"); }
+      }
+      // Off, edits and deletion may race the external authorization reads.
       const current = await store.get(workspaceId, ownerIdentityId, row.id);
-      if (current?.revision !== row.revision || signal?.aborted) throw new SkipDelivery("canceled");
+      if (current?.revision !== row.revision || signal?.aborted || ended(current, this.now())) throw new SkipDelivery("canceled");
       requireSession?.();
     };
     let outcome: RoutineRun["outcome"];
     try {
       await createMessage(conversationId, {
-        participantId: ownerIdentityId, to: [agentIdentityId], body: `Routine · ${row.name}\n\n${row.instructions}`,
+        participantId: ownerIdentityId, to: [agentIdentityId], body: `Routine${via ? ` via ${via}` : ""} · ${row.name}\n\n${row.instructions}`,
       }, deliveryKey, admit);
       outcome = "sent";
     } catch (error) {

@@ -87,6 +87,15 @@ describe("agent credential drafts", () => {
     const removed = rebaseDraft({ ...draftFromCredential(current), name: "New name" }, current, credential).draft;
     expect(removed.createThreads).toBe(false);
   });
+  it("keeps routine grants off by default and never restores a concurrently removed write grant", () => {
+    expect(newDraft()).toMatchObject({ readRoutines: false, createRoutines: false, manageRoutines: false });
+    const opened: LocalAgentCredentialSummary = { ...credential, capabilities: ["routine.read", "routine.create"] };
+    const current: LocalAgentCredentialSummary = { ...opened, revision: 4, capabilities: ["routine.read"] };
+    const draft = { ...draftFromCredential(opened), manageRoutines: true };
+    expect(buildUpdateInput(draft, opened, 3, now).input?.capabilities).toEqual(["routine.read", "routine.create", "routine.manage"]);
+    const merged = rebaseDraft(draft, opened, current).draft;
+    expect(buildUpdateInput(merged, current, 4, now).input?.capabilities).toEqual(["routine.read", "routine.manage"]);
+  });
   it("omits the default 30-day expiry and freezes explicit choices into the create payload", () => {
     const draft = { ...newDraft(), name: " Foreman ", grants: [{ conversationId: "conv_general", includeThreads: false }] };
     expect(buildCreateInput(draft, "ui_request_000001", now).input).toEqual({

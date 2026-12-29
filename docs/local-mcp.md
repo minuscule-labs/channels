@@ -1,10 +1,10 @@
 # Local MCP
 
-This delivery adds a local stdio adapter to the status API shipped in v0.0.48. It works independently of hosted account/Workspace design. The small tool set maps to the same generic API: `conversation_inspect` uses `conversation.inspect`; `conversation_messages` and `conversation_search` require explicit `conversation.read`. `conversation_thread_create` independently requires `conversation.thread.create` and creates/reopens a message thread under the external-agent identity with the key owner’s authorization. No tool posts messages or runs agents.
+This delivery adds a local stdio adapter to the status API shipped in v0.0.48. It works independently of hosted account/Workspace design. The small tool set maps to the same generic API: `conversation_inspect` uses `conversation.inspect`; `conversation_messages` and `conversation_search` require explicit `conversation.read`. `conversation_thread_create` independently requires `conversation.thread.create` and creates/reopens a message thread under the external-agent identity with the key owner’s authorization. Separate [routine tools](#routines) can schedule and send prompts as the human owner.
 
 ## Setup
 
-Start MinuCrew normally. In **Workspace Settings → Integrations**, create a key with **Inspect status**, **Read messages**, **Create threads**, or a combination, and explicit Conversation/thread targets. Read messages and Create threads are unchecked by default; existing keys gain no content access automatically. Copy the one-time value into your MCP client's private credential/environment configuration. Existing keys work unchanged; the API checks current owner/admin entitlement, grants, thread inclusion, expiry, rotation and revocation on every call.
+Start MinuCrew normally. In **Workspace Settings → Integrations**, create a key with **Inspect status**, **Read messages**, **Create threads**, routine permissions, or a combination, and explicit Conversation/thread targets. Read messages and Create threads are unchecked by default; existing keys gain no content access automatically. Copy the one-time value into your MCP client's private credential/environment configuration. Existing keys work unchanged; the API checks current owner/admin entitlement, grants, thread inclusion, expiry, rotation and revocation on every call.
 
 The MCP client starts `minu-channels mcp`. Supply `CHANNELS_API_KEY` privately. `CHANNELS_API_URL` is the numeric-loopback control origin, defaulting to `http://127.0.0.1:47411`. For a custom port, use the origin of the inspection URL shown in the Integrations Connection section. Do not use the web UI port, internal Conversations port or full inspection path. This first adapter accepts HTTP on literal `127.0.0.1` or `[::1]` only; it refuses remote origins, DNS names, userinfo, paths, queries, fragments and redirects.
 
@@ -90,6 +90,12 @@ do not prove absence of a thread. There are no automatic HTTP retries. Credentia
 revocation before admission blocks creation; an already admitted write may finish
 later. Core storage rechecks current resource/principal authority and the expiring
 admission inside the atomic create/replay transaction.
+
+## Routines
+
+Use an updated daemon and adapter. `routine_list` and `routine_runs` need `routine.read`. `routine_create` needs `routine.create`; `routine_change` needs `routine.manage` for editing, turning off/on, deleting or running now. Each requires an explicitly granted top-level Conversation where the human key owner participates. No native session gains tools or permissions.
+
+Both write grants can send visible prompts as the owner. Only use them on explicit request. After an uncertain write, check current state and history rather than automatically retrying. See the [request examples, expiry and revocation rules](agent-api-credentials.md#delegated-routines).
 
 ## Native delegation and hosted access
 

@@ -46,6 +46,11 @@ function calendar(start: string, tzid: string, rrule: string) {
   return { rule, anchor };
 }
 
+/** An end time is a wall-clock boundary, never aligned to a scheduled weekday. */
+export function calendarEnd(end: string, tzid: string): number {
+  return calendar(end, tzid, "FREQ=DAILY").anchor;
+}
+
 /** Align a weekly start to the first selected day on or after the date entered. */
 export function calendarStart(start: string, tzid: string, rrule: string): number {
   const { rule, anchor } = calendar(start, tzid, rrule);

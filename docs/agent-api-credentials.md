@@ -1,18 +1,18 @@
-# Agent API credentials — status and message context
+# Agent API credentials
 
-The first adapter is loopback HTTP. These credentials authorize only the separately wired Agent API, not legacy collaboration/service-token or human local-control endpoints. The [local stdio MCP adapter](local-mcp.md) reuses that HTTP boundary with the same keys and grants; message retrieval/search requires the separate opt-in `conversation.read` capability described below. Hosted access, posting, agent management and lifecycle operations are not included.
+The first adapter is loopback HTTP. These credentials authorize only the separately wired Agent API, not legacy collaboration/service-token or human local-control endpoints. The [local stdio MCP adapter](local-mcp.md) reuses that HTTP boundary with the same keys and grants; message retrieval/search requires the separate opt-in `conversation.read` capability described below. Hosted access, general message posting, agent management and lifecycle operations are not included.
 
 The original B2–B5 status/key boundary shipped in v0.0.48. The subsequent content slice reuses its authorization and credential store with explicit read permission; it is a source change until included in a packaged update.
 
 ## OpenAPI
 
-The [OpenAPI 3.1 specification (`openapi.json`)](openapi.json) describes inspection, message list/search, delegated message-thread creation and the six separate human-session credential-administration operations, including authentication, schemas, errors and limits. Import it into an OpenAPI-compatible viewer or client generator. It documents existing routes only; no hosted Swagger UI or documentation endpoint is added.
+The [OpenAPI 3.1 specification (`openapi.json`)](openapi.json) describes inspection, message list/search, delegated message-thread creation, routine operations and the six separate human-session credential-administration operations, including authentication, schemas, errors and limits. Import it into an OpenAPI-compatible viewer or client generator. It documents existing routes only; no hosted Swagger UI or documentation endpoint is added.
 
 ## Authority and storage
 
 An active human Workspace owner/admin may create and manage their own delegated keys. Administration uses the existing authenticated human browser-session boundary, including Host/Origin validation. There is no bearer-key administration or API-key-to-browser-session exchange. A principal cannot transfer a key to another identity or Workspace; other administrators cannot read/rotate that principal's keys. Disabling/demoting the principal removes their delegated read entitlement, even if the credential remains recorded.
 
-Grants must name known conversations/threads in the selected Workspace. A PM client and the authorizing owner/admin need not participate in those targets. `includeThreads` must be explicitly selected for a parent Conversation to include its existing/future threads. A direct thread grant is exact and requires `includeThreads: false`. No wildcard scope exists. Current principal and target authorization still apply on every read; a key's grant is a ceiling.
+Grants must name known conversations/threads in the selected Workspace. Inspection and message reads do not require participation. Thread creation and routines require the authorizing owner/admin to participate in the top-level Conversation. `includeThreads` must be explicitly selected for a parent Conversation to include its existing/future threads. A direct thread grant is exact and requires `includeThreads: false`. No wildcard scope exists. Current principal and target authorization still apply on every read; a key's grant is a ceiling.
 
 Keys contain a public credential ID and a 256-bit random secret. Only a SHA-256 verification digest is stored in the private Relay SQLite database; high-entropy secrets are not passwords. Raw secrets are returned once on creation/rotation, never in lists/reads or errors. Keep the local data directory private. No credential is stored in collaboration metadata or supplied as a model-visible tool argument.
 
@@ -226,6 +226,37 @@ and deadlines use 503 thread_create_unavailable; raw errors are withheld. The sa
 Host/Origin, bearer-only, no-query and no-store rules apply. See [MCP thread
 creation](local-mcp.md#message-thread-creation). Installed v0.0.48 has no such route;
 use an isolated updated source server until a packaged update.
+
+## Delegated routines
+
+In **Workspace Settings → Integrations**, grant only the operations needed. All three permissions start off. Each request is a JSON POST with a bearer key and a directly granted, existing top-level `conversationId`. The human key owner must be an active owner/admin and a participant. The API never creates a Conversation, inherits thread access, or allows selection of a different owner. Native Manage Channels is not a routine grant.
+
+| Path under `/api/agent/v1/routines/` | MCP tool | Permission | Operation |
+| --- | --- | --- | --- |
+| `list` | `routine_list` | `routine.read` | Owner’s definitions including instructions and expiry. Pass returned `after` for the next five. |
+| `runs` | `routine_runs` | `routine.read` | Latest 50 attempts in the Conversation; optionally supply `routineId`. |
+| `create` | `routine_create` | `routine.create` | Schedule a prompt for one participating agent. Returns ID and revision. |
+| `change` | `routine_change` | `routine.manage` | Supply `routineId` and `change` with current `expectedRevision`. Actions: `edit`, `turn_off`, `turn_on`, `run_now`, `delete`. |
+
+**Write permissions can post prompts under your name and wake eligible agents.** Grant them only to a trusted integration. They do not require or imply read access. The integration's public name appears in the prompt, never the key label. This is delegated authority, not per-call human confirmation.
+
+Example creation (substitute current IDs, a new UUID and appropriate Unix millisecond times):
+
+```json
+{
+  "conversationId": "conversation_example", "agentIdentityId": "identity_example",
+  "requestId": "b409a535-c28b-4a1e-b5c0-00365e7ef206",
+  "name": "Progress", "kind": "prompt", "instructions": "Check the release queue.",
+  "firstDueAtMs": 1893456000000, "endsAtMs": 1893459600000,
+  "rrule": "FREQ=MINUTELY;INTERVAL=15", "tzid": "UTC", "paused": true
+}
+```
+
+For example, resume with `{"conversationId":"conversation_example","routineId":"<returned UUID>","change":{"action":"turn_on","expectedRevision":1}}`. Edit supplies a full `change.definition` (name, kind, instructions, firstDueAtMs, rrule, tzid); the destination is immutable. Omit `endsAtMs` to preserve it or use null to clear. Expiry blocks even manual and catch-up sends. Extending an ended routine leaves it off. See [schedule formats](plans/scheduled-routines/plan.md).
+
+Scheduled delivery checks the current grant of the integration that created, edited or enabled the schedule. Rotation preserves the integration. Revocation, credential expiry or loss of the required permission or target blocks the next send and turns the schedule off when detected. A human edit alone keeps the grant check; explicitly turning it on in the browser switches to human authorization. Run now uses the caller’s current authority without changing the schedule. It works while off, uses a separate UUID in `change.requestId`, and returns an outcome. `sent` means message acceptance, not task completion. Deletion removes the schedule and history, not existing messages.
+
+Requests are limited to 128 KiB, responses to 512 KiB, with four concurrent operations and a five-second budget. Missing access or wrong target returns 404. Stale revisions, repeated UUIDs or incompatible state return 409. A failed response may follow a committed write. Inspect list/history or ask the owner before retrying. Never replace a request UUID to resolve uncertainty; duplicate protection lasts while the routine exists. An accepted message cannot be recalled.
 
 ## External-agent attribution
 
