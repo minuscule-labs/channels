@@ -292,6 +292,10 @@ function remediationLabel(code: TurnFailureDiagnosticRecord["remediationCode"]):
     case "retry_skill_discovery": return "Retry skill discovery before starting a new session";
     case "open_runtime_diagnostic": return "Open Runtime diagnostic";
     case "check_connection_and_retry": return "Check connection and retry";
+    case "sign_in_claude": return "Sign in using claude or renew the configured provider credentials, then send a new request";
+    case "sign_in_codex": return "Use codex login for OpenAI or renew the configured provider credentials, then send a new request";
+    case "sign_in_pi": return "Open pi and use /login or renew the configured provider credentials, then send a new request";
+    case "sign_in_runtime": return "Sign in to the native harness, then send a new request";
   }
 }
 
@@ -2589,12 +2593,21 @@ export class LocalAgentHost {
         if (!observed) throw new Error("Task turn unavailable"); turn = observed;
       }
       if (performance.now() >= deadline) throw new Error("Task time budget elapsed");
-      if (turn.status !== "completed" || !turn.response?.content) throw new Error("Task did not complete");
-      await current(false); // A terminal acknowledgement must still prove ownership and cancellation.
-      // Preserve ordinary final text as the canonical result message; no JSON form is required.
-      if (!turn.response.content.trim() || Buffer.byteLength(turn.response.content) > 64 * 1024 || turn.response.content.includes("\0")) throw new Error("Thread result exceeds message bounds");
-      resultBody = turn.response.content;
-      completed = true;
+      if (turn.status === "failed" && turn.failureCode === "authentication_required") {
+        await current(false);
+        const code = owned.runtimeAdapter === "claude-code" ? "sign_in_claude" : owned.runtimeAdapter === "codex" ? "sign_in_codex"
+          : owned.runtimeAdapter === "pi" ? "sign_in_pi" : "sign_in_runtime";
+        // A confirmed auth failure is blocked work, not an uncertain live worker.
+        // Retain its session and result; do not force Stop or start another execution.
+        resultBody = `Provider authentication required. ${remediationLabel(code)}. The existing session is preserved.`;
+      } else {
+        if (turn.status !== "completed" || !turn.response?.content) throw new Error("Task did not complete");
+        await current(false); // A terminal acknowledgement must still prove ownership and cancellation.
+        // Preserve ordinary final text as the canonical result message; no JSON form is required.
+        if (!turn.response.content.trim() || Buffer.byteLength(turn.response.content) > 64 * 1024 || turn.response.content.includes("\0")) throw new Error("Thread result exceeds message bounds");
+        resultBody = turn.response.content;
+        completed = true;
+      }
     } catch {
       stopLeaseRenewal();
       if (binding?.runtimeOwnerId && runtime?.forceStopManaged) {

@@ -54,6 +54,7 @@ export {
   ResponseDeliveryFailedError,
   RuntimeOfflineError,
   RuntimeRejectedError,
+  RuntimeAuthenticationRequiredError,
   RuntimeRequestTimeoutError,
   TurnTimeoutError,
   classifyTerminalFailure,

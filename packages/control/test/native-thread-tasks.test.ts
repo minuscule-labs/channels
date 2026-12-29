@@ -196,6 +196,34 @@ test("focused dispatch allowance does not extend the overall turn limit or repea
   } finally { await f.close(); }
 });
 
+test("focused provider authentication failure retains its session and blocked result without forced shutdown or replay", async () => {
+  const f = await fixture();
+  let calls = 0, stops = 0;
+  const stop = f.runtime.forceStopManaged!.bind(f.runtime);
+  f.runtime.forceStopManaged = async (...args) => { stops++; return stop(...args); };
+  f.runtime.startTurn = async (_id, turnId, input) => {
+    calls++;
+    const time = new Date().toISOString();
+    const turn: RuntimePortTurn = { id: turnId, input, status: "failed", failureCode: "authentication_required", error: "PRIVATE_AUTH_DIAGNOSTIC", createdAt: time, updatedAt: time };
+    f.turns.set(turnId, turn); return turn;
+  };
+  try {
+    const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, body: "Retain this failed task", to: [] });
+    const input = { requestId: "auth-focused-request-0001", agentIdentityId: f.agent.id, rootMessageId: root.id };
+    const child = await f.host.createConversationTask(f.parent.id, f.owner.id, input);
+    await until(async () => Boolean((await f.client.getConversation(child.id)).thread?.task?.reportMessageId));
+    const task = (await f.client.getConversation(child.id)).thread!.task!;
+    assert.equal(task.state, "blocked");
+    const result = (await f.client.listMessages(child.id)).find(message => message.id === task.resultMessageId)!;
+    assert.match(result.body, /Provider authentication required/); assert.doesNotMatch(result.body, /PRIVATE_|New session|Restart/);
+    const binding = (await f.store.listConversationBindings(child.id))[0];
+    assert.equal(f.sessions.get(binding.runtimeSessionId)?.status, "idle");
+    await f.host.createConversationTask(f.parent.id, f.owner.id, input);
+    assert.equal(calls, 1); assert.equal(stops, 0); assert.equal(f.starts.length, 1);
+    assert.equal((await f.store.listConversationBindings(child.id))[0].runtimeSessionId, binding.runtimeSessionId);
+  } finally { await f.close(); }
+});
+
 test("focused startup renews its binding lease beyond thirty seconds without duplicate dispatch", { timeout: 45000 }, async () => {
   const f = await fixture();
   const dispatch = f.runtime.startTurn!.bind(f.runtime), renew = f.store.renewBindingLease.bind(f.store);

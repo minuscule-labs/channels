@@ -27,7 +27,7 @@ export interface RuntimePortTurn {
   input: string;
   response?: RuntimePortMessage;
   error?: string;
-  failureCode?: "claude_skills_unavailable" | "claude_skill_discovery_failed";
+  failureCode?: "claude_skills_unavailable" | "claude_skill_discovery_failed" | "authentication_required";
   createdAt: string;
   updatedAt: string;
 }
@@ -98,6 +98,7 @@ export type TurnFailureCauseCategory =
   | "runtime_request_timeout"
   | "runtime_offline"
   | "runtime_rejected"
+  | "authentication_required"
   | "claude_skills_unavailable"
   | "claude_skill_discovery_failed"
   | "response_delivery_failed"
@@ -115,7 +116,11 @@ export type TurnFailureRemediationCode =
   | "open_runtime_diagnostic"
   | "review_agent_skills"
   | "retry_skill_discovery"
-  | "check_connection_and_retry";
+  | "check_connection_and_retry"
+  | "sign_in_claude"
+  | "sign_in_codex"
+  | "sign_in_pi"
+  | "sign_in_runtime";
 
 export interface TurnFailureDiagnosticInput {
   conversationId: string;
@@ -244,7 +249,22 @@ const EMPTY_REPLY_NOTICE = "Finished without a written reply.";
 class PermanentTurnError extends Error {}
 export class RuntimeRejectedError extends Error {}
 class ClaudeSkillFailure extends RuntimeRejectedError {
-  constructor(readonly code: NonNullable<RuntimePortTurn["failureCode"]>) { super(code); }
+  constructor(readonly code: Exclude<NonNullable<RuntimePortTurn["failureCode"]>, "authentication_required">) { super(code); }
+}
+export class RuntimeAuthenticationRequiredError extends RuntimeRejectedError {
+  readonly remediationCode: TurnFailureRemediationCode;
+  constructor(adapter?: string) {
+    super("Provider authentication required");
+    this.remediationCode = adapter === "claude-code" ? "sign_in_claude" : adapter === "codex" ? "sign_in_codex" : adapter === "pi" ? "sign_in_pi" : "sign_in_runtime";
+  }
+}
+function authenticationGuidance(code: TurnFailureRemediationCode): string {
+  switch (code) {
+    case "sign_in_claude": return "Sign in using claude or renew the configured provider credentials, then send a new request";
+    case "sign_in_codex": return "Use codex login for OpenAI or renew the configured provider credentials, then send a new request";
+    case "sign_in_pi": return "Open pi and use /login or renew the configured provider credentials, then send a new request";
+    default: return "Sign in to the native harness, then send a new request";
+  }
 }
 export class RuntimeOfflineError extends Error {}
 export class RuntimeRequestTimeoutError extends Error {}
@@ -263,6 +283,7 @@ const FAILURE_CLASSIFICATION_PRECEDENCE: readonly TurnFailureCauseCategory[] = [
   "turn_timeout",
   "runtime_request_timeout",
   "runtime_offline",
+  "authentication_required",
   "claude_skills_unavailable",
   "claude_skill_discovery_failed",
   "runtime_rejected",
@@ -280,7 +301,8 @@ export function classifyTerminalFailure(error: unknown): TurnFailureCauseCategor
     if (candidate instanceof TurnTimeoutError) found.add("turn_timeout");
     if (candidate instanceof RuntimeRequestTimeoutError) found.add("runtime_request_timeout");
     if (candidate instanceof RuntimeOfflineError) found.add("runtime_offline");
-    if (candidate instanceof ClaudeSkillFailure) found.add(candidate.code);
+    if (candidate instanceof RuntimeAuthenticationRequiredError) found.add("authentication_required");
+    else if (candidate instanceof ClaudeSkillFailure) found.add(candidate.code);
     else if (candidate instanceof RuntimeRejectedError) found.add("runtime_rejected");
     if (candidate instanceof AggregateError) candidate.errors.forEach(visit);
     if (candidate instanceof Error && "cause" in candidate) visit(candidate.cause);
@@ -294,6 +316,7 @@ function safeTurnOperatorError(error: unknown): Error {
     case "turn_timeout": return new Error("Timed out waiting for agent turn");
     case "runtime_request_timeout": return new Error("Runtime request timed out");
     case "runtime_offline": return new Error("Agent Runtime is offline");
+    case "authentication_required": return new Error("Provider authentication required; sign in to the agent’s native harness");
     case "claude_skills_unavailable": return new Error("Claude Code did not report one or more selected skills");
     case "claude_skill_discovery_failed": return new Error("Claude Code skill discovery failed");
     case "runtime_rejected": return new Error("Runtime turn was rejected");
@@ -309,6 +332,7 @@ export function remediationForFailure(
     case "turn_timeout": return "retry_or_start_new_session";
     case "runtime_request_timeout": return "retry_request";
     case "runtime_offline": return "reconnect_agent";
+    case "authentication_required": return "sign_in_runtime";
     case "response_delivery_failed": return "check_connection_and_retry";
     case "claude_skills_unavailable": return "review_agent_skills";
     case "claude_skill_discovery_failed": return "retry_skill_discovery";
@@ -1858,7 +1882,7 @@ export class ConversationRuntimeRelay {
         startedAt: state.startedAt ?? new Date().toISOString(),
         failedAt: new Date().toISOString(),
         causeCategory,
-        remediationCode: remediationForFailure(causeCategory),
+        remediationCode: error instanceof RuntimeAuthenticationRequiredError ? error.remediationCode : remediationForFailure(causeCategory),
         elapsedMs: Math.max(0, Math.floor(
           this.monotonicNow() - (state.startedMonotonicAt ?? this.monotonicNow()),
         )),
@@ -1894,7 +1918,9 @@ export class ConversationRuntimeRelay {
         }
         await this.commitResponse(state, {
           participantId: state.binding.participantId,
-          body: "I couldn't complete this request because the Runtime turn failed. The agent remains available; retry or use New session if the problem continues.",
+          body: diagnostic.causeCategory === "authentication_required"
+            ? `Provider authentication required. ${authenticationGuidance(diagnostic.remediationCode)}. The existing session is preserved.`
+            : "I couldn't complete this request because the Runtime turn failed. The agent remains available; retry or use New session if the problem continues.",
           triggerMessageId: trigger.id,
           triggerSequence: trigger.sequence,
         }, deadline, true);
@@ -2191,6 +2217,7 @@ export class ConversationRuntimeRelay {
       }
       if (turn.status === "failed") {
         state.delivery?.event("runtime_failed");
+        if (turn.failureCode === "authentication_required") throw new RuntimeAuthenticationRequiredError(binding.diagnosticBinding?.runtimeAdapter);
         if (turn.failureCode === "claude_skills_unavailable" || turn.failureCode === "claude_skill_discovery_failed") {
           throw new ClaudeSkillFailure(turn.failureCode);
         }

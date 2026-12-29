@@ -22,6 +22,24 @@ async function seed(store: RelayBindingStore) {
   await store.putBinding(record, { contextMode: "with_context", conversationSequence: 0 });
 }
 
+test("provider auth failure and native sign-in remediation survive SQLite reopen", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "auth-diagnostic-contract-"));
+  const url = localRelayLibSqlUrl(join(directory, "relay.db"));
+  let store = await DrizzleLibSqlRelayStorage.open({ url });
+  try {
+    await seed(store);
+    for (const [index, code] of (["sign_in_claude", "sign_in_codex", "sign_in_pi", "sign_in_runtime"] as const).entries()) {
+      await store.recordTurnFailure({ conversationId: "conversation", participantId: "agent", triggerMessageId: `auth-${index}`, triggerSequence: index + 1,
+        bindingId: record.id, bindingGeneration: 1, startedAt: now, failedAt: during, elapsedMs: 1, attemptCount: 1,
+        causeCategory: "authentication_required", remediationCode: code });
+    }
+    await store.close(); store = await DrizzleLibSqlRelayStorage.open({ url });
+    const saved = await store.listTurnFailures("conversation", 10);
+    assert.equal(saved.length, 4); assert.ok(saved.every(row => row.causeCategory === "authentication_required"));
+    assert.deepEqual(saved.map(row => row.remediationCode).sort(), ["sign_in_claude", "sign_in_codex", "sign_in_pi", "sign_in_runtime"].sort());
+  } finally { await store.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
 for (const persistent of [false, true]) {
   test(`owned pause atomically protects another lease and its cursor (persistent=${persistent})`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "owned-pause-contract-"));

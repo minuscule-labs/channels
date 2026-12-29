@@ -68,6 +68,10 @@ Claude Code automatic cold resume additionally requires confirmed intentional id
 
 Queued recovery retries transient failures with increasing delays (five retries by default). It never creates a replacement, overrides Stop or Pause, or resumes a missing session. If recovery cannot be verified, use **Reconnect** to retry the saved session. There is no need to resend the message.
 
+## Provider sign-in required
+
+Provider authentication is separate from a disconnected Runtime or an expired browser session. A confirmed provider-auth failure shows fixed Claude Code, Codex or Pi sign-in guidance instead of recommending a new session. Sign in to the native harness (or renew its configured provider credentials), then explicitly request further work. The failed request and session history remain retained; authentication recovery does not automatically resend it, replace the session or interrupt an active native retry. Focused tasks retain a blocked result and their existing session without forcing shutdown for a confirmed auth failure.
+
 ## Manual Runtime recovery
 
 Participant menus have three compact groups: **Agent**, **New session**, and **Inspect**. Under Agent, **Stop agent** shuts down the worker and **Restart agent** prefers reopening the same saved transcript, then recovers the Conversation in a replacement session when that resume fails. Their internal receipt actions remain `stop-runtime` and `restart-runtime`; the implementation detail is not part of the menu labels. When managed shutdown is unavailable, the legacy delivery-only `stop` action is labelled **Pause agent**, never displayed alongside the supported full Stop action.

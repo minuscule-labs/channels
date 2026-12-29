@@ -126,6 +126,28 @@ async function fixture(diagnostics?: LifecycleDiagnostics, store: InMemoryRelayB
   };
 }
 
+test("provider auth diagnostics project fixed native sign-in guidance without private errors", async () => {
+  const f = await fixture();
+  try {
+    for (const [index, code] of (["sign_in_claude", "sign_in_codex", "sign_in_pi", "sign_in_runtime"] as const).entries()) {
+      const time = new Date().toISOString();
+      await f.store.recordTurnFailure({ conversationId: f.conversation.id, participantId: f.agent.id,
+        triggerMessageId: `auth-trigger-${index}`, triggerSequence: index + 1, startedAt: time, failedAt: time, elapsedMs: 1,
+        attemptCount: 1, causeCategory: "authentication_required", remediationCode: code });
+    }
+    const result = await f.host.listConversationTurnFailures(f.conversation.id, f.owner.id, 20);
+    assert.equal(result.diagnostics.length, 4);
+    for (const value of result.diagnostics) {
+      assert.equal(value.causeCategory, "authentication_required");
+      assert.match(value.remediation.label, /new request/);
+      if (value.remediation.code === "sign_in_claude") assert.match(value.remediation.label, /claude/);
+      if (value.remediation.code === "sign_in_codex") assert.match(value.remediation.label, /codex login/);
+      if (value.remediation.code === "sign_in_pi") assert.match(value.remediation.label, /\/login/);
+    }
+    assert.doesNotMatch(JSON.stringify(result), /auth-trigger-|PRIVATE_|Restart|New session/);
+  } finally { await f.close(); }
+});
+
 for (const backend of ["memory", "sqlite"] as const) {
   test(`${backend}: selected shared skills refresh only for newly created and replacement Runtime sessions`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "channels-account-skill-session-"));

@@ -22,6 +22,7 @@ import {
   ResponseDeliveryFailedError,
   RuntimeOfflineError,
   RuntimeRejectedError,
+  RuntimeAuthenticationRequiredError,
   RuntimeRequestTimeoutError,
   TurnTimeoutError,
   classifyTerminalFailure,
@@ -1728,6 +1729,8 @@ test("Relay activity exposes retrying phase and the next attempt", async () => {
 test("typed terminal failure classification is precedence ordered and ignores raw text", () => {
   assert.equal(classifyTerminalFailure(new Error("runtime offline timeout rejected")), "unknown");
   assert.equal(classifyTerminalFailure(new RuntimeRejectedError("rejected")), "runtime_rejected");
+  assert.equal(classifyTerminalFailure(new Error("401 authentication_required /login")), "unknown");
+  assert.equal(classifyTerminalFailure(new RuntimeAuthenticationRequiredError("pi")), "authentication_required");
   assert.equal(classifyTerminalFailure(new RuntimeOfflineError("offline")), "runtime_offline");
   assert.equal(classifyTerminalFailure(new RuntimeRequestTimeoutError("request")), "runtime_request_timeout");
   assert.equal(classifyTerminalFailure(new TurnTimeoutError("turn")), "turn_timeout");
@@ -1737,6 +1740,47 @@ test("typed terminal failure classification is precedence ordered and ignores ra
     new TurnTimeoutError("turn"),
   ])), "response_delivery_failed");
 });
+
+for (const [adapter, remediation, guidance] of [["claude-code", "sign_in_claude", "claude"], ["codex", "sign_in_codex", "codex login"], ["pi", "sign_in_pi", "/login"], ["custom", "sign_in_runtime", "native harness"]] as const) {
+  test(`provider auth ${adapter}: fixed guidance, retained failure and no automatic recovery/replay`, async () => {
+    const server = await createConversationHttpServer();
+    const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
+    const store = new InMemoryRelayBindingStore(), turns = new Map<string, RuntimePortTurn>();
+    let dispatches = 0, resumes = 0, interrupts = 0, handoffs = 0;
+    const errors: Error[] = [];
+    const runtime: AgentRuntimePort = {
+      async send() { throw new Error("legacy dispatch forbidden"); }, async messages() { return []; }, async status() { return "idle"; },
+      async resume(id, ownerId) { resumes++; return { id, ownerId }; }, async interrupt() { interrupts++; },
+      async turn(_id, turnId) { return turns.get(turnId); },
+      async startTurn(id, turnId, input) {
+        assert.equal(id, "existing-session"); assert.equal(turns.has(turnId), false, "no automatic input replay"); dispatches++;
+        const time = new Date().toISOString();
+        const turn: RuntimePortTurn = { id: turnId, input, status: dispatches === 1 ? "failed" : "completed", createdAt: time, updatedAt: time,
+          ...(dispatches === 1 ? { failureCode: "authentication_required", error: "PRIVATE_PROVIDER_TOKEN 401" } : { response: { role: "assistant", content: "New explicit request completed" } }) };
+        turns.set(turnId, turn); return turn;
+      },
+    };
+    const conversation = await client.createConversation({ participants: [{ id: "user", type: "human" }, { id: "agent", type: "agent" }] });
+    const relay = new ConversationRuntimeRelay({ client, conversationId: conversation.id, cursorStore: store, recoverQueuedOffline: true,
+      onBindingUnavailable() { handoffs++; }, onError(_binding, error) { errors.push(error); },
+      bindings: [{ participantId: "agent", sessionId: "existing-session", runtime, diagnosticBinding: { id: "private-binding", generation: 1, runtimeAdapter: adapter, runtimeOwnerId: "owner" } }] });
+    try {
+      await relay.start();
+      const original = await client.postMessage(conversation.id, { participantId: "user", body: "Original auth-failed request", to: ["agent"] });
+      await waitUntil(async () => await store.getCursor(conversation.id, "agent") === original.sequence);
+      const failure = (await store.listTurnFailures(conversation.id, 10))[0]!;
+      assert.equal(failure.causeCategory, "authentication_required"); assert.equal(failure.remediationCode, remediation); assert.equal(failure.attemptCount, 1);
+      const notice = (await client.listMessages(conversation.id)).at(-1)!.body;
+      assert.ok(notice.includes(guidance)); assert.doesNotMatch(notice, /PRIVATE_|New session|Restart/);
+      assert.doesNotMatch(JSON.stringify(errors), /PRIVATE_/); assert.equal(dispatches, 1);
+      const next = await client.postMessage(conversation.id, { participantId: "user", body: "New explicit request after sign-in", to: ["agent"] });
+      await waitUntil(async () => await store.getCursor(conversation.id, "agent") === next.sequence);
+      assert.equal(dispatches, 2); assert.equal(resumes, 0); assert.equal(interrupts, 0); assert.equal(handoffs, 0);
+      assert.equal((await client.listMessages(conversation.id)).filter(message => message.body === "Original auth-failed request").length, 1);
+      assert.equal((await store.listTurnFailures(conversation.id, 10)).length, 1);
+    } finally { await relay.stop(); await server.close(); }
+  });
+}
 
 test("a completed turn with an empty reply is delivered as finished, not failed", async () => {
   const server = await createConversationHttpServer();
