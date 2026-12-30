@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept compact conversation and thread IDs copied from browser URLs in native agent tools, alongside canonical IDs. Preserve existing permission checks, cross-workspace isolation and write-retry safeguards.
+
 ## 0.0.71
 
 See [Routines, agent recovery and sign-in guidance](docs/releases/v0.0.71.md). Includes the improvements prepared for the unpublished 0.0.70 draft.

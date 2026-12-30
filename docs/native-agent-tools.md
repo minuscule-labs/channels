@@ -14,6 +14,16 @@ This document describes the source change, not an installed-service upgrade.
 | `channels_inspect_conversation` | Public participants and safe availability through the existing bounded status projector. Unknown/failed probes remain uncertain. No private execution data. |
 | `channels_delegate_task` | Existing main-session focused delegation, with Workspace approval (or the legacy Allowed policy), quota, retry identity and native timing limits. Thread/focused sessions receive reads and collaboration tools; nested delegation remains unavailable. |
 
+All native `conversationId` selectors accept canonical IDs such as
+`conversation_01a24404d65474868ebcadd2a8a01f38` and the compact browser-URL
+segment `01a24404d65474868ebcadd2a8a01f38`, including thread IDs. Pass the ID
+segment, not a full URL. The host reuses the browser decoder before existing Core
+validation, authorization and write-idempotency checks; returned IDs remain
+canonical. Legacy `channel_…` and other opaque IDs remain unchanged. As in browser
+URLs, `~<32 lowercase hex digits>` explicitly selects a literal bare UUID ID
+rather than its `conversation_` counterpart. Message IDs, message sequence
+references, participant IDs, request IDs and API paths are not rewritten.
+
 Discovery, search and full reads accept `limit` 1–20. Native content results have a
 48 KiB serialized ceiling, below Runtime's 64 KiB wire ceiling. Large pages shorten
 without skipping items; a first item that cannot fit fails explicitly. Search
