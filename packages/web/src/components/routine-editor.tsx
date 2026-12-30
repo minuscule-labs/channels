@@ -9,7 +9,10 @@ import { useState } from "react";
 import { localControl } from "../lib/api";
 import { cacheConversationMetadata } from "../lib/conversation-folders";
 import { queryKeys } from "../lib/query-keys";
+import { isRoutineTarget } from "../lib/routine-targets";
+import { RoutineConversationPicker } from "./routine-conversation-picker";
 import { ErrorNotice } from "./ui/error-notice";
+import { useWorkspaceParticipants, type WorkspaceParticipant } from "./workspace-participants";
 
 export const routineLabels = { prompt: "Prompt", playbook: "Playbook instructions", workflow: "Workflow reference" };
 export const routineTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -68,8 +71,30 @@ function preview(start: string, end: string, rrule: string, zone: string, routin
   } catch { return undefined; }
 }
 
-export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, onSaved, close }: {
+export function routineAgents(participants: WorkspaceParticipant[]) {
+  return participants
+    .filter(({ member, identity }) => member.status === "active" && identity.status === "active" && identity.type === "agent")
+    .map(({ member, identity }) => ({ ...identity, handle: member.mentionHandle }));
+}
+
+export function ConversationRoutineEditor({ workspaceId, identityId, conversations, ...props }: {
+  workspaceId: string; identityId: string; conversations: ConversationMetadata[]; initialConversationId: string;
+  close(): void; onCloseAutoFocus(event: Event): void;
+}) {
+  const client = useQueryClient();
+  const data = useWorkspaceParticipants(workspaceId, true);
+  if (data.pending) return <span role="status">Loading routine…</span>;
+  if (data.error || !data.canAdminister || data.session.data?.identityId !== identityId) {
+    return <ErrorNotice onDismiss={props.close}>Couldn’t load routine destinations.</ErrorNotice>;
+  }
+  return <RoutineEditor {...props} workspaceId={workspaceId} workspaceAgents={routineAgents(data.participants)}
+    targets={conversations.filter(c => isRoutineTarget(c, identityId))}
+    onSaved={() => client.invalidateQueries({ queryKey: queryKeys.routines(workspaceId, identityId) })} />;
+}
+
+export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, initialConversationId, onSaved, close, onCloseAutoFocus }: {
   workspaceId: string; targets: ConversationMetadata[]; workspaceAgents: Participant[]; routine?: LocalRoutine;
+  initialConversationId?: string; onCloseAutoFocus?(event: Event): void;
   onSaved(): Promise<void>; close(): void;
 }) {
   const client = useQueryClient();
@@ -80,7 +105,7 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
   // Preserve the type of drafts saved before the editor was simplified.
   const kind = routine?.kind ?? "prompt";
   const [instructions, setInstructions] = useState(routine?.instructions ?? "");
-  const [conversationId, setConversationId] = useState(routine?.conversationId ?? "");
+  const [conversationId, setConversationId] = useState(routine?.conversationId ?? initialConversationId ?? "");
   const destinationFixed = !!routine || conversationId === draftId;
   function agentsFor(id: string) {
     if (!id) return workspaceAgents;
@@ -135,7 +160,10 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
   return <Dialog.Root open onOpenChange={open => { if (!open && !save.isPending) close(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[70] bg-black/55" />
-      <Dialog.Content className="minu-scroll fixed left-1/2 top-1/2 z-[71] max-h-[calc(100dvh-2rem)] w-[min(37rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 text-sm shadow-2xl">
+      <Dialog.Content onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => {
+        // Radix handles Escape during capture, before the open combobox can dismiss its list.
+        if (event.target instanceof Element && event.target.matches('[role="combobox"][aria-expanded="true"]')) event.preventDefault();
+      }} className="minu-scroll fixed left-1/2 top-1/2 z-[71] max-h-[calc(100dvh-2rem)] w-[min(37rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 text-sm shadow-2xl">
         <div className="flex items-center justify-between">
           <Dialog.Title className="text-lg font-semibold">{title}</Dialog.Title>
           <Dialog.Close disabled={save.isPending} aria-label="Close editor" className="icon-button"><X className="size-4" /></Dialog.Close>
@@ -149,17 +177,13 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
           {!deleting && <fieldset className="grid min-w-0 gap-4" disabled={save.isPending}>
             <label>Name<input required maxLength={100} className="settings-input mt-1" placeholder="Daily project review" value={name} onChange={e => setName(e.target.value)} /></label>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="min-w-0">Conversation<select disabled={destinationFixed} className="settings-input mt-1" value={conversationId} onChange={e => {
-                setConversationId(e.target.value);
-                const available = agentsFor(e.target.value);
+              {destinationFixed ? <label className="min-w-0">Conversation<select disabled className="settings-input mt-1" value={conversationId}>
+                <option value={conversationId}>{targets.find(c => c.id === conversationId)?.name ?? "Unavailable"}</option>
+              </select></label> : <RoutineConversationPicker workspaceId={workspaceId} targets={targets} value={conversationId} onChange={id => {
+                setConversationId(id);
+                const available = agentsFor(id);
                 setAgent(available.length === 1 ? available[0].id : "");
-              }}>
-                {!destinationFixed && <option value="">New conversation</option>}
-                {destinationFixed && !targets.some(c => c.id === conversationId) && <option value={conversationId}>Unavailable</option>}
-                {targets.length > 0 && <optgroup label="Existing conversations">
-                  {targets.map(target => <option key={target.id} value={target.id}>{target.name}</option>)}
-                </optgroup>}
-              </select></label>
+              }} />}
               <label className="min-w-0">Agent<select required disabled={destinationFixed} className="settings-input mt-1" value={agentIdentityId} onChange={e => setAgent(e.target.value)}>
                 <option value="">Choose an agent</option>
                 {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.displayName ?? agent.handle ?? agent.id}</option>)}
