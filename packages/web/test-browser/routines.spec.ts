@@ -29,7 +29,7 @@ test("a new conversation survives a save retry and Run now sends once while off"
   expect(await conversations()).toEqual([]);
   await open.click();
   const target = editor.getByRole("combobox", { name: "Conversation", exact: true });
-  await expect(target.locator("option:checked")).toHaveText("New conversation");
+  await expect(target).toHaveValue("New conversation");
   await editor.getByLabel("Name", { exact: true }).fill("Foreman review");
   await editor.getByRole("textbox", { name: "Prompt" }).fill("Flag blockers.");
   const schedule = editor.getByRole("switch", { name: "Schedule" });
@@ -143,6 +143,68 @@ test("an ended monitor cannot run and extending it requires an explicit restart"
   await expect(row).toHaveCount(0);
 });
 
+test("pinned shortcuts and conversation actions create a routine without leaving the conversation", async ({ page, request }) => {
+  const { workspaces } = await (await request.get(`${api}/workspaces`, { headers })).json();
+  const workspace = workspaces.find((w: { name: string }) => w.name === "Browser Test");
+  const workspaceUrl = `${api}/workspaces/${workspace.id}`;
+  const { members } = await (await request.get(`${workspaceUrl}/members`, { headers })).json();
+  const owner = members.find((m: { mentionHandle: string }) => m.mentionHandle === "david").identityId;
+  const agent = members.find((m: { mentionHandle: string }) => m.mentionHandle === "builder").identityId;
+  const { folder } = await (await request.post(`${workspaceUrl}/folders`, { headers, data: { actorIdentityId: owner, name: "Operations" } })).json();
+  const { conversation } = await (await request.post(`${api}/conversations`, { headers, data: {
+    workspaceId: workspace.id, actorIdentityId: owner, participantIds: [owner, agent], name: "Release checks", folderId: folder.id,
+  } })).json();
+  const destination = conversationBrowserPath(workspace.id, conversation.id);
+  const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
+  await page.setViewportSize({ width: 1100, height: 380 });
+  await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
+  const nav = page.getByRole("navigation", { name: "Workspaces and Conversations" });
+  const activity = nav.getByRole("link", { name: /^Activity/ });
+  const routines = nav.getByRole("link", { name: "Routines" });
+  const actions = nav.getByRole("button", { name: `Conversation actions for ${conversation.name}` });
+  await expect(actions).toBeAttached();
+  const positions = async () => Promise.all([activity, routines].map(link => link.evaluate(el => el.getBoundingClientRect().top)));
+  const before = await positions();
+  expect(before[1]).toBeGreaterThan(before[0]);
+  const heading = nav.getByRole("heading", { name: "Conversations", exact: true });
+  await heading.hover();
+  await page.mouse.wheel(0, 600);
+  await expect(heading).not.toBeInViewport();
+  expect(await positions()).toEqual(before);
+
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await actions.click();
+  await page.getByRole("button", { name: "Create routine…" }).click();
+  const editor = page.getByRole("dialog", { name: "Create routine" });
+  const target = editor.getByRole("combobox", { name: "Conversation", exact: true });
+  await expect(target).toHaveValue("Operations / Release checks");
+  await expect(editor.getByRole("combobox", { name: "Agent" })).toHaveValue(agent);
+  await target.fill("no such target");
+  await expect(editor.getByText("No matching conversations")).toBeVisible();
+  await target.press("Escape");
+  await expect(target).toHaveValue("Operations / Release checks");
+  await target.click();
+  await editor.getByRole("option", { name: "New conversation" }).click();
+  await expect(target).toHaveValue("New conversation");
+  await target.fill("operat");
+  await editor.getByRole("option", { name: "Operations / Release checks" }).click();
+  await editor.getByLabel("Name", { exact: true }).fill("Release monitor");
+  await editor.getByRole("textbox", { name: "Prompt" }).fill("Report blockers.");
+  await editor.getByRole("switch", { name: "Schedule" }).click();
+  await editor.getByRole("button", { name: "Create routine" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(actions).toBeFocused();
+  expect(new URL(page.url()).pathname).toBe(destination);
+  await routines.click();
+  const row = page.getByRole("article", { name: "Release monitor" });
+  await expect(row.getByRole("link", { name: conversation.name })).toHaveAttribute("href", destination);
+  await expect(row.getByRole("switch")).not.toBeChecked();
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Delete routine" }).click();
+  await page.getByRole("button", { name: "Confirm deletion" }).click();
+  await expect(row).toHaveCount(0);
+});
+
 test("workspace owner can switch an existing conversation schedule off and on and edit its timing", async ({ page, request }) => {
   const { workspaces } = await (await request.get(`${api}/workspaces`, { headers })).json();
   const workspace = workspaces.find((w: { name: string }) => w.name === "Browser Test");
@@ -159,7 +221,15 @@ test("workspace owner can switch an existing conversation schedule off and on an
   const editor = page.getByRole("dialog");
   await editor.getByLabel("Name", { exact: true }).fill("Daily project review");
   await expect(editor.getByRole("combobox", { name: "Type", exact: true })).toHaveCount(0);
-  await editor.getByRole("combobox", { name: "Conversation", exact: true }).selectOption(target.id);
+  const picker = editor.getByRole("combobox", { name: "Conversation", exact: true });
+  await picker.fill("connection-pool-");
+  const second = await editor.getByRole("listbox").getByRole("option").nth(1).innerText();
+  await picker.press("ArrowDown");
+  await picker.press("Enter");
+  await expect(picker).toHaveValue(second);
+  await picker.fill("BROWSER-collab");
+  await picker.press("Enter");
+  await expect(picker).toHaveValue(target.name);
   await expect(editor.getByRole("combobox", { name: "Agent", exact: true })).toHaveValue(target.participants.find((p: { type: string }) => p.type === "agent").id);
   const prompt = editor.getByRole("textbox", { name: "Prompt", exact: true });
   await prompt.fill("Check for stalled work.");

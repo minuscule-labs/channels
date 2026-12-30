@@ -4,8 +4,8 @@ import type { ConversationFolder, ConversationLifecycleState, ConversationMetada
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Archive, Bell, Bot, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, LoaderCircle, MessageSquare, Pencil, RefreshCw, Settings, SquarePen, X } from "lucide-react";
+import { lazy, Suspense, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Archive, Bell, Bot, CalendarClock, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, LoaderCircle, MessageSquare, Pencil, RefreshCw, Settings, SquarePen, X } from "lucide-react";
 import { folderCollapseKey, folderUnread, groupConversationFolders, readFolderCollapsed, type ConversationFolderGroup } from "../lib/conversation-folders";
 import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conversation-folder-dialog";
 import type { NotificationSound } from "../lib/conversation-notifications";
@@ -16,6 +16,9 @@ import { SidebarHeader, type DesktopSidebar } from "./sidebar-header";
 import { ConversationLayoutsContext } from "./use-conversation-layouts";
 import { conversationDestination } from "../lib/conversation-layouts";
 import { optionalLocalStorage } from "../lib/browser-storage";
+import { isRoutineTarget } from "../lib/routine-targets";
+
+const ConversationRoutineEditor = lazy(() => import("./routine-editor").then(module => ({ default: module.ConversationRoutineEditor })));
 
 function snoozeAt(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString();
@@ -70,6 +73,7 @@ function ConversationNavigationLink({
   pendingLifecycle,
   selectConversation,
   onMove,
+  onCreateRoutine,
 }: {
   conversation: ConversationMetadata;
   workspaceId: string;
@@ -84,6 +88,7 @@ function ConversationNavigationLink({
   pendingLifecycle?: boolean;
   selectConversation(conversation: ConversationMetadata, additional: boolean): void;
   onMove?(conversation: ConversationMetadata): void;
+  onCreateRoutine?(trigger: HTMLButtonElement | null): void;
 }) {
   const active = conversation.id === activeConversationId;
   const unreadState = unread?.get(conversation.id);
@@ -184,6 +189,10 @@ function ConversationNavigationLink({
               )}
               {lifecycleState !== "settled" ? (
                 <div className="mt-1 border-t border-[var(--border)] pt-1">
+                  {onCreateRoutine && <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]"
+                    disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); onCreateRoutine(actionsRef.current); }}>
+                    <CalendarClock className="size-3.5" aria-hidden="true" /> Create routine…
+                  </button>}
                   {onMove ? <button className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); onMove(conversation); }}>Move</button> : null}
                   <button
                     className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]"
@@ -424,6 +433,10 @@ export function NavigationSidebar({
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [movingConversation, setMovingConversation] = useState<ConversationMetadata>();
+  const [routine, setRoutine] = useState<{ conversation: ConversationMetadata; trigger: HTMLButtonElement | null }>();
+  const routineOwner = !hostedPage() ? actorIdentityId : undefined;
+  const routineWorkspace = routine && items.find(item => item.workspace.id === routine.conversation.workspaceId);
+  const shortcut = `relative flex min-h-9 shrink-0 items-center gap-2 rounded-md p-2 text-sm hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`;
   return (
     <aside className={`flex h-full min-h-0 flex-col border-r border-[var(--border)] bg-[var(--panel-muted)] ${collapsed ? "w-12" : "w-full md:w-72"}`}>
       <SidebarHeader desktop={desktop} workspaceName={workspaces.find(workspace => workspace.id === selectedWorkspaceId)?.name ?? "Workspace"} onClose={onClose}
@@ -444,27 +457,33 @@ export function NavigationSidebar({
             ))}
           </select>
       </SidebarHeader>
-      <nav className={`minu-scroll flex min-h-0 flex-1 flex-col overflow-y-auto ${collapsed ? "p-1.5" : "p-3"}`} aria-label="Workspaces and Conversations">
-        {unreadStatus ? <div role="status" aria-label="Unread synchronization" className={collapsed ? "mb-1" : "mb-3 px-2 text-xs text-[var(--muted)]"}>
-          <span className={collapsed ? "sr-only" : undefined}>{unreadMessage}</span>
-          {unreadStatus !== "loading" && onRetryUnread ? <button type="button"
-            className={collapsed ? "header-icon-button" : "ml-2 underline underline-offset-2 disabled:opacity-50"}
-            title={`${unreadMessage} Retry unread counts`} aria-label="Retry unread counts" disabled={unreadRefreshing} onClick={onRetryUnread}>
-            {collapsed ? <RefreshCw aria-hidden="true" className="text-[var(--warning)]" /> : "Retry unread counts"}
-          </button> : null}
-        </div> : null}
-        {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} title={collapsed ? "Activity" : undefined} className={`relative mb-3 flex min-h-9 shrink-0 items-center gap-2 rounded-md p-2 text-sm hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`} activeProps={{ className: "bg-[var(--hover)] font-medium" }}>
-          <Bell className="h-4 w-4" aria-hidden="true" /><span className={collapsed ? "sr-only" : undefined}>Activity</span>
-          {activityUnread > 0 ? <span
-            className={`sidebar-count ${collapsed ? "absolute -right-1 -top-1" : "ml-auto"}`} data-highlight
-            aria-label={`${activityUnread} unread Activity notification${activityUnread === 1 ? "" : "s"}`}
-          >{collapsed && activityUnread > 99 ? "99+" : activityUnread}</span> : null}
-        </Link> : null}
+      <nav className={`flex min-h-0 flex-1 flex-col ${collapsed ? "p-1.5" : "pt-3"}`} aria-label="Workspaces and Conversations">
+        <div className={collapsed ? "shrink-0" : "shrink-0 border-b border-[var(--border)] px-3 pb-2"}>
+          {unreadStatus ? <div role="status" aria-label="Unread synchronization" className={collapsed ? "mb-1" : "mb-3 px-2 text-xs text-[var(--muted)]"}>
+            <span className={collapsed ? "sr-only" : undefined}>{unreadMessage}</span>
+            {unreadStatus !== "loading" && onRetryUnread ? <button type="button"
+              className={collapsed ? "header-icon-button" : "ml-2 underline underline-offset-2 disabled:opacity-50"}
+              title={`${unreadMessage} Retry unread counts`} aria-label="Retry unread counts" disabled={unreadRefreshing} onClick={onRetryUnread}>
+              {collapsed ? <RefreshCw aria-hidden="true" className="text-[var(--warning)]" /> : "Retry unread counts"}
+            </button> : null}
+          </div> : null}
+          {selectedWorkspaceId ? <Link to="/app/workspaces/$workspaceId/activity" params={{ workspaceId: selectedWorkspaceId }} onClick={onNavigate} title={collapsed ? "Activity" : undefined} className={shortcut} activeProps={{ className: "bg-[var(--hover)] font-medium" }}>
+            <Bell className="h-4 w-4" aria-hidden="true" /><span className={collapsed ? "sr-only" : undefined}>Activity</span>
+            {activityUnread > 0 ? <span
+              className={`sidebar-count ${collapsed ? "absolute -right-1 -top-1" : "ml-auto"}`} data-highlight
+              aria-label={`${activityUnread} unread Activity notification${activityUnread === 1 ? "" : "s"}`}
+            >{collapsed && activityUnread > 99 ? "99+" : activityUnread}</span> : null}
+          </Link> : null}
+          {selectedWorkspaceId && routineOwner && <Link to="/app/workspaces/$workspaceId/settings/routines" params={{ workspaceId: selectedWorkspaceId }}
+            search={{}} onClick={onNavigate} title={collapsed ? "Routines" : undefined} className={shortcut}>
+            <CalendarClock className="size-4" aria-hidden="true" /><span className={collapsed ? "sr-only" : undefined}>Routines</span>
+          </Link>}
+        </div>
         {!collapsed && items.length === 0 ? (
           <p className="px-2 py-6 text-sm text-[var(--muted)]">No Workspaces yet.</p>
         ) : null}
-        <div className={collapsed ? "hidden" : "flex flex-auto flex-col"}>
-          <div className="space-y-5">
+        <div className={collapsed ? "hidden" : "minu-scroll flex min-h-0 flex-1 flex-col overflow-y-auto p-3"}>
+          <div className="shrink-0 space-y-5">
             {items.map(({ workspace, conversations, folders = [], loading, lifecycle, unread, workingConversations }) => {
               const groups = groupConversationFolders(folders, conversations, lifecycle);
               return (
@@ -483,7 +502,8 @@ export function NavigationSidebar({
                   {groups.map(group => (
                     <FolderConversationGroup key={group.folder?.id ?? "unfiled"} group={group} workspace={workspace} identityId={identityId} actorIdentityId={actorIdentityId} activeConversationId={activeConversationId} unread={unread} collapsedFolders={collapsedFolders} onFolderCollapseChange={onFolderCollapseChange} onNavigate={onNavigate}>
                       {group.conversations.map(conversation => (
-                        <ConversationNavigationLink selectConversation={selectConversation} key={conversation.id} conversation={conversation} workspaceId={workspace.id} activeConversationId={activeConversationId} unread={unread} working={workingConversations?.has(conversation.id)} lifecycleState="active" onLifecycleChange={onLifecycleChange} pendingLifecycle={pendingLifecycleConversationId === conversation.id} onMove={actorIdentityId ? setMovingConversation : undefined} />
+                        <ConversationNavigationLink selectConversation={selectConversation} key={conversation.id} conversation={conversation} workspaceId={workspace.id} activeConversationId={activeConversationId} unread={unread} working={workingConversations?.has(conversation.id)} lifecycleState="active" onLifecycleChange={onLifecycleChange} pendingLifecycle={pendingLifecycleConversationId === conversation.id} onMove={actorIdentityId ? setMovingConversation : undefined}
+                          onCreateRoutine={routineOwner && isRoutineTarget(conversation, routineOwner) ? trigger => setRoutine({ conversation, trigger }) : undefined} />
                       ))}
                     </FolderConversationGroup>
                   ))}
@@ -491,7 +511,7 @@ export function NavigationSidebar({
               );
             })}
           </div>
-          <div className="mt-auto space-y-5 pt-4">
+          <div className="mt-auto shrink-0 space-y-5 pt-4">
             {items.map(({ workspace, conversations, lifecycle, unread, workingConversations }) => {
               const snoozed = conversations.filter((conversation) => lifecycle?.get(conversation.id) === "snoozed");
               const settled = conversations.filter((conversation) => lifecycle?.get(conversation.id) === "settled");
@@ -541,6 +561,11 @@ export function NavigationSidebar({
           </div>
         </div>
       </nav>
+      {routine && routineWorkspace && routineOwner && <Suspense fallback={<span role="status">Loading routine…</span>}>
+        <ConversationRoutineEditor key={`${routineOwner}:${routine.conversation.id}`} workspaceId={routineWorkspace.workspace.id} identityId={routineOwner}
+          conversations={routineWorkspace.conversations} initialConversationId={routine.conversation.id} close={() => setRoutine(undefined)}
+          onCloseAutoFocus={event => { event.preventDefault(); routine.trigger?.focus(); }} />
+      </Suspense>}
       {hostedPage() || identityId ? <div className={`flex min-h-12 items-center border-t border-[var(--border)] text-sm text-[var(--muted)] hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`}>
         {hostedPage() ? <a href="/team" title="Team & sign out" className="flex min-w-0 items-center gap-2 px-4 py-3">
           <Settings className="h-4 w-4 shrink-0" aria-hidden="true" /><span className={collapsed ? "sr-only" : "truncate"}>@{hostedPage()!.session.account.accountName} · Team & sign out</span>

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.0.71
+
+See [Routines, agent recovery and sign-in guidance](docs/releases/v0.0.71.md). Includes the improvements prepared for the unpublished 0.0.70 draft.
+
+- Open Routines directly below Activity in local Crew. Both stay visible as you scroll through conversations.
+- Choose **Create routine…** from a conversation’s menu to start with that conversation selected. Saving keeps you in the current view.
+- Search by conversation or folder name, choose a result with the keyboard, or select **New conversation**.
+- Reconnect queued work after disconnection or sleep without replacing its session or replaying accepted turns. Preserve intentional Stop and require positive confirmation before automatic Claude idle wake.
+- Show safe Claude Code, Codex and Pi sign-in guidance without automatically resending failed requests. Correct Pi terminal failure reporting and image guidance, and avoid stale Claude authentication classification after native retries.
+- Keep bounded Claude startup preparation and intentional harness skill selections without enabling unselected plugins.
+
 ## 0.0.70
 
 See [Agent recovery and sign-in guidance](docs/releases/v0.0.70.md).

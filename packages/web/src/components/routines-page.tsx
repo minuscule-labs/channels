@@ -7,7 +7,8 @@ import { useState } from "react";
 import { conversations, localControl } from "../lib/api";
 import { hostedPage } from "../lib/hosted-scope";
 import { queryKeys } from "../lib/query-keys";
-import { RoutineEditor, routineLabels, routineTime, scheduleLabel, ScheduleSwitch } from "./routine-editor";
+import { isRoutineTarget } from "../lib/routine-targets";
+import { RoutineEditor, routineAgents, routineLabels, routineTime, scheduleLabel, ScheduleSwitch } from "./routine-editor";
 import { outcomes, RoutineRuns, routinesPath } from "./routine-runs";
 import { useAppToast } from "./ui/toast";
 import { ErrorNotice } from "./ui/error-notice";
@@ -86,9 +87,7 @@ function RoutineList({ workspaceAgents, ...scope }: Scope & { workspaceAgents: P
     void routines.refetch(); if (!showRuns) void parents.refetch();
   }}>Try again</button></p>;
   if (routines.isPending || (!showRuns && parents.isPending)) return <p role="status">Loading routines…</p>;
-  const targets = (parents.data ?? []).filter(c => !c.thread && !c.deletionPending
-    && c.participants.some(p => p.id === identityId && p.status === "active")
-    && c.participants.some(p => p.type === "agent" && p.status === "active"));
+  const targets = (parents.data ?? []).filter(c => isRoutineTarget(c, identityId));
   const tab = (active: boolean) => `inline-flex items-center gap-2 border-b-2 px-3 py-2 text-sm font-medium ${active
     ? "border-[var(--accent)] text-[var(--accent)]" : "border-transparent text-[var(--muted)] hover:text-[var(--text)]"}`;
   return <div className="space-y-4">
@@ -124,9 +123,7 @@ function RoutineList({ workspaceAgents, ...scope }: Scope & { workspaceAgents: P
 export function RoutinesPage() {
   const data = useWorkspacePageData();
   const identityId = data.session.data?.identityId;
-  const workspaceAgents = data.participants
-    .filter(({ member, identity }) => member.status === "active" && identity.status === "active" && identity.type === "agent")
-    .map(({ member, identity }) => ({ ...identity, handle: member.mentionHandle }));
+  const workspaceAgents = routineAgents(data.participants);
   return <WorkspaceSettingsLayout>
     {hostedPage() ? <p>Routines are available in local Crew.</p> :
       <AdministrationState pending={data.pending} error={data.error} canAdminister={data.canAdminister}>
