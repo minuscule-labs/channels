@@ -6,6 +6,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationClient, ConversationService, createConversationHttpServer } from "@minu/channels-core";
+import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { InMemoryRelayBindingStore, type RuntimePortTurn } from "@minu/channels-relay";
 import { LocalAgentHost, type LocalManagedRuntimePort, type ManagedRuntimeStartConfig } from "../src/agent-host.ts";
 import { NATIVE_CONVERSATION_TOOLS, nativeHostCall, nativeConversationInput } from "../src/native-conversation-tools.ts";
@@ -104,6 +105,56 @@ test("native main discovers, searches, reads and inspects with agent permissions
   for (const value of [discovered.body, searched.body, read.body, inspected.body]) assert.doesNotMatch(JSON.stringify(value), /DENIED_|runtimeSessionId|runtimeOwnerId|rootUri|native-config|contextSequence/);
   assert.equal((await call("channels_read_messages", { conversationId: f.other.id, actorIdentityId: f.owner.id })).status, 503);
   assert.equal((await f.invoke(current.sessionId, "forged-operation", "channels_read_messages", { conversationId: f.other.id })).status, 503);
+  f.complete(current.turn.id);
+});
+
+test("native tools resolve IDs copied from browser paths without widening access", { timeout: 15000 }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const current = await f.begin();
+  const compact = (id: string) => conversationBrowserPath(f.workspace.id, id).split("/").at(-1)!;
+  const invoke = (tool: string, args: Record<string, unknown>) => f.invoke(current.sessionId, current.turn.id, tool, args);
+  const thread = await f.client.createThread(f.other.id, { actorIdentityId: f.owner.id, rootMessageId: f.answer.id });
+  const reply = await f.client.postMessage(thread.id, { participantId: f.owner.id, to: [], body: "THREAD_HISTORY_ANSWER" });
+  const foreignWorkspace = await f.client.createWorkspace({ slug: "foreign-native", name: "Foreign" });
+  await f.client.addWorkspaceMember(foreignWorkspace.id, { identityId: f.owner.id, mentionHandle: "owner", accessRole: "owner" });
+  await f.client.addWorkspaceMember(foreignWorkspace.id, { identityId: f.agent.id, mentionHandle: "agent" });
+  const foreign = await f.client.createConversation({ workspaceId: foreignWorkspace.id, participantIds: [f.owner.id, f.agent.id] });
+  await f.client.postMessage(foreign.id, { participantId: f.owner.id, to: [], body: "FOREIGN_BODY_SENTINEL" });
+  const tools = ["channels_read_messages", "channels_search_messages", "channels_list_threads", "channels_inspect_conversation"];
+  for (const tool of tools) {
+    const args = tool === "channels_search_messages" ? { query: "AT-1654" } : {};
+    const result = await invoke(tool, { ...args, conversationId: compact(f.other.id) });
+    assert.equal(result.status, 200, tool);
+    assert.equal(result.body.conversationId, f.other.id);
+    if (tool === "channels_read_messages" || tool === "channels_search_messages") assert.equal(result.body.messages[0].id, f.answer.id);
+    if (tool === "channels_list_threads") assert.equal(result.body.threads[0].id, thread.id);
+    const missing = await invoke(tool, { ...args, conversationId: "f".repeat(32) });
+    for (const denied of [f.denied.id, foreign.id]) {
+      const result = await invoke(tool, { ...args, conversationId: compact(denied) });
+      assert.equal(result.status, 503, `${tool}: ${denied}`);
+      assert.deepEqual(result.body, missing.body, "missing and inaccessible targets remain indistinguishable");
+      assert.doesNotMatch(JSON.stringify(result.body), /DENIED_|FOREIGN_BODY_SENTINEL/);
+    }
+  }
+  const threadRead = await invoke("channels_read_messages", { conversationId: compact(thread.id) });
+  assert.equal(threadRead.status, 200); assert.equal(threadRead.body.messages[0].id, reply.id);
+  await f.client.updateWorkspaceMember(f.workspace.id, f.agent.id, { actorIdentityId: f.owner.id, manageChannels: true });
+  const args = { conversationId: compact(f.other.id), requestId: "compact-native-post-0001", body: "COMPACT_WRITE" };
+  const posted = await invoke("channels_post_message", args);
+  assert.equal(posted.status, 200);
+  const replay = await invoke("channels_post_message", { ...args, conversationId: f.other.id });
+  assert.equal(replay.status, 200); assert.equal(replay.body.messageId, posted.body.messageId);
+  assert.equal((await f.client.listMessages(f.other.id)).filter(message => message.body === args.body).length, 1);
+  const created = await invoke("channels_create_thread", { conversationId: compact(f.other.id), rootMessageId: posted.body.messageId });
+  assert.equal(created.status, 200);
+  const report = await invoke("channels_report_thread", { conversationId: compact(created.body.conversationId), requestId: "compact-native-report-01", body: "COMPACT_REPORT" });
+  assert.equal(report.status, 200);
+  const crossWorkspaceWrite = await invoke("channels_post_message", { ...args, conversationId: compact(foreign.id), requestId: "compact-foreign-post-001" });
+  assert.equal(crossWorkspaceWrite.status, 503);
+  assert.ok(!(await f.client.listMessages(foreign.id)).some(message => message.body === args.body));
+  await f.client.updateWorkspaceMember(f.workspace.id, f.agent.id, { actorIdentityId: f.owner.id, manageChannels: false });
+  const deniedReplay = await invoke("channels_post_message", { ...args, conversationId: compact(f.other.id) });
+  assert.equal(deniedReplay.status, 503, "compact ID retries cannot bypass revoked write approval");
   f.complete(current.turn.id);
 });
 

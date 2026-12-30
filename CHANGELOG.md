@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.0.72
+
+See [Native tool IDs, routines and agent recovery](docs/releases/v0.0.72.md). Includes the improvements prepared for the unpublished 0.0.70 and 0.0.71 drafts; their existing tags and assets are unchanged.
+
+- Accept compact conversation and thread IDs copied from browser URLs in native agent tools, alongside canonical IDs. Preserve existing permission checks, cross-workspace isolation and write-retry safeguards.
+- Open Routines directly below Activity in local Crew. Both stay visible as you scroll through conversations.
+- Choose **Create routine…** from a conversation’s menu, then search by conversation or folder name and select a destination with the keyboard. Saving keeps you in the current view.
+- Reconnect queued work after disconnection or sleep without replacing its session or replaying accepted turns. Preserve intentional Stop and require positive confirmation before automatic Claude idle wake.
+- Show safe Claude Code, Codex and Pi sign-in guidance without automatically resending failed requests. Correct Pi terminal failure reporting and image guidance, and avoid stale Claude authentication classification after native retries.
+- Keep bounded Claude startup preparation and intentional harness skill selections without enabling unselected plugins.
+
 ## 0.0.71
 
 See [Routines, agent recovery and sign-in guidance](docs/releases/v0.0.71.md). Includes the improvements prepared for the unpublished 0.0.70 draft.

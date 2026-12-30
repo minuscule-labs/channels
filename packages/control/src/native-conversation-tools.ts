@@ -1,5 +1,6 @@
 import { NATIVE_COLLABORATION_OPERATIONS } from "./native-collaboration-tools.ts";
 import type { AgentContextInput } from "@minu/channels-core";
+import { nativeConversationArguments, nativeConversationIdSchema as conversationId } from "./native-conversation-ids.ts";
 
 export interface NativeHostToolDefinition {
   name: string;
@@ -28,10 +29,10 @@ const tool = (name: NativeConversationToolName, description: string, properties:
 });
 export const NATIVE_CONVERSATION_TOOLS: readonly NativeHostToolDefinition[] = [
   tool("channels_list_conversations", "Discover Conversations you can read in this Workspace, optionally by name. Use sort=recent and optional since (ISO time) to review recent activity including thread replies. Returns IDs, names, lastActivityAt, links and a bounded page. Follow nextCursor using cursor; an empty page does not grant wider access. No messages or worker starts.", { query, cursor, limit, sort: { type: "string", enum: ["recent"] }, since: { type: "string", format: "date-time" } }),
-  tool("channels_search_messages", "Search persisted messages across Conversations and threads you can read in this Workspace. Literal Unicode-folded terms must all match. Optional conversationId scopes a top-level Conversation, including its threads; participantId filters the author. since is inclusive, until exclusive ISO time. Follow nextCursor using cursor. Results include excerpts and links; use channels_read_messages for full text. No posting or read acknowledgments.", { query, conversationId: id, participantId: id, since: { type: "string", format: "date-time" }, until: { type: "string", format: "date-time" }, cursor, limit }, ["query"]),
-  tool("channels_read_messages", "Read a bounded chronological page of full public messages in a permitted Conversation or thread. Default is recent history. Use either beforeSequence for older history or afterSequence for newer history, never both; follow continuation while moreHistory is true. No attachment bytes, private steering, read acknowledgments or delivery-cursor changes. Oversized messages fail explicitly rather than being skipped.", { conversationId: id, beforeSequence: sequence, afterSequence: sequence, limit }, ["conversationId"]),
-  tool("channels_list_threads", "Discover a bounded page of threads and safe public task state under a permitted top-level Conversation. Follow nextCursor using cursor. Does not expose captured background, read messages, create threads or start workers.", { conversationId: id, cursor, limit }, ["conversationId"]),
-  tool("channels_inspect_conversation", "Inspect public Conversation metadata and participants under your current permissions. Agent availability is uncertain unless freshly verified; metadata is not execution evidence. No private configuration, Runtime session IDs, transcripts or worker starts.", { conversationId: id }, ["conversationId"]),
+  tool("channels_search_messages", "Search persisted messages across Conversations and threads you can read in this Workspace. Literal Unicode-folded terms must all match. Optional conversationId scopes a top-level Conversation, including its threads; participantId filters the author. since is inclusive, until exclusive ISO time. Follow nextCursor using cursor. Results include excerpts and links; use channels_read_messages for full text. No posting or read acknowledgments.", { query, conversationId, participantId: id, since: { type: "string", format: "date-time" }, until: { type: "string", format: "date-time" }, cursor, limit }, ["query"]),
+  tool("channels_read_messages", "Read a bounded chronological page of full public messages in a permitted Conversation or thread. Default is recent history. Use either beforeSequence for older history or afterSequence for newer history, never both; follow continuation while moreHistory is true. No attachment bytes, private steering, read acknowledgments or delivery-cursor changes. Oversized messages fail explicitly rather than being skipped.", { conversationId, beforeSequence: sequence, afterSequence: sequence, limit }, ["conversationId"]),
+  tool("channels_list_threads", "Discover a bounded page of threads and safe public task state under a permitted top-level Conversation. Follow nextCursor using cursor. Does not expose captured background, read messages, create threads or start workers.", { conversationId, cursor, limit }, ["conversationId"]),
+  tool("channels_inspect_conversation", "Inspect public Conversation metadata and participants under your current permissions. Agent availability is uncertain unless freshly verified; metadata is not execution evidence. No private configuration, Runtime session IDs, transcripts or worker starts.", { conversationId }, ["conversationId"]),
 ];
 
 export interface NativeHostCall {
@@ -59,5 +60,5 @@ export function nativeConversationInput(call: NativeHostCall): AgentContextInput
   const properties = definition.inputSchema.properties as Record<string, unknown>;
   if (Object.keys(call.arguments).some(key => !Object.hasOwn(properties, key))) throw new Error("Invalid native read arguments");
   // Core validates the complete strict input and bounds at the authorization boundary.
-  return { ...call.arguments, operation: operations[call.toolName as NativeConversationToolName] } as AgentContextInput;
+  return { ...nativeConversationArguments(call.arguments), operation: operations[call.toolName as NativeConversationToolName] } as AgentContextInput;
 }
