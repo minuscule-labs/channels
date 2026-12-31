@@ -4,6 +4,7 @@ export const identifier = z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/);
 const definition = z.strictObject({
   name: z.string().trim().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/),
   kind: z.enum(["prompt", "playbook", "workflow"]),
+  mode: z.enum(["message", "background"]).optional(),
   instructions: z.string().trim().min(1).max(16_000).refine(value => !value.includes("\0")),
   firstDueAtMs: z.int(),
   endsAtMs: z.int().max(8.64e15).nullish(),
@@ -36,10 +37,11 @@ export const routineInputs = {
 };
 
 const outcome = z.enum(["dry_run", "access_revoked", "conversation_inactive", "sent", "delivery_unknown",
-  "agent_busy", "agent_unavailable", "agent_muted", "canceled", "failed"]);
+  "agent_busy", "agent_unavailable", "agent_muted", "canceled", "failed", "running", "quiet", "reported"]);
 const reference = z.strictObject({ version: z.literal(1), conversationId: identifier });
 const routine = definition.extend({
   id: z.uuid(), requestId: z.uuid(), agentIdentityId: identifier, paused: z.boolean(),
+  mode: z.enum(["message", "background"]),
   revision: expectedRevision, nextDueAtMs: z.int(), endsAtMs: z.int().nullable(), ended: z.boolean(),
 });
 const run = z.strictObject({

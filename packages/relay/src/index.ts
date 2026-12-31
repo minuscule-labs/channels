@@ -49,6 +49,7 @@ export {
 export { getManagedRuntimeSession, resumeManagedRuntimeSession } from "./managed-sessions.ts";
 export {
   ConversationRuntimeRelay,
+  RelayPrivateTurnError,
   DEFAULT_TURN_TIMEOUT_MS,
   runtimeOperationTimeoutMs,
   ResponseDeliveryFailedError,

@@ -163,6 +163,7 @@ const fixtureRuntime = {
     };
   },
 };
+let routineReport;
 const fixtureRuntimes = {
   "browser-test": fixtureRuntime,
   "pi-private-browser": fixtureRuntime,
@@ -340,6 +341,9 @@ const localControl = await createLocalControlHttpServer({
     return { workspaceId: metadata.workspaceId, conversationId, cwd: process.cwd() };
   },
   routines: new RoutineService({ client: conversationClient, store: credentialStore.routines,
+    background: { async check() {
+      return routineReport ? { kind: "report", summary: routineReport, complete: false } : { kind: "quiet" };
+    } },
     agentStatus: controlService.routineAgentStatus.bind(controlService), createMessage: service.createMessage.bind(service) }),
   agentCredentials,
   agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: conversationClient,
@@ -403,6 +407,10 @@ const controlServer = createServer(async (request, response) => {
     response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     response.end(JSON.stringify({ active: activeEventStreams.size, opened: openedEventStreams, topics: [...activeEventStreams].map(({ ids }) => ids) }));
     return;
+  }
+  if (request.method === "POST" && url.pathname === "/routine-check") {
+    routineReport = url.searchParams.get("reply");
+    response.writeHead(204).end(); return;
   }
   if (request.method === "GET" && url.pathname === "/control-launch") {
     const identityId = url.searchParams.get("identityId")

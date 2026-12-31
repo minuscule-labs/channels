@@ -167,6 +167,19 @@ export interface RelayCursorStore extends ConversationCursorStore {
   commitDeliveryDeadLetter?(input: DeliveryDeadLetterInput): Promise<void>;
 }
 
+export class RelayPrivateTurnError extends Error {
+  constructor(readonly reason: "agent_busy" | "agent_unavailable" | "agent_muted" | "canceled" | "failed" | "delivery_unknown") { super(reason); }
+}
+
+function privateTurnWait<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new RelayPrivateTurnError("canceled"));
+    if (signal.aborted) { pending.catch(() => undefined); abort(); return; }
+    signal.addEventListener("abort", abort, { once: true });
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
 export interface AgentConversationBinding {
   participantId: string;
   sessionId: string;
@@ -188,7 +201,7 @@ export interface AgentConversationBinding {
   /** Persist idle-policy timing only after the turn has fully settled. */
   onTurnSettled?(): Promise<void>;
   /** Trusted turn admission, distinct from observational tool activity. */
-  prepareNativeTurn?(trigger: ConversationMessage, operationId: string): Promise<void>;
+  prepareNativeTurn?(trigger: ConversationMessage | undefined, operationId: string, verifyExecution?: () => Promise<void>): Promise<void>;
   /** Final new-execution admission. Unlike tool preparation, rejection is permanent. */
   authorizeExecution?(actorIdentityId: string): Promise<void>;
   clearNativeTurn?(): void;
@@ -394,6 +407,7 @@ interface BindingState {
   activityTimestampPersisted: boolean;
   wakeRetryAttempt: number;
   wakeUnavailable: boolean;
+  privateTurnController?: AbortController;
   activeTrigger?: ConversationMessage;
   activeBatch?: PendingMessageBatch;
   startedAt?: string;
@@ -757,7 +771,7 @@ export class ConversationRuntimeRelay {
 
   workSnapshot(): RelayWorkSnapshot {
     return {
-      activeTurns: this.states.reduce((count, state) => count + Number(state.activeTrigger !== undefined), 0),
+      activeTurns: this.states.reduce((count, state) => count + Number(state.activeTrigger !== undefined || state.privateTurnController !== undefined), 0),
       queuedTurns: this.states.reduce((count, state) => count + state.queuedTurns, 0),
       queuedTurnsExact: this.states.every((state) => !state.needsHeadScan
         && state.knownThroughSequence >= state.observedHighWaterSequence),
@@ -769,7 +783,7 @@ export class ConversationRuntimeRelay {
     const state = this.states.find((candidate) => candidate.binding.participantId === participantId);
     if (!state) return undefined;
     return {
-      activeTurns: Number(state.activeTrigger !== undefined),
+      activeTurns: Number(state.activeTrigger !== undefined || state.privateTurnController !== undefined),
       queuedTurns: state.queuedTurns,
       queuedTurnsExact: !state.needsHeadScan
         && state.knownThroughSequence >= state.observedHighWaterSequence,
@@ -879,6 +893,121 @@ export class ConversationRuntimeRelay {
     throw new Error("Thread binding retired during cursor reconciliation");
   }
 
+  /** One private turn in the existing binding. Shares the live-message/sleep/Stop slot,
+   * but never creates a public trigger, response notice, delivery record or cursor. */
+  runPrivateTurn(participantId: string, options: {
+    id: string; actorIdentityId: string; signal: AbortSignal;
+    input(): Promise<string>; admit(executing?: boolean): Promise<void>;
+  }): Promise<RuntimePortTurn> {
+    const state = this.states.find(candidate => candidate.binding.participantId === participantId);
+    if (!state || !this.task || !this.controller || this.controller.signal.aborted || this.quiescing
+      || state.initializing || state.stopRequested || state.wakeUnavailable || !this.isActiveParticipant(participantId)) {
+      return Promise.reject(new RelayPrivateTurnError("agent_unavailable"));
+    }
+    if (state.binding.wakePolicy === "muted") return Promise.reject(new RelayPrivateTurnError("agent_muted"));
+    if (state.drainTask || state.privateTurnController || state.sleepTransition || state.activeTrigger || state.queuedTurns
+      || state.needsHeadScan || state.scanSequence < state.observedHighWaterSequence) {
+      return Promise.reject(new RelayPrivateTurnError("agent_busy"));
+    }
+    const binding = state.binding;
+    if (!binding.runtime.startTurn || !binding.runtime.turn || !binding.verifyLease) {
+      return Promise.reject(new RelayPrivateTurnError("agent_unavailable"));
+    }
+    const controller = new AbortController();
+    const signal = AbortSignal.any([options.signal, this.controller.signal, controller.signal]);
+    state.privateTurnController = controller;
+    this.clearActivitySilence(state);
+    const turnId = `conversation:${this.options.conversationId}:${participantId}:routine-${options.id}`;
+    const verify = async () => {
+      signal.throwIfAborted();
+      if (state.stopRequested || !this.states.includes(state) || state.privateTurnController !== controller
+        || !this.isActiveParticipant(participantId) || binding.wakePolicy === "muted" || !await binding.verifyLease!()) {
+        throw new RelayPrivateTurnError("canceled");
+      }
+      await options.admit(true);
+      signal.throwIfAborted();
+    };
+    let dispatched = false, terminal = false, preparingTools = false;
+    const task = Promise.resolve().then(async () => {
+      try {
+        await privateTurnWait(verify(), signal);
+        if (state.sleeping || binding.isSleeping) {
+          if (!binding.ensureAwake || await privateTurnWait(binding.ensureAwake(options.actorIdentityId), signal) === "missing") {
+            throw new RelayPrivateTurnError("agent_unavailable");
+          }
+          state.sleeping = false; binding.isSleeping = false;
+          this.startActivityEvents(state);
+        }
+        if (await privateTurnWait(binding.runtime.status(binding.sessionId), signal) !== "idle") throw new RelayPrivateTurnError("agent_busy");
+        const input = await privateTurnWait(options.input(), signal);
+        preparingTools = true;
+        await privateTurnWait(binding.prepareNativeTurn?.(undefined, turnId, verify) ?? Promise.resolve(), signal);
+        preparingTools = false;
+        if (binding.authorizeExecution) await privateTurnWait(binding.authorizeExecution(options.actorIdentityId), signal);
+        await privateTurnWait(verify(), signal);
+        if (state.stopRequested || this.quiescing) throw new RelayPrivateTurnError("canceled");
+        dispatched = true;
+        let turn = await privateTurnWait(binding.runtime.startTurn!(binding.sessionId, turnId, input), signal);
+        while (turn.id === turnId && turn.status === "running") {
+          await privateTurnWait(delay(this.options.turnPollIntervalMs ?? 250, signal), signal);
+          await privateTurnWait(verify(), signal);
+          const next = await privateTurnWait(binding.runtime.turn!(binding.sessionId, turnId), signal);
+          if (!next) throw new RelayPrivateTurnError("delivery_unknown");
+          turn = next;
+        }
+        terminal = turn.id === turnId && turn.status !== "running";
+        if (!terminal) throw new RelayPrivateTurnError("delivery_unknown");
+        if (turn.status === "interrupted") throw new RelayPrivateTurnError("canceled");
+        if (turn.status !== "completed" || turn.response?.role !== "assistant" || !turn.response.content.trim()) {
+          throw new RelayPrivateTurnError("failed");
+        }
+        await privateTurnWait(verify(), signal);
+        return turn;
+      } finally {
+        binding.clearNativeTurn?.();
+        if (preparingTools && signal.aborted) {
+          // A late native-tools handshake could overwrite the next turn's callbacks.
+          state.stopRequested = true; state.stopError = true;
+          throw new RelayPrivateTurnError("delivery_unknown");
+        }
+        if (dispatched && !terminal) {
+          // Never hand an uncertain session to the next live message. Interrupt only
+          // our reserved turn; failure fences this route until ordinary recovery.
+          try {
+            const cleanupSignal = AbortSignal.timeout(5_000);
+            // startTurn may have rejected because another turn already owns the session.
+            const owned = await privateTurnWait(binding.runtime.turn!(binding.sessionId, turnId), cleanupSignal);
+            if (owned?.id !== turnId) throw new Error("Routine turn ownership unknown");
+            if (owned.status === "running") {
+              if (!binding.runtime.interrupt) throw new Error("Interrupt unavailable");
+              await privateTurnWait(binding.runtime.interrupt(binding.sessionId), cleanupSignal);
+            }
+            for (;;) {
+              const turn = await privateTurnWait(binding.runtime.turn!(binding.sessionId, turnId), cleanupSignal);
+              const status = await privateTurnWait(binding.runtime.status(binding.sessionId), cleanupSignal);
+              if (turn?.id === turnId && turn.status !== "running" && status !== "working") break;
+              await privateTurnWait(delay(25, cleanupSignal), cleanupSignal);
+            }
+          } catch {
+            state.stopRequested = true; state.stopError = true;
+            throw new RelayPrivateTurnError("delivery_unknown");
+          }
+        }
+      }
+    }).finally(async () => {
+      try {
+        await privateTurnWait(binding.onTurnSettled?.() ?? Promise.resolve(), AbortSignal.timeout(2_000));
+        state.activityTimestampPersisted = true;
+      } catch { state.activityTimestampPersisted = false; }
+      state.privateTurnController = undefined;
+      state.drainTask = undefined;
+      this.startDrain(state);
+    });
+    // Reserving the same slot as catch-up prevents both event and scheduler races.
+    state.drainTask = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
   /** Atomically close turn admission while the owner-scoped Runtime suspend is decided. */
   async sleepIfIdle(participantId: string, suspend: () => Promise<boolean>): Promise<boolean> {
     const state = this.states.find((candidate) => candidate.binding.participantId === participantId);
@@ -935,6 +1064,7 @@ export class ConversationRuntimeRelay {
     state!.rosterWaitController.abort(new FencedTurnError("Conversation binding retired"));
     state!.activityController?.abort();
     state!.drainController?.abort();
+    state!.privateTurnController?.abort();
     await Promise.all([
       state!.drainTask?.catch(() => undefined),
       state!.activityTask?.catch(() => undefined),
@@ -1113,8 +1243,9 @@ export class ConversationRuntimeRelay {
       safeDiagnosticObservation(options.observation)?.event("turn_settled", "unknown", { source: "relay", reasonCode: "target_changed" });
     }
     state.stopObservation = observation;
-    const hadActiveTurn = state.activeTrigger !== undefined;
+    const hadActiveTurn = state.activeTrigger !== undefined || state.privateTurnController !== undefined;
     state.stopRequested = true;
+    state.privateTurnController?.abort();
     state.stopInterruptPromise = state.interruptPromise;
     state.stopError = false;
     state.drainController?.abort();

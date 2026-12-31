@@ -184,9 +184,13 @@ export async function createLocalControlDaemon(
         ...init, signal: AbortSignal.any([stopRoutines.signal, AbortSignal.timeout(5_000)]),
       }),
     });
+    await store.routines.recoverRunning();
     const routines = new RoutineService({
       client: routineClient, store: store.routines, now: options.now,
       agentStatus: service.routineAgentStatus.bind(service),
+      resolveTurnTimeoutMs: async id => (await store.getWorkspaceConfig(id))?.turnTimeoutMs,
+      // Remote-only control daemons cannot atomically recheck publication under the message lock.
+      background: options.createMessage ? { check: agentHost.checkRoutine.bind(agentHost) } : undefined,
       delegatedName: async row => delegatedRoutineName(row, await store.agentCredentials.get(row.delegation!.credentialId),
         options.now?.().getTime() ?? Date.now()),
       // The standalone control CLI only has HTTP access to Conversations.
@@ -284,6 +288,7 @@ export async function createLocalControlDaemon(
         clearInterval(routineTimer);
         stopRoutines.abort();
         await routineTask;
+        await routines.close();
         return agentHost!.waitForQuiesced();
       },
       async close() {
@@ -291,7 +296,7 @@ export async function createLocalControlDaemon(
         stopRoutines.abort();
         clearInterval(deletionCleanupTimer);
         clearTimeout(initialCleanupTimer);
-        await Promise.all([deletionCleanupTask, routineTask]);
+        await Promise.all([deletionCleanupTask, routineTask, routines.close()]);
         try {
           await managedBrowsers.close();
           await terminalSessions.close();

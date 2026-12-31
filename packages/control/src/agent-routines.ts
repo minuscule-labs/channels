@@ -77,8 +77,9 @@ export class AgentRoutines {
     const capability = operation === "create" ? "routine.create" : operation === "change" ? "routine.manage" : "routine.read";
     if (!granted(record, conversationId, capability)) denied();
 
-    const verify = async () => {
-      if (signal.aborted) unavailable();
+    const verify = async (continuing = false) => {
+      // An accepted private run outlives this HTTP response, but never the current grant/identity.
+      if (!continuing && signal.aborted) unavailable();
       try {
         const target = await conversations.getConversation(conversationId);
         if (target.id !== conversationId || target.workspaceId !== workspaceId || target.thread || target.deletionPending
@@ -88,7 +89,7 @@ export class AgentRoutines {
       const current = await credentials.authenticate(secret);
       if (current.id !== record.id || current.revision !== record.revision || current.secretGeneration !== record.secretGeneration
         || current.workspaceId !== workspaceId || current.principalIdentityId !== actor) denied();
-      if (signal.aborted) unavailable();
+      if (!continuing && signal.aborted) unavailable();
     };
     await verify();
     const access = { conversationId, credentialId: record.id, displayName: credentialExternalAgent(record).displayName, verify };

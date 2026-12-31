@@ -178,7 +178,7 @@ test("pinned shortcuts and conversation actions create a routine without leaving
   const editor = page.getByRole("dialog", { name: "Create routine" });
   const target = editor.getByRole("combobox", { name: "Conversation", exact: true });
   await expect(target).toHaveValue("Operations / Release checks");
-  await expect(editor.getByRole("combobox", { name: "Agent" })).toHaveValue(agent);
+  await expect(editor.getByRole("combobox", { name: "Agent" })).toHaveValue("Builder Agent");
   await target.fill("no such target");
   await expect(editor.getByText("No matching conversations")).toBeVisible();
   await target.press("Escape");
@@ -230,13 +230,13 @@ test("workspace owner can switch an existing conversation schedule off and on an
   await picker.fill("BROWSER-collab");
   await picker.press("Enter");
   await expect(picker).toHaveValue(target.name);
-  await expect(editor.getByRole("combobox", { name: "Agent", exact: true })).toHaveValue(target.participants.find((p: { type: string }) => p.type === "agent").id);
+  await expect(editor.getByRole("combobox", { name: "Agent", exact: true })).toHaveValue("Builder Agent");
   const prompt = editor.getByRole("textbox", { name: "Prompt", exact: true });
   await prompt.fill("Check for stalled work.");
   await expect(editor.getByText(/Upcoming runs/)).toBeVisible();
   await editor.getByRole("button", { name: "Create routine" }).click();
   const row = page.getByRole("article", { name: "Daily project review" });
-  await expect(row).toContainText("Every 15 minutes");
+  await expect(row).toContainText("Every 10 minutes");
   await expect(row.getByRole("link", { name: target.name })).toBeVisible();
   const schedule = row.getByRole("switch", { name: "Schedule" });
   await expect(schedule).toBeChecked();

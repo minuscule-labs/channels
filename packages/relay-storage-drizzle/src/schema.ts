@@ -421,6 +421,7 @@ export const routines = sqliteTable("routines", {
   agentIdentityId: text("agent_identity_id").notNull(),
   name: text("name").notNull(),
   kind: text("kind", { enum: ["prompt", "playbook", "workflow"] }).notNull(),
+  mode: text("mode", { enum: ["message", "background"] }).notNull().default("message"),
   instructions: text("instructions").notNull(),
   firstDueAtMs: integer("first_due_at_ms").notNull(),
   endsAtMs: integer("ends_at_ms"),
@@ -445,7 +446,7 @@ export const routineRuns = sqliteTable("routine_runs", {
   skippedCount: integer("skipped_count").notNull(),
   deliveryKey: text("delivery_key"),
   outcome: text("outcome", { enum: ["dry_run", "access_revoked", "conversation_inactive", "sent",
-    "delivery_unknown", "agent_busy", "agent_unavailable", "agent_muted", "canceled", "failed"] }).notNull(),
+    "delivery_unknown", "agent_busy", "agent_unavailable", "agent_muted", "canceled", "failed", "running", "quiet", "reported"] }).notNull(),
 }, table => [
   uniqueIndex("routine_runs_delivery_idx").on(table.deliveryKey),
   uniqueIndex("routine_runs_occurrence_idx").on(table.routineId, table.revision, table.dueAtMs),

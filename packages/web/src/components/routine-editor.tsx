@@ -3,14 +3,15 @@ import { calendarEnd, calendarStart, repeatPattern, routineSchedule, sameSchedul
 import { createResourceId } from "@minu/channels-core/ids";
 import type { ConversationMetadata, Participant } from "@minu/channels-core/types";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, X } from "lucide-react";
 import { useState } from "react";
+import { agentProfileLabel } from "../lib/agent-profile";
 import { localControl } from "../lib/api";
 import { cacheConversationMetadata } from "../lib/conversation-folders";
 import { queryKeys } from "../lib/query-keys";
 import { isRoutineTarget } from "../lib/routine-targets";
-import { RoutineConversationPicker } from "./routine-conversation-picker";
+import { RoutineConversationPicker, RoutinePicker } from "./routine-conversation-picker";
 import { ErrorNotice } from "./ui/error-notice";
 import { useWorkspaceParticipants, type WorkspaceParticipant } from "./workspace-participants";
 
@@ -32,6 +33,7 @@ function localInput(ms: number) {
   return new Date(ms - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
+const defaultIntervalMinutes = 10;
 const repeats = { interval: "Interval", daily: "Daily", weekdays: "Weekdays", weekly: "Weekly", monthly: "Monthly" };
 const dayNames = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
 const localZone = routineTime.resolvedOptions().timeZone;
@@ -87,13 +89,38 @@ export function ConversationRoutineEditor({ workspaceId, identityId, conversatio
   if (data.error || !data.canAdminister || data.session.data?.identityId !== identityId) {
     return <ErrorNotice onDismiss={props.close}>Couldn’t load routine destinations.</ErrorNotice>;
   }
-  return <RoutineEditor {...props} workspaceId={workspaceId} workspaceAgents={routineAgents(data.participants)}
+  return <RoutineEditor {...props} workspaceId={workspaceId} identityId={identityId} workspaceAgents={routineAgents(data.participants)}
     targets={conversations.filter(c => isRoutineTarget(c, identityId))}
     onSaved={() => client.invalidateQueries({ queryKey: queryKeys.routines(workspaceId, identityId) })} />;
 }
 
-export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, initialConversationId, onSaved, close, onCloseAutoFocus }: {
-  workspaceId: string; targets: ConversationMetadata[]; workspaceAgents: Participant[]; routine?: LocalRoutine;
+function RoutineAgentPicker({ workspaceId, identityId, conversationId, agents, value, onChange, disabled }: {
+  workspaceId: string; identityId: string; conversationId: string; agents: Participant[];
+  value: string; onChange(id: string): void; disabled: boolean;
+}) {
+  const profiles = useQuery({
+    queryKey: queryKeys.localConversationAgentProfiles(conversationId, identityId),
+    queryFn: ({ signal }) => localControl.conversationAgentProfiles(conversationId, signal),
+    enabled: !!conversationId, retry: false, staleTime: 60_000,
+  });
+  const workspace = useQuery({
+    queryKey: queryKeys.workspaceConfiguration(workspaceId),
+    queryFn: () => localControl.getWorkspaceConfiguration(workspaceId),
+    enabled: !conversationId, retry: false,
+  });
+  const query = conversationId ? profiles : workspace;
+  const options = agents.map(({ id, displayName, handle }) => {
+    const config = workspace.data?.agents.find(agent => agent.identityId === id);
+    const profile = conversationId ? profiles.data?.agents.find(agent => agent.identityId === id)
+      : config?.configured ? { saved: config } : undefined;
+    return { id, label: displayName ?? handle ?? id,
+      detail: query.isPending ? "Loading model and effort…" : agentProfileLabel(query.isError ? undefined : profile) };
+  });
+  return <RoutinePicker label="Agent" options={options} value={value} onChange={onChange} disabled={disabled} />;
+}
+
+export function RoutineEditor({ workspaceId, identityId, targets, workspaceAgents, routine, initialConversationId, onSaved, close, onCloseAutoFocus }: {
+  workspaceId: string; identityId: string; targets: ConversationMetadata[]; workspaceAgents: Participant[]; routine?: LocalRoutine;
   initialConversationId?: string; onCloseAutoFocus?(event: Event): void;
   onSaved(): Promise<void>; close(): void;
 }) {
@@ -104,6 +131,7 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
   const [paused, setPaused] = useState(!!(routine?.paused || routine?.ended));
   // Preserve the type of drafts saved before the editor was simplified.
   const kind = routine?.kind ?? "prompt";
+  const [mode, setMode] = useState<"message" | "background">(routine?.mode ?? "message");
   const [instructions, setInstructions] = useState(routine?.instructions ?? "");
   const [conversationId, setConversationId] = useState(routine?.conversationId ?? initialConversationId ?? "");
   const destinationFixed = !!routine || conversationId === draftId;
@@ -117,12 +145,12 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
   const pattern = routine && repeatPattern(routine.rrule);
   const calendar = routine && pattern?.kind !== "interval" ? routine : undefined;
   const [start, setStart] = useState(() => calendar ? wallTime(calendar.firstDueAtMs, calendar.tzid)
-    : localInput(routine?.firstDueAtMs ?? Date.now() + 15 * 60_000));
+    : localInput(routine?.firstDueAtMs ?? Date.now() + defaultIntervalMinutes * 60_000));
   const [end, setEnd] = useState(() => routine?.endsAtMs == null ? "" : wallTime(routine.endsAtMs, calendar?.tzid ?? localZone));
   const [repeat, setRepeat] = useState<keyof typeof repeats>(routine?.rrule === workweek ? "weekdays" : pattern?.kind ?? "interval");
   const [zone, setZone] = useState(calendar?.tzid ?? localZone);
   const [days, setDays] = useState(() => pattern?.kind === "weekly" ? pattern.days : []);
-  const [minutes, setMinutes] = useState(String(pattern?.kind === "interval" ? pattern.minutes : 15));
+  const [minutes, setMinutes] = useState(String(pattern?.kind === "interval" ? pattern.minutes : defaultIntervalMinutes));
   const [deleting, setDeleting] = useState(false);
   const rrule = repeat === "interval" ? `FREQ=MINUTELY;INTERVAL=${Number(minutes)}`
     : repeat === "weekly" ? `FREQ=WEEKLY;BYDAY=${weekdays.filter(day => days.includes(day)).join(",")}`
@@ -135,7 +163,7 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
         return localControl.changeRoutine(workspaceId, routine.id, { action: "delete", expectedRevision: routine.revision });
       }
       if (!times) throw new Error("Invalid schedule");
-      const definition = { name, kind, instructions, ...times.schedule };
+      const definition = { name, kind, mode, instructions, ...times.schedule };
       if (routine) {
         await localControl.changeRoutine(workspaceId, routine.id, { action: "edit", expectedRevision: routine.revision, definition });
       } else {
@@ -166,16 +194,20 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
       }} className="minu-scroll fixed left-1/2 top-1/2 z-[71] max-h-[calc(100dvh-2rem)] w-[min(37rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 text-sm shadow-2xl">
         <div className="flex items-center justify-between">
           <Dialog.Title className="text-lg font-semibold">{title}</Dialog.Title>
-          <Dialog.Close disabled={save.isPending} aria-label="Close editor" className="icon-button"><X className="size-4" /></Dialog.Close>
+          <Dialog.Close disabled={save.isPending} aria-label="Close editor" className="header-icon-button -my-1 -mr-2"><X aria-hidden="true" /></Dialog.Close>
         </div>
-        <Dialog.Description className="mt-1 mb-5 break-words text-[var(--muted)]">
+        <Dialog.Description className="mt-1 mb-4 break-words text-[var(--muted)]">
           {deleting ? `Delete “${routine?.name}” and its run history? Messages stay in the conversation.`
             : kind !== "prompt" ? "This saved draft cannot run yet."
+            : mode === "background" ? "The agent uses its usual tools. Only updates appear in chat. The agent can stop the schedule when the goal is met."
             : "Each run posts the prompt under your name, addressed to the agent. Everyone in the conversation can read it."}
         </Dialog.Description>
         <form onSubmit={event => { event.preventDefault(); if (!save.isPending && (deleting || valid)) save.mutate(); }}>
-          {!deleting && <fieldset className="grid min-w-0 gap-4" disabled={save.isPending}>
-            <label>Name<input required maxLength={100} className="settings-input mt-1" placeholder="Daily project review" value={name} onChange={e => setName(e.target.value)} /></label>
+          {!deleting && <fieldset className="grid min-w-0 gap-3" disabled={save.isPending}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label>Name<input autoFocus required maxLength={100} className="settings-input mt-1" placeholder="Daily project review" value={name} onChange={e => setName(e.target.value)} /></label>
+              {kind === "prompt" && <label>Mode<select className="settings-input mt-1" value={mode} onChange={e => setMode(e.target.value as "message" | "background")}><option value="message">Message</option><option value="background">Background task</option></select></label>}
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {destinationFixed ? <label className="min-w-0">Conversation<select disabled className="settings-input mt-1" value={conversationId}>
                 <option value={conversationId}>{targets.find(c => c.id === conversationId)?.name ?? "Unavailable"}</option>
@@ -184,10 +216,8 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
                 const available = agentsFor(id);
                 setAgent(available.length === 1 ? available[0].id : "");
               }} />}
-              <label className="min-w-0">Agent<select required disabled={destinationFixed} className="settings-input mt-1" value={agentIdentityId} onChange={e => setAgent(e.target.value)}>
-                <option value="">Choose an agent</option>
-                {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.displayName ?? agent.handle ?? agent.id}</option>)}
-              </select></label>
+              <RoutineAgentPicker workspaceId={workspaceId} identityId={identityId} conversationId={conversationId}
+                agents={agents} value={agentIdentityId} onChange={setAgent} disabled={destinationFixed} />
             </div>
             {!conversationId && <p className="text-xs text-[var(--muted)]">Crew creates one conversation named after this routine. Open it and start the agent before the first run.</p>}
             {conversationId === draftId && !save.isPending && <p role="status">The conversation was created. Retrying will use it again.</p>}
@@ -201,15 +231,21 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
               <label className="min-w-0">Starts<input className="settings-input mt-1" type="datetime-local" required value={start} onChange={e => setStart(e.target.value)} /></label>
               <label className="min-w-0">Ends (optional)<input className="settings-input mt-1" type="datetime-local" value={end} onChange={e => setEnd(e.target.value)} /></label>
             </div>
-            <label>Repeat<select className="settings-input mt-1" value={repeat} onChange={e => {
-                if (e.target.value === "weekly" && !days.length && start) {
-                  const day = new Date(`${start.slice(0, 10)}T00:00Z`).getUTCDay();
-                  setDays([weekdays[(day + 6) % 7]]);
-                }
-                setRepeat(e.target.value as keyof typeof repeats);
-              }}>
-                {Object.entries(repeats).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select></label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label>Repeat<select className="settings-input mt-1" value={repeat} onChange={e => {
+                  if (e.target.value === "weekly" && !days.length && start) {
+                    const day = new Date(`${start.slice(0, 10)}T00:00Z`).getUTCDay();
+                    setDays([weekdays[(day + 6) % 7]]);
+                  }
+                  setRepeat(e.target.value as keyof typeof repeats);
+                }}>
+                  {Object.entries(repeats).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select></label>
+              {repeat === "interval" ? <label>Every (minutes)<input className="settings-input mt-1" required type="number" min="1" step="1" value={minutes} onChange={e => setMinutes(e.target.value)} /></label>
+                : <label>Time zone<select className="settings-input mt-1" value={zone} onChange={e => setZone(e.target.value)}>
+                  {[...new Set([localZone, "UTC", ...zones, zone])].map(id => <option key={id} value={id}>{id}</option>)}
+                </select></label>}
+            </div>
             {repeat === "weekly" && <fieldset className="flex flex-wrap gap-3">
               <legend className="sr-only">Repeat on</legend>
               {weekdays.map(day => <label className="flex items-center gap-1" key={day}>
@@ -217,10 +253,6 @@ export function RoutineEditor({ workspaceId, targets, workspaceAgents, routine, 
                   ? [...days, day] : days.filter(item => item !== day))} />{dayNames[day]}
               </label>)}
             </fieldset>}
-            {repeat === "interval" ? <label>Every (minutes)<input className="settings-input mt-1" required type="number" min="1" step="1" value={minutes} onChange={e => setMinutes(e.target.value)} /></label>
-              : <label>Time zone<select className="settings-input mt-1" value={zone} onChange={e => setZone(e.target.value)}>
-                {[...new Set([localZone, "UTC", ...zones, zone])].map(id => <option key={id} value={id}>{id}</option>)}
-              </select></label>}
             <div className="flex items-center gap-3 rounded-lg bg-[var(--panel-muted)] p-3 text-xs leading-5" aria-live="polite">
               <CalendarClock aria-hidden className="mt-0.5 size-4 shrink-0 text-[var(--accent)]" />
               {times ? <div>

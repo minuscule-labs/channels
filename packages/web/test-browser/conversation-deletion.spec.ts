@@ -29,7 +29,7 @@ test("confirm or cancel permanent deletion, then remove the conversation and its
   expect(new URL(page.url()).pathname).toBe(destination);
   const openDelete = async () => {
     await page.getByRole("button", { name: "Conversation actions for Disposable conversation", exact: true }).click();
-    await page.getByRole("button", { name: "Delete conversation…", exact: true }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
   };
   await openDelete();
   const dialog = page.getByRole("dialog", { name: "Delete conversation", exact: true });

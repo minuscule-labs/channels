@@ -235,18 +235,23 @@ In **Workspace Settings → Integrations**, grant only the operations needed. Al
 | --- | --- | --- | --- |
 | `list` | `routine_list` | `routine.read` | Owner’s definitions including instructions and expiry. Pass returned `after` for the next five. |
 | `runs` | `routine_runs` | `routine.read` | Latest 50 attempts in the Conversation; optionally supply `routineId`. |
-| `create` | `routine_create` | `routine.create` | Schedule a prompt for one participating agent. Returns ID and revision. |
+| `create` | `routine_create` | `routine.create` | Schedule a message or background task for one participating agent. Returns ID and revision. |
 | `change` | `routine_change` | `routine.manage` | Supply `routineId` and `change` with current `expectedRevision`. Actions: `edit`, `turn_off`, `turn_on`, `run_now`, `delete`. |
 
 **Write permissions can post prompts under your name and wake eligible agents.** Grant them only to a trusted integration. They do not require or imply read access. The integration's public name appears in the prompt, never the key label. This is delegated authority, not per-call human confirmation.
 
-Example creation (substitute current IDs, a new UUID and appropriate Unix millisecond times):
+Choose `mode: "message"` for the default visible prompt. Use `mode: "background"` to run a task in the participating agent’s existing session with its usual tools and permissions. Crew keeps the instructions out of chat. Anyone with scoped `routine.read` access can still read them. Omit `mode` in an edit to keep the current delivery choice.
+
+The scheduled agent can stop its own routine when it verifies the goal. Crew pauses only the matching revision after the final report is posted. This gives the agent no additional permission to delete history or modify other routines. The coordinating integration can also use `routine.manage` to turn off the schedule at any time.
+
+This example creates a paused monitor. Substitute current IDs, a new UUID and appropriate Unix millisecond times.
 
 ```json
 {
   "conversationId": "conversation_example", "agentIdentityId": "identity_example",
   "requestId": "b409a535-c28b-4a1e-b5c0-00365e7ef206",
-  "name": "Progress", "kind": "prompt", "instructions": "Check the release queue.",
+  "name": "Progress", "kind": "prompt", "mode": "background",
+  "instructions": "Report a new blocker or confirmation that the release shipped.",
   "firstDueAtMs": 1893456000000, "endsAtMs": 1893459600000,
   "rrule": "FREQ=MINUTELY;INTERVAL=15", "tzid": "UTC", "paused": true
 }
@@ -254,7 +259,19 @@ Example creation (substitute current IDs, a new UUID and appropriate Unix millis
 
 For example, resume with `{"conversationId":"conversation_example","routineId":"<returned UUID>","change":{"action":"turn_on","expectedRevision":1}}`. Edit supplies a full `change.definition` (name, kind, instructions, firstDueAtMs, rrule, tzid); the destination is immutable. Omit `endsAtMs` to preserve it or use null to clear. Expiry blocks even manual and catch-up sends. Extending an ended routine leaves it off. See [schedule formats](plans/scheduled-routines/plan.md).
 
-Scheduled delivery checks the current grant of the integration that created, edited or enabled the schedule. Rotation preserves the integration. Revocation, credential expiry or loss of the required permission or target blocks the next send and turns the schedule off when detected. A human edit alone keeps the grant check; explicitly turning it on in the browser switches to human authorization. Run now uses the caller’s current authority without changing the schedule. It works while off, uses a separate UUID in `change.requestId`, and returns an outcome. `sent` means message acceptance, not task completion. Deletion removes the schedule and history, not existing messages.
+After verifying the goal, an authorized agent can stop monitoring with `routine_change` or POST to `/api/agent/v1/routines/change`. Use the current revision from `routine_list` and check the instructions still match the goal.
+
+```json
+{
+  "conversationId": "conversation_example",
+  "routineId": "<returned UUID>",
+  "change": { "action": "turn_off", "expectedRevision": 2 }
+}
+```
+
+Turning off preserves the run history. To remove both the routine and its history, use `delete` with the latest revision. Existing conversation messages stay in place. For `running`, check `routine_runs` again for the final outcome. A `quiet` run finished with no update. A `reported` run posted an update. Neither outcome proves that the underlying goal is complete.
+
+Scheduled delivery checks the current grant of the integration that created, edited or enabled the schedule. Rotation preserves the integration. Revocation, credential expiry or loss of the required permission or target blocks the next send and turns the schedule off when detected. A human edit alone keeps the grant check; explicitly turning it on in the browser switches to human authorization. Run now uses the caller’s current authority without changing the schedule. It works while off, uses a separate UUID in `change.requestId`, and returns an outcome. `sent` means the conversation accepted the scheduled prompt.
 
 Requests are limited to 128 KiB, responses to 512 KiB, with four concurrent operations and a five-second budget. Missing access or wrong target returns 404. Stale revisions, repeated UUIDs or incompatible state return 409. A failed response may follow a committed write. Inspect list/history or ask the owner before retrying. Never replace a request UUID to resolve uncertainty; duplicate protection lasts while the routine exists. An accepted message cannot be recalled.
 

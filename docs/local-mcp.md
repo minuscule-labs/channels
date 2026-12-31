@@ -95,7 +95,9 @@ admission inside the atomic create/replay transaction.
 
 Use an updated daemon and adapter. `routine_list` and `routine_runs` need `routine.read`. `routine_create` needs `routine.create`; `routine_change` needs `routine.manage` for editing, turning off/on, deleting or running now. Each requires an explicitly granted top-level Conversation where the human key owner participates. No native session gains tools or permissions.
 
-Both write grants can send visible prompts as the owner. Only use them on explicit request. After an uncertain write, check current state and history rather than automatically retrying. See the [request examples, expiry and revocation rules](agent-api-credentials.md#delegated-routines).
+To monitor a goal, call `routine_create` with a participating agent, `kind: "prompt"`, `mode: "background"` and a specific completion condition. Save the returned routine ID and revision. Crew sends the task to the agent’s existing session without posting the instructions in chat. The agent can end the schedule with a verified completion report. Omitting the mode schedules a visible prompt as the owner.
+
+If you coordinate the work and verify the goal independently, use `routine_change` with `action: "turn_off"` to stop checks and preserve history. Use `action: "delete"` only when asked to remove the routine and its history. Both actions require the current `expectedRevision`. After a conflict, read the current definition and verify it still describes the same goal before acting. Use write grants only on explicit request. After an uncertain write, check current state and history before taking further action. See the [request examples, expiry and revocation rules](agent-api-credentials.md#delegated-routines).
 
 ## Native delegation and hosted access
 
