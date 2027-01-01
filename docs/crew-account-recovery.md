@@ -16,7 +16,7 @@ In an empty workspace, choose **Create first conversation** and select teammates
 
 In the conversation, open **Participants** and choose **Start agent** under the agent’s name. Type **@** to mention it in your message. If you address an agent that hasn’t started or is paused, Crew shows a reminder below your draft. You can still send the message. Starting the agent is a separate action.
 
-**Queued for agent** means a message addressed to an agent is waiting for pickup. Teammates can already see the message. This label does not track whether anyone has read it.
+**Queued for agent** means a message addressed to an agent is waiting for pickup. Teammates can already see it. **Waiting for agent** means an addressed agent is offline and has outstanding work. Crew makes a short series of attempts to reconnect an existing session. Restarting the service also checks saved work. An intentional Stop still requires Start. For a brand-new agent, start it before sending the request. Earlier messages provide context when its first session opens.
 
 Open the menu beside **Conversations** for **Members & invitations** or **Workspace agents**. Owners and admins can share invitation links. A server operator installs and configures the agent harnesses.
 

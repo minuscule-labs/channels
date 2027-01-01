@@ -1,4 +1,4 @@
-import type { ConversationService } from "@minu/channels-core";
+import type { ConversationMessage, ConversationService } from "@minu/channels-core";
 import { agentActionInput, LocalAgentActions } from "./agent-actions.ts";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import { LocalAgentHost } from "./agent-host.ts";
@@ -23,6 +23,9 @@ export class HostedAgentActions {
     if(auth!==this.auth || service!==this.service)throw new Error("Hosted action composition mismatch");
     this.sharing.assertComposition(auth,service.storage);this.host.assertExecutionComposition(this.sharing.policy);
   }
+  messageSaved(message: ConversationMessage): Promise<void> {
+    return this.host.observeSavedMessage(message);
+  }
   private view(receipt:LocalAgentActionReceipt):LocalAgentActionReceipt {
     return {...receipt,...(receipt.error?{error:receipt.state==="unconfirmed"?"Participant action outcome is unconfirmed":"Participant action was not completed"}:{})};
   }
@@ -37,13 +40,22 @@ export class HostedAgentActions {
     const [snapshot,catalog,conversation]=await Promise.all([this.status.listConversationAgents(conversationId),this.sharing.policy.catalog(guard.workspaceId,actor),this.service.getConversationMetadata(conversationId)]);
     const participant=conversation.participants.some(item=>item.id===actor && item.type==="human" && item.status!=="disabled");
     const configs=await this.sharing.policy.bindingStore.listWorkspaceAgentConfigs(guard.workspaceId);
-    const agents=snapshot.agents.map(item=>{
+    const agents=await Promise.all(snapshot.agents.map(async item=>{
       const config=configs.find(config=>config.agentIdentityId===item.identityId),entry=catalog.find(entry=>entry.configId===config?.id);
+      // A message can be sealed before Runtime admission. Use the same progress
+      // boundary as recovery, without reading transcripts on each status poll.
+      const waitingAfterSequence = item.state === "offline" && item.wakePolicy !== "muted"
+        && entry?.enabled && entry.available && !this.host.isAttached(conversationId, item.identityId)
+        ? Math.max(...await Promise.all([
+            this.sharing.policy.bindingStore.getCursor(conversationId, item.identityId),
+            this.service.storage.getCursor(conversationId, item.identityId),
+          ])) : undefined;
       return {workspaceId:guard.workspaceId,conversationId,identityId:item.identityId,state:item.state,
+        ...(waitingAfterSequence !== undefined ? {waitingAfterSequence} : {}),
         ...(item.activity?{activity:item.activity}:{}),...(item.lastVerifiedAt?{lastVerifiedAt:item.lastVerifiedAt}:{}),
         capabilities:{start:participant && Boolean(entry?.enabled && entry.available) && item.capabilities.start,
           stop:participant && Boolean(entry) && item.capabilities.stop,replace:false,reconnect:false,steer:false,interrupt:false}};
-    });
+    }));
     await guard.check();return {protocolVersion:LOCAL_CONTROL_PROTOCOL_VERSION,conversationId,agents};
   }
   async submit(scope:HostedRequestAuthorization,conversationId:string,value:unknown,admit:()=>void){

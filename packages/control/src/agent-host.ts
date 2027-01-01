@@ -229,8 +229,8 @@ export interface LocalAgentHostOptions {
   idleSleepTimeoutMs?: number;
   idleSleepCheckIntervalMs?: number;
   recoveryBackoffMs?: readonly number[];
-  /** Startup and queued delivery may reopen the same owner-scoped session, never create a replacement. */
-  autoResumeOfflineAgents?: boolean;
+  /** True also resumes idle sessions at startup. Hosted recovery requires addressed work. */
+  autoResumeOfflineAgents?: boolean | "queued-only";
   diagnostics?: LifecycleDiagnostics;
   onAudit?(event: LocalControlAuditEvent): void;
   onDiagnostic?(event: LocalAgentHostDiagnosticEvent): void;
@@ -915,6 +915,28 @@ export class LocalAgentHost {
     this.startIdleSleepScheduler();
   }
 
+  /** A saved send can wake an existing route. Only explicit Start can create a hosted session. */
+  async observeSavedMessage(message: ConversationMessage): Promise<void> {
+    if (this.closed || this.quiescing || !message.to.length || message.to.includes("@conversation")) return;
+    try {
+      const bindings = await this.options.store.listConversationBindings(message.conversationId);
+      for (const binding of bindings) {
+        if (message.to.includes(binding.agentIdentityId)) this.observeAddressedHead(binding, message.sequence);
+      }
+    } catch {
+      // The message is already committed. Keep the receipt valid if the recovery hint fails.
+      this.options.onError?.(new Error("Could not notify managed agents of a saved message"));
+    }
+  }
+
+  private observeAddressedHead(binding: ConversationAgentBindingRecord, sequence: number): void {
+    if (this.closed || this.quiescing) return;
+    if (["connected", "offline", "sleeping", "waking"].includes(binding.state)) {
+      this.runners.get(binding.conversationId)?.relay.observeConversationHead(binding.agentIdentityId, sequence);
+    }
+    this.scheduleQueuedRecovery(binding);
+  }
+
   async autoStartConversationAgent(conversationId: string, agentIdentityId: string, actorIdentityId: string, triggerMessageId: string): Promise<void> {
     return this.startConversationAgent(conversationId, agentIdentityId, actorIdentityId, "with_context", undefined, undefined, triggerMessageId);
   }
@@ -975,17 +997,8 @@ export class LocalAgentHost {
             || trigger.to.includes("@conversation")) {
             throw new LocalConfigurationRequestError("Automatic startup requires an addressed saved message", 409, "unavailable");
           }
-          // A local send supplies an authoritative head even if an old event
-          // connection went stale during sleep. Relay still applies its ordinary
-          // cursor, wake-policy and lease fences; this does not replay a turn.
           if (existingBindings.length) {
-            if (existingBindings.length === 1) {
-              const existing = existingBindings[0]!;
-              if (["connected", "offline", "sleeping", "waking"].includes(existing.state)) {
-                this.runners.get(conversationId)?.relay.observeConversationHead(agentIdentityId, trigger.sequence);
-              }
-              this.scheduleQueuedRecovery(existing);
-            }
+            if (existingBindings.length === 1) this.observeAddressedHead(existingBindings[0]!, trigger.sequence);
             return;
           }
           if (await this.options.client.getCursor(conversationId, agentIdentityId) >= trigger.sequence) return;
@@ -3582,7 +3595,7 @@ export class LocalAgentHost {
         .filter((binding) => binding.state === "offline" && binding.runtimeOwnerId && !binding.managedSessionMissingAt)
         .map(async (binding) => {
           try {
-            if (await this.hasQueuedRequest(binding)) {
+            if (this.options.autoResumeOfflineAgents === "queued-only" || await this.queuedRequestActor(binding)) {
               // Queued work must use the leased path even on the first startup attempt.
               await this.recoverBinding(binding, 0, "queued_message");
               return;
@@ -3763,7 +3776,7 @@ export class LocalAgentHost {
                 elapsedMs: event.elapsedMs,
                 attemptCount: event.attemptCount,
               }),
-              recoverQueuedOffline: this.options.autoResumeOfflineAgents,
+              recoverQueuedOffline: Boolean(this.options.autoResumeOfflineAgents),
               onBindingUnavailable: attachedBinding => this.handleUnavailableBinding(conversationId, attachedBinding),
               onError: (_binding, error) => this.options.onError?.(error),
             }),
@@ -3851,19 +3864,19 @@ export class LocalAgentHost {
     this.scheduleRecovery(record, 0, "queued_message");
   }
 
-  private async hasQueuedRequest(record: ConversationAgentBindingRecord): Promise<boolean> {
+  private async queuedRequestActor(record: ConversationAgentBindingRecord): Promise<string | undefined> {
     const { conversationId, agentIdentityId } = record;
     if (!record.runtimeOwnerId || record.managedSessionMissingAt || record.wakePolicy === "muted"
-      || (record.state !== "connected" && record.state !== "offline")) return false;
+      || (record.state !== "connected" && record.state !== "offline")) return undefined;
     const [conversation, cursor, publicCursor] = await Promise.all([
       this.options.client.getConversation(conversationId), this.options.store.getCursor(conversationId, agentIdentityId),
       this.options.client.getCursor(conversationId, agentIdentityId),
     ]);
-    if (!conversation.participants.some(p => p.id === agentIdentityId && p.status === "active")) return false;
+    if (!conversation.participants.some(p => p.id === agentIdentityId && p.status === "active")) return undefined;
     const humans = new Set(conversation.participants.filter(p => p.type === "human" && p.status === "active").map(p => p.id));
     const messages = await this.options.client.listMessages(conversationId, { afterSequence: Math.max(cursor, publicCursor) });
-    return messages.some(message => humans.has(message.participantId) && message.to.includes(agentIdentityId)
-      && message.delivery?.kind !== "steering" && message.delivery?.state !== "canceled");
+    return messages.find(message => humans.has(message.participantId) && message.to.includes(agentIdentityId)
+      && message.delivery?.kind !== "steering" && message.delivery?.state !== "canceled")?.participantId;
   }
 
   private handleAttachmentResult(
@@ -3979,9 +3992,11 @@ export class LocalAgentHost {
       try {
         const queued = category === "queued_message";
         if (queued && (current.runtimeSessionId !== expected.runtimeSessionId || current.runtimeOwnerId !== expected.runtimeOwnerId
-          || current.agentIdentityId !== expected.agentIdentityId || current.conversationId !== expected.conversationId
-          || !await this.hasQueuedRequest(current) || this.closed || this.quiescing)) return;
-        result = await this.attachBinding(current.conversationId, current.id, false, current, undefined, queued);
+          || current.agentIdentityId !== expected.agentIdentityId || current.conversationId !== expected.conversationId)) return;
+        // Recheck the sender's current access before resuming, including on restart.
+        const actor = queued ? await this.queuedRequestActor(current) : undefined;
+        if (queued && (!actor || this.closed || this.quiescing)) return;
+        result = await this.attachBinding(current.conversationId, current.id, false, current, actor, queued);
       } catch {
         result = "failed";
       }

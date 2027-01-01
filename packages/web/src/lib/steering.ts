@@ -24,7 +24,7 @@ export function steerShortcutLabel(mac: boolean): string {
   return mac ? "⌘⇧↵" : "Ctrl+Shift+Enter";
 }
 
-export type AgentActivityState = { identityId: string; state: string; activity?: Pick<NonNullable<LocalConversationAgent["activity"]>, "phase" | "triggerSequence"> };
+export type AgentActivityState = { identityId: string; state: string; waitingAfterSequence?: number; activity?: Pick<NonNullable<LocalConversationAgent["activity"]>, "phase" | "triggerSequence"> };
 
 /** A Runtime turn is in progress and not already being canceled. Eligibility remains the server's decision. */
 export function isWorkingAgent(agent?: AgentActivityState): boolean {

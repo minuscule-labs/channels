@@ -9,8 +9,23 @@ export function showHostedQueueBadge(
   participants: readonly Participant[],
   agents?: readonly AgentActivityState[],
 ): boolean {
-  return message.to.some(id => participants.some(person => person.id === id && person.type === "agent")
+  return message.to.some(id => participants.some(person => person.id === id && person.type === "agent" && person.status !== "disabled")
     && !agents?.some(agent => agent.identityId === id && agent.activity?.triggerSequence === message.sequence));
+}
+
+// Relay may seal a message against edits before the worker goes offline.
+// Use the addressed agent's progress for waiting work, even after a reload.
+export function hostedQueueStatus(
+  message: Pick<ConversationMessage, "to" | "sequence" | "participantId" | "delivery">,
+  participants: readonly Participant[],
+  agents: readonly AgentActivityState[] | undefined,
+): "waiting" | "queued" | undefined {
+  if (message.delivery?.kind !== "queued" || message.delivery.state === "canceled"
+    || !participants.some(p => p.id === message.participantId && p.type === "human" && p.status !== "disabled")) return;
+  if (agents?.some(agent => agent.state === "offline" && agent.waitingAfterSequence !== undefined
+    && message.sequence > agent.waitingAfterSequence && message.to.includes(agent.identityId)
+    && participants.some(p => p.id === agent.identityId && p.type === "agent" && p.status !== "disabled"))) return "waiting";
+  if (message.delivery.state === "pending" && showHostedQueueBadge(message, participants, agents)) return "queued";
 }
 
 /** Only direct recipients with a known stopped state. Broadcasts follow the server's wake policy. */

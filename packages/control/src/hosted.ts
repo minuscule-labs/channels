@@ -154,6 +154,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
     const auth=new TeamAuth({storage:privateStore.teamAuth,publicStorage:publicStore,origin:options.origin,secret,projectHumanName:(id,name)=>service.projectHumanDisplayName(id,name)});
     const policy=await createSharedExecutionPolicy({client,bindingStore:privateStore,store:privateStore.sharedExecution,resources:publicStore,profiles:[]});
     host=new LocalAgentHost({client,store:privateStore,runtimes:options.runtimes,executionPolicy:policy,nativeConversationService:service,stopStartedSessionsOnClose:false,
+      autoResumeOfflineAgents:"queued-only",
       onDiagnostic:event=>emit({category:event.category,outcome:event.outcome,conversationId:event.conversationId}),
       onError:()=>emit({category:"agent-host",outcome:"error"}),
       onAudit:event=>emit({category:event.action,outcome:event.outcome,workspaceId:event.workspaceId,conversationId:event.conversationId})});

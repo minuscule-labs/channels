@@ -129,6 +129,7 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
           const key = request.headers["idempotency-key"];
           if (typeof key !== "string" || !key.trim()) throw new TeamAccessError("invalid-input", 400, "An idempotency key is required.");
           const result = await service.createMessage(id, { ...body, participantId: actor } as unknown as CreateMessageInput, key, admission(guard));
+          await options.agentActions?.messageSaved(result);
           await reply({ message: result }, guard, 201); return;
         }
         if (route === "threads" && !attachmentId) {

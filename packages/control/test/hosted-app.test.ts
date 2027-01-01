@@ -89,14 +89,161 @@ test("native HTTPS validates its identity before opening state, serves Team and 
   assert.ok(setup.cookies.some(value => /; Secure/i.test(value) && /; HttpOnly/i.test(value)));
 });
 
+async function registerMember(f: Awaited<ReturnType<typeof fixture>>, workspaceId: string, headers: Record<string, string>) {
+  const invite = await f.call(`/team/api/workspaces/${workspaceId}/invitations`, {requestId: randomUUID(), role: "member"}, headers);
+  assert.equal(invite.status, 200);
+  const token = new URLSearchParams(new URL((await invite.json()).invitationUrl).hash.slice(1)).get("invite");
+  const registration = await f.call("/team/api/register", {token, accountName: "member", password: "hosted member password 123", displayName: "Member"});
+  assert.equal(registration.status, 200);
+  const member = (await registration.json()).session as TeamSession, memberHeaders = f.scope(member, f.cookie(registration));
+  assert.equal((await f.call("/team/api/invitations/accept", {token}, memberHeaders)).status, 200);
+  return {member, memberHeaders};
+}
+
+async function hostedQueue(t: TestContext, sender: "owner" | "member" = "owner") {
+  const f = await fixture(t), app = await f.open(), owner = await f.bootstrap(app);
+  const profile = JSON.parse(await readFile(join(f.data, "hosted-profile.json"), "utf8"));
+  const {identityId: agent, configId} = profile.slots[0];
+  const id = createResourceId("conversation"), workspace = `/api/crew/workspaces/${owner.workspace.id}`;
+  const coworker = sender === "member" ? await registerMember(f, owner.workspace.id, owner.headers) : undefined;
+  const participantIds = [owner.session.principal.identityId, agent];
+  if (coworker) participantIds.push(coworker.member.principal.identityId);
+  const removeSender = async () => {
+    assert.ok(coworker);
+    const path = `/team/api/workspaces/${owner.workspace.id}/members/${coworker.member.principal.identityId}/remove`;
+    assert.equal((await f.call(path, {}, owner.headers)).status, 200);
+  };
+  assert.equal((await f.call(`${workspace}/conversations`, {
+    id, name: "Queue", participantIds,
+  }, owner.headers)).status, 201);
+  const path = `/api/crew/conversations/${id}/messages`;
+  const send = async (key = randomUUID()) => {
+    const response = await f.call(path, {body: "Queued request", to: [agent]}, {...(coworker?.memberHeaders ?? owner.headers), "idempotency-key": key});
+    assert.equal(response.status, 201);
+    return (await response.json()).message;
+  };
+  const messages = async () => (await (await f.call(path, undefined, owner.headers)).json()).messages;
+  const agentStatus = async () => {
+    const response = await f.call(`/api/crew/conversations/${id}/agents/${agent}`, undefined, owner.headers);
+    assert.equal(response.status, 200);
+    return (await response.json()).agent;
+  };
+  const action = async (kind: "start" | "stop") => assert.equal((await f.action(id, agent, owner.headers, kind)).state, "succeeded");
+  const disable = async () => assert.equal((await f.call(`${workspace}/workspace-agents/${configId}/availability`,
+    {expectedRevision: 0, enabled: false}, owner.headers)).status, 200);
+  const runtime = f.options.runtimes.fake!;
+  const resumes: string[] = [];
+  let reachable = false;
+  runtime.turn = async session => {
+    if (f.sessions.get(session)?.state === "suspended") throw new Error("Runtime disconnected");
+    return undefined;
+  };
+  runtime.resume = async (session, ownerId) => {
+    resumes.push(session);
+    if (!reachable || ownerId !== f.sessions.get(session)?.ownerId) throw new Error("Runtime disconnected");
+    f.sessions.get(session)!.state = "active";
+    return {id: session, ownerId};
+  };
+  const expectReply = async (requestId: string) => {
+    await until(async () => (await messages()).some((m: {replyTo?: string}) => m.replyTo === requestId));
+    assert.deepEqual((await messages()).map((m: {body: string}) => m.body), ["Queued request", "Hosted configured result"]);
+    assert.deepEqual(f.counts(), {starts: 1, dispatches: 1});
+  };
+  return {...f, app, action, disable, removeSender, send, messages, agentStatus, resumes, expectReply,
+    disconnect() { f.sessions.get("native-1")!.state = "suspended"; },
+    reconnect() { reachable = true; }};
+}
+
+for (const state of ["attached", "detached"] as const) {
+  test(`hosted queue: a send while ${state} recovers the same session once`, async t => {
+    const f = await hostedQueue(t);
+    await f.action("start");
+    if (state === "detached") await f.app.close();
+    f.disconnect();
+    if (state === "detached") await f.open();
+    assert.deepEqual(f.resumes, [], "an idle offline worker stays asleep on startup");
+    const key = randomUUID(), request = await f.send(key);
+    assert.equal((await f.send(key)).id, request.id);
+    await until(() => f.resumes.length > 0);
+    assert.equal((await f.messages())[0].delivery.state, state === "attached" ? "sealed" : "pending");
+    await until(async () => (await f.agentStatus()).waitingAfterSequence < request.sequence);
+    assert.equal(f.counts().dispatches, 0);
+    f.reconnect();
+    await f.expectReply(request.id);
+    assert.ok(f.resumes.every(session => session === "native-1"));
+    await until(async () => (await f.agentStatus()).waitingAfterSequence === undefined);
+  });
+}
+
+test("hosted queue: restart recovers a saved request without a second send", async t => {
+  const f = await hostedQueue(t);
+  await f.action("start");
+  f.disconnect();
+  const request = await f.send();
+  await until(() => f.resumes.length > 0);
+  await f.app.close();
+  f.reconnect();
+  await f.open();
+  await f.expectReply(request.id);
+});
+
+test("hosted queue: a mention preserves explicit Start and Stop across restart", async t => {
+  const f = await hostedQueue(t);
+  f.reconnect();
+  await f.send();
+  await f.app.close();
+  const app = await f.open();
+  assert.deepEqual(f.counts(), {starts: 0, dispatches: 0});
+  await f.action("start");
+  // Explicit Start uses earlier messages as context. Only a new mention requests a turn.
+  const fresh = await f.send();
+  await until(async () => (await f.messages()).some((m: {replyTo?: string}) => m.replyTo === fresh.id));
+  await f.action("stop");
+  await f.send();
+  await app.close();
+  await f.open();
+  assert.deepEqual(f.resumes, []);
+  assert.deepEqual(f.counts(), {starts: 1, dispatches: 1});
+});
+
+test("hosted queue: removing the sender while offline prevents resume on restart", async t => {
+  const f = await hostedQueue(t, "member");
+  await f.action("start");
+  f.disconnect();
+  await f.send();
+  await until(() => f.resumes.length > 0);
+  await f.removeSender();
+  await f.app.close();
+  const attempts = f.resumes.length;
+  f.reconnect();
+  await f.open();
+  assert.equal(f.resumes.length, attempts);
+  assert.deepEqual(f.counts(), {starts: 1, dispatches: 0});
+  assert.equal((await f.messages()).length, 1);
+});
+
+test("hosted queue: disabling an agent during backoff blocks recovery", async t => {
+  const f = await hostedQueue(t);
+  await f.action("start");
+  f.disconnect();
+  await f.send();
+  await until(() => f.resumes.length > 0);
+  await f.disable();
+  const attempts = f.resumes.length;
+  f.reconnect();
+  await until(() => f.events.some(e => (e as {category: string}).category === "queued_message"
+    && (e as {outcome: string}).outcome === "failed"));
+  assert.equal(f.resumes.length, attempts);
+  assert.deepEqual(f.counts(), {starts: 1, dispatches: 0});
+  assert.equal((await f.agentStatus()).waitingAfterSequence, undefined);
+  assert.equal((await f.messages()).length, 1);
+});
+
 test("persistent hosted app bootstraps once, gives members configured start/stop and reuses account/native ownership after restart",async t=>{
   const f=await fixture(t),app=await f.open();const owner=await f.bootstrap(app);
   assert.equal((await f.call("/team")).status,200);assert.equal((await f.call("/")).status,200);
   const profile=JSON.parse(await readFile(join(f.data,"hosted-profile.json"),"utf8")),agentId=profile.slots[0].identityId,workspaceId=owner.workspace.id;
-  const invite=await f.call(`/team/api/workspaces/${workspaceId}/invitations`,{requestId:randomUUID(),role:"member"},owner.headers);assert.equal(invite.status,200);
-  const token=new URLSearchParams(new URL((await invite.json()).invitationUrl).hash.slice(1)).get("invite");
-  const registration=await f.call("/team/api/register",{token,accountName:"member",password:"hosted member password 123",displayName:"Member"});assert.equal(registration.status,200);
-  const member=(await registration.json()).session as TeamSession,memberHeaders=f.scope(member,f.cookie(registration));assert.equal((await f.call("/team/api/invitations/accept",{token},memberHeaders)).status,200);
+  const {member, memberHeaders} = await registerMember(f, workspaceId, owner.headers);
   const conversationId=createResourceId("conversation");assert.equal((await f.call(`/api/crew/workspaces/${workspaceId}/conversations`,{id:conversationId,name:"Work",participantIds:[owner.session.principal.identityId,member.principal.identityId,agentId]},owner.headers)).status,201);
   const start=await f.action(conversationId,agentId,memberHeaders,"start");assert.equal(start.state,"succeeded");assert.equal(f.counts().starts,1);
   assert.equal((await f.call(`/api/crew/conversations/${conversationId}/agent-actions/${start.requestId}`,undefined,owner.headers)).status,404,"another actor cannot read the request receipt");

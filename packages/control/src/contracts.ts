@@ -490,6 +490,8 @@ export interface LocalConversationAgent {
   identityId: string;
   state: LocalConversationAgentState;
   wakePolicy?: LocalWakePolicy;
+  /** Hosted only. Direct requests above this conversation sequence are waiting for an offline agent. */
+  waitingAfterSequence?: number;
   activity?: LocalAgentActivity;
   capabilities: {
     start: boolean;

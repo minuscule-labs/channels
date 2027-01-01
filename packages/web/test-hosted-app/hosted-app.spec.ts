@@ -91,7 +91,18 @@ test("real account rich app creates shared work, starts configured agent, stream
     await expect(composer).toHaveValue(draft);
     await teammate.getByLabel("Choose images",{exact:true}).setInputFiles({name:"shared.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")});
     await expect(teammate.getByLabel("Uploading shared.png",{exact:true})).toHaveCount(0);
-    await composer.press("Enter");
+    expect((await request.post(`${fixture}/disconnect`)).ok()).toBe(true);
+    const waiting = page.getByRole("article").filter({ hasText: draft });
+    try {
+      await composer.press("Enter");
+      await expect(waiting).toContainText("Waiting for agent", { timeout: 12_000 });
+      await page.reload();
+      await expect(waiting).toContainText("Waiting for agent");
+      expect((await (await request.get(`${fixture}/metrics`)).json()).dispatches).toBe(0);
+    } finally {
+      await request.post(`${fixture}/reconnect`);
+    }
+    await expect(waiting).not.toContainText("Waiting for agent", { timeout: 12_000 });
     await expect(teammate.getByText("Hosted browser result 1",{exact:true})).toBeVisible();await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     await expect(teammate.getByRole("article").filter({ hasText: draft })).not.toContainText("Queued");
     await expect(page.getByRole("article").filter({ hasText: draft })).not.toContainText("Queued");

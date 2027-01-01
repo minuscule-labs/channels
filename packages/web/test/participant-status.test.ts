@@ -1,6 +1,6 @@
 import type { LocalConversationAgent } from "@minu/channels-control/contracts";
 import { describe, expect, it } from "vitest";
-import { activityLabel, hostedDraftAgentNotice, runtimeStateLabel, runtimeStatusTone, showHostedQueueBadge } from "../src/lib/participant-status";
+import { activityLabel, hostedDraftAgentNotice, runtimeStateLabel, runtimeStatusTone, showHostedQueueBadge, hostedQueueStatus } from "../src/lib/participant-status";
 
 function agent(state: LocalConversationAgent["state"]): LocalConversationAgent {
   return { workspaceId: "workspace", conversationId: "conversation", identityId: "agent", state,
@@ -30,6 +30,24 @@ describe("hosted agent status", () => {
     expect(showHostedQueueBadge({ to: ["agent"], sequence: 4 }, participants, active)).toBe(false);
     expect(showHostedQueueBadge({ to: ["agent"], sequence: 5 }, participants, active)).toBe(true);
     expect(showHostedQueueBadge({ to: ["agent", "review"], sequence: 4 }, participants, active)).toBe(true);
+  });
+
+  it("shows waiting only for direct work beyond the offline agent’s processed messages", () => {
+    const agents = [{ ...agent("offline"), waitingAfterSequence: 3 }];
+    const message = { participantId: "member", to: ["agent"], sequence: 4,
+      delivery: { kind: "queued", state: "sealed", revision: 1, editable: false } as const };
+    const pending = { ...message, delivery: { ...message.delivery, state: "pending" as const } };
+    expect(hostedQueueStatus(message, participants, agents)).toBe("waiting");
+    expect(hostedQueueStatus(pending, participants, agents)).toBe("waiting");
+    expect(hostedQueueStatus(pending, participants, [agent("idle")])).toBe("queued");
+    expect(hostedQueueStatus({ ...message, sequence: 3 }, participants, agents)).toBeUndefined();
+    expect(hostedQueueStatus({ ...message, to: ["review"] }, participants, agents)).toBeUndefined();
+    expect(hostedQueueStatus({ ...message, delivery: { ...message.delivery, state: "canceled" } }, participants, agents)).toBeUndefined();
+    expect(hostedQueueStatus(message, participants, [agent("offline")])).toBeUndefined();
+    expect(hostedQueueStatus(message, participants, [agent("idle")])).toBeUndefined();
+    const removed = [participants[0], { ...participants[2], status: "disabled" as const }];
+    expect(hostedQueueStatus(message, removed, agents)).toBeUndefined();
+    expect(hostedQueueStatus(pending, removed, agents)).toBeUndefined();
   });
 
   it("suggests Start only when the target can be started", () => {
