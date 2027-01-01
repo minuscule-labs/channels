@@ -377,6 +377,13 @@ export interface LocalTerminalSession {
   nextSequence: number;
 }
 
+/** Browser-visible approval. A session ID is present only after successful creation. */
+export interface TerminalShare {
+  id: string;
+  agentName: string;
+  sessionId?: string;
+}
+export type TerminalShareDecision = "approve" | "deny" | "revoke";
 /** Native module availability only; successful shell creation is separate. */
 export interface LocalTerminalSupport { state: "available" | "unavailable"; message?: string; persistence?: boolean }
 export interface LocalTerminalSessions { sessions: LocalTerminalSession[]; support: LocalTerminalSupport }

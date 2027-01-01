@@ -5,6 +5,7 @@ import { conversationAgentConfiguration } from "@minu/channels-relay";
 import { authorizeDiagnosticAccess } from "./agent-diagnostic-reads.ts";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import { safeSessionEvents } from "./agent-session-events.ts";
+import { TERMINAL_TOOL_VERSION } from "./native-terminal-tools.ts";
 import { NATIVE_TASK_TOOL_VERSION, nativeTaskToolOptions } from "./native-thread-tools.ts";
 import { safeSessionIntegrations, unsupportedSessionIntegrations } from "./agent-session-integrations.ts";
 import { LOCAL_CONTROL_PROTOCOL_VERSION, type LocalAgentSessionInspection, type LocalAgentSessionEvents, type LocalRuntimeSessionProfile, type LocalReasoningLevel } from "./contracts.ts";
@@ -73,7 +74,7 @@ export function activationFence(row: RuntimeSessionHistoryRecord | undefined) {
 /** No Runtime creation/discovery, transcript/manifest access, cursor inference, lifecycle locks or writes. */
 export class LocalAgentSessionInspections {
   private reading = new Set<string>();
-  constructor(private options: { client: Directory; store: Store; runtimes: Readonly<Record<string, SessionProfilePort>>; now?: () => Date }) {}
+  constructor(private options: { terminalTools?: boolean; client: Directory; store: Store; runtimes: Readonly<Record<string, SessionProfilePort>>; now?: () => Date }) {}
   private now() { return (this.options.now?.() ?? new Date()).toISOString(); }
   private async authorize(conversationId: string, identityId: string, actor: string) {
     if (![conversationId, identityId, actor].every(value => /^[a-zA-Z0-9_-]{1,256}$/.test(value))) throw unavailable();
@@ -153,10 +154,11 @@ export class LocalAgentSessionInspections {
           };
           const runtime = this.options.runtimes[binding.runtimeAdapter];
           if (managed && typeof runtime?.configureHostTools === "function") {
-            result.recorded.nativeTools = activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION ? "current" : "requires_new_session";
+            const version = !conversation.thread && this.options.terminalTools ? TERMINAL_TOOL_VERSION : NATIVE_TASK_TOOL_VERSION;
+            result.recorded.nativeTools = activation.nativeTaskToolVersion === version ? "current" : "requires_new_session";
           }
           if (!conversation.thread && managed && typeof runtime?.configureHostTools === "function" && nativeTaskToolOptions(runtime).hostTools?.length) {
-            result.recorded.delegation = activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION ? "current" : "requires_new_session";
+            result.recorded.delegation = [NATIVE_TASK_TOOL_VERSION, TERMINAL_TOOL_VERSION].includes(activation.nativeTaskToolVersion ?? 0) ? "current" : "requires_new_session";
           }
           if (managed && !["sleeping", "waking", "offline", "replacing", "stopping", "disabled"].includes(binding.state) && runtime?.inspectSessionProfile) {
             try {

@@ -105,6 +105,29 @@ export class TerminalSessions {
   support(): LocalTerminalSupport { return { ...terminalAdapter().support, persistence: this.persistence?.available() ?? false }; }
   control(scope: TerminalSessionScope, id: string): SurfaceControl { return this.require(scope, id).control; }
   snapshot(scope: TerminalSessionScope, id: string) { const session = this.require(scope, id); return { session: view(session), output: session.replay.map(e => e.data).join(""), control: session.control.state() }; }
+  /** Page on event boundaries. Each event is at most 8,192 UTF-16 units, even before JSON escaping. */
+  readOutput(scope: TerminalSessionScope, id: string, after?: number) {
+    const s = this.require(scope, id);
+    if (after !== undefined && (!Number.isSafeInteger(after) || after < 0 || after >= s.nextSequence)) {
+      throw new TerminalSessionError("Invalid output cursor", 400);
+    }
+    const forward = after !== undefined;
+    const events = forward ? s.replay.filter(e => e.sequence > after) : s.replay;
+    const selected: ReplayChunk[] = [];
+    let bytes = 0;
+    for (let i = 0; i < events.length; i++) {
+      const event = events[forward ? i : events.length - 1 - i];
+      bytes += Buffer.byteLength(JSON.stringify(event.data));
+      if (bytes > 52 * 1024) break;
+      selected.push(event);
+    }
+    if (!forward) selected.reverse();
+    const cursor = selected.at(-1)?.sequence ?? after ?? 0;
+    return { state: s.state, output: selected.map(e => e.data).join(""), cursor,
+      gap: forward ? after < s.firstSequence - 1 : (selected[0]?.sequence ?? s.firstSequence) > 1,
+      more: cursor < s.nextSequence - 1 };
+  }
+
   pause(scope: TerminalSessionScope, id: string, paused: boolean): void { const session = this.require(scope, id); if (session.state === "running") paused ? session.process?.pause() : session.process?.resume(); }
 
 

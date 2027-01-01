@@ -119,3 +119,43 @@ test("human and agent share managed page and terminal, control takeover fences s
   await pane.getByRole("button", { name: "Close browser page" }).click();
   await expect(pane.getByText("Browser page closed. Create a new browser from +.")).toBeVisible();
 });
+
+test("native terminal approval opens beside chat, hands off input and revokes sharing without Stop", async ({ page, request }, testInfo) => {
+  const headers = { authorization: "Bearer browser-fixture-service-token" };
+  const workspace = (await (await request.get(`${core}/workspaces`, { headers })).json()).workspaces[0];
+  const conversation = (await (await request.get(`${core}/workspaces/${workspace.id}/conversations`, { headers })).json()).conversations
+    .find((c: { name: string }) => c.name === "alternate-collaboration");
+  const destination = `/app/workspaces/${workspace.id}/conversations/${conversation.id}`;
+  const { launchUrl } = await (await request.get(`${fixture}/control-launch?destination=${encodeURIComponent(destination)}`)).json();
+  await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
+  const pane = page.getByLabel("Conversation work pane");
+  const terminal = page.getByLabel("Interactive terminal");
+  const opening = request.post(`${fixture}/native-terminal`);
+  await expect(pane.getByLabel("Terminal access request")).toContainText("Allow Builder", { timeout: 10000 });
+  await expect(terminal).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("terminal-request.png") });
+  await pane.getByRole("button", { name: "Allow terminal" }).click();
+  expect((await opening).status()).toBe(200);
+  await expect(terminal.locator(".xterm-rows")).toContainText("Choose color:");
+  await expect(pane.getByRole("tabpanel")).toHaveCount(2);
+  await expect(pane.getByText(/Agent controls terminal/)).toBeVisible();
+  await pane.getByRole("button", { name: "Take terminal control" }).click();
+  await expect(pane.getByText(/Human terminal control/)).toBeVisible();
+  await terminal.locator("textarea").pressSequentially("TEAL");
+  await terminal.locator("textarea").press("Enter");
+  const read = async () => (await request.post(`${fixture}/native-terminal?read`)).status();
+  await expect.poll(read).toBe(200);
+  await page.screenshot({ path: testInfo.outputPath("terminal-handoff.png") });
+  const claim = async () => (await request.post(`${fixture}/native-terminal?claim`)).status();
+  expect(await claim()).toBe(409);
+  await pane.getByRole("button", { name: "Release terminal control" }).click();
+  await expect(pane.getByText(/Input available/)).toBeVisible();
+  expect(await claim()).toBe(200);
+  await expect(pane.getByText(/Agent controls terminal/)).toBeVisible();
+  await pane.getByRole("button", { name: "Stop sharing" }).click();
+  await expect.poll(read).toBe(403);
+  await expect(pane.getByRole("button", { name: "Stop sharing" })).toHaveCount(0);
+  await expect(terminal).toBeVisible();
+  await pane.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(pane.getByText("stopped", { exact: true })).toBeVisible();
+});

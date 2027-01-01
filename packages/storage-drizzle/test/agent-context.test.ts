@@ -270,3 +270,21 @@ test("SQLite Workspace agent approval persists and revocation survives restart w
     assert.equal((await service.getConversation(target.id)).participants.length,1);
   }finally{storage.close();await rm(directory,{recursive:true,force:true});}
 });
+
+test("terminal origin checks reject routine deliveries, mixed batches and foreign messages", async t => {
+  const f = await fixture(true);
+  t.after(f.close);
+  const storage = f.storage;
+  assert.ok(storage instanceof DrizzleLibSqlConversationStorage);
+  const conversation = await f.conversation("Interactive terminal");
+  const input = { participantId: f.human.id, body: "Identical text", to: [f.agent.id] };
+  const manual = await f.service.createMessage(conversation.id, input);
+  const keyed = await f.service.createMessage(conversation.id, input, "browser-request");
+  const routine = await f.service.createMessage(conversation.id, input, "routine:daily:1:123");
+  const allowed = (...ids: string[]) => storage.isInteractiveRequest(conversation.id, f.human.id, ids);
+  assert.ok(await allowed(manual.id, keyed.id));
+  assert.equal(await allowed(routine.id), false);
+  assert.equal(await allowed(manual.id, routine.id), false);
+  assert.equal(await allowed("missing"), false);
+  assert.equal(await storage.isInteractiveRequest(conversation.id, f.agent.id, [manual.id]), false);
+});

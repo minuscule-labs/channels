@@ -30,6 +30,8 @@ export function SessionContextInspection({ state, surface, loadedSequences, onVi
       <section aria-label="Recorded activation and context" className="space-y-1">
         <h4 className="font-semibold">Recorded activation &amp; context</h4>
         {recorded?.delegation === "requires_new_session" ? <p role="status" className="text-[var(--danger)]">This session has older delegation tools. Choose “New session with context” to use message-based delegation. Restarting or resuming this session keeps its previous tools.</p> : null}
+        {recorded?.nativeTools === "requires_new_session" && recorded.delegation !== "requires_new_session" ?
+          <p role="status" className="text-[var(--muted)]">Choose “New session with context” to use the latest conversation tools, including shared terminals in local conversations. Resuming keeps the previous tools.</p> : null}
         {recorded ? <>
           <p>Recorded activation origin: {observationLabel(recorded.origin)}</p>
           <p>Recorded binding state: {recorded.bindingState} (not fresh Runtime liveness evidence)</p>

@@ -1451,6 +1451,18 @@ export class DrizzleLibSqlConversationStorage implements ConversationStorage, Co
     });
   }
 
+  /** Routine prompts use the owner's identity. Check their durable origin even after edits/restart. */
+  async isInteractiveRequest(conversationId: string, identityId: string, ids: readonly string[]): Promise<boolean> {
+    if (!ids.length || ids.length > 100) return false;
+    const result = await this.client.execute({
+      sql: `SELECT m.id FROM messages m LEFT JOIN message_idempotency i ON i.message_id = m.id
+        WHERE m.conversation_id = ? AND m.participant_id = ? AND m.id IN (${ids.map(() => "?").join(",")})
+        AND (i.idempotency_key IS NULL OR i.idempotency_key NOT LIKE 'routine:%')`,
+      args: [conversationId, identityId, ...ids],
+    });
+    return result.rows.length === ids.length;
+  }
+
   async commitAgentMessage(message: NewConversationMessage, idempotencyKey: string, requestFingerprint: string, workspaceId: string): Promise<MessageCommitResult> {
     return this.commitMessageScoped(message, idempotencyKey, requestFingerprint, [], undefined, workspaceId);
   }

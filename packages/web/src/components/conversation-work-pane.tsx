@@ -81,6 +81,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
+  const [shareBar, setShareBar] = useState<HTMLDivElement | null>(null);
   const [leftLauncher, setLeftLauncher] = useState<HTMLDivElement | null>(null);
   const [rightLauncher, setRightLauncher] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string>();
@@ -343,6 +344,7 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
           </div>;
         })}
       </header>
+      {native ? <div ref={setShareBar} className="max-h-[35%] shrink-0 overflow-y-auto empty:hidden" /> : null}
       {error ? <ErrorNotice className="border-b border-[var(--border)] px-3 py-2" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
       {direct.isPending && !linkedId ? <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading Conversation…</p> : null}
       {linkedId && !linked && !unavailable && !threads.isError && !direct.isError ? <p role="status" className="p-4 text-sm text-[var(--muted)]">Loading thread…</p> : null}
@@ -409,6 +411,11 @@ export function ConversationWorkPane({ workspaceId, identityId, renderChat }: {
         })}
         {native ? [...toolOwners].sort().map(id => <ConversationTools key={id} conversationId={id} opened={opened} tabs={tools.filter(tab => tab.conversationId === id)}
           ownerName={chatTab(metadata.get(id)!.data!).title} launchers={launchers.filter(item => item.owner === id)} full={tools.length >= MAX_WORK_TABS}
+          identityId={identityId} shareBar={shareBar}
+          revealShared={tab => {
+            if (!available || work.split || active?.kind !== "conversation" || active.conversationId !== id || !isCurrent()) return;
+            open(tab, { beside: active.id, focus: false });
+          }}
           openTool={(tab, side) => open(tab, { destination: side })} visible={visible} renderPanel={panel}
           update={next => setWork(current => ({ ...current, tabs: current.tabs.map(tab => tab.id === next.id ? next : tab) }))} />) : null}
         {dragging && available && !work.zoomed && work.tabs.length > 1 ? <div className="work-drop-zones" aria-hidden="true">

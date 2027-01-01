@@ -556,6 +556,7 @@ export async function createLocalProductApp(
       conversationsServiceToken: conversationsServer.serviceToken,
       withConversationMessageAdmission: conversationsServer.service.withConversationMessageAdmission.bind(conversationsServer.service),
       createMessage: conversationsServer.service.createMessage.bind(conversationsServer.service),
+      isInteractiveRequest: options.uiPreview ? undefined : storage.isInteractiveRequest.bind(storage),
       relayDatabasePath,
       relayMigrationsFolder,
       sessionKeyPath: join(dataDirectory, "browser-session.key"),

@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { LocalTerminalSessions } from "@minu/channels-control/contracts";
-import { attachedTerminalCursor, adjacentWorkTab, closeWorkTab, MAX_WORK_TABS, openWorkTab, preferredTerminalSession, previewSandbox, reconcileWorkTabs, restoreWorkTabs, selectWorkTab, SessionListRequests, validatePreviewUrl, workTabTitle, type WorkTabsState, type WorkTab } from "../src/lib/work-surfaces";
+import { sharedTerminalTab, attachedTerminalCursor, adjacentWorkTab, closeWorkTab, MAX_WORK_TABS, openWorkTab, preferredTerminalSession, previewSandbox, reconcileWorkTabs, restoreWorkTabs, selectWorkTab, SessionListRequests, validatePreviewUrl, workTabTitle, type WorkTabsState, type WorkTab } from "../src/lib/work-surfaces";
 
 const session = (id: string, state: "running" | "exited" | "stopped", createdAt: string) => ({
   id, state, createdAt, workspaceId: "workspace-1", conversationId: "conversation-1", host: "local" as const,
   firstSequence: 1, nextSequence: 1,
+});
+
+it("identifies a shared terminal by its host session when opened from either entry point", () => {
+  const item = sharedTerminalTab("conversation-1", "@agent", "terminal-1");
+  expect(item).toMatchObject({ conversationId: "conversation-1", title: "Terminal · @agent", id: "terminal:terminal-1" });
+  const state = openWorkTab({ tabs: [] }, item);
+  expect(openWorkTab(state, { ...item, title: "Terminal 1" }).tabs).toHaveLength(1);
 });
 
 describe("preview admission", () => {

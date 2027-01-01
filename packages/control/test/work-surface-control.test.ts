@@ -30,3 +30,14 @@ test("agent mutation authority separates capabilities and fences late revocation
   const current = await authorization.admit("fixture", "conversation", "terminal.control");
   active = false; await assert.rejects(current.recheck());
 });
+
+test("native terminal handback outlives a disconnected or expired human lease", () => {
+  let now = 0;
+  const control = new SurfaceControl(() => now);
+  control.claim(human, true);
+  now = 35_000;
+  assert.equal(control.state(), undefined);
+  assert.ok(control.awaitingHandback);
+  control.handBack(human);
+  assert.equal(control.awaitingHandback, false);
+});

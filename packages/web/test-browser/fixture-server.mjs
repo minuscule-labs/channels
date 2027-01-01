@@ -25,6 +25,7 @@ import { RoutineService } from "../../control/dist/src/routines.js";
 import { AgentCredentialService } from "../../control/dist/src/agent-credentials.js";
 import { AgentInspectionAuthorization } from "../../control/dist/src/agent-inspection-authorization.js";
 import { AgentStatusInspection } from "../../control/dist/src/agent-inspection-status.js";
+import { NativeTerminalTools } from "../../control/dist/src/native-terminal-tools.js";
 import { TerminalSessions } from "../../control/dist/src/terminal-sessions.js";
 
 const conversationsPort = Number(process.env.MINU_TEST_CHANNELS_PORT ?? 58410);
@@ -320,6 +321,7 @@ const controlService = new LocalControlService({
 const agentCredentials = new AgentCredentialService({ client: conversationClient, store: credentialStore.agentCredentials });
 const surfaceDirectory = await mkdtemp(join(tmpdir(), "crew-managed-"));
 const terminalSessions = new TerminalSessions({ persistenceRoot: join(surfaceDirectory, "tmux") });
+const terminalTools = new NativeTerminalTools(terminalSessions, resolveSurfaceScope);
 const managedBrowsers = new BrowserSessions(join(surfaceDirectory, "profiles"));
 async function resolveSurfaceScope(conversationId, identityId) {
   const metadata = await service.getConversationMetadata(conversationId);
@@ -332,7 +334,7 @@ const localControl = await createLocalControlHttpServer({
   selectLocalFolder: async () => "/tmp",
   allowedOrigins: [browserSessions.browserOrigin],
   browserSessions,
-  terminalSessions,
+  terminalSessions, terminalTools,
   workSurfaces: { terminals: terminalSessions, browsers: managedBrowsers, resolveScope: resolveSurfaceScope,
     agents: new AgentWorkSurfaces({ credentials: agentCredentials, conversations: conversationClient, resolveScope: resolveSurfaceScope }) },
   async resolveTerminalScope(conversationId, identityId) {
@@ -375,6 +377,30 @@ const gateway = await createLocalWebServer({
 });
 const controlServer = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", `http://127.0.0.1:${fixturePort}`);
+  if (url.pathname === "/native-terminal" && request.method === "POST" && process.env.MINU_TEST_MANAGED_SURFACES === "1") {
+    // No arbitrary input, cwd, output or credential crosses this test-only route.
+    const scope = { workspaceId: workspace.id, conversationId: alternateConversation.id, identityId: human.id };
+    const caller = { scope, agentId: agent.id, agentName: "Builder", binding: "fixture", signal: AbortSignal.timeout(25000),
+      authorize: async () => { await resolveSurfaceScope(scope.conversationId, scope.identityId); } };
+    try {
+      if (url.searchParams.has("claim")) {
+        const value = await terminalTools.invoke(caller, { action: "claim" });
+        response.writeHead(value.claimed ? 200 : 409).end();
+        return;
+      }
+      if (url.searchParams.has("read")) {
+        const value = await terminalTools.invoke(caller, { action: "read" });
+        response.writeHead(value.output?.includes("Selected color: TEAL") ? 200 : value.error ? 403 : 202).end();
+        return;
+      }
+      const result = await terminalTools.invoke(caller, { action: "open" });
+      if (!result.opened) { response.writeHead(409).end(); return; }
+      const sent = await terminalTools.invoke(caller, { action: "send", requestId: "choose",
+        data: "printf '\\033[2J\\033[HShared terminal demo\\n\\nChoose %s: ' color; read color; printf 'Selected color: %s\\n' \"$color\"\n" });
+      response.writeHead(sent.sent ? 200 : 409).end();
+    } catch { response.writeHead(503).end(); }
+    return;
+  }
   if (url.pathname === "/steering-fixture") {
     if (request.method === "POST") {
       const action = url.searchParams.get("action");
@@ -545,6 +571,7 @@ const close = async () => {
   await gateway.close();
   await conversationServer.close().catch(() => undefined);
   for (const session of terminalSessions.list({ identityId: human.id, workspaceId: workspace.id, conversationId: conversation.id })) terminalSessions.stop({ identityId: human.id, workspaceId: workspace.id, conversationId: conversation.id }, session.id);
+  terminalTools.close();
   await terminalSessions.close();
   await managedBrowsers.close();
   await rm(surfaceDirectory, { recursive: true, force: true });

@@ -4,6 +4,7 @@ import { TerminalSessionError, TerminalSessions, type TerminalSessionScope } fro
 export interface TerminalConversationScope { workspaceId: string; conversationId: string; cwd?: string; executionAllowed?: boolean }
 export interface TerminalHttpOptions {
   sessions: TerminalSessions;
+  terminalTools?: import("./native-terminal-tools.ts").NativeTerminalTools;
   resolveScope(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
   resolveDirectory?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
   origin?: string;
@@ -82,6 +83,11 @@ export async function handleTerminalHttp(request: IncomingMessage, response: Ser
       if (current.conversationId !== conversationId) throw new TerminalSessionError("Terminal resource scope changed", 403);
       return current;
     };
+    const sharing = sessionId === "sharing" && !action;
+    if (sharing && request.method === "GET" && options.authenticated() && !options.terminalTools?.hasRequests(conversationId, identityId)) {
+      sendJson(response, 200, { shares: [] }, options.origin);
+      return true;
+    }
     const resolved = await resolve();
     const scope: TerminalSessionScope = { identityId, workspaceId: resolved.workspaceId, conversationId: resolved.conversationId };
     const recheck = async () => {
@@ -89,6 +95,22 @@ export async function handleTerminalHttp(request: IncomingMessage, response: Ser
       if (current.workspaceId !== scope.workspaceId) throw new TerminalSessionError("Terminal resource scope changed", 403);
       return current;
     };
+    if (sharing && options.terminalTools) {
+      if (request.method === "GET") {
+        sendJson(response, 200, { shares: options.terminalTools.list(scope) }, options.origin);
+        return true;
+      }
+      if (request.method !== "POST" || url.search) throw new TerminalSessionError("Invalid sharing request", 400);
+      const input = await body(request);
+      const { id, decision } = input;
+      if (typeof id !== "string" || !id || Object.keys(input).length !== 2
+        || (decision !== "approve" && decision !== "deny" && decision !== "revoke")) throw new TerminalSessionError("Invalid sharing decision", 400);
+      const current = await recheck();
+      if (decision === "approve" && current.executionAllowed === false) throw new TerminalSessionError("Conversation unavailable", 409);
+      options.terminalTools.decide(scope, id, decision, options.authenticated);
+      sendJson(response, 200, { ok: true }, options.origin);
+      return true;
+    }
     if (!sessionId && request.method === "GET") {
       sendJson(response, 200, { sessions: options.sessions.list(scope), support: options.sessions.support() }, options.origin);
       return true;

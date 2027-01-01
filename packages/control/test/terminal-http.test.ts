@@ -3,6 +3,7 @@ import { request } from "node:http";
 import test, { type TestContext } from "node:test";
 import { LocalConfigurationRequestError } from "../src/configuration.ts";
 import { createLocalControlHttpServer, LocalControlBrowserSessions, LocalControlService } from "../src/server.ts";
+import { NativeTerminalTools } from "../src/native-terminal-tools.ts";
 import { TerminalSessions } from "../src/terminal-sessions.ts";
 
 function control() {
@@ -16,8 +17,9 @@ function control() {
 async function authenticatedFixture(context: TestContext, sessionTtlMs?: number, checkScope: () => void = () => {}, executionAllowed: () => boolean = () => true) {
   const browserSessions = new LocalControlBrowserSessions({ browserUrl: "http://127.0.0.1:5174/", currentHumanIdentityId: "human-1", sessionTtlMs });
   const terminalSessions = new TerminalSessions();
+  const terminalTools = new NativeTerminalTools(terminalSessions, async () => { throw new Error("Unexpected terminal creation"); });
   const server = await createLocalControlHttpServer({
-    service: control(), port: 0, allowedOrigins: [browserSessions.browserOrigin], browserSessions, terminalSessions,
+    service: control(), port: 0, allowedOrigins: [browserSessions.browserOrigin], browserSessions, terminalSessions, terminalTools,
     async resolveTerminalScope(conversationId, identityId) {
       checkScope();
       if (identityId !== "human-1" || conversationId === "forbidden") throw new LocalConfigurationRequestError("Forbidden", 403, "forbidden");
@@ -26,8 +28,28 @@ async function authenticatedFixture(context: TestContext, sessionTtlMs?: number,
   });
   context.after(async () => { await terminalSessions.close(); await server.close(); });
   const launch = await fetch(browserSessions.issueLaunchUrl(server.endpoint), { redirect: "manual" });
-  return { server, terminalSessions, browserSessions, cookie: launch.headers.get("set-cookie")!.split(";", 1)[0]!, origin: browserSessions.browserOrigin };
+  return { server, terminalTools, terminalSessions, browserSessions, cookie: launch.headers.get("set-cookie")!.split(";", 1)[0]!, origin: browserSessions.browserOrigin };
 }
+
+test("terminal sharing decisions require current authenticated human scope and an exact pending request", async t => {
+  const { server, cookie, origin, terminalTools } = await authenticatedFixture(t);
+  const scope = { workspaceId: "workspace-1", identityId: "human-1", conversationId: "conversation-1" };
+  const pending = terminalTools.invoke({ scope, agentId: "agent", binding: "hidden", agentName: "Builder",
+    signal: AbortSignal.timeout(5000), async authorize() {} }, { action: "open" });
+  await new Promise(resolve => setImmediate(resolve));
+  const { id } = terminalTools.list(scope)[0];
+  const base = server.endpoint + "/local/conversations/conversation-1/terminals/sharing";
+  const headers = { cookie, origin, "content-type": "application/json" };
+  const init = { method: "POST", headers, body: JSON.stringify({ id, decision: "deny" }) };
+  assert.equal((await fetch(base, { ...init, headers: { ...headers, cookie: "" } })).status, 401);
+  assert.equal((await fetch(base, { ...init, headers: { ...headers, origin: "https://invalid.example" } })).status, 403);
+  assert.equal((await fetch(base.replace("conversation-1", "other"), init)).status, 404);
+  assert.equal((await fetch(base, { ...init, body: JSON.stringify({ id, decision: "approve", identityId: "bad" }) })).status, 400);
+  assert.deepEqual(await (await fetch(base, { headers })).json(), { shares: [{ id, agentName: "Builder" }] });
+  assert.equal((await fetch(base, init)).status, 200);
+  assert.match(JSON.stringify(await pending), /declined/);
+  assert.equal((await fetch(base, init)).status, 404);
+});
 
 test("terminal HTTP requires browser authentication and authorized Conversation scope", async context => {
   const fixture = await authenticatedFixture(context);
