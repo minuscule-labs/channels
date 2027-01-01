@@ -173,7 +173,8 @@ test("a background routine cannot use an approved terminal in the same agent ses
   const [share] = f.terminalTools.list(f.terminalScope);
   assert.ok(share.sessionId);
   f.complete(human.turn.id);
-  await until(() => f.host.agentWorkSnapshot(f.parent.id, f.agent.id)?.activeTurns === 0);
+  // The visible turn clears before Relay finishes catch-up and frees the private turn slot.
+  await f.host["runners"].get(f.parent.id)!.relay.waitForIdle();
 
   const dispatch = t.mock.method(f.terminalTools, "invoke");
   const result = f.host.checkRoutine({
@@ -182,7 +183,7 @@ test("a background routine cannot use an approved terminal in the same agent ses
     instructions: "Check for updates", name: "Check", revision: 1, paused: false, rrule: "", tzid: "UTC",
     firstDueAtMs: 0, nextDueAtMs: 0, endsAtMs: null, delegation: null,
   }, AbortSignal.timeout(10000), async () => {}, true);
-  await until(() => f.turns.size === 2);
+  await Promise.race([until(() => f.turns.size === 2), result]);
   const routine = [...f.turns.values()][1];
   assert.equal(routine.sessionId, human.sessionId);
   const allowed = await f.invoke(routine.sessionId, routine.turn.id, "channels_read_messages", { conversationId: f.other.id });
