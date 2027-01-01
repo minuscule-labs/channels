@@ -7,7 +7,7 @@ export function hostedTransport(scope:HostedPageScope,kind:"core"|"control",send
   const principal=Object.freeze({...scope.session.principal}),origin=scope.origin;
   const ErrorType=kind==="core"?ConversationClientError:LocalControlClientError;
   return async(path:string,init:RequestInit={}):Promise<Response>=>{
-    if(!scope.active)throw new ErrorType("Sign in to continue",401);
+    if(!scope.active || scope.signal?.aborted)throw new ErrorType("Sign in to continue",401);
     const url=new URL(path,"https://crew.invalid");if(url.origin!=="https://crew.invalid")throw new ErrorType("Unsupported hosted operation",404);
     const method=init.method??"GET",post=method==="POST",get=method==="GET";
     let target=url.pathname,body=init.body,wireMethod=method,transform:((value:any)=>unknown)|undefined;
@@ -58,11 +58,11 @@ export function hostedTransport(scope:HostedPageScope,kind:"core"|"control",send
     headers.set("x-minu-team-account",principal.accountId);headers.set("x-minu-team-service",principal.serviceId);
     const response=await send(`${origin}/api/crew${target}${url.search}`,{...init,method:wireMethod,body,headers,credentials:"same-origin",redirect:"error",cache:"no-store",signal:scope.signal?(init.signal?AbortSignal.any([scope.signal,init.signal]):scope.signal):init.signal});
     if(response.status===401 || get&&response.status===403){scope.expire();throw new ErrorType("Sign in to continue",401);}
-    if(!scope.active){await response.body?.cancel();throw new ErrorType("Account changed",401);}
+    if(!scope.active || scope.signal?.aborted){await response.body?.cancel();throw new ErrorType("Account changed",401);}
     let result=response;
-    if(transform&&response.ok){const value=await response.json();if(!scope.active)throw new ErrorType("Account changed",401);result=Response.json(transform(value),{status:response.status});}
+    if(transform&&response.ok){const value=await response.json();if(!scope.active || scope.signal?.aborted)throw new ErrorType("Account changed",401);result=Response.json(transform(value),{status:response.status});}
     const readJson=result.json.bind(result);
-    result.json=async()=>{const value=await readJson();if(!scope.active)throw new ErrorType("Account changed",401);return value;};
+    result.json=async()=>{const value=await readJson();if(!scope.active || scope.signal?.aborted)throw new ErrorType("Account changed",401);return value;};
     return result;
   };
 }

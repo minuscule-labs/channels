@@ -18,7 +18,7 @@ export default function HostedSettingsDialog({ scope, workspace, section, select
   scope: HostedPageScope; workspace: TeamWorkspace; section: HostedSection; select(section: HostedSection): void; close(): void;
 }) {
   const query = useQueryClient();
-  const client = useMemo(() => scopedTeamAccess(scope.session.principal), [scope]);
+  const client = useMemo(() => scopedTeamAccess(scope.session.principal, scope), [scope]);
   const [error, setError] = useState(false), [signingOut, setSigningOut] = useState(false);
   const refreshMembers = () => {
     void query.invalidateQueries({ queryKey: queryKeys.workspaceMembers(workspace.id) });

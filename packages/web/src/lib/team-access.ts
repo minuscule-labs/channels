@@ -1,3 +1,4 @@
+import type { HostedPageScope } from "./hosted-scope";
 import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
 import type { TeamRoleChangeInput, TeamOwnerTransferInput, TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamRegistrationResult, TeamRecoveryInput, TeamRecoveryResult, TeamSetupInput, TeamSetupPreview, TeamSetupResult, TeamSignInResult, TeamStatus, TeamSignInInput, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
 
@@ -76,28 +77,39 @@ export const teamAccessApi = {
 };
 
 /** These are denial-only expectations, never authentication. A concurrent cookie switch must fail closed. */
-export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "accountId">) {
+export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "accountId">, scope?: HostedPageScope) {
   const headers = { "X-Minu-Team-Account": principal.accountId, "X-Minu-Team-Service": principal.serviceId };
   const id = encodeURIComponent;
+  const request = async <T>(path: string, options: Parameters<typeof teamAccessRequest>[1] = {}, root = "/team/api") => {
+    const ensureActive = () => {
+      if (scope && (!scope.active || scope.signal?.aborted || scope.session.principal.accountId !== headers["X-Minu-Team-Account"]
+        || scope.session.principal.serviceId !== headers["X-Minu-Team-Service"])) throw new TeamAccessError(401, "Account changed.");
+    };
+    ensureActive();
+    const signal = scope?.signal && options.signal ? AbortSignal.any([scope.signal, options.signal]) : scope?.signal ?? options.signal;
+    const result = await teamAccessRequest<T>(path, { ...options, signal }, (scope?.origin ?? "") + root);
+    ensureActive();
+    return result;
+  };
   return {
-    workspaceAgents: (workspaceId: string, signal?: AbortSignal) => teamAccessRequest<WorkspaceAgentCatalog>(`workspaces/${id(workspaceId)}/workspace-agents`, { signal, headers }, "/api/crew"),
-    changeWorkspaceAgent: (workspaceId: string, configId: string, body: WorkspaceAgentAvailabilityInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/workspace-agents/${id(configId)}/availability`, { method:"POST", body, headers }, "/api/crew"),
-    account: (signal?: AbortSignal) => teamAccessRequest<{ account: TeamAccount }>("account", { signal, headers }),
-    saveProfile: (displayName: string) => teamAccessRequest<{ account: TeamAccount }>("account/profile", { method: "POST", body: { displayName }, headers }),
-    generateRecoveryCode: (currentPassword: string) => teamAccessRequest<TeamRecoveryResult>("account/recovery-code", { method: "POST", body: { currentPassword }, headers }),
-    changePassword: (currentPassword: string, newPassword: string) => teamAccessRequest<{ signedOut: true }>("account/password", { method: "POST", body: { currentPassword, newPassword }, headers }),
-    signOutOthers: () => teamAccessRequest<{ revoked: true }>("account/sign-out-others", { method: "POST", body: {}, headers }),
-    signOut: () => teamAccessRequest<{ signedOut: true }>("sign-out", { method: "POST", body: {}, headers }),
-    resumePreview: (token: string, signal?: AbortSignal) => teamAccessRequest<{ invitation: TeamInvitationPreview }>("invitations/resume-preview", { method: "POST", body: { token }, signal, headers }),
-    accept: (token: string) => teamAccessRequest<TeamAcceptResult>("invitations/accept", { method: "POST", body: { token }, headers }),
-    workspaces: (signal?: AbortSignal) => teamAccessRequest<TeamWorkspaceList>("workspaces", { signal, headers }),
-    members: (workspaceId: string, signal?: AbortSignal) => teamAccessRequest<TeamMemberList>(`workspaces/${id(workspaceId)}/members`, { signal, headers }),
-    invitations: (workspaceId: string, signal?: AbortSignal) => teamAccessRequest<TeamInvitationList>(`workspaces/${id(workspaceId)}/invitations`, { signal, headers }),
-    createInvitation: (workspaceId: string, body: TeamInvitationCreateInput) => teamAccessRequest<TeamInvitationCreated>(`workspaces/${id(workspaceId)}/invitations`, { method: "POST", body, headers }),
-    revokeInvitation: (workspaceId: string, invitationId: string) => teamAccessRequest<{ revoked: true }>(`workspaces/${id(workspaceId)}/invitations/${id(invitationId)}/revoke`, { method: "POST", body: {}, headers }),
-    changeRole: (workspaceId: string, identityId: string, body: TeamRoleChangeInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/role`, { method: "POST", body, headers }),
-    transferOwnership: (workspaceId: string, identityId: string, body: TeamOwnerTransferInput) => teamAccessRequest<{ changed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/transfer-ownership`, { method: "POST", body, headers }),
-    removeMember: (workspaceId: string, identityId: string) => teamAccessRequest<{ removed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/remove`, { method: "POST", body: {}, headers }),
+    workspaceAgents: (workspaceId: string, signal?: AbortSignal) => request<WorkspaceAgentCatalog>(`workspaces/${id(workspaceId)}/workspace-agents`, { signal, headers }, "/api/crew"),
+    changeWorkspaceAgent: (workspaceId: string, configId: string, body: WorkspaceAgentAvailabilityInput) => request<{ changed: true }>(`workspaces/${id(workspaceId)}/workspace-agents/${id(configId)}/availability`, { method:"POST", body, headers }, "/api/crew"),
+    account: (signal?: AbortSignal) => request<{ account: TeamAccount }>("account", { signal, headers }),
+    saveProfile: (displayName: string) => request<{ account: TeamAccount }>("account/profile", { method: "POST", body: { displayName }, headers }),
+    generateRecoveryCode: (currentPassword: string) => request<TeamRecoveryResult>("account/recovery-code", { method: "POST", body: { currentPassword }, headers }),
+    changePassword: (currentPassword: string, newPassword: string) => request<{ signedOut: true }>("account/password", { method: "POST", body: { currentPassword, newPassword }, headers }),
+    signOutOthers: () => request<{ revoked: true }>("account/sign-out-others", { method: "POST", body: {}, headers }),
+    signOut: () => request<{ signedOut: true }>("sign-out", { method: "POST", body: {}, headers }),
+    resumePreview: (token: string, signal?: AbortSignal) => request<{ invitation: TeamInvitationPreview }>("invitations/resume-preview", { method: "POST", body: { token }, signal, headers }),
+    accept: (token: string) => request<TeamAcceptResult>("invitations/accept", { method: "POST", body: { token }, headers }),
+    workspaces: (signal?: AbortSignal) => request<TeamWorkspaceList>("workspaces", { signal, headers }),
+    members: (workspaceId: string, signal?: AbortSignal) => request<TeamMemberList>(`workspaces/${id(workspaceId)}/members`, { signal, headers }),
+    invitations: (workspaceId: string, signal?: AbortSignal) => request<TeamInvitationList>(`workspaces/${id(workspaceId)}/invitations`, { signal, headers }),
+    createInvitation: (workspaceId: string, body: TeamInvitationCreateInput) => request<TeamInvitationCreated>(`workspaces/${id(workspaceId)}/invitations`, { method: "POST", body, headers }),
+    revokeInvitation: (workspaceId: string, invitationId: string) => request<{ revoked: true }>(`workspaces/${id(workspaceId)}/invitations/${id(invitationId)}/revoke`, { method: "POST", body: {}, headers }),
+    changeRole: (workspaceId: string, identityId: string, body: TeamRoleChangeInput) => request<{ changed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/role`, { method: "POST", body, headers }),
+    transferOwnership: (workspaceId: string, identityId: string, body: TeamOwnerTransferInput) => request<{ changed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/transfer-ownership`, { method: "POST", body, headers }),
+    removeMember: (workspaceId: string, identityId: string) => request<{ removed: true }>(`workspaces/${id(workspaceId)}/members/${id(identityId)}/remove`, { method: "POST", body: {}, headers }),
   };
 }
 export type ScopedTeamAccess = ReturnType<typeof scopedTeamAccess>;

@@ -41,7 +41,7 @@ export function useWorkspaceMentionHandle(workspaceId: string, members?: Workspa
     queryFn: async ({ signal }) => {
       if (!scope) return [];
       try {
-        const result = await scopedTeamAccess(scope.session.principal).members(workspaceId, signal);
+        const result = await scopedTeamAccess(scope.session.principal, scope).members(workspaceId, signal);
         return result.members.map(({ identityId, accountName }) => ({ identityId, accountName }));
       } catch (error) {
         if (error instanceof TeamAccessError && error.status === 401) scope.expire();

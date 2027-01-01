@@ -16,7 +16,7 @@ export function HostedWelcome({ scope, workspace, canManage, refresh }: {
   const catalog = useQuery({
     queryKey: ["hosted-agent-catalog", workspace.id],
     queryFn: async ({ signal }) => {
-      try { return await scopedTeamAccess(scope.session.principal).workspaceAgents(workspace.id, signal); }
+      try { return await scopedTeamAccess(scope.session.principal, scope).workspaceAgents(workspace.id, signal); }
       catch (error) {
         if (error instanceof TeamAccessError && error.status === 404) return null;
         if (error instanceof TeamAccessError && error.status === 401) scope.expire();
