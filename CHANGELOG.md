@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.74
+
+See [Shared terminals for local conversations](docs/releases/v0.0.74.md).
+
+- Ask a local conversation agent to open a new terminal, run commands and read results after you approve access.
+- Take control to answer a prompt, then release control so the agent can continue in the same shell. Stop sharing to end agent access while keeping the terminal running.
+- Limit sharing to the approved agent session and human conversation turns. Background checks, routine messages, threads and focused tasks cannot use the shared terminal tool.
+
 ## 0.0.73
 
 See [Background routines and last-run status](docs/releases/v0.0.73.md).
