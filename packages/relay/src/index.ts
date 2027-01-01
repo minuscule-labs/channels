@@ -1,3 +1,4 @@
+export { localExecutionHost, runtimeForBinding, sameExecutionTarget, type ExecutionHostPort, type ExecutionTarget } from "./execution-host.ts";
 export { inspectAuthoredInvocationPublication, type AuthoredInvocationPublicationInspection, publishAuthoredInvocationMessage, prepareLinkedAuthoredInvocationTurn, prepareAuthoredInvocationTurn, AuthoredInvocationDeliveryUnavailableError, type AuthoredInvocationPreparation, type PreparedAuthoredInvocationTurn } from "./authored-invocation-delivery.ts";
 export { invocationDocumentMatches, invocationTargetMatches, type AuthoredSkillInvocation, type AuthoredInvocationMessageLink, type AuthoredInvocationTarget } from "./authored-invocations.ts";
 export type { WorkspacePresetAgent, WorkspacePresetDefinition, WorkspaceCompositionPlan, WorkspaceCompositionRequest, WorkspaceComposition } from "./workspace-presets.ts";

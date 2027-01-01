@@ -6,7 +6,6 @@ import { HostedSharedExecution } from "./hosted-shared-execution.ts";
 import { TeamAccessError, type TeamAuth } from "./team-auth.ts";
 import type { HostedRequestAuthorization } from "./hosted-authorization.ts";
 import {LocalControlService} from "./server.ts";
-import type {LocalManagedRuntimePort} from "./agent-host.ts";
 import {LOCAL_CONTROL_PROTOCOL_VERSION} from "./contracts.ts";
 import type { LocalAgentActionReceipt } from "./contracts.ts";
 
@@ -15,8 +14,8 @@ export class HostedAgentActions {
   private readonly actions=new LocalAgentActions();
   readonly auth:TeamAuth;
   private readonly status:LocalControlService;
-  constructor(readonly service:ConversationService,private readonly sharing:HostedSharedExecution,private readonly host:LocalAgentHost,runtimes:Readonly<Record<string,LocalManagedRuntimePort>>){
-    this.status=new LocalControlService({conversations:sharing.policy.client,bindings:sharing.policy.bindingStore,runtimes,lifecycle:host});
+  constructor(readonly service:ConversationService,private readonly sharing:HostedSharedExecution,private readonly host:LocalAgentHost){
+    this.status=new LocalControlService({conversations:sharing.policy.client,bindings:sharing.policy.bindingStore,executionHost:host.executionHost,lifecycle:host});
     this.auth=sharing.auth;this.assertComposition(this.auth,service);Object.freeze(this);
   }
   assertComposition(auth:TeamAuth,service:ConversationService):void {

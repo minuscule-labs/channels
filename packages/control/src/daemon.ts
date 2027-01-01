@@ -1,3 +1,4 @@
+import { createServerExecutionHost } from "./execution-host.ts";
 import { NativeTerminalTools } from "./native-terminal-tools.ts";
 import { BrowserSessions } from "./browser-sessions.ts";
 import { AgentWorkSurfaces } from "./agent-work-surfaces.ts";
@@ -142,6 +143,7 @@ export async function createLocalControlDaemon(
     });
     const terminalTools = options.isInteractiveRequest ? new NativeTerminalTools(terminalSessions,
       (id, humanId) => configuration.resolveConversationWorkingDirectory(id, humanId)) : undefined;
+    const executionHost = createServerExecutionHost(options.runtimes ?? {});
     agentHost = new LocalAgentHost({
       nativeTerminals: terminalTools && options.isInteractiveRequest ? {
         tools: terminalTools, humanId: options.currentHumanIdentityId, isInteractiveRequest: options.isInteractiveRequest,
@@ -149,7 +151,7 @@ export async function createLocalControlDaemon(
       } : undefined,
       client,
       store,
-      runtimes: options.runtimes ?? {},
+      executionHost,
       diagnostics,
       now: options.now,
       stopStartedSessionsOnClose: options.stopStartedSessionsOnClose,
@@ -163,7 +165,7 @@ export async function createLocalControlDaemon(
       conversations: client,
       withConversationMessageAdmission: options.withConversationMessageAdmission,
       bindings: store,
-      runtimes: options.runtimes ?? {},
+      executionHost,
       lifecycle: agentHost,
       fenceConversationDeletion(ids) {
         let releaseTerminals: (() => void) | undefined;

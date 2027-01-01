@@ -4,6 +4,7 @@ import { createResourceId, isResourceId } from "@minu/channels-core";
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  localExecutionHost, runtimeForBinding,
   DEFAULT_HANDOFF_SUMMARY_TOKENS,
   DEFAULT_RECENT_CONTEXT_MESSAGES,
   DEFAULT_RECENT_CONTEXT_TOKENS,
@@ -523,7 +524,9 @@ export class LocalAgentHostConfiguration {
     }>;
   }>();
 
+  private readonly executionHost;
   constructor(private readonly options: LocalAgentHostConfigurationOptions) {
+    this.executionHost = localExecutionHost(options.runtimes ?? {});
     this.now = options.now ?? (() => new Date());
     if (options.runtimeOptionsCacheTtlMs !== undefined
       && (!Number.isSafeInteger(options.runtimeOptionsCacheTtlMs) || options.runtimeOptionsCacheTtlMs < 1)) {
@@ -873,7 +876,7 @@ export class LocalAgentHostConfiguration {
           this.options.store.getSessionInspectionRecords(conversation.workspaceId, conversationId, participant.id),
         ]);
         const binding = records.bindings[0], activation = records.activation;
-        const runtime = binding && this.options.runtimes?.[binding.runtimeAdapter];
+        const runtime = binding && runtimeForBinding(this.executionHost, binding);
         const supported = typeof runtime?.startTurn === "function" && typeof runtime.turn === "function";
         let sessionReady = false;
         const references: NonNullable<LocalConversationAuthoredSkillCatalog["agents"]>[number]["skills"] = [];
@@ -1883,7 +1886,7 @@ export class LocalAgentHostConfiguration {
     workspaceId: string,
     runtimeAdapter: string,
   ): Promise<LocalRuntimeOptions> {
-    const runtime = this.options.runtimes?.[runtimeAdapter];
+    const runtime = this.executionHost.runtime(runtimeAdapter);
     if (!runtime?.capabilities) {
       throw new LocalConfigurationRequestError("Runtime options are unavailable", 409, "unavailable");
     }

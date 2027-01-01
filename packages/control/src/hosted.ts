@@ -1,3 +1,4 @@
+import { createServerExecutionHost } from "./execution-host.ts";
 import { assertHostedRestoreComplete } from "./hosted-state.ts";
 import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -105,7 +106,8 @@ export async function createHostedProductApp(options:HostedProductOptions){
   const root=await realpath(options.workspaceRoot);
   if(!(await stat(root)).isDirectory())throw new Error("Hosted workspace root must be a directory");
   const specs=options.agents.map(specification);
-  if(new Set(specs.map(item=>item.key)).size!==specs.length || specs.some(item=>!options.runtimes[item.adapter]))throw new Error("Hosted agents require unique keys and installed Runtime adapters");
+  const installed = (adapter: string) => Object.hasOwn(options.runtimes, adapter) && Boolean(options.runtimes[adapter]);
+  if(new Set(specs.map(item=>item.key)).size!==specs.length || specs.some(item=>!installed(item.adapter)))throw new Error("Hosted agents require unique keys and installed Runtime adapters");
   await mkdir(directory,{recursive:true,mode:0o700});const metadata=await lstat(directory);
   if(!metadata.isDirectory() || metadata.isSymbolicLink() || (process.getuid && metadata.uid!==process.getuid()))throw new Error("Hosted data directory must be owned by the service user");
   await prepareConversationsDataDirectory(directory, "hosted");const lock=await acquireConversationsDataDirectoryLock(directory);
@@ -153,12 +155,12 @@ export async function createHostedProductApp(options:HostedProductOptions){
     const client=new ConversationClient(internal.endpoint,{serviceToken:internal.serviceToken});
     const auth=new TeamAuth({storage:privateStore.teamAuth,publicStorage:publicStore,origin:options.origin,secret,projectHumanName:(id,name)=>service.projectHumanDisplayName(id,name)});
     const policy=await createSharedExecutionPolicy({client,bindingStore:privateStore,store:privateStore.sharedExecution,resources:publicStore,profiles:[]});
-    host=new LocalAgentHost({client,store:privateStore,runtimes:options.runtimes,executionPolicy:policy,nativeConversationService:service,stopStartedSessionsOnClose:false,
+    host=new LocalAgentHost({client,store:privateStore,executionHost:createServerExecutionHost(options.runtimes),executionPolicy:policy,nativeConversationService:service,stopStartedSessionsOnClose:false,
       autoResumeOfflineAgents:"queued-only",
       onDiagnostic:event=>emit({category:event.category,outcome:event.outcome,conversationId:event.conversationId}),
       onError:()=>emit({category:"agent-host",outcome:"error"}),
       onAudit:event=>emit({category:event.action,outcome:event.outcome,workspaceId:event.workspaceId,conversationId:event.conversationId})});
-    const sharing=new HostedSharedExecution(auth,policy),actions=new HostedAgentActions(service,sharing,host,options.runtimes);
+    const sharing=new HostedSharedExecution(auth,policy),actions=new HostedAgentActions(service,sharing,host);
     const reconcile=()=>{
       if(closed)throw new Error("Hosted app is closed");
       const next=reconciliation.then(async()=>{
@@ -182,7 +184,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
         }
         const source=(await privateStore!.getWorkspaceConfig(workspace.id))!,configs=await privateStore!.listWorkspaceAgentConfigs(workspace.id);
         const profiles=await Promise.all(configs.map(async agent=>{
-          if(!agent.runtimeAdapter || !options.runtimes[agent.runtimeAdapter])throw new Error("Hosted config references an unavailable Runtime assignment");
+          if(!agent.runtimeAdapter || !installed(agent.runtimeAdapter))throw new Error("Hosted config references an unavailable Runtime assignment");
           const identity=await publicStore!.getIdentity(agent.agentIdentityId);if(!identity || identity.type==="human")throw new Error("Hosted config must reference an agent identity");
           const slot=profile.slots.find(item=>item.configId===agent.id);
           return {workspace:source,agent,cwd:root,label:slot?.label??identity.displayName??"Workspace agent"};
@@ -203,7 +205,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
       async registerAgent(value:HostedAgentSpec){
         const saved=reconciliation.then(async()=>{
           if(closed)throw new Error("Hosted app is closed");
-          const item=specification(value);if(!options.runtimes[item.adapter])throw new Error("Runtime adapter unavailable");
+          const item=specification(value);if(!installed(item.adapter))throw new Error("Runtime adapter unavailable");
           const previous=profile.slots.find(slot=>slot.key===item.key);
           if(previous){if(previous.adapter!==item.adapter)throw new Error("Runtime reassignment requires a new slot");previous.label=item.label;}
           else profile.slots.push({...item,identityId:createResourceId("identity"),configId:createResourceId("config")});

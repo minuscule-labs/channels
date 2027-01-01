@@ -40,7 +40,7 @@ import type {
   WorkspaceAgentConfig,
 } from "@minu/channels-relay";
 import { reviseAccountLibraryItem, AuthoredContextUnavailableError, validateAuthoredContext, invocationDocumentMatches, invocationTargetMatches, reviseAuthoredDocument, prepareAuthoredDocumentCreation, validateConversationWorkingFolders } from "@minu/channels-relay";
-import { and, asc, desc, inArray, eq, gt, gte, isNull, lte, lt, ne, or, sql, type ExtractTablesWithRelations } from "drizzle-orm";
+import { and, isNotNull, asc, desc, inArray, eq, gt, gte, isNull, lte, lt, ne, or, sql, type ExtractTablesWithRelations } from "drizzle-orm";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import type { SQLiteTransaction } from "drizzle-orm/sqlite-core";
@@ -303,6 +303,12 @@ export class DrizzleLibSqlRelayStorage implements RelayBindingStore {
   async prepareConversationSessionDeletion(conversationIds: string[]): Promise<Array<{ runtimeAdapter: string; sessionId: string; ownerId: string }>> {
     if (!conversationIds.length) return [];
     return this.database.transaction(async tx => {
+      // Legacy deletion targets carry no host identity. Never issue local destroy
+      // for a session assigned to another environment.
+      const assigned = await tx.select({ id: schema.conversationAgentBindings.id }).from(schema.conversationAgentBindings)
+        .where(and(inArray(schema.conversationAgentBindings.conversationId, conversationIds),
+          isNotNull(schema.conversationAgentBindings.executionEnvironmentId))).limit(1);
+      if (assigned.length) throw new Error("Assigned execution host required for session deletion");
       const scoped = await tx.select().from(schema.conversationAgentSessionHistory).where(inArray(schema.conversationAgentSessionHistory.conversationId, conversationIds));
       const groups = new Map<string, typeof scoped>();
       for (const row of scoped) {

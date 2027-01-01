@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import type { ConversationStorage } from "@minu/channels-core";
 import type { ConversationClient } from "@minu/channels-core/client";
+import { sameExecutionTarget } from "@minu/channels-relay";
 import type { ConversationAgentBindingRecord, LocalWorkspaceConfig, RelayBindingStore, SharedExecutionSession, SharedExecutionGrantContext, SharedExecutionStore, WorkspaceAgentConfig } from "@minu/channels-relay";
 import type { WorkspaceAgentAvailability } from "./shared-execution-contracts.ts";
 
@@ -128,7 +129,7 @@ export async function createSharedExecutionPolicy(options: {
       const [session,fresh]=await Promise.all([store.getSession(binding.runtimeAdapter,binding.runtimeSessionId),bindingStore.getBinding(binding.id)]);
       if (!fresh || fresh.state==="disabled" || fresh.agentIdentityId!==binding.agentIdentityId || fresh.id!==binding.id || fresh.generation!==binding.generation
         || fresh.workspaceId!==binding.workspaceId || fresh.workspaceAgentConfigId!==binding.workspaceAgentConfigId || fresh.conversationId!==binding.conversationId
-        || fresh.runtimeAdapter!==binding.runtimeAdapter || fresh.runtimeSessionId!==binding.runtimeSessionId || fresh.runtimeOwnerId!==binding.runtimeOwnerId) deny();
+        || !sameExecutionTarget(fresh,binding) || fresh.runtimeSessionId!==binding.runtimeSessionId || fresh.runtimeOwnerId!==binding.runtimeOwnerId) deny();
       if (!session || session.runtimeAdapter!==binding.runtimeAdapter || session.sessionId!==binding.runtimeSessionId || !binding.runtimeOwnerId
         || !/^[a-f0-9]{64}$/.test(session.fingerprint) || session.ownerId!==binding.runtimeOwnerId || session.workspaceId!==binding.workspaceId || session.configId!==binding.workspaceAgentConfigId || session.conversationId!==binding.conversationId) deny();
       const {profile}=await enabled(binding.workspaceId,binding.workspaceAgentConfigId);

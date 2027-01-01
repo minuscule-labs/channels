@@ -20,10 +20,10 @@ import {
   type AuthoredContextSnapshot,
   LocalRelayDirectory,
   restoreConversationBindings,
+  sameExecutionTarget,
   getManagedRuntimeSession,
   resumeManagedRuntimeSession,
   type AgentConversationBinding,
-  type AgentRuntimePort,
   type RuntimePortImage,
   type ConversationAgentBindingRecord,
   type ConversationWorkingFolder,
@@ -51,16 +51,14 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LocalConfigurationRequestError } from "./configuration.ts";
-import { LocalControlService, type LocalControlRuntimePort } from "./server.ts";
+import { LocalControlService } from "./server.ts";
 import { AgentStatusInspection } from "./agent-inspection-status.ts";
 import { TERMINAL_TOOL, TERMINAL_TOOL_VERSION, type NativeTerminalTools } from "./native-terminal-tools.ts";
 import { NATIVE_CONVERSATION_TOOLS, nativeConversationInput, type NativeHostToolDefinition, type NativeHostCall } from "./native-conversation-tools.ts";
 import { LOCAL_CONTROL_PROTOCOL_VERSION } from "./contracts.ts";
 import type {
-  LocalAgentRuntimeOptions,
   LocalBulkAgentLifecycleResult,
   LocalConversationTurnFailuresResponse,
-  LocalReasoningLevel,
   LocalTurnFailureDiagnostic,
 } from "./contracts.ts";
 import type { LocalControlAuditEvent } from "./session.ts";
@@ -71,48 +69,13 @@ import { taskTitle, taskSeed, taskTerminal, threadResultPreview, type ThreadExec
 import { NATIVE_COLLABORATION_OPERATIONS, NATIVE_COLLABORATION_TOOLS, nativeCollaborationInput } from "./native-collaboration-tools.ts";
 import { NATIVE_TASK_TOOL_VERSION, createNativeThreadTools, nativeTaskToolOptions, nativeTaskCall, type NativeTaskCall } from "./native-thread-tools.ts";
 
-export interface ManagedRuntimeStartConfig {
-  cwd: string;
-  /** Replace the Runtime's default prompt; used only for isolated handoff summarization. */
-  systemPrompt?: string;
-  appendSystemPrompt?: string;
-  model?: { provider: string; id: string };
-  reasoningLevel?: LocalReasoningLevel;
-  skillIds?: string[];
-  hostTools?: NativeHostToolDefinition[];
-}
-
-export interface ManagedRuntimeSession {
-  id: string;
-  ownerId?: string;
-}
-
-/** Private Runtime lifecycle evidence; never expose through diagnostics/model input. */
-export interface ManagedRuntimeSuspendReceipt {
-  sessionId: string;
-  ownerId: string;
-  generation: string;
-  receiptId: string;
-}
-
-export interface LocalManagedRuntimePort extends LocalControlRuntimePort, Partial<Omit<AgentRuntimePort, "status">> {
-  start?(config: ManagedRuntimeStartConfig): Promise<ManagedRuntimeSession>;
-  startManaged?(config: ManagedRuntimeStartConfig, ownerId: string): Promise<ManagedRuntimeSession & { ownerId: string }>;
-  suspend?(managedSessionId: string, ownerId: string): Promise<void | ManagedRuntimeSuspendReceipt>;
-  confirmIdleSuspend?(managedSessionId: string, ownerId: string, receipt: ManagedRuntimeSuspendReceipt): Promise<void>;
-  forceStopManaged?(managedSessionId: string, ownerId: string): Promise<void>;
-  destroy?(managedSessionId: string, ownerId: string): Promise<void>;
-  configureHostTools?(managedSessionId: string, ownerId: string, target: { origin: string; token: string } | undefined): Promise<void>;
-  readonly hostToolCapabilities?: { unboundedWait: boolean; maxCallMs?: number };
-  capabilities?(config?: { cwd?: string }): Promise<{
-    models: Array<Omit<LocalAgentRuntimeOptions["models"][number], "enabled">>;
-    reasoningLevels: LocalAgentRuntimeOptions["reasoningLevels"];
-    skills: LocalAgentRuntimeOptions["skills"];
-    defaultModel?: LocalAgentRuntimeOptions["defaultModel"];
-    defaultReasoningLevel?: LocalAgentRuntimeOptions["defaultReasoningLevel"];
-  }>;
-  stop?(sessionId: string): Promise<void>;
-}
+import {
+  createServerExecutionHost, launchableRuntime, startRuntimeSession, type ExecutionHost, type LaunchRuntime,
+  type LocalManagedRuntimePort, type ManagedRuntimeSession, type ManagedRuntimeStartConfig,
+} from "./execution-host.ts";
+export type {
+  LocalManagedRuntimePort, ManagedRuntimeSession, ManagedRuntimeStartConfig, ManagedRuntimeSuspendReceipt,
+} from "./execution-host.ts";
 
 /** Native read tools are independent of focused-task eligibility and native wait limits. */
 function nativeToolOptions(runtime: LocalManagedRuntimePort, delegation: boolean, terminal = false): { hostTools: NativeHostToolDefinition[] } {
@@ -205,7 +168,10 @@ interface ConversationRunner {
   restored: Map<string, RestoredConversationBindings>;
 }
 
-export interface LocalAgentHostOptions {
+export type LocalAgentHostOptions = (
+  | { executionHost: ExecutionHost; runtimes?: never }
+  | { runtimes: Readonly<Record<string, LocalManagedRuntimePort>>; executionHost?: never }
+) & {
   nativeTerminals?: {
     tools: NativeTerminalTools;
     humanId: string;
@@ -218,7 +184,6 @@ export interface LocalAgentHostOptions {
   nativeConversationService?: Pick<ConversationService,"storage"|"mutateAgentConversation">;
   client: ConversationClient;
   store: RelayBindingStore;
-  runtimes: Readonly<Record<string, LocalManagedRuntimePort>>;
   now?: () => Date;
   leaseOwner?: string;
   stopStartedSessionsOnClose?: boolean;
@@ -235,46 +200,6 @@ export interface LocalAgentHostOptions {
   onAudit?(event: LocalControlAuditEvent): void;
   onDiagnostic?(event: LocalAgentHostDiagnosticEvent): void;
   onError?(error: Error): void;
-}
-
-function executableRuntime(runtime: LocalManagedRuntimePort | undefined): runtime is AgentRuntimePort & LocalManagedRuntimePort {
-  return Boolean(runtime
-    && typeof runtime.status === "function"
-    && typeof runtime.send === "function"
-    && typeof runtime.messages === "function");
-}
-
-function launchableRuntime(runtime: LocalManagedRuntimePort | undefined): runtime is AgentRuntimePort & LocalManagedRuntimePort & Required<Pick<LocalManagedRuntimePort, "start">> {
-  return executableRuntime(runtime) && typeof runtime.start === "function";
-}
-
-async function startRuntimeSession(
-  runtime: LocalManagedRuntimePort & Required<Pick<LocalManagedRuntimePort, "start">>,
-  config: ManagedRuntimeStartConfig,
-  ownerId: string,
-  observation?: RecordedOperation,
-): Promise<{ session: ManagedRuntimeSession; runtimeOwnerId?: string }> {
-  if (!ownerId.trim()) throw new Error("Runtime owner scope must not be empty");
-  try {
-    if (runtime.startManaged) {
-      const session = await runtime.startManaged(config, ownerId);
-      if (!session.id.trim() || session.ownerId !== ownerId) {
-        throw new Error("Runtime returned a managed session outside its requested owner scope");
-      }
-      return { session, runtimeOwnerId: ownerId };
-    }
-    return { session: await runtime.start(config) };
-  } catch (error) {
-    // Runtime is loaded dynamically. Only project its fixed codes, never the native error text.
-    if (error instanceof Error && error.name === "ClaudeCodeSkillSelectionError" && "code" in error
-      && (error.code === "claude_skills_unavailable" || error.code === "claude_skill_discovery_failed")) {
-      observation?.event("launch_requested", "failed", { reasonCode: error.code });
-      throw new LocalConfigurationRequestError(error.code === "claude_skills_unavailable"
-        ? "Claude Code did not report one or more selected skills. Review the agent’s Skills before starting a new session."
-        : "Claude Code skill discovery failed. Retry discovery before starting a new session.", 409, "unavailable");
-    }
-    throw error;
-  }
 }
 
 function supportsOpenDiagnostic(value: unknown): boolean {
@@ -418,6 +343,7 @@ export class LocalAgentHost {
   private readonly sessionMarkerEpoch = randomUUID();
   private sessionMarkerObservations = 0;
   private readonly directory: LocalRelayDirectory;
+  readonly executionHost: ExecutionHost;
   private readonly now: () => Date;
   private readonly leaseOwner: string;
   private readonly runners = new Map<string, ConversationRunner>();
@@ -447,6 +373,7 @@ export class LocalAgentHost {
 
   private readonly nativeConversationService?: Pick<ConversationService,"storage"|"mutateAgentConversation">;
   constructor(private readonly options: LocalAgentHostOptions) {
+    this.executionHost = options.executionHost ?? createServerExecutionHost(options.runtimes);
     const native=options.nativeConversationService;
     this.nativeConversationService=native?Object.freeze({get storage(){return native.storage;},mutateAgentConversation:native.mutateAgentConversation.bind(native)}):undefined;
     this.directory = new LocalRelayDirectory(options.client, options.store, options.now);
@@ -475,8 +402,7 @@ export class LocalAgentHost {
   }
 
   get available(): boolean {
-    return !this.closed && !this.quiescing
-      && Object.values(this.options.runtimes).some(launchableRuntime);
+    return !this.closed && !this.quiescing && this.executionHost.available;
   }
 
   workSnapshot(): LocalAgentHostWorkSnapshot {
@@ -639,7 +565,7 @@ export class LocalAgentHost {
       const current = await this.options.store.getBinding(snapshot.id);
       if (!current || (current.state !== "connected" && current.state !== "sleeping")
         || current.generation !== snapshot.generation
-        || current.runtimeSessionId !== snapshot.runtimeSessionId
+        || !sameExecutionTarget(current, snapshot) || current.runtimeSessionId !== snapshot.runtimeSessionId
         || current.runtimeOwnerId !== snapshot.runtimeOwnerId || !current.runtimeOwnerId) return;
       const wasSleeping = current.state === "sleeping" || binding.isSleeping === true;
       let durableSleeping = current.state === "sleeping";
@@ -651,7 +577,7 @@ export class LocalAgentHost {
         const lastActiveAt = Date.parse(current.lastActiveAt ?? current.updatedAt);
         if (!Number.isFinite(lastActiveAt) || this.now().getTime() - lastActiveAt < timeoutMs) return;
       }
-      const runtime = this.options.runtimes[current.runtimeAdapter];
+      const runtime = this.executionHost.forBinding(current);
       if (!runtime?.suspend || !runtime.resume || (!runtime.getManagedSession && !runtime.listManagedSessions) || !binding.verifyLease) return;
 
       const reconcileInner = async (): Promise<boolean> => {
@@ -661,7 +587,7 @@ export class LocalAgentHost {
         const latest = await this.options.store.getBinding(current.id);
         if (!latest || latest.state !== current.state || latest.generation !== current.generation
           || latest.runtimeOwnerId !== current.runtimeOwnerId
-          || latest.runtimeSessionId !== current.runtimeSessionId) return false;
+          || !sameExecutionTarget(latest, current) || latest.runtimeSessionId !== current.runtimeSessionId) return false;
         if (!wasSleeping) {
           const currentTimeoutMs = await this.effectiveIdleSleepTimeoutMs(latest.workspaceId);
           if (currentTimeoutMs === undefined) return false;
@@ -735,7 +661,7 @@ export class LocalAgentHost {
               || !await binding.verifyLease!()) return durableSleeping;
             const admitted = await this.options.store.getBinding(current.id);
             if (!admitted || admitted.generation !== current.generation || admitted.state !== "sleeping"
-              || admitted.runtimeSessionId !== latest.runtimeSessionId || admitted.runtimeOwnerId !== latest.runtimeOwnerId
+              || !sameExecutionTarget(admitted, latest) || admitted.runtimeSessionId !== latest.runtimeSessionId || admitted.runtimeOwnerId !== latest.runtimeOwnerId
               || admitted.leaseOwner !== this.leaseOwner || !admitted.leaseExpiresAt
               || admitted.leaseExpiresAt <= this.now().toISOString()) return durableSleeping;
             // This is the only confirmation call site. Retirement, shutdown and
@@ -1068,8 +994,8 @@ export class LocalAgentHost {
           );
         }
         assertModelPolicy(workspaceConfig, agentConfig);
-        const runtime = this.options.runtimes[agentConfig.runtimeAdapter];
-        if (!launchableRuntime(runtime)) {
+        const runtime = this.executionHost.forLaunch(agentConfig.runtimeAdapter);
+        if (!runtime) {
           throw new LocalConfigurationRequestError(
             "Configured agent Runtime is unavailable",
             409,
@@ -1224,7 +1150,7 @@ export class LocalAgentHost {
     return this.exclusive(this.bindingKey(conversationId, agentIdentityId), async () => {
       let session: ManagedRuntimeSession | undefined;
       let sessionOwnerId: string | undefined;
-      let runtime: (AgentRuntimePort & LocalManagedRuntimePort & Required<Pick<LocalManagedRuntimePort, "start">>) | undefined;
+      let runtime: LaunchRuntime | undefined;
       let committed = false;
       let marker: SessionMarkerRecord | undefined;
       let mutationStarted = false;
@@ -1258,8 +1184,9 @@ export class LocalAgentHost {
           || previous.state !== expectedBinding.state)) {
           throw new BulkSnapshotChangedError("Agent binding changed after bulk acceptance");
         }
+        this.assertExecutionHost(previous);
         previousBinding = previous;
-        previousRuntime = this.options.runtimes[previous.runtimeAdapter];
+        previousRuntime = this.executionHost.forBinding(previous);
         previousSessionId = previous.runtimeSessionId;
         await this.assertBindingsIdle([previous], previous.id);
         const authored = await this.authoredLaunchContext(context.conversation, context.agentConfig);
@@ -1747,7 +1674,7 @@ export class LocalAgentHost {
           throw new LocalConfigurationRequestError("Agent diagnostic unavailable", 409, "unavailable");
         }
         const binding = matches[0]!;
-        const runtime = this.options.runtimes[binding.runtimeAdapter];
+        const runtime = this.executionHost.forBinding(binding);
         if (!runtime?.sessionCapabilities || !runtime.openDiagnostic) {
           throw new LocalConfigurationRequestError("Agent diagnostic unavailable", 409, "unavailable");
         }
@@ -1823,7 +1750,7 @@ export class LocalAgentHost {
         workspaceId = context.conversation.workspaceId;
         const matches = context.bindings.filter(binding => binding.agentIdentityId === agentIdentityId);
         const target = matches.length === 1 ? matches[0] : undefined;
-        const runtime = target && this.options.runtimes[target.runtimeAdapter];
+        const runtime = target && this.executionHost.forBinding(target);
         if (!target || target.state === "disabled" || !target.runtimeOwnerId?.trim() || !runtime?.forceStopManaged
           || (restart && !runtime.resume)) {
           throw new LocalConfigurationRequestError("Owner-scoped Runtime recovery is unavailable", 409, "unavailable");
@@ -2004,7 +1931,7 @@ export class LocalAgentHost {
       const current = await this.options.store.getBinding(previous.id);
       if (this.closed || this.quiescing || !current || current.state !== "stopping"
         || current.leaseOwner !== previous.leaseOwner || !current.leaseExpiresAt || current.leaseExpiresAt <= this.now().toISOString()
-        || current.generation !== previous.generation || current.runtimeSessionId !== previous.runtimeSessionId
+        || current.generation !== previous.generation || !sameExecutionTarget(current, previous) || current.runtimeSessionId !== previous.runtimeSessionId
         || current.runtimeOwnerId !== previous.runtimeOwnerId) {
         throw new LocalConfigurationRequestError("Agent binding changed during recovery", 409, "unavailable");
       }
@@ -2100,6 +2027,7 @@ export class LocalAgentHost {
         if (target.state === "stopping" && target.leaseOwner) {
           throw new LocalConfigurationRequestError("Agent recovery is in progress", 409, "unavailable");
         }
+        this.assertExecutionHost(target);
         stopTarget = target;
         if (expectedBinding && (target.id !== expectedBinding.id
           || target.generation !== expectedBinding.generation
@@ -2132,7 +2060,7 @@ export class LocalAgentHost {
         if (this.isAttached(conversationId, agentIdentityId) && relay) {
           await relay.stopBinding(agentIdentityId, actorIdentityId, { leaseAlreadyFenced: true, observation, expectedBinding: { id: target.id, generation: target.generation } });
         }
-        const runtime = this.options.runtimes[target.runtimeAdapter];
+        const runtime = this.executionHost.forBinding(target);
         if (!runtime) {
           throw new LocalConfigurationRequestError("Agent Runtime is unavailable; session was not stopped", 409, "unavailable");
         }
@@ -2260,7 +2188,7 @@ export class LocalAgentHost {
       || (!scope.verifyExecution && (!scope.trigger || operationId !== `conversation:${record.conversationId}:${record.agentIdentityId}:${scope.trigger.id}`))
       || !current || current.state !== "connected" || current.generation !== record.generation
       || current.workspaceId !== record.workspaceId || current.conversationId !== record.conversationId || current.agentIdentityId !== record.agentIdentityId
-      || current.runtimeAdapter !== record.runtimeAdapter || current.runtimeSessionId !== record.runtimeSessionId || current.runtimeOwnerId !== record.runtimeOwnerId
+      || !sameExecutionTarget(current, record) || current.runtimeSessionId !== record.runtimeSessionId || current.runtimeOwnerId !== record.runtimeOwnerId
       || current.leaseOwner !== (scope.leaseOwner ?? this.leaseOwner) || !current.leaseExpiresAt || current.leaseExpiresAt <= this.now().toISOString()
       || this.nativeScopes.get(`${record.id}:${record.generation}`) !== scope) throw new Error("Native tool scope unavailable");
     scope.leaseExpiresAt = current.leaseExpiresAt;
@@ -2326,7 +2254,7 @@ export class LocalAgentHost {
   private async invokeNativeTool(record: ConversationAgentBindingRecord, call: NativeHostCall, signal: AbortSignal) {
     if (call.toolName === TERMINAL_TOOL.name) return this.invokeTerminal(record, call, signal);
     if (call.toolName === "channels_delegate_task") {
-      const runtime = this.options.runtimes[record.runtimeAdapter];
+      const runtime = this.executionHost.forBinding(record);
       if (!runtime || !nativeTaskToolOptions(runtime).hostTools?.length) throw new Error("Native delegation unavailable for this harness");
       return this.invokeNativeTask(record, nativeTaskCall(call), signal);
     }
@@ -2358,7 +2286,7 @@ export class LocalAgentHost {
       // Reuse the product status projector and bounded probe pool, with native actor authorization.
       const client = this.options.client;
       const inspector = new AgentStatusInspection({ bindings: this.options.store,
-        status: new LocalControlService({ conversations: client, bindings: this.options.store, runtimes: this.options.runtimes, lifecycle: this }),
+        status: new LocalControlService({ conversations: client, bindings: this.options.store, executionHost: this.executionHost, lifecycle: this }),
         authorization: { inspect: async (_secret, _input, read, release, options) => {
           await client.readAgentContext(record.workspaceId, record.agentIdentityId, input, { signal: options?.signal });
           const conversation = await client.getConversation(input.conversationId!);
@@ -2459,7 +2387,7 @@ export class LocalAgentHost {
       if (binding && binding.state !== "paused") {
         await this.refreshConversationWorkSnapshot(threadId);
         const work = this.agentWorkSnapshot(threadId,task.agentIdentityId);
-        const runtime = this.options.runtimes[binding.runtimeAdapter];
+        const runtime = this.executionHost.forBinding(binding);
         if (binding.state !== "connected" || !runtime || await runtime.status(binding.runtimeSessionId) !== "idle"
           || (work && (work.activeTurns > 0 || work.queuedTurns > 0 || !work.queuedTurnsExact || work.stopRequested))) throw new LocalConfigurationRequestError("Task agent must be idle or stopped",409,"unavailable");
         if (!binding.runtimeOwnerId || !runtime.suspend) throw new LocalConfigurationRequestError("Stop this task's agent before Close",409,"unavailable");
@@ -2534,13 +2462,14 @@ export class LocalAgentHost {
       const records = await this.options.store.listConversationBindings(child.id);
       if (records.length > 1) throw new Error("Uncertain child bindings");
       binding = records[0];
+      if (binding) this.assertExecutionHost(binding);
       if (task.state === "pending") {
         await guard(); await this.assertConversationAdmission(parentId);
         const [workspaceConfig, agentConfig] = await Promise.all([this.options.store.getWorkspaceConfig(child.workspaceId),
           conversationAgentConfiguration(this.options.store,child.workspaceId,parentId,task.agentIdentityId)]);
         if (!workspaceConfig || !agentConfig || agentConfig.status !== "active" || !agentConfig.runtimeAdapter) throw new Error("Task Runtime unavailable");
         assertModelPolicy(workspaceConfig,agentConfig);
-        runtime = this.options.runtimes[agentConfig.runtimeAdapter];
+        runtime = this.executionHost.forLaunch(agentConfig.runtimeAdapter);
         if (!launchableRuntime(runtime) || !runtime.startManaged || !runtime.startTurn || !runtime.turn || !runtime.forceStopManaged) throw new Error("Task requires managed turn support");
         const launch = await this.resolveWorkingFolderLaunch(workspaceConfig,parentId);
         // Keep published instructions and the same saved public background as normal threads.
@@ -2572,7 +2501,7 @@ export class LocalAgentHost {
         // A lost launch acknowledgement must never allocate a second worker.
         throw new Error("Task launch is uncertain; inspect before retrying");
       }
-      runtime ??= binding && this.options.runtimes[binding.runtimeAdapter];
+      runtime ??= binding && this.executionHost.forBinding(binding);
       if (!binding?.runtimeOwnerId || !runtime?.startTurn || !runtime.turn) throw new Error("Task worker unavailable");
       const owned = binding, worker = runtime;
       const turnId = `focused-task:${child.id}:${task.inputMessageId}`;
@@ -2586,7 +2515,7 @@ export class LocalAgentHost {
         const fresh = await this.options.store.getBinding(owned.id);
         if (this.closed || this.quiescing || signal?.aborted || leaseLost || leaseStopped
           || this.conversationAdmissionFences.has(child.id) || this.conversationAdmissionFences.has(parentId)
-          || !fresh || fresh.generation !== owned.generation || fresh.state !== "connected" || fresh.runtimeSessionId !== owned.runtimeSessionId
+          || !fresh || fresh.generation !== owned.generation || fresh.state !== "connected" || !sameExecutionTarget(fresh, owned) || fresh.runtimeSessionId !== owned.runtimeSessionId
           || fresh.runtimeOwnerId !== owned.runtimeOwnerId || fresh.leaseOwner !== (nativeLease ? focusedLeaseOwner : owned.leaseOwner)
           || (fresh.leaseOwner && (!fresh.leaseExpiresAt || fresh.leaseExpiresAt <= this.now().toISOString()))) {
           if (nativeLease) leaseLost = true;
@@ -2896,7 +2825,7 @@ export class LocalAgentHost {
     }
     if (binding && binding.state !== "paused") {
       if (binding.state === "offline") return { identityId, outcome: "skipped", reason: "offline" };
-      const runtime = this.options.runtimes[binding.runtimeAdapter];
+      const runtime = this.executionHost.forBinding(binding);
       if (!runtime) return { identityId, outcome: "skipped", reason: "offline" };
       try {
         const status = await this.runtimeStatus(runtime, binding.runtimeSessionId);
@@ -2911,7 +2840,7 @@ export class LocalAgentHost {
     }
     const config = await this.options.store.getWorkspaceAgentConfig(workspaceId, identityId);
     if (!config || config.status !== "active" || !config.runtimeAdapter
-      || !launchableRuntime(this.options.runtimes[config.runtimeAdapter])) {
+      || !this.executionHost.forLaunch(config.runtimeAdapter)) {
       return { identityId, outcome: "skipped", reason: "unconfigured" };
     }
     try {
@@ -2944,11 +2873,11 @@ export class LocalAgentHost {
     const config = await conversationAgentConfiguration(this.options.store, workspaceId,
       conversation.thread?.parentConversationId ?? conversationId, identityId);
     if (!config || config.status !== "active" || !config.runtimeAdapter
-      || !launchableRuntime(this.options.runtimes[config.runtimeAdapter])) {
+      || !this.executionHost.forLaunch(config.runtimeAdapter)) {
       return { identityId, outcome: "skipped", reason: "unconfigured" };
     }
     if (binding) {
-      const runtime = this.options.runtimes[binding.runtimeAdapter];
+      const runtime = this.executionHost.forBinding(binding);
       if (!launchableRuntime(runtime)) return { identityId, outcome: "skipped", reason: "unavailable" };
       try {
         if (binding.state !== "disabled" && await this.runtimeStatus(runtime, binding.runtimeSessionId) === "working") {
@@ -3071,8 +3000,8 @@ export class LocalAgentHost {
         "unavailable",
       );
     }
-    const runtime = this.options.runtimes[agentConfig.runtimeAdapter];
-    if (!launchableRuntime(runtime)) {
+    const runtime = this.executionHost.forLaunch(agentConfig.runtimeAdapter);
+    if (!runtime) {
       throw new LocalConfigurationRequestError(
         "Configured agent Runtime is unavailable",
         409,
@@ -3150,7 +3079,14 @@ export class LocalAgentHost {
     if(this.options.executionPolicy!==policy || this.options.client!==policy.client || this.options.store!==policy.bindingStore)throw new Error("Hosted Host composition mismatch");
   }
 
+  private assertExecutionHost(binding: ConversationAgentBindingRecord): void {
+    if (binding.executionEnvironmentId !== this.executionHost.relay.executionEnvironmentId) {
+      throw new LocalConfigurationRequestError("Assigned execution host is unavailable", 409, "unavailable");
+    }
+  }
+
   private async authorizeSharedBinding(binding: ConversationAgentBindingRecord | undefined, actorIdentityId?: string): Promise<void> {
+    if (binding) this.assertExecutionHost(binding);
     const policy = this.options.executionPolicy;
     if (!policy) return;
     if (!binding || policy.client !== this.options.client || policy.bindingStore !== this.options.store) throw new SharedExecutionDeniedError();
@@ -3168,7 +3104,7 @@ export class LocalAgentHost {
     let admission: SharedExecutionAdmission | undefined;
     if (policy) {
       if (policy.client !== this.options.client || policy.bindingStore !== this.options.store
-        || !runtime.startManaged || !agent.runtimeAdapter || this.options.runtimes[agent.runtimeAdapter] !== runtime) throw new SharedExecutionDeniedError();
+        || !runtime.startManaged || !agent.runtimeAdapter || this.executionHost.forLaunch(agent.runtimeAdapter) !== runtime) throw new SharedExecutionDeniedError();
       if (config.systemPrompt !== undefined || JSON.stringify(config.model) !== JSON.stringify(agent.modelProvider && agent.modelId ? { provider: agent.modelProvider, id: agent.modelId } : undefined)
         || config.reasoningLevel !== agent.reasoningLevel || JSON.stringify(config.skillIds) !== JSON.stringify(agent.skillIds)) throw new SharedExecutionDeniedError();
       admission = await this.withTimeout(policy.authorizeLaunch({ conversationId, actorIdentityId, workspace, agent, cwd: config.cwd }), 5_000, "Shared execution authorization timed out");
@@ -3197,7 +3133,7 @@ export class LocalAgentHost {
   }
 
   private async createHandoffBrief(
-    runtime: AgentRuntimePort & LocalManagedRuntimePort & Required<Pick<LocalManagedRuntimePort, "start">>,
+    runtime: LaunchRuntime,
     cwd: string,
     participants: readonly Participant[],
     conversationId: string,
@@ -3281,7 +3217,7 @@ export class LocalAgentHost {
   ): Promise<void> {
     for (const binding of bindings) {
       if (binding.state === "disabled") continue;
-      const runtime = this.options.runtimes[binding.runtimeAdapter];
+      const runtime = this.executionHost.forBinding(binding);
       if (!runtime) {
         if (binding.id === allowUnreachableBindingId) continue;
         throw new LocalConfigurationRequestError(
@@ -3379,7 +3315,7 @@ export class LocalAgentHost {
   private async resumeManagedBinding(binding: ConversationAgentBindingRecord, observation?: DiagnosticObservation, actorIdentityId?: string): Promise<boolean> {
     if (binding.runtimeOwnerId === undefined) return false;
     if (!binding.runtimeOwnerId.trim()) throw new Error("Stored Runtime owner scope is invalid");
-    const runtime = this.options.runtimes[binding.runtimeAdapter];
+    const runtime = this.executionHost.forBinding(binding);
     if (!runtime?.resume || (!runtime.getManagedSession && !runtime.listManagedSessions)) return false;
     const existing = await this.withTimeout(
       getManagedRuntimeSession(runtime, binding.runtimeSessionId, binding.runtimeOwnerId),
@@ -3508,7 +3444,12 @@ export class LocalAgentHost {
       let observedRuntimeStatus: "idle" | "working" | "offline" | "unknown" = "unknown";
       let errorCategory: "runtime_unavailable" | "session_unavailable" | "operation_unsupported" | "operation_failed" = "operation_failed";
       try {
-        const runtime = this.options.runtimes[record.runtimeAdapter];
+        // Existing cleanup history predates host assignment. Never apply it to a
+        // local worker when the binding is known to belong to another host.
+        const binding = await this.options.store.getBinding(record.bindingId);
+        const runtime = this.executionHost.forBinding({
+          runtimeAdapter: record.runtimeAdapter, executionEnvironmentId: binding?.executionEnvironmentId,
+        });
         if (!runtime) {
           errorCategory = "runtime_unavailable";
           throw new Error("Managed Runtime adapter is unavailable");
@@ -3657,7 +3598,7 @@ export class LocalAgentHost {
     conversationId: string,
     bindingId: string,
     resumePaused = false,
-    expectedBinding?: Pick<ConversationAgentBindingRecord, "id" | "generation" | "runtimeSessionId" | "runtimeOwnerId">,
+    expectedBinding?: Pick<ConversationAgentBindingRecord, "id" | "generation" | "runtimeSessionId" | "runtimeOwnerId" | "executionEnvironmentId">,
     actorIdentityId?: string,
     resumeQueued = false,
   ): Promise<AttachmentResult> {
@@ -3680,16 +3621,14 @@ export class LocalAgentHost {
     });
     if (!reserved) return "lease_unavailable";
 
-    const runtimes = Object.fromEntries(
-      Object.entries(this.options.runtimes).filter((entry): entry is [string, AgentRuntimePort] =>
-        executableRuntime(entry[1])),
-    );
     let restored: RestoredConversationBindings | undefined;
     let runner: ConversationRunner | undefined;
     let ownsStartup = false;
     let attached = false;
     try {
-      await this.authorizeSharedBinding(await this.options.store.getBinding(bindingId), actorIdentityId);
+      const target = await this.options.store.getBinding(bindingId);
+      if (!target || target.executionEnvironmentId !== this.executionHost.relay.executionEnvironmentId) return "runtime_unavailable";
+      await this.authorizeSharedBinding(target, actorIdentityId);
       restored = await restoreConversationBindings({
         actorIdentityId,
         authorizeExecution: this.options.executionPolicy ? (record, actor) => this.authorizeSharedBinding(record, actor) : undefined,
@@ -3713,13 +3652,13 @@ export class LocalAgentHost {
           workspaceId: record.workspaceId, conversationId: record.conversationId, targetIdentityId: record.agentIdentityId,
         }),
         now: this.now,
-        runtimes,
+        executionHost: this.executionHost.relay,
       });
       const binding = restored.bindings[0];
       if (!binding) return restored.outcomes.get(bindingId) ?? "failed";
       const recoveryRecord = await this.options.store.getBinding(bindingId);
       if (!recoveryRecord) throw new Error("Agent binding disappeared during attachment");
-      const nativeRuntime = this.options.runtimes[recoveryRecord.runtimeAdapter];
+      const nativeRuntime = this.executionHost.forBinding(recoveryRecord);
       if (recoveryRecord.runtimeOwnerId && nativeRuntime?.configureHostTools) {
         const { activation } = await this.options.store.getSessionInspectionRecords(conversation.workspaceId, conversationId, recoveryRecord.agentIdentityId);
         // Existing v4 workers retain their own catalogue and may continue using those tools.
@@ -3991,6 +3930,7 @@ export class LocalAgentHost {
       let result: AttachmentResult;
       try {
         const queued = category === "queued_message";
+        if (!sameExecutionTarget(current, expected)) return;
         if (queued && (current.runtimeSessionId !== expected.runtimeSessionId || current.runtimeOwnerId !== expected.runtimeOwnerId
           || current.agentIdentityId !== expected.agentIdentityId || current.conversationId !== expected.conversationId)) return;
         // Recheck the sender's current access before resuming, including on restart.

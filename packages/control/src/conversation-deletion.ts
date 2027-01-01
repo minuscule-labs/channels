@@ -1,5 +1,5 @@
 import type { ConversationClient } from "@minu/channels-core";
-import { getManagedRuntimeSession } from "@minu/channels-relay";
+import { getManagedRuntimeSession, localExecutionHost, runtimeForBinding } from "@minu/channels-relay";
 import type { DrizzleLibSqlRelayStorage } from "@minu/channels-relay-storage-drizzle";
 import type { LocalManagedRuntimePort } from "./agent-host.ts";
 
@@ -26,8 +26,9 @@ export async function deleteConversationSessions(
   runtimes: Readonly<Record<string, LocalManagedRuntimePort>>, conversationIds: string[],
 ) {
   const targets = await store.prepareConversationSessionDeletion(conversationIds);
+  const host = localExecutionHost(runtimes);
   for (const target of targets) {
-    const runtime = runtimes[target.runtimeAdapter];
+    const runtime = runtimeForBinding(host, target);
     if (!runtime?.destroy || (!runtime.getManagedSession && !runtime.listManagedSessions)) throw new Error("Managed session deletion is unavailable; retry when its Runtime is connected");
     const session = await getManagedRuntimeSession(runtime, target.sessionId, target.ownerId);
     if (session?.state === "unavailable") throw new Error("Managed session ownership or state cannot be verified");

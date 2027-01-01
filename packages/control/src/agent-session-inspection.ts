@@ -1,7 +1,7 @@
 import type { LocalConversationAgentProfiles } from "./contracts.ts";
 import type { ConversationClient } from "@minu/channels-core/client";
 import type { ConversationAgentBindingRecord, RelayBindingStore, RuntimeSessionHistoryRecord, WorkspaceAgentConfig } from "@minu/channels-relay";
-import { conversationAgentConfiguration } from "@minu/channels-relay";
+import { conversationAgentConfiguration, localExecutionHost, runtimeForBinding } from "@minu/channels-relay";
 import { authorizeDiagnosticAccess } from "./agent-diagnostic-reads.ts";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import { safeSessionEvents } from "./agent-session-events.ts";
@@ -62,7 +62,7 @@ function savedProfile(config: WorkspaceAgentConfig | undefined): LocalAgentSessi
 }
 export function bindingFence(binding: ConversationAgentBindingRecord | undefined) {
   return binding && JSON.stringify([binding.workspaceId, binding.conversationId, binding.agentIdentityId, binding.id, binding.generation,
-    binding.runtimeAdapter, binding.runtimeSessionId, binding.runtimeOwnerId, binding.state]);
+    binding.executionEnvironmentId, binding.runtimeAdapter, binding.runtimeSessionId, binding.runtimeOwnerId, binding.state]);
 }
 
 export function activationFence(row: RuntimeSessionHistoryRecord | undefined) {
@@ -74,7 +74,10 @@ export function activationFence(row: RuntimeSessionHistoryRecord | undefined) {
 /** No Runtime creation/discovery, transcript/manifest access, cursor inference, lifecycle locks or writes. */
 export class LocalAgentSessionInspections {
   private reading = new Set<string>();
-  constructor(private options: { terminalTools?: boolean; client: Directory; store: Store; runtimes: Readonly<Record<string, SessionProfilePort>>; now?: () => Date }) {}
+  private readonly executionHost;
+  constructor(private options: { terminalTools?: boolean; client: Directory; store: Store; runtimes: Readonly<Record<string, SessionProfilePort>>; now?: () => Date }) {
+    this.executionHost = localExecutionHost(options.runtimes);
+  }
   private now() { return (this.options.now?.() ?? new Date()).toISOString(); }
   private async authorize(conversationId: string, identityId: string, actor: string) {
     if (![conversationId, identityId, actor].every(value => /^[a-zA-Z0-9_-]{1,256}$/.test(value))) throw unavailable();
@@ -152,7 +155,7 @@ export class LocalAgentSessionInspections {
             ...(managed && number(activation.conversationSequenceAtActivation) ? { activationSequence: activation.conversationSequenceAtActivation } : {}),
             ...(time(activation.activatedAt) ? { activatedAt: activation.activatedAt } : {}),
           };
-          const runtime = this.options.runtimes[binding.runtimeAdapter];
+          const runtime = runtimeForBinding(this.executionHost, binding);
           if (managed && typeof runtime?.configureHostTools === "function") {
             const version = !conversation.thread && this.options.terminalTools ? TERMINAL_TOOL_VERSION : NATIVE_TASK_TOOL_VERSION;
             result.recorded.nativeTools = activation.nativeTaskToolVersion === version ? "current" : "requires_new_session";
@@ -227,7 +230,7 @@ export class LocalAgentSessionInspections {
           || activation.workspaceId !== binding.workspaceId || activation.conversationId !== conversationId || activation.agentIdentityId !== identityId
           || activation.bindingId !== binding.id || activation.bindingGeneration !== binding.generation || activation.runtimeAdapter !== binding.runtimeAdapter
           || activation.managedSessionId !== binding.runtimeSessionId || activation.runtimeOwnerId !== binding.runtimeOwnerId) return base();
-        const runtime = this.options.runtimes[binding.runtimeAdapter];
+        const runtime = runtimeForBinding(this.executionHost, binding);
         if (!runtime?.inspectSessionEvents) return base();
         let snapshot: LocalAgentSessionEvents["snapshot"];
         try { snapshot = safeSessionEvents(await runtime.inspectSessionEvents(binding.runtimeSessionId, binding.runtimeOwnerId, { signal })); }
