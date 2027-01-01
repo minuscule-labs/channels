@@ -38,7 +38,7 @@ Relative conversation working-folder settings are retained. Missing project subf
 
 ## Recover access, then start fresh agents
 
-Restored access is deliberately reset. Old login passwords, saved recovery codes, cookies/sessions, reset and invitation proofs, and agent bearer credentials cannot authorize the restored service. Account names, IDs, memberships, roles and disabled states remain. There is no automatic login or new owner setup.
+Restored access is deliberately reset. Old login passwords, saved recovery codes, cookies/sessions, reset and invitation proofs, and agent bearer credentials cannot authorize the restored service. Restore also removes pending device proofs, enrolled execution hosts and their assignments. Each device needs fresh pairing and workspace approval. Account names, IDs, memberships, roles and disabled states remain. There is no automatic login or new owner setup.
 
 While Crew remains stopped, issue a reset for the existing active owner account:
 

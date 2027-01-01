@@ -54,7 +54,7 @@ An agent participant is the public identity/configuration used in a workspace/co
 | Connected Runtime host | Personal computer or separate cloud/server host | Authenticated outbound host transport, explicit assignment and host-owner execution grant |
 | External hosted service | External provider's environment | Scoped public API/MCP or a service adapter; supported capabilities are explicit |
 
-Enroll a host using key-bound proof, one-use expiring approval and workspace/agent-scoped credentials. A workspace administrator approves assignments; the host owner approves local execution policy. Revoke credentials/assignments independently of workspace membership. Online reachability is distinct from configured/runnable status.
+[Enroll a host](crew-host-enrollment.md) using key-bound proof, one-use expiring approval and workspace/agent-scoped credentials. A workspace administrator approves assignments; the host owner approves local execution policy. Revoke credentials/assignments independently of workspace membership. Online reachability is distinct from configured/runnable status.
 
 A host or personal template can serve several workspaces only through separately authorized assignments and isolated session/context bindings. Work never changes machines because an identically named repository exists elsewhere. Source roots constrain configuration admission; they are not OS isolation for a full-access process.
 

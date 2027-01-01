@@ -1,3 +1,4 @@
+import { HostEnrollment } from "./host-enrollment.ts";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {isBrowserNavigation} from "@minu/channels-core/browser-urls";
@@ -24,6 +25,7 @@ export interface HostedServerOptions extends Omit<TeamAccessServerOptions, "host
   service: ConversationService;
   sharedExecution?: HostedSharedExecution;
   agentActions?: HostedAgentActions;
+  hostEnrollment?: HostEnrollment;
   heartbeatIntervalMs?: number;
   maxQueuedEvents?: number;
   maxQueuedBytes?: number;
@@ -39,6 +41,9 @@ export async function createHostedServer({ tls, ...options }: HostedServerOption
   }
   if(options.agentActions && (!(options.agentActions instanceof HostedAgentActions) || options.agentActions.auth!==options.auth || options.agentActions.service!==options.service))throw new Error("Hosted lifecycle composition mismatch");
   options.agentActions?.assertComposition(options.auth,options.service);
+  if (options.hostEnrollment && (!(options.hostEnrollment instanceof HostEnrollment) || options.hostEnrollment.auth !== options.auth)) {
+    throw new Error("Hosted enrollment composition mismatch");
+  }
   for (const value of [options.heartbeatIntervalMs, options.maxQueuedEvents, options.maxQueuedBytes]) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new RangeError("Invalid stream bounds");
   }

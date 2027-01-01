@@ -1,3 +1,4 @@
+import { HostEnrollment } from "./host-enrollment.ts";
 import { createServerExecutionHost } from "./execution-host.ts";
 import { assertHostedRestoreComplete } from "./hosted-state.ts";
 import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
@@ -194,12 +195,15 @@ export async function createHostedProductApp(options:HostedProductOptions){
       reconciliation=next.catch(()=>undefined);return next;
     };
     await reconcile();await host.restore();
-    server=await createHostedServer({service,auth,membership:new TeamMembership(auth),sharedExecution:sharing,agentActions:actions,origin:options.origin,
+    const hostEnrollment = new HostEnrollment(auth);
+    server=await createHostedServer({service,auth,hostEnrollment,membership:new TeamMembership(auth),sharedExecution:sharing,agentActions:actions,origin:options.origin,
       webDirectory:options.webDirectory,host:options.host,port:options.port,tls,afterSetup:async()=>{await reconcile();}});
     const setupUrl=!(await privateStore.teamAuth.bootstrap())?.complete?`${options.origin}/team/setup#setup=${(await auth.issueSetupProof()).token}`:undefined;
     emit({category:"hosted",outcome:"ready"});
     return {
       endpoint:server.endpoint,origin:options.origin,setupUrl,
+      // Private connector entry point. No device credential exchange over the browser API.
+      exchangeHostCredential: hostEnrollment.exchange.bind(hostEnrollment),
       /** Trusted server composition refresh after admin config creation; no root/harness browser claims. */
       refreshWorkspaceAgents:reconcile,
       async registerAgent(value:HostedAgentSpec){

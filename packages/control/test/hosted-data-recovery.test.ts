@@ -1,3 +1,4 @@
+import { device } from "./host-device-fixture.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { spawnSync } from "node:child_process";
@@ -92,6 +93,22 @@ test("offline backup and new-directory restore preserve history while revoking a
   assert.equal(saved.status, 200);
   const { recoveryCode } = await saved.json();
   assert.ok(recoveryCode);
+  const laptop = device(), management = async (command: unknown) => {
+    const response = await f.call("/api/crew/execution-hosts", command, f.headers);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const { enrollment } = await management({ action: "begin", label: "Test laptop", publicKey: laptop.publicKey });
+  await management(laptop.complete(enrollment));
+  const { assignment } = await management({ action: "request-assignment", hostId: enrollment.hostId,
+    workspaceId: f.profile.workspaceId, configId: f.profile.slots[0].configId, policyDigest: "b".repeat(64) });
+  await management({ action: "approve-assignment", workspaceId: f.profile.workspaceId, assignmentId: assignment.assignmentId });
+  const { state, ...target } = assignment;
+  assert.equal(state, "pending");
+  const issued = await f.app.exchangeHostCredential(laptop.exchange({
+    ...target, serviceId: enrollment.serviceId, generation: 0, issuedAt: Date.now(),
+  }));
+  await issued.check(issued.scope);
   const inviteResponse = await f.call(`/team/api/workspaces/${f.profile.workspaceId}/invitations`, { requestId: randomUUID(), role: "member" }, f.headers), invite = (await inviteResponse.json()).invitationUrl;
   await f.app.close();
   const oldReset = await recoverHostedAccount(f.data, "owner");
@@ -124,7 +141,7 @@ test("offline backup and new-directory restore preserve history while revoking a
   assert.notDeepEqual(await readFile(join(restored, "hosted-auth.key")), originalKey);
   const reset = await recoverHostedAccount(restored, "owner"), proof = new URLSearchParams(new URL(reset.resetUrl).hash.slice(1)).get("reset");
   sql(restored, "relay.db", db => {
-    for (const table of ["conversation_agent_bindings", "shared_execution_sessions", "pending_message_batches", "local_runtime_owners"]) assert.equal((db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as any).n, 0, table);
+    for (const table of ["execution_host_assignments", "execution_hosts", "conversation_agent_bindings", "shared_execution_sessions", "pending_message_batches", "local_runtime_owners"]) assert.equal((db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as any).n, 0, table);
     const history = db.prepare("SELECT * FROM conversation_agent_session_history").get() as any; assert.equal(history.state, "retired"); assert.equal(history.conversation_sequence_at_retirement, backlog.sequence); assert.equal(history.cleanup_action, "none"); assert.equal(history.cleanup_status, "not_required");
     const credential = JSON.parse((db.prepare("SELECT definition FROM agent_credentials").get() as any).definition); assert.ok(credential.revokedAt); assert.notEqual(credential.secretHash, "old-secret-hash");
     assert.equal((db.prepare("SELECT content FROM authored_documents").get() as any).content, "KEEP_AUTHORED_CONTENT");
@@ -137,7 +154,12 @@ test("offline backup and new-directory restore preserve history while revoking a
     const intent = JSON.parse((db.prepare("SELECT record_json FROM steering_intents").get() as any).record_json); assert.equal(intent.phase, "uncertain"); assert.notEqual(intent.targetToken, "old-live-token"); assert.equal(intent.body, "KEEP_STEERING_AUDIT");
     assert.ok((db.prepare("SELECT last_processed_sequence AS n FROM agent_cursors WHERE participant_id=?").get(f.agent) as any).n >= backlog.sequence);
   });
-  f.calls.length = 0; await f.open({ dataDirectory: restored, workspaceRoot: f.replacement }); assert.equal(f.calls.length, 0, "restored startup performs no native work");
+  f.calls.length = 0;
+  const restoredApp = await f.open({ dataDirectory: restored, workspaceRoot: f.replacement });
+  assert.equal(f.calls.length, 0, "restored startup performs no native work");
+  await assert.rejects(restoredApp.exchangeHostCredential(laptop.exchange({
+    ...issued.scope, generation: issued.generation, credential: issued.credential, issuedAt: Date.now(),
+  })), /unavailable/);
   assert.equal((await f.call(f.path + "/messages", undefined, f.headers)).status, 401, "old cookie revoked");
   assert.equal((await f.call("/team/api/sign-in", { accountName: "owner", password: "original owner password" })).status, 401, "old password revoked");
   assert.equal((await f.call("/team/api/account/recover", { login: "owner", recoveryCode, newPassword: "old recovery attempted password" })).status, 400);

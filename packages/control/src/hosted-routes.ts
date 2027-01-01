@@ -29,6 +29,26 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable", 503, "Request closed.");
         admitted = true;
       };
+      const workspaceHosts = /^\/workspaces\/([a-zA-Z0-9_-]{1,128})\/execution-hosts$/.exec(path);
+      if (options.hostEnrollment && (path === "/execution-hosts" || (workspaceHosts && request.method === "GET"))) {
+        queryFields(url, []);
+        if (request.method === "GET") {
+          const result = await options.hostEnrollment.list(scope, workspaceHosts?.[1]);
+          if (workspaceHosts) {
+            const access = await (await scope.workspace(workspaceHosts[1]!, "read")).check();
+            if (access.role !== "owner" && access.role !== "admin") throw new AccountAccessError("forbidden");
+          } else await scope.check();
+          sendJson(response, result);
+        } else {
+          const result = await options.hostEnrollment.manage(scope, await readObject(request), () => {
+            if (request.aborted || response.destroyed) throw new TeamAccessError("unavailable", 503, "Request closed.");
+            admitted = true;
+          });
+          await scope.check();
+          sendJson(response, result);
+        }
+        return;
+      }
       if(await hostedAppRoute(options,scope,request,response,url,()=>{admitted=true;}))return;
       const actions=/^\/conversations\/([^/]+)\/agent-actions(?:\/([^/]+))?$/.exec(path);
       if(actions){
