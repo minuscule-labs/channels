@@ -1,3 +1,4 @@
+import { HostEnrollment } from "../src/host-enrollment.ts";
 import type { TestContext } from "node:test";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -11,7 +12,7 @@ async function freePort() {
   const server = createServer(); await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port; await new Promise<void>(resolve => server.close(() => resolve())); return port;
 }
-export async function hostedFixture(t: TestContext, options: Partial<Pick<HostedServerOptions, "heartbeatIntervalMs" | "maxQueuedEvents" | "maxQueuedBytes">> = {}) {
+export async function hostedFixture(t: TestContext, options: Partial<Pick<HostedServerOptions, "heartbeatIntervalMs" | "maxQueuedEvents" | "maxQueuedBytes">> = {}, enrollment = false) {
   const port = await freePort(), origin = `http://127.0.0.1:${port}`, f = await teamFixture(t, origin);
   const images = new InMemoryAttachmentContentStore(), service = new ConversationService(f.publicStore, images);
   const owner = await f.bootstrap(), ownerHeaders = requestHeaders(owner.value.session, cookie(owner), origin);
@@ -22,7 +23,7 @@ export async function hostedFixture(t: TestContext, options: Partial<Pick<Hosted
   await f.membership.accept(new Headers(coworkerHeaders), token);
   const ownerId = owner.value.session.principal.identityId, coworkerId = coworker.value.session.principal.identityId;
   const conversation = await service.createConversation({ workspaceId: owner.value.workspace.id, actorIdentityId: ownerId, name: "Shared", participantIds: [ownerId, coworkerId] });
-  const server = await createHostedServer({ ...f, service, origin, port, webDirectory: f.webDirectory, ...options });
+  const server = await createHostedServer({ ...f, service, origin, port, webDirectory: f.webDirectory, hostEnrollment: enrollment ? new HostEnrollment(f.auth) : undefined, ...options });
   t.after(() => server.close());
   const call = (path: string, body?: unknown, headers: Record<string, string> = ownerHeaders) => fetch(origin + path, { method: body === undefined ? "GET" : "POST", headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const api = `/api/crew/conversations/${conversation.id}`;

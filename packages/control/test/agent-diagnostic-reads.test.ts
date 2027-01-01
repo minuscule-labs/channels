@@ -270,7 +270,7 @@ test("events cannot wake transitional/offline sessions or cross ambiguous/legacy
     ...[{ workspaceId: "foreign" }, { conversationId: "foreign" }, { agentIdentityId: "foreign" }, { bindingId: "foreign" }, { bindingGeneration: 4 },
       { runtimeOwnerId: "foreign" }, { managedSessionId: "foreign" }, { runtimeAdapter: "foreign" }, { state: "retired" }, { mapping: "legacy_unmapped" }]
       .map(patch => ({ ...snapshot, activation: { ...snapshot.activation, ...patch } })),
-    ...[{ workspaceId: "foreign" }, { conversationId: "foreign" }, { agentIdentityId: "foreign" }, { runtimeOwnerId: undefined }]
+    ...[{ workspaceId: "foreign" }, { conversationId: "foreign" }, { agentIdentityId: "foreign" }, { runtimeOwnerId: undefined }, { executionEnvironmentId: "foreign" }]
       .map(patch => ({ ...snapshot, bindings: [{ ...f.binding, ...patch }] })),
   ];
   let calls = 0;
@@ -285,14 +285,20 @@ test("events cannot wake transitional/offline sessions or cross ambiguous/legacy
   assert.equal(calls, 0);
 });
 
-test("replacement, binding-state and owner changes fence late recent events", async context => {
-  for (const mode of ["generation", "state", "owner"] as const) {
+test("replacement, binding-state, owner and host changes fence late recent events", async context => {
+  for (const mode of ["generation", "state", "owner", "host"] as const) {
     const f = await fixture(); context.after(() => f.close());
     const entered = gate(), pending = gate();
     f.eventReader(async () => { entered.release(); await pending.promise; return f.events(); });
     const reading = f.get("/session-events"); await entered.promise;
     try {
-      if (mode === "state") {
+      if (mode === "host") {
+        const read = f.store.getSessionInspectionRecords.bind(f.store);
+        f.store.getSessionInspectionRecords = async (...args) => {
+          const snapshot = await read(...args);
+          return { ...snapshot, bindings: snapshot.bindings.map(row => ({ ...row, executionEnvironmentId: "SECRET_HOST" })) };
+        };
+      } else if (mode === "state") {
         const now = new Date().toISOString();
         assert.ok(await f.store.acquireBindingLease(f.binding.id, "event-state", now, new Date(Date.now() + 60000).toISOString()));
         assert.ok(await f.store.updateBindingState(f.binding.id, 3, "event-state", "stopping", undefined, now));

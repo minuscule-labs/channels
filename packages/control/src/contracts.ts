@@ -490,6 +490,10 @@ export interface LocalConversationAgent {
   identityId: string;
   state: LocalConversationAgentState;
   wakePolicy?: LocalWakePolicy;
+  /** Hosted only. Direct requests above this conversation sequence are waiting for an offline agent. */
+  waitingAfterSequence?: number;
+  /** Only public conversation sequences. An absent cursor means the device route has not started. */
+  device?: { cursor?: number; turnSequence?: number };
   activity?: LocalAgentActivity;
   capabilities: {
     start: boolean;

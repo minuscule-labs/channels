@@ -1,53 +1,118 @@
+import { acknowledgeCode, fillAccount } from "../test-team-access/account";
 import {expect,test,type Page} from "@playwright/test";
 import type {TeamSession} from "@minu/channels-control/team-access-contracts";
-import {toPublicBrowserPath} from "@minu/channels-core/browser-urls";
 import {showParticipants} from "../test-browser/participant-menu";
 const fixture=`http://127.0.0.1:${process.env.MINU_TEST_HOSTED_FIXTURE_PORT??59543}`,password="Hosted browser password 123!";
 const headers=(session:TeamSession)=>({"x-minu-team-account":session.principal.accountId,"x-minu-team-service":session.principal.serviceId});
-async function credentials(page:Page,name:string,display?:string){if(display)await page.getByLabel("Display name",{exact:true}).fill(display);await page.getByLabel("Account name",{exact:true}).fill(name);await page.getByLabel("Password",{exact:true}).fill(password);}
-async function openBuilderActions(page:Page){
-  const roster=await showParticipants(page);
+async function conversationRoster(page: Page) {
+  const roster = await showParticipants(page);
   // The restored split can include a second Builder session in the thread.
-  const conversation=roster.getByRole("complementary",{name:"Conversation participants, Shared engineering",exact:true});
-  await conversation.getByRole("button",{name:"Open actions for Builder",exact:true}).click();
-  await page.getByRole("menuitem",{name:"Agent",exact:true}).press("ArrowRight");
-  return roster;
+  const conversation = roster.getByRole("complementary", { name: "Conversation participants, Shared engineering", exact: true });
+  return {
+    conversation,
+    start: conversation.getByRole("button", { name: "Start agent Builder", exact: true }),
+    close: () => roster.getByRole("button", { name: "Close participants", exact: true }).click(),
+  };
 }
 test("real account rich app creates shared work, starts configured agent, streams teammate results and clears scope on logout",async({page,browser,request},info)=>{
   const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
-  const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await credentials(page,"owner","Owner");await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create team",exact:true}).click();
-  await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
+  const setup=await(await request.get(`${fixture}/setup`)).json();await page.goto(setup.setupUrl);await fillAccount(page, "setup", "owner", "Owner", password);await page.getByLabel("Workspace name",{exact:true}).fill("Hosted engineering");await page.getByRole("button",{name:"Create workspace",exact:true}).click(); await acknowledgeCode(page);
+  await expect(page.getByRole("heading", { name: "Welcome to Hosted engineering" })).toBeVisible();
+  await expect(page.getByText("Builder", { exact: true })).toBeVisible();
+  const accountButton = page.getByRole("button", { name: "Account settings for Owner", exact: true });
+  await expect(accountButton).toHaveText("Owner");
+  await page.screenshot({path: info.outputPath("owner-welcome.png")});
+  await page.getByRole("button", { name: "Manage workspace agents" }).click();
+  const settings = page.getByRole("dialog", { name: "Workspace settings" });
+  await expect(settings.getByRole("heading", { name: "Builder", exact: true })).toBeVisible();
+  await page.screenshot({path: info.outputPath("workspace-agents.png")});
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await page.getByRole("button", { name: "Invite teammates" }).click();
+  await expect(settings.getByRole("heading", { name: "Invitation links" })).toBeVisible();
+  await page.screenshot({path: info.outputPath("workspace-team.png")});
   const owner=(await(await page.request.get("/team/api/status")).json()).session as TeamSession;
   const workspace=(await(await page.request.get("/api/crew/workspaces",{headers:headers(owner)})).json()).workspaces[0];
   await page.getByRole("button",{name:"Create invitation link",exact:true}).click();const invite=await page.getByLabel("Invitation link",{exact:true}).inputValue();
   const memberContext=await browser.newContext();try{
-    const teammate=await memberContext.newPage();await teammate.goto(invite);await teammate.getByRole("button",{name:"New here? Create account",exact:true}).click();await credentials(teammate,"member","Teammate");await teammate.getByRole("button",{name:"Create account",exact:true}).click();await teammate.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(teammate.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
+    const teammate=await memberContext.newPage();await teammate.goto(invite);await teammate.getByRole("button",{name:"New here? Create account",exact:true}).click();await fillAccount(teammate, "register", "member", "Teammate", password);await teammate.getByRole("button",{name:"Create account",exact:true}).click(); await acknowledgeCode(teammate);await teammate.getByRole("button",{name:"Accept invitation",exact:true}).click();await expect(teammate.getByRole("heading",{name:"Welcome to Hosted engineering",exact:true})).toBeVisible();
+    await expect(teammate.getByRole("link",{name:"Create first conversation"})).toHaveCount(0);
+    await expect(teammate.getByRole("button", { name: "Account settings for Teammate" })).toHaveText("Teammate");
+    await teammate.screenshot({path: info.outputPath("member-welcome.png")});
     const member=(await(await teammate.request.get("/team/api/status")).json()).session as TeamSession;
-    await page.getByRole("link",{name:"Open Conversations",exact:true}).click();
-    await page.goto(toPublicBrowserPath(`/app/workspaces/${workspace.id}/conversations/new`));
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await page.getByRole("link", { name: "Create first conversation" }).click();
     await expect(page.getByRole("heading",{name:"Create a Conversation",exact:true})).toBeVisible();await page.getByLabel("Conversation name",{exact:true}).fill("Shared engineering");
+    await expect(page.getByText("@member · human", { exact: true })).toBeVisible();
+    await expect(page.getByText(/@u_[0-9a-f]{24}/)).toHaveCount(0);
     await page.getByText("Builder",{exact:true}).locator("xpath=ancestor::label").getByRole("checkbox").check();await page.getByText("Teammate",{exact:true}).locator("xpath=ancestor::label").getByRole("checkbox").check();
     await expect(page.getByLabel("Working folder",{exact:true})).toHaveCount(0);await page.getByRole("button",{name:"Create Conversation",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();await expect(page.getByLabel("Live updates live",{exact:true})).toBeVisible();
     const conversationUrl=page.url();const conversations=(await(await page.request.get(`/api/crew/workspaces/${workspace.id}/conversations`,{headers:headers(owner)})).json()).conversations,conversation=conversations.find((item:{name:string})=>item.name==="Shared engineering");
-    await teammate.getByRole("link",{name:"Open Conversations",exact:true}).click();await teammate.goto(conversationUrl);await expect(teammate.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();
-    // A regular member starts the configured agent through the existing receipt controls.
-    const memberRoster=await openBuilderActions(teammate);
-    await expect(teammate.getByRole("menuitem",{name:"Start agent",exact:true})).toBeVisible();
-    await expect(teammate.getByRole("menuitem",{name:"Fresh session",exact:true})).toHaveCount(0);
-    await teammate.getByRole("menuitem",{name:"Start agent",exact:true}).click();
-    await memberRoster.getByRole("button",{name:"Close participants",exact:true}).click();
+    const refresh = teammate.getByRole("button", { name: "Refresh conversations", exact: true });
+    if (await refresh.isVisible()) await refresh.click();
+    await expect(teammate.getByRole("heading", { name: "Shared engineering", exact: true })).toBeVisible();
+    const ownerComposer = page.getByRole("combobox", { name: "Conversation message", exact: true });
+    const initialRoster = await conversationRoster(page);
+    await expect(initialRoster.start).toBeVisible();
+    await initialRoster.close();
+    await expect(page.getByText(/You can start agents in Participants/)).toBeVisible();
+    await ownerComposer.fill("@");
+    const picker = page.getByRole("listbox", { name: "Mention suggestions" });
+    await expect(picker.getByRole("option", { name: /@owner\b/ })).toBeVisible();
+    await expect(picker.getByRole("option", { name: /@member.*Teammate/ })).toBeVisible();
+    await expect(picker.getByRole("option", { name: /@agent_builder/ })).toBeVisible();
+    await expect(picker.getByRole("option", { name: /@channel/ })).toBeVisible();
+    await expect(picker).not.toContainText(/@u_[0-9a-f]{24}/);
+    await page.screenshot({ path: info.outputPath("hosted-mentions.png") });
+    await ownerComposer.fill("@mem");
+    await picker.getByRole("option", { name: /@member/ }).click();
+    await expect(ownerComposer).toHaveValue("@member ");
+    await expect(page.getByText(/Builder isn’t running/)).toHaveCount(0);
+    await ownerComposer.pressSequentially("please review");
+    await ownerComposer.press("Enter");
+    await expect(teammate.getByRole("article").filter({ hasText: "@member please review" })).toContainText("to @member");
+    await expect(teammate.getByRole("article").filter({ hasText: "@member please review" })).not.toContainText("Queued");
+    // Drafting alone must never start an agent, and an explicit Start must preserve the draft.
+    const composer = teammate.getByRole("combobox", { name: "Conversation message", exact: true });
+    const draft = "@agent_builder implement the shared plan";
+    await composer.fill(draft);
+    const reminder = teammate.getByText(/Builder isn’t running. Choose Start agent/);
+    await expect(reminder).toBeVisible();
+    await expect(teammate.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
+    expect((await (await request.get(`${fixture}/metrics`)).json()).starts).toBe(0);
+    const memberRoster = await conversationRoster(teammate);
+    await expect(memberRoster.start).toBeVisible();
+    await teammate.screenshot({ path: info.outputPath("hosted-agent-start.png") });
+    await memberRoster.start.click();
     await expect.poll(async()=> (await(await request.get(`${fixture}/metrics`)).json()).starts).toBe(1);
+    await expect(memberRoster.start).toHaveCount(0);
+    await memberRoster.close();
+    await expect(reminder).toHaveCount(0);
+    await expect(composer).toHaveValue(draft);
     await teammate.getByLabel("Choose images",{exact:true}).setInputFiles({name:"shared.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")});
     await expect(teammate.getByLabel("Uploading shared.png",{exact:true})).toHaveCount(0);
-    const composer=teammate.getByRole("combobox",{name:"Conversation message",exact:true}).last();await composer.fill("@agent_builder implement the shared plan");await composer.press("Enter");
+    expect((await request.post(`${fixture}/disconnect`)).ok()).toBe(true);
+    const waiting = page.getByRole("article").filter({ hasText: draft });
+    try {
+      await composer.press("Enter");
+      await expect(waiting).toContainText("Waiting for agent", { timeout: 12_000 });
+      await page.reload();
+      await expect(waiting).toContainText("Waiting for agent");
+      expect((await (await request.get(`${fixture}/metrics`)).json()).dispatches).toBe(0);
+    } finally {
+      await request.post(`${fixture}/reconnect`);
+    }
+    await expect(waiting).not.toContainText("Waiting for agent", { timeout: 12_000 });
     await expect(teammate.getByText("Hosted browser result 1",{exact:true})).toBeVisible();await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
+    await expect(teammate.getByRole("article").filter({ hasText: draft })).not.toContainText("Queued");
+    await expect(page.getByRole("article").filter({ hasText: draft })).not.toContainText("Queued");
     await expect(page.getByRole("img",{name:"shared.png",exact:true})).toBeVisible();
     await expect.poll(()=>page.getByRole("img",{name:"shared.png",exact:true}).evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
     await page.reload();await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     await expect.poll(()=>page.getByRole("img",{name:"shared.png",exact:true}).evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
     // Main's thread tabs remain useful in hosted mode without opening native surfaces.
     const messages=(await(await page.request.get(`/api/crew/conversations/${conversation.id}/messages`,{headers:headers(owner)})).json()).messages;
+    expect(messages.find((item: { body: string }) => item.body === "@member please review")?.to).toEqual([member.principal.identityId]);
     const rootMessage=messages.find((item:{participantId:string})=>item.participantId===member.principal.identityId);
     expect((await page.request.post(`/api/crew/conversations/${conversation.id}/threads`,{headers:{origin:new URL(conversationUrl).origin,...headers(owner)},data:{rootMessageId:rootMessage.id}})).status()).toBe(201);
     await page.reload();await page.getByRole("button",{name:/^Threads,/}).click();
@@ -60,17 +125,31 @@ test("real account rich app creates shared work, starts configured agent, stream
     await expect(workPane.getByText("This operation is unavailable in the hosted workspace",{exact:true})).toHaveCount(0);
     await page.screenshot({path:info.outputPath("crew-rich-hosted-conversation.png")});
     const stale=await memberContext.newPage();await stale.goto(conversationUrl);await expect(stale.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
-    await teammate.getByRole("link",{name:/Team & sign out/}).last().click();await teammate.getByRole("button",{name:"Sign out",exact:true}).click();
+    await teammate.getByRole("button",{name:/Account settings/}).last().click();await teammate.getByRole("button",{name:"Sign out",exact:true}).click();
     await expect(stale.getByRole("heading",{name:"Sign in",exact:true})).toBeVisible();await expect(stale.getByText("Hosted browser result 1",{exact:true})).toHaveCount(0);
     const denied=await teammate.request.get(`/api/crew/conversations/${conversation.id}`,{headers:headers(member)});expect(denied.status()).toBe(401);
-    await teammate.goto(conversationUrl);await expect(teammate.getByRole("heading",{name:"Sign in",exact:true})).toBeVisible();await expect(teammate.getByText("Hosted browser result 1",{exact:true})).toHaveCount(0);
-    await page.goto("/team");await page.getByRole("button",{name:"Account settings",exact:true}).click();
+    await teammate.goto(conversationUrl.split(/[?#]/)[0] + "#message-" + rootMessage.sequence);await expect(teammate.getByRole("heading",{name:"Sign in",exact:true})).toBeVisible();await expect(teammate.getByText("Hosted browser result 1",{exact:true})).toHaveCount(0);
+    await teammate.getByLabel("Email or username", { exact: true }).fill("member");
+    await teammate.getByLabel("Password", { exact: true }).fill(password);
+    await teammate.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(teammate.getByRole("heading", { name: "Shared engineering", exact: true })).toBeVisible();
+    await expect.poll(() => new URL(teammate.url()).hash).toBe("#message-" + rootMessage.sequence);
+    await page.getByRole("button",{name:/Account settings/}).last().click();
+    await expect(page.getByRole("dialog", { name: "Account settings" })).toBeVisible();
     await page.getByLabel("Display name",{exact:true}).fill("Updated owner");await page.getByRole("button",{name:"Save display name",exact:true}).click();
     await expect(page.getByText("Display name saved.",{exact:true})).toBeVisible();
     await page.getByRole("button",{name:"Sign out other sessions",exact:true}).click();
     await expect(page.getByText("Other sessions signed out. This session stays signed in.",{exact:true})).toBeVisible();
+    await page.getByRole("button", { name: "Members & invitations" }).click();
     await expect(page.getByText("Updated owner (you)",{exact:true})).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Account settings" }).click();
+    await expect(page.getByLabel("Display name", { exact: true })).toHaveValue("Updated owner");
+    await page.screenshot({path:info.outputPath("account-settings.png")});
     await page.getByRole("region",{name:"Account settings",exact:true}).screenshot({path:info.outputPath("crew-account-settings.png")});
+    await page.getByRole("button", { name: "Close settings" }).click();
+    const renamedAccount = page.getByRole("button", { name: "Account settings for Updated owner", exact: true });
+    await expect(renamedAccount).toHaveText("Updated owner");
+    await renamedAccount.screenshot({ path: info.outputPath("sidebar-display-name.png") });
     const recovery=await request.post(`${fixture}/recover-owner`);expect(recovery.status()).toBe(200);const reset=await recovery.json();
     // Issuance alone leaves the existing session valid across the real service restart.
     expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
@@ -84,29 +163,38 @@ test("real account rich app creates shared work, starts configured agent, stream
     await page.screenshot({path:info.outputPath("crew-account-reset-complete.png")});
     await page.getByRole("button",{name:"Go to sign in",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Sign in",exact:true})).toBeVisible();
-    await page.getByLabel("Account name",{exact:true}).fill("owner");await page.getByLabel("Password",{exact:true}).fill("replacement browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();
+    await page.getByLabel("Email or username",{exact:true}).fill("owner");await page.getByLabel("Password",{exact:true}).fill("replacement browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();
     expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
-    await page.goto(conversationUrl);await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
+    await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     // A stopped-writer backup restored to a new directory keeps rich history, but revokes old access.
     const restored=await request.post(`${fixture}/restore-owner`);expect(restored.status()).toBe(200);const restoredAccess=await restored.json();expect(restoredAccess.noNativeRestore).toBe(true);
     expect((await(await page.request.get("/team/api/status")).json()).session).toBeNull();
     await page.goto(restoredAccess.resetUrl);await expect(page.getByRole("heading",{name:"Reset your password",exact:true})).toBeVisible();expect(new URL(page.url()).hash).toBe("");
     await page.getByLabel("New password",{exact:true}).fill("restored browser owner password");await page.getByRole("button",{name:"Reset password",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Password reset",exact:true})).toBeVisible();await page.getByRole("button",{name:"Go to sign in",exact:true}).click();
-    await page.getByLabel("Account name",{exact:true}).fill("owner");await page.getByLabel("Password",{exact:true}).fill("restored browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"Your team",exact:true})).toBeVisible();expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
-    await page.goto(conversationUrl);await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
+    await page.getByLabel("Email or username",{exact:true}).fill("owner@example.com");await page.getByLabel("Password",{exact:true}).fill("restored browser owner password");await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();expect((await(await page.request.get("/team/api/status")).json()).session.principal).toEqual(owner.principal);
+    await expect(page.getByText("Hosted browser result 1",{exact:true})).toBeVisible();
     await expect.poll(()=>page.getByRole("img",{name:"shared.png",exact:true}).evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
     const restoredCatalogPath=`/api/crew/workspaces/${workspace.id}/workspace-agents`,restoredCatalog=(await(await page.request.get(restoredCatalogPath,{headers:headers(owner)})).json()).agents;
     expect(restoredCatalog[0].state).toBe("disabled");expect((await(await request.get(`${fixture}/metrics`)).json()).starts).toBe(1);
+    const disabledRoster = await conversationRoster(page);
+    await expect(disabledRoster.conversation.getByRole("button", { name: "Open actions for Builder", exact: true })).toContainText("Not started");
+    await expect(disabledRoster.start).toHaveCount(0);
+    await disabledRoster.close();
     await page.screenshot({path:info.outputPath("crew-restored-conversation.png")});
     // Explicit availability plus the normal UI Start creates a fresh session; historical work stays historical.
     expect((await page.request.post(`${restoredCatalogPath}/${restoredCatalog[0].configId}/availability`,{headers:{origin:new URL(conversationUrl).origin,...headers(owner)},data:{expectedRevision:restoredCatalog[0].revision,enabled:true}})).status()).toBe(200);
     await page.reload();await expect(page.getByRole("heading",{name:"Shared engineering",exact:true})).toBeVisible();
-    const ownerRoster=await openBuilderActions(page);
-    await page.getByRole("menuitem",{name:"Start agent",exact:true}).click();
-    await ownerRoster.getByRole("button",{name:"Close participants",exact:true}).click();
+    const ownerRoster = await conversationRoster(page);
+    await expect(ownerRoster.start).toBeVisible();
+    await ownerRoster.conversation.getByRole("button", { name: "Open actions for Builder", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Agent", exact: true }).press("ArrowRight");
+    await expect(page.getByRole("menuitem", { name: "Start agent", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Fresh session", exact: true })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Start agent", exact: true }).click();
+    await ownerRoster.close();
     await expect.poll(async()=> (await(await request.get(`${fixture}/metrics`)).json()).starts).toBe(2);
     expect((await(await request.get(`${fixture}/metrics`)).json()).dispatches).toBe(1);
     const freshComposer=page.getByRole("combobox",{name:"Conversation message",exact:true}).last();await freshComposer.fill("@agent_builder continue with fresh restored work");await freshComposer.press("Enter");

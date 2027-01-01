@@ -1,4 +1,4 @@
-/** Browser-safe access-only DTOs. Never expose provider users, internal email, cookies or session IDs. */
+/** Browser-safe access-only DTOs. Responses never expose provider users, email, cookies or session IDs. */
 export type TeamRole = "owner" | "admin" | "member";
 export interface TeamAccount { accountName: string; displayName: string }
 export interface TeamPrincipal { kind: "account"; serviceId: string; accountId: string; identityId: string }
@@ -11,10 +11,18 @@ export interface TeamInvitation { id: string; role: "admin" | "member"; expiresA
 export interface TeamInvitationPreview { workspace: { id: string; name: string }; role: "admin" | "member"; expiresAt: string; status: "available" | "joining" | "accepted" }
 export interface TeamStatus { setupRequired: boolean; session: TeamSession | null }
 export interface TeamCredentials { accountName: string; password: string }
-export interface TeamSetupInput extends TeamCredentials { proof: string; displayName: string; workspaceName: string }
-export interface TeamRegisterInput extends TeamCredentials { token: string; displayName: string }
+export type TeamSignInInput = TeamCredentials | { email: string; password: string };
+/** Older setup clients omit email and continue to use username sign-in. */
+export interface TeamAccountInput extends TeamCredentials { email?: string; displayName: string; requestRecoveryCode?: boolean }
+export interface TeamSetupPreview { valid: true }
+export interface TeamSetupInput extends TeamAccountInput { proof: string; workspaceName: string }
+export interface TeamRegisterInput extends TeamAccountInput { token: string }
 export interface TeamSignInResult { session: TeamSession }
-export interface TeamSetupResult extends TeamSignInResult { workspace: TeamWorkspace }
+/** Only a new registration can return a code. Session and sign-in responses never contain one. */
+export interface TeamRegistrationResult extends TeamSignInResult { recoveryCode?: string }
+export interface TeamRecoveryInput { login: string; recoveryCode: string; newPassword: string }
+export interface TeamRecoveryResult { recoveryCode: string }
+export interface TeamSetupResult extends TeamRegistrationResult { workspace: TeamWorkspace }
 export interface TeamWorkspaceList { workspaces: TeamWorkspace[] }
 export interface TeamMemberList { members: TeamMember[]; role: TeamRole }
 export interface TeamInvitationList { invitations: TeamInvitation[] }
@@ -28,6 +36,7 @@ export interface TeamAccessErrorBody { error: string; code: "unauthorized" | "fo
 export const TEAM_ACCESS_PATHS = {
   status: "/team/api/status",
   setup: "/team/api/setup",
+  setupPreview: "/team/api/setup/preview",
   register: "/team/api/register",
   signIn: "/team/api/sign-in",
   signOut: "/team/api/sign-out",
@@ -35,6 +44,8 @@ export const TEAM_ACCESS_PATHS = {
   accountProfile: "/team/api/account/profile",
   accountPassword: "/team/api/account/password",
   accountSignOutOthers: "/team/api/account/sign-out-others",
+  accountRecoveryCode: "/team/api/account/recovery-code",
+  accountRecover: "/team/api/account/recover",
   accountReset: "/team/api/account/reset",
   invitationPreview: "/team/api/invitations/preview",
   invitationAccept: "/team/api/invitations/accept",

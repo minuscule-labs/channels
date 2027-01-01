@@ -7,6 +7,30 @@ import { ownerInput, teamFixture } from "./team-access-fixture.ts";
 
 async function port() { const server = createServer(); await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); const port = (server.address() as AddressInfo).port; await new Promise<void>(resolve => server.close(() => resolve())); return port; }
 
+test("setup preview remains valid until the owner link is replaced or used", async t => {
+  const p = await port(), origin = `http://127.0.0.1:${p}`, f = await teamFixture(t, origin);
+  const server = await createTeamAccessServer({ auth: f.auth, membership: f.membership, origin, webDirectory: f.webDirectory, port: p });
+  t.after(() => server.close());
+  const preview = (proof: string, source = origin) => fetch(origin + "/team/api/setup/preview", {
+    method: "POST", headers: { origin: source, "content-type": "application/json" }, body: JSON.stringify({ proof }),
+  });
+  const link = await f.auth.issueSetupProof();
+  const before = await f.privateStore.teamAuth.bootstrap();
+  assert.equal((await preview(link.token, "https://other.example")).status, 403);
+  f.advance(24 * 60 * 60_000);
+  const response = await preview(link.token);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.has("set-cookie"), false);
+  assert.deepEqual(await response.json(), { valid: true });
+  assert.deepEqual(await f.privateStore.teamAuth.bootstrap(), before);
+  const current = await f.auth.issueSetupProof();
+  assert.equal((await preview(link.token)).status, 403);
+  assert.equal((await preview(current.token)).status, 200);
+  await f.auth.setup({ ...ownerInput, proof: current.token });
+  assert.equal((await preview(current.token)).status, 403);
+});
+
 test("closed access server enforces real sessions, expected account scopes and exact request boundaries", async t => {
   const p = await port(), origin = `http://127.0.0.1:${p}`, f = await teamFixture(t, origin);
   const server = await createTeamAccessServer({ auth: f.auth, membership: f.membership, origin, webDirectory: f.webDirectory, port: p });
@@ -19,7 +43,7 @@ test("closed access server enforces real sessions, expected account scopes and e
   assert.equal((await call("/team/api/workspaces", undefined, { authorization: "Bearer internal-service-token" })).status, 401);
   const proof = await f.auth.issueSetupProof();
   assert.equal((await call("/team/api/setup", { ...ownerInput, proof: proof.token }, { origin: "https://evil.example" })).status, 403);
-  const setup = await call("/team/api/setup", { ...ownerInput, proof: proof.token }); assert.equal(setup.status, 200);
+  const setup = await call("/team/api/setup", { ...ownerInput, email: "owner@example.com", proof: proof.token }); assert.equal(setup.status, 200);
   const owner = await setup.json() as { session: { principal: { accountId: string; serviceId: string } }; workspace: { id: string } };
   const ownerCookie = setup.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ");
   const scoped = { cookie: ownerCookie, "x-minu-team-account": owner.session.principal.accountId, "x-minu-team-service": owner.session.principal.serviceId };
@@ -33,11 +57,34 @@ test("closed access server enforces real sessions, expected account scopes and e
   assert.equal((await call("/team/api/account/reset", { token: "x".repeat(43), newPassword: "replacement password", accountName: "owner" })).status, 400);
   assert.equal((await call("/team/api/account/issue-reset", { accountName: "owner" }, scoped)).status, 404);
   assert.equal((await call("/team/reset")).status, 200);
+  const generation = { currentPassword: ownerInput.password };
+  assert.equal((await call("/team/api/account/recovery-code", generation)).status, 401);
+  assert.equal((await call("/team/api/account/recovery-code", generation, { ...scoped, origin: "https://evil.example" })).status, 403);
+  const code = await call("/team/api/account/recovery-code", generation, scoped);
+  assert.equal(code.status, 200);
+  assert.equal(code.headers.get("cache-control"), "no-store");
+  const attempt = { login: "owner", ...await code.json(), newPassword: "a changed password" };
+  assert.equal((await call("/team/api/account/recover", attempt, { origin: "https://evil.example" })).status, 403);
+  assert.equal((await call("/team/api/account/recover", { ...attempt, accountId: "other" })).status, 400);
   const created = await call(`/team/api/workspaces/${owner.workspace.id}/invitations`, { requestId: "browser-intent-123", role: "member" }, scoped);
   assert.equal(created.status, 200); const invite = await created.json() as { invitationUrl: string };
   const token = new URLSearchParams(new URL(invite.invitationUrl).hash.slice(1)).get("invite")!;
-  const register = await call("/team/api/register", { token, accountName: "coworker", password: "coworker secure password123", displayName: "Coworker" }); assert.equal(register.status, 200);
-  const coworker = await register.json() as { session: { principal: { accountId: string; serviceId: string; identityId: string } } };
+  const registration = { token, requestRecoveryCode: true, accountName: "coworker", password: "coworker secure password123", displayName: "Coworker", email: "coworker@example.com" };
+  const duplicate = await call("/team/api/register", { ...registration, email: "OWNER@example.com" });
+  assert.equal(duplicate.status, 409);
+  assert.equal(await f.privateStore.teamAuth.userByName("coworker"), undefined);
+  const register = await call("/team/api/register", registration); assert.equal(register.status, 200);
+  const coworker = await register.json() as { recoveryCode: string; session: { principal: { accountId: string; serviceId: string; identityId: string } } };
+  assert.equal((await call("/team/api/register", { ...registration, email: "other@example.com" })).status, 409);
+  assert.ok(coworker.recoveryCode);
+  const retried = await call("/team/api/register", registration);
+  assert.equal(retried.status, 200);
+  assert.equal((await retried.json()).recoveryCode, undefined);
+  const login = { email: registration.email, password: registration.password };
+  assert.equal((await call("/team/api/sign-in", { ...login, accountName: "coworker" })).status, 400);
+  const signedIn = await call("/team/api/sign-in", login);
+  assert.equal(signedIn.status, 200);
+  assert.deepEqual((await signedIn.json()).session.principal, coworker.session.principal);
   const coworkerCookie = register.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ");
   const bScope = { cookie: coworkerCookie, "x-minu-team-account": coworker.session.principal.accountId, "x-minu-team-service": coworker.session.principal.serviceId };
   // Delayed A-rendered request after the browser cookie switches to B is denied before returning B's data.
@@ -49,6 +96,7 @@ test("closed access server enforces real sessions, expected account scopes and e
   assert.equal((await call("/team/api/invitations/resume-preview", { token }, bScope)).status, 409);
   assert.equal((await call("/team/api/invitations/accept", { token }, bScope)).status, 200);
   const roster = await (await call(`/team/api/workspaces/${owner.workspace.id}/members`, undefined, scoped)).json();
+  assert.doesNotMatch(JSON.stringify([owner, coworker, roster]), /@example\.com/);
   const target = roster.members.find((member: { identityId: string }) => member.identityId === coworker.session.principal.identityId);
   const rolePath = `/team/api/workspaces/${owner.workspace.id}/members/${target.identityId}/role`, roleBody = { expectedRole: target.role, expectedUpdatedAt: target.updatedAt, role: "admin" };
   assert.equal((await call(rolePath, { ...roleBody, actorIdentityId: "foreign" }, scoped)).status, 400);

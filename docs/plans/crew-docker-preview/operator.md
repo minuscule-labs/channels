@@ -24,17 +24,15 @@ For a different host port, set `CREW_PORT` consistently for every Compose operat
 
 ## Agents and project files
 
-The default slot is `builder=codex`. Authenticate the actual installed harness explicitly inside the running container:
+New installations start with no agents. Create one during owner setup or later under **Workspace settings → Workspace agents**. Sign in to the chosen harness inside the running container and select **Refresh list** in Crew. For example, use one of these commands.
 
 ```bash
 docker compose exec crew codex login --device-auth
-# For Pi slots instead, choose this before initial start:
-CREW_AGENTS='["builder=pi"]' docker compose up -d
-# Then use Pi's interactive provider login:
+# Or use Pi’s interactive provider login
 docker compose exec crew pi
 ```
 
-Keep the chosen `CREW_AGENTS` value for later Compose operations. Login material belongs in the private persisted harness HOME; never copy your host `.codex`, `.pi`, `.aws` or provider keys into build inputs or pass keys as Docker build arguments. An interactive provider flow requiring a browser or subscription remains your explicit action. A local controlled model in the disposable smoke is an installation test, not an external provider login.
+To preconfigure agents, optionally set `CREW_AGENTS='["builder=pi"]'` for Compose operations. Leaving it unset preserves existing agents. Login material belongs in the private persisted harness HOME; never copy your host `.codex`, `.pi`, `.aws` or provider keys into build inputs or pass keys as Docker build arguments. An interactive provider flow requiring a browser or subscription remains your explicit action. A local controlled model in the disposable smoke is an installation test, not an external provider login.
 
 The fixed non-root service account is UID/GID10001. Code and tools are image-owned; HOME is `/var/lib/crew/home`, project files are under `/var/lib/crew/projects/workspace`, and Crew state is `/var/lib/crew/state`. To add project files, clone into the existing empty default workspace path as the container account: `docker compose exec crew git clone <your-project-url> /var/lib/crew/projects/workspace`. Keep that root stable after first initialization; the retained hosted profile pins it. An alternate `CREW_PROJECT` must already exist and be selected before first initialization of an explicitly new state, not switched casually on retained state. Source changes made by agents persist in the volume; they are not included in Crew data backup bundles.
 

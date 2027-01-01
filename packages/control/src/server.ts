@@ -1,4 +1,4 @@
-import { validateSessionMarkerQuery, type SessionMarkerQuery } from "@minu/channels-relay";
+import { localExecutionHost, runtimeForBinding, type ExecutionTarget, validateSessionMarkerQuery, type SessionMarkerQuery } from "@minu/channels-relay";
 import type { LocalConversationSessionMarkers } from "./contracts.ts";
 import { handleSurfaceHttp, type WorkSurfaceHost } from "./browser-http.ts";
 import { createSurfaceSockets } from "./terminal-websocket.ts";
@@ -133,9 +133,8 @@ export interface LocalControlConversationDirectory {
   ): Promise<EffectiveConversationLifecycle>;
 }
 
-export interface LocalControlBindingRecord {
+export interface LocalControlBindingRecord extends ExecutionTarget {
   agentIdentityId: string;
-  runtimeAdapter: string;
   runtimeSessionId: string;
   runtimeOwnerId?: string;
   state: "connected" | "sleeping" | "waking" | "offline" | "replacing" | "stopping" | "paused" | "disabled";
@@ -328,14 +327,20 @@ export interface LocalControlConfigurationPort {
   ): Promise<LocalWorkspaceConfigurationSummary>;
 }
 
-export interface LocalControlServiceOptions {
+interface StatusExecutionHost {
+  forBinding(target: ExecutionTarget): LocalControlRuntimePort | undefined;
+}
+
+export type LocalControlServiceOptions = (
+  | { executionHost: StatusExecutionHost; runtimes?: never }
+  | { runtimes: Readonly<Record<string, LocalControlRuntimePort>>; executionHost?: never }
+) & {
   conversations: LocalControlConversationDirectory;
   /** In-process Conversation service gate, held from head verification through lifecycle commit. */
   withConversationMessageAdmission?<T>(conversationId: string, operation: () => Promise<T>): Promise<T>;
   /** Fence local terminal creation while an authorized deletion is in progress. */
   fenceConversationDeletion?(conversationIds: string[]): () => void;
   bindings: LocalControlBindingDirectory;
-  runtimes: Readonly<Record<string, LocalControlRuntimePort>>;
   configuration?: LocalControlConfigurationPort;
   /** Default-disabled until the explicit publication boundary is independently approved. No UI setting. */
   authoredSkillPublicationEnabled?: boolean;
@@ -390,6 +395,7 @@ function presentLiveCapabilities(
 }
 
 export class LocalControlService {
+  private readonly executionHost: StatusExecutionHost;
   private readonly statusTimeoutMs: number;
   private readonly lifecycleTransitions = new Map<string, Promise<EffectiveConversationLifecycle>>();
   private readonly agentActions = new LocalAgentActions();
@@ -403,6 +409,11 @@ export class LocalControlService {
   private readonly conversationSends = new Map<string, Promise<unknown>>();
 
   constructor(private readonly options: LocalControlServiceOptions) {
+    if (options.executionHost) this.executionHost = options.executionHost;
+    else {
+      const installed = localExecutionHost(options.runtimes);
+      this.executionHost = { forBinding: target => runtimeForBinding(installed, target) };
+    }
     this.statusTimeoutMs = options.statusTimeoutMs ?? 2_000;
     if (!Number.isSafeInteger(this.statusTimeoutMs) || this.statusTimeoutMs < 1) {
       throw new RangeError("statusTimeoutMs must be a positive integer");
@@ -1305,7 +1316,7 @@ export class LocalControlService {
     const target = matches.length === 1 ? matches[0] : undefined;
     if (membershipStatus !== "disabled" && agent.state !== "starting" && target?.state !== "disabled"
       && target?.runtimeOwnerId && this.options.lifecycle?.available && this.options.lifecycle.recoverConversationAgent
-      && this.options.runtimes[target.runtimeAdapter]?.forceStopManaged) {
+      && this.executionHost.forBinding(target)?.forceStopManaged) {
       return { ...agent, capabilities: { ...agent.capabilities, recover: true } };
     }
     return agent;
@@ -1340,6 +1351,9 @@ export class LocalControlService {
       return { ...base, state: "uncertain", capabilities: disabledCapabilities };
     }
     const binding = matches[0]!;
+    if (binding.executionEnvironmentId !== undefined && !this.executionHost.forBinding(binding)) {
+      return { ...base, state: "offline", capabilities: disabledCapabilities };
+    }
     const details = { wakePolicy: binding.wakePolicy, lastVerifiedAt: binding.lastVerifiedAt };
     if (binding.state === "stopping") {
       return {
@@ -1423,7 +1437,7 @@ export class LocalControlService {
         },
       };
     }
-    const runtime = this.options.runtimes[binding.runtimeAdapter];
+    const runtime = this.executionHost.forBinding(binding);
     if (!runtime) {
       return {
         ...base,

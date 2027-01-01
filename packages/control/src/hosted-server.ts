@@ -1,8 +1,12 @@
+import { HostDelivery } from "./host-delivery.ts";
+import { attachHostSockets } from "./host-socket.ts";
+import { HostEnrollment } from "./host-enrollment.ts";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {isBrowserNavigation} from "@minu/channels-core/browser-urls";
 import { HostedAgentActions } from "./hosted-agent-actions.ts";
 import { HostedSharedExecution } from "./hosted-shared-execution.ts";
+import type { CreateServerAgentInput, ServerHarnessStatus } from "./shared-execution-contracts.ts";
 import { createServer, type RequestListener } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -23,7 +27,14 @@ export interface HostedServerOptions extends Omit<TeamAccessServerOptions, "host
   tls?: { cert: Buffer; key: Buffer };
   service: ConversationService;
   sharedExecution?: HostedSharedExecution;
+  agentSetup?: {
+    available(workspaceId: string): boolean;
+    harnesses(): Promise<ServerHarnessStatus[]>;
+    create(workspaceId: string, input: CreateServerAgentInput, admit: () => Promise<void>): Promise<void>;
+  };
   agentActions?: HostedAgentActions;
+  hostEnrollment?: HostEnrollment;
+  hostDelivery?: HostDelivery;
   heartbeatIntervalMs?: number;
   maxQueuedEvents?: number;
   maxQueuedBytes?: number;
@@ -39,6 +50,13 @@ export async function createHostedServer({ tls, ...options }: HostedServerOption
   }
   if(options.agentActions && (!(options.agentActions instanceof HostedAgentActions) || options.agentActions.auth!==options.auth || options.agentActions.service!==options.service))throw new Error("Hosted lifecycle composition mismatch");
   options.agentActions?.assertComposition(options.auth,options.service);
+  if (options.hostEnrollment && (!(options.hostEnrollment instanceof HostEnrollment) || options.hostEnrollment.auth !== options.auth)) {
+    throw new Error("Hosted enrollment composition mismatch");
+  }
+  if (options.hostDelivery && (!(options.hostDelivery instanceof HostDelivery)
+    || options.hostDelivery.enrollment !== options.hostEnrollment || options.hostDelivery.service !== options.service)) {
+    throw new Error("Hosted delivery composition mismatch");
+  }
   for (const value of [options.heartbeatIntervalMs, options.maxQueuedEvents, options.maxQueuedBytes]) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new RangeError("Invalid stream bounds");
   }
@@ -64,6 +82,7 @@ export async function createHostedServer({ tls, ...options }: HostedServerOption
   };
   if (tls && new URL(options.origin).protocol !== "https:") throw new Error("Native TLS requires an HTTPS origin");
   const server = tls ? createHttpsServer(tls, handle) : createServer(handle);
+  const closeSockets = options.hostDelivery && attachHostSockets(server, options.origin, options.hostDelivery);
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject); server.listen(options.port ?? 0, bind, () => { server.off("error", reject); resolve(); });
@@ -74,7 +93,8 @@ export async function createHostedServer({ tls, ...options }: HostedServerOption
     close(): Promise<void> {
       if (shutdown) return shutdown;
       closing = true; for (const stream of streams) stream.close();
-      shutdown = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      shutdown = Promise.all([closeSockets?.(),
+        new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))]).then(() => {});
       server.closeAllConnections(); return shutdown;
     },
   };

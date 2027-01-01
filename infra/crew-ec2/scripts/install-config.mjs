@@ -12,7 +12,7 @@ export function validateInstallConfig(value) {
   if (url.protocol !== "https:" || url.origin !== value.origin || url.port !== expectedPort || url.username || url.password || url.hostname.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname)) throw new Error("Use a lowercase HTTPS DNS origin without path or credentials. Only native HTTPS uses port 8443.");
   for (const field of ["crewCommit", "runtimeCommit"]) if (!/^[a-f0-9]{40}$/.test(value[field])) throw new Error(`Use an exact ${field}`);
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(value.project) || value.project.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Use a relative persistent project path without traversal");
-  if (!Array.isArray(value.agents) || value.agents.length < 1 || value.agents.length > 12) throw new Error("Configure 1–12 server agent slots");
+  if (!Array.isArray(value.agents) || value.agents.length > 12) throw new Error("Configure up to 12 server agent slots");
   const seen = new Set();
   for (const agent of value.agents) {
     const match = typeof agent === "string" && /^([A-Za-z0-9_-]{1,48})=(codex|claude-code|pi)$/.exec(agent);

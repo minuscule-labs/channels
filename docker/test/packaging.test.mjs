@@ -55,6 +55,8 @@ test("configuration and operator restore targets stay bounded; consumed setup ne
   const { root, uid, gid } = dataFixture();
   try {
     const config = containerConfig({}, root); validateSelectedState(config, uid, gid);
+    assert.deepEqual(config.agents, []);
+    assert.deepEqual(containerConfig({ CREW_AGENTS: '["builder=pi"]' }, root).agents, ["builder=pi"]);
     for (const env of [{ CREW_ORIGIN: "http://foreign.example" }, { CREW_ORIGIN: "http://localhost:0" }, { CREW_PROJECT: "../home" }, { CREW_STATE: "../state" }, { CREW_AGENTS: '["same=codex","same=pi"]' }]) assert.throws(() => containerConfig(env, root));
     const restore = operatorArguments(["restore", "--name", "snapshot", "--target", "recovered"], config, root);
     assert.ok(restore.cli.includes(join(root, "state-restored-recovered"))); assert.equal(restore.restoredState, "state-restored-recovered");

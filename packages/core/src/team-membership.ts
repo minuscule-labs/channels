@@ -2,14 +2,10 @@ import { isReservedMentionHandle } from "./mentions.ts";
 import type { Identity, Workspace, WorkspaceMember } from "./types.ts";
 
 /** Private admitted request. The receipt commits in the same transaction as membership. */
-export interface TeamJoinRequest {
-  id: string;
-  member: WorkspaceMember;
-  /** Only operator bootstrap may create a new workspace and its owner. */
-  bootstrapWorkspace?: Workspace;
-  issuerIdentityId?: string;
-  expiresAt: string;
-}
+export type TeamJoinRequest = { id: string; member: WorkspaceMember } & (
+  | { bootstrapWorkspace: Workspace; issuerIdentityId?: never; expiresAt?: never }
+  | { bootstrapWorkspace?: never; issuerIdentityId: string; expiresAt: string }
+);
 export interface TeamJoinResult { state: "joined" | "already-joined" | "removed"; member?: WorkspaceMember }
 export interface TeamJoinStorage { commitTeamJoin(request: TeamJoinRequest): Promise<TeamJoinResult> }
 export class TeamJoinError extends Error {
@@ -20,7 +16,11 @@ export function validateTeamJoin(request: TeamJoinRequest, snapshot: {
   identity?: Identity; workspace?: Workspace; issuer?: Identity; issuerMember?: WorkspaceMember; member?: WorkspaceMember;
 }): void {
   const { member, bootstrapWorkspace } = request;
-  if (!Number.isFinite(Date.parse(request.expiresAt)) || Date.parse(request.expiresAt) <= Date.now()) throw new TeamJoinError("expired");
+  // Only the operator's first-owner setup may proceed without an invitation deadline.
+  if (!request.bootstrapWorkspace) {
+    const deadline = Date.parse(request.expiresAt);
+    if (!Number.isFinite(deadline) || deadline <= Date.now()) throw new TeamJoinError("expired");
+  }
   if (!snapshot.identity || snapshot.identity.id !== member.identityId || snapshot.identity.type !== "human" || snapshot.identity.status !== "active"
     || member.status !== "active" || isReservedMentionHandle(member.mentionHandle) || !/^[a-z][a-z0-9_]{2,62}$/.test(member.mentionHandle)) throw new TeamJoinError("forbidden");
   if (bootstrapWorkspace) {

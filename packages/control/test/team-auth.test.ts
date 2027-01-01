@@ -10,11 +10,20 @@ const code = (value: string) => (error: unknown) => error instanceof TeamAccessE
 test("operator setup is proof-gated; real username/password sessions hide internal credentials", async t => {
   const f = await teamFixture(t);
   await assert.rejects(f.auth.setup({ ...ownerInput, proof: "wrong" }), code("forbidden"));
-  const expired = await f.auth.issueSetupProof(); f.advance(10 * 60_000 + 1);
-  await assert.rejects(f.auth.setup({ ...ownerInput, proof: expired.token }), code("forbidden"));
-  f.advance(-(10 * 60_000 + 1));
-  const owner = await f.bootstrap(), user = await f.privateStore.teamAuth.userByName("owner");
-  assert.ok(user); const [credential] = await f.privateStore.teamAuth.credentials(user.id);
+  const legacy = await f.auth.issueSetupProof();
+  await f.privateStore.teamAuth.updateBootstrap({ proofExpiresAt: new Date(0).toISOString() });
+  await assert.rejects(f.auth.setup({ ...ownerInput, proof: legacy.token }), code("forbidden"));
+  const replaced = await f.auth.issueSetupProof(), current = await f.auth.issueSetupProof();
+  await assert.rejects(f.auth.setup({ ...ownerInput, proof: replaced.token }), code("forbidden"));
+  assert.equal((await f.privateStore.teamAuth.bootstrap())?.proofExpiresAt, null);
+  f.advance(365 * 24 * 60 * 60_000);
+  const owner = await f.auth.setup({ ...ownerInput, proof: current.token });
+  await assert.rejects(f.auth.setup({ ...ownerInput, proof: current.token }), code("forbidden"));
+  f.advance(-365 * 24 * 60 * 60_000);
+  const user = await f.privateStore.teamAuth.userByName("owner");
+  assert.ok(user);
+  await assert.rejects(f.auth.signIn({ email: user.email, password: ownerInput.password }), code("invalid-input"));
+  const [credential] = await f.privateStore.teamAuth.credentials(user.id);
   assert.ok(credential.password); assert.notEqual(credential.password, ownerInput.password);
   assert.equal(await verifyPassword({ hash: credential.password!, password: ownerInput.password }), true);
   assert.ok(owner.setCookies.some(value => /HttpOnly/i.test(value) && /SameSite=Strict/i.test(value)));
@@ -26,6 +35,26 @@ test("operator setup is proof-gated; real username/password sessions hide intern
   await assert.rejects(f.auth.signIn({ accountName: "owner", password: "incorrect password" }), code("unauthorized"));
   await assert.rejects(f.auth.register({ token: "X".repeat(43), accountName: "outsider", password: "outsider password123", displayName: "Outsider" }));
   assert.equal(await f.privateStore.teamAuth.userByName("outsider"), undefined);
+});
+
+test("email and username sign-in resolve the same private account without claiming email ownership", async t => {
+  const f = await teamFixture(t), proof = (await f.auth.issueSetupProof()).token;
+  const { password } = ownerInput;
+  for (const email of ["", "not an email", "owner@minucrew.invalid"]) {
+    await assert.rejects(f.auth.setup({ ...ownerInput, proof, email }), code("invalid-input"));
+  }
+  const owner = await f.auth.setup({ ...ownerInput, proof, email: "  Owner+Crew@Example.com " });
+  const user = await f.privateStore.teamAuth.userByName("owner");
+  assert.equal(user?.email, "owner+crew@example.com");
+  assert.equal(user?.emailVerified, false);
+  const reopened = await f.open();
+  for (const login of [{ email: "OWNER+CREW@example.com", password }, { accountName: "Owner", password }]) {
+    const signedIn = await reopened.auth.signIn(login);
+    assert.deepEqual(signedIn.value.session.principal, owner.value.session.principal);
+    assert.ok(!JSON.stringify(signedIn.value).includes(user.email));
+  }
+  await assert.rejects(f.auth.signIn({ email: user.email, password: "different password" }), code("unauthorized"));
+  await assert.rejects(f.auth.signIn({ email: "unknown@example.com", password }), code("unauthorized"));
 });
 
 test("sessions survive restart; logout and account disable revoke current authority without signup fallback", async t => {
@@ -51,6 +80,7 @@ test("interrupted owner bootstrap resumes only the same owner with a fresh opera
   failure.mock.restore();
   const loseAck = t.mock.method(f.publicStore, "commitTeamJoin", async (request: TeamJoinRequest) => { await original(request); throw new Error("lost membership acknowledgement"); });
   const fresh = await f.auth.issueSetupProof();
+  await assert.rejects(f.auth.setup({ ...ownerInput, email: "other@example.com", proof: fresh.token }), code("conflict"));
   await assert.rejects(f.auth.setup({ ...ownerInput, proof: fresh.token }), /lost membership acknowledgement/);
   loseAck.mock.restore();
   const resumed = await f.auth.setup({ ...ownerInput, proof: (await f.auth.issueSetupProof()).token });

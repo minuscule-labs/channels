@@ -1,4 +1,5 @@
-import type { ConversationService } from "@minu/channels-core";
+import type { HostDelivery } from "./host-delivery.ts";
+import { resolveMessageTargets, type CreateMessageInput, type ConversationMessage, type ConversationService } from "@minu/channels-core";
 import { agentActionInput, LocalAgentActions } from "./agent-actions.ts";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import { LocalAgentHost } from "./agent-host.ts";
@@ -6,7 +7,6 @@ import { HostedSharedExecution } from "./hosted-shared-execution.ts";
 import { TeamAccessError, type TeamAuth } from "./team-auth.ts";
 import type { HostedRequestAuthorization } from "./hosted-authorization.ts";
 import {LocalControlService} from "./server.ts";
-import type {LocalManagedRuntimePort} from "./agent-host.ts";
 import {LOCAL_CONTROL_PROTOCOL_VERSION} from "./contracts.ts";
 import type { LocalAgentActionReceipt } from "./contracts.ts";
 
@@ -15,13 +15,26 @@ export class HostedAgentActions {
   private readonly actions=new LocalAgentActions();
   readonly auth:TeamAuth;
   private readonly status:LocalControlService;
-  constructor(readonly service:ConversationService,private readonly sharing:HostedSharedExecution,private readonly host:LocalAgentHost,runtimes:Readonly<Record<string,LocalManagedRuntimePort>>){
-    this.status=new LocalControlService({conversations:sharing.policy.client,bindings:sharing.policy.bindingStore,runtimes,lifecycle:host});
+  constructor(readonly service:ConversationService,private readonly sharing:HostedSharedExecution,private readonly host:LocalAgentHost,private readonly delivery?:HostDelivery){
+    this.status=new LocalControlService({conversations:sharing.policy.client,bindings:sharing.policy.bindingStore,executionHost:host.executionHost,lifecycle:host});
     this.auth=sharing.auth;this.assertComposition(this.auth,service);Object.freeze(this);
   }
   assertComposition(auth:TeamAuth,service:ConversationService):void {
     if(auth!==this.auth || service!==this.service)throw new Error("Hosted action composition mismatch");
+    if (this.delivery && (this.delivery.enrollment.auth !== auth || this.delivery.service !== service)) throw new Error("Hosted device composition mismatch");
     this.sharing.assertComposition(auth,service.storage);this.host.assertExecutionComposition(this.sharing.policy);
+  }
+  async validateDeviceMessage(conversationId: string, input: CreateMessageInput) {
+    if (!this.delivery || (!input.attachmentIds?.length && typeof input.body === "string" && Buffer.byteLength(input.body) <= 64 * 1024)) return;
+    const conversation = await this.service.getConversationMetadata(conversationId);
+    const targets = resolveMessageTargets(conversation, { ...input, body: typeof input.body === "string" ? input.body : "" });
+    const configs = await this.sharing.policy.bindingStore.listWorkspaceAgentConfigs(conversation.workspaceId);
+    if (configs.some(config => targets.includes(config.agentIdentityId) && this.delivery!.connectedOnly(config.id))) {
+      throw new TeamAccessError("invalid-input", 400, "Connected agents accept text up to 64 KB without attachments.");
+    }
+  }
+  messageSaved(message: ConversationMessage): Promise<void> {
+    return this.host.observeSavedMessage(message);
   }
   private view(receipt:LocalAgentActionReceipt):LocalAgentActionReceipt {
     return {...receipt,...(receipt.error?{error:receipt.state==="unconfirmed"?"Participant action outcome is unconfirmed":"Participant action was not completed"}:{})};
@@ -37,13 +50,30 @@ export class HostedAgentActions {
     const [snapshot,catalog,conversation]=await Promise.all([this.status.listConversationAgents(conversationId),this.sharing.policy.catalog(guard.workspaceId,actor),this.service.getConversationMetadata(conversationId)]);
     const participant=conversation.participants.some(item=>item.id===actor && item.type==="human" && item.status!=="disabled");
     const configs=await this.sharing.policy.bindingStore.listWorkspaceAgentConfigs(guard.workspaceId);
-    const agents=snapshot.agents.map(item=>{
+    const agents=await Promise.all(snapshot.agents.map(async item=>{
       const config=configs.find(config=>config.agentIdentityId===item.identityId),entry=catalog.find(entry=>entry.configId===config?.id);
+      if (config && this.delivery?.connectedOnly(config.id)) {
+        const remote = await this.delivery.status(guard.workspaceId, config.id, conversationId);
+        return { workspaceId: guard.workspaceId, conversationId, identityId: item.identityId,
+          state: remote.state, waitingAfterSequence: remote.waitingAfterSequence,
+          device: { cursor: remote.cursor, turnSequence: remote.turnSequence },
+          capabilities: { start: participant && !!entry?.available && entry.enabled && !!remote.assignmentId,
+            stop: false, replace: false, reconnect: false, steer: false, interrupt: false } };
+      }
+      // A message can be sealed before Runtime admission. Use the same progress
+      // boundary as recovery, without reading transcripts on each status poll.
+      const waitingAfterSequence = item.state === "offline" && item.wakePolicy !== "muted"
+        && entry?.enabled && entry.available && !this.host.isAttached(conversationId, item.identityId)
+        ? Math.max(...await Promise.all([
+            this.sharing.policy.bindingStore.getCursor(conversationId, item.identityId),
+            this.service.storage.getCursor(conversationId, item.identityId),
+          ])) : undefined;
       return {workspaceId:guard.workspaceId,conversationId,identityId:item.identityId,state:item.state,
+        ...(waitingAfterSequence !== undefined ? {waitingAfterSequence} : {}),
         ...(item.activity?{activity:item.activity}:{}),...(item.lastVerifiedAt?{lastVerifiedAt:item.lastVerifiedAt}:{}),
         capabilities:{start:participant && Boolean(entry?.enabled && entry.available) && item.capabilities.start,
           stop:participant && Boolean(entry) && item.capabilities.stop,replace:false,reconnect:false,steer:false,interrupt:false}};
-    });
+    }));
     await guard.check();return {protocolVersion:LOCAL_CONTROL_PROTOCOL_VERSION,conversationId,agents};
   }
   async submit(scope:HostedRequestAuthorization,conversationId:string,value:unknown,admit:()=>void){
@@ -60,12 +90,18 @@ export class HostedAgentActions {
     const config=await this.sharing.policy.bindingStore.getWorkspaceAgentConfig(guard.workspaceId,input.identityId!);
     const entry=(await this.sharing.policy.catalog(guard.workspaceId,actor)).find(item=>item.configId===config?.id);
     if(!entry || (input.action==="start" && (!entry.enabled || !entry.available)))throw new TeamAccessError("forbidden",403,"Workspace agent is unavailable.");
+    const remote = config && this.delivery?.connectedOnly(config.id) ? this.delivery : undefined;
+    const target = remote && config ? await remote.status(guard.workspaceId, config.id, conversationId) : undefined;
+    if (remote && (input.action !== "start" || !target?.assignmentId)) {
+      throw new TeamAccessError("conflict", 409, "An approved, unstarted connected assignment is required.");
+    }
     // Seal one fixed intent while its real account/session is still current. The
     // accepted operation thereafter uses the actor's current Host membership checks,
     // not a cookie retained on background bindings or wake operations.
     await guard.check();admit();
     try { this.actions.start(conversationId,actor,input,async()=>{
-      if(input.action==="start")await this.host.startConversationAgent(conversationId,input.identityId!,actor);
+      if (remote) await remote.start(guard.workspaceId, config!.id, conversationId, actor, target!.assignmentId!);
+      else if(input.action==="start")await this.host.startConversationAgent(conversationId,input.identityId!,actor);
       else await this.host.stopConversationAgent(conversationId,input.identityId!,actor);
       return undefined;
     }); } catch(error){if(error instanceof LocalConfigurationRequestError)throw new TeamAccessError("conflict",409,"Participant action conflicts with current acceptance. Refresh its receipt.");throw error;}

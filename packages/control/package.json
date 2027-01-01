@@ -40,6 +40,10 @@
       "types": "./dist/src/shared-execution-contracts.d.ts",
       "default": "./dist/src/shared-execution-contracts.js"
     },
+    "./host-enrollment-contracts": {
+      "types": "./dist/src/host-enrollment-contracts.d.ts",
+      "default": "./dist/src/host-enrollment-contracts.js"
+    },
     "./team-access-contracts": {
       "types": "./dist/src/team-access-contracts.d.ts",
       "default": "./dist/src/team-access-contracts.js"

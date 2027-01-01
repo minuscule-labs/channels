@@ -1,3 +1,4 @@
+import { useWorkspaceMentionHandle } from "../lib/hosted-mentions";
 import { useSessionMarkers } from "../lib/use-session-markers";
 import {hostedPage} from "../lib/hosted-scope";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
@@ -180,7 +181,14 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
     suspended: Boolean(lifecycle.data && lifecycle.data.state !== "active"),
     parentId: metadata.data?.thread?.parentConversationId,
   });
-  const participants = metadata.data?.participants ?? [];
+  const mentionHandle = useWorkspaceMentionHandle(workspaceId, workspaceMembers.data);
+  const participants = useMemo(() => {
+    const roster = metadata.data?.participants ?? [];
+    if (!hostedPage()) return roster;
+    return roster.map(person => person.type === "human"
+      ? { ...person, handle: mentionHandle(person.id, person.type, person.handle) }
+      : person);
+  }, [metadata.data?.participants, mentionHandle]);
   const currentMembership = workspaceMembers.data?.find(
     ({ identityId }) => identityId === currentSession.data?.identityId,
   );
@@ -344,7 +352,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
       if (!identity) continue;
       byId.set(identity.id, {
         id: identity.id,
-        handle: member.mentionHandle,
+        handle: mentionHandle(identity.id, identity.type, member.mentionHandle),
         type: identity.type,
         displayName: identity.displayName,
         role: member.roleLabel,
@@ -353,7 +361,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
       });
     }
     return [...byId.values()];
-  }, [identities.data, participants, workspaceMembers.data]);
+  }, [identities.data, participants, workspaceMembers.data, mentionHandle]);
   const localAgentMap = useMemo(
     () => localAgents.data ? new Map(localAgents.data.agents.map((agent) => [agent.identityId, agent])) : undefined,
     [localAgents.data],

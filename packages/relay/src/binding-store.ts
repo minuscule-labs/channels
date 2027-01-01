@@ -1,3 +1,4 @@
+import { localExecutionHost, runtimeForBinding, sameExecutionTarget, type ExecutionHostPort, type ExecutionTarget } from "./execution-host.ts";
 import { MemorySessionMarkers, type SessionMarkerActivation, type SessionMarkerStore } from "./session-markers.ts";
 import type { PendingMessageBatch } from "./message-batches.ts";
 import { createResourceId, type ConversationClient } from "@minu/channels-core";
@@ -90,14 +91,12 @@ export interface WorkspaceAgentConfig {
 
 export type ConversationAgentBindingState = "connected" | "sleeping" | "waking" | "offline" | "replacing" | "stopping" | "paused" | "disabled";
 
-export interface ConversationAgentBindingRecord {
+export interface ConversationAgentBindingRecord extends ExecutionTarget {
   id: string;
   workspaceAgentConfigId: string;
   workspaceId: string;
   conversationId: string;
   agentIdentityId: string;
-  executionEnvironmentId?: string;
-  runtimeAdapter: string;
   /** Runtime-managed stable id when runtimeOwnerId is present; otherwise a legacy adapter id. */
   runtimeSessionId: string;
   /** Stable opaque owner scope for Runtime-managed sessions. */
@@ -1491,13 +1490,16 @@ export type RestoreBindingOutcome =
   | "session_transcript_invalid"
   | "session_resume_failed";
 
-export interface RestoreConversationBindingsOptions {
+export type RestoreConversationBindingsOptions = (
+  | { executionHost: ExecutionHostPort; runtimes?: never }
+  | { runtimes: Readonly<Record<string, AgentRuntimePort>>; executionHost?: never }
+) & {
   /** Explicit initiating actor for this restore only; future wakes use current triggers. */
   actorIdentityId?: string;
   /** Hosted admission before native reconnect/resume and final turn dispatch. */
   authorizeExecution?(binding: ConversationAgentBindingRecord, actorIdentityId?: string): Promise<void>;
   /** Recovery must not attach a replacement generation that appeared after its stop fence. */
-  expectedBinding?: Pick<ConversationAgentBindingRecord, "id" | "generation" | "runtimeSessionId" | "runtimeOwnerId">;
+  expectedBinding?: Pick<ConversationAgentBindingRecord, "id" | "generation" | "runtimeSessionId" | "runtimeOwnerId" | "executionEnvironmentId">;
   client: ConversationClient;
   store: RelayBindingStore;
   conversationId: string;
@@ -1510,7 +1512,6 @@ export interface RestoreConversationBindingsOptions {
   /** Defer connected state until the caller has completed Relay attachment. */
   markConnected?: boolean;
   leaseOwner: string;
-  runtimes: Readonly<Record<string, AgentRuntimePort>>;
   leaseDurationMs?: number;
   statusTimeoutMs?: number;
   resumeTimeoutMs?: number;
@@ -1641,6 +1642,7 @@ export class RestoredConversationBindings {
 export async function restoreConversationBindings(
   options: RestoreConversationBindingsOptions,
 ): Promise<RestoredConversationBindings> {
+  const host = options.executionHost ?? localExecutionHost(options.runtimes);
   const leaseDurationMs = options.leaseDurationMs ?? 30_000;
   if (!Number.isSafeInteger(leaseDurationMs) || leaseDurationMs < 1) {
     throw new RangeError("leaseDurationMs must be a positive integer");
@@ -1671,6 +1673,7 @@ export async function restoreConversationBindings(
   const hasCurrentLease = async (record: ConversationAgentBindingRecord, state = record.state) => {
     const current = await options.store.getBinding(record.id);
     return !!current && current.generation === record.generation && current.state === state
+      && sameExecutionTarget(current, record)
       && current.runtimeOwnerId === record.runtimeOwnerId && current.runtimeSessionId === record.runtimeSessionId
       && current.leaseOwner === options.leaseOwner && !!current.leaseExpiresAt && current.leaseExpiresAt > now().toISOString();
   };
@@ -1700,8 +1703,14 @@ export async function restoreConversationBindings(
   try {
     for (const candidate of candidates) {
     if (options.bindingIds && !options.bindingIds.includes(candidate.id)) continue;
+    // A different host may be running the same adapter. Never claim its lease.
+    if (candidate.executionEnvironmentId !== host.executionEnvironmentId) {
+      outcomes.set(candidate.id, "runtime_unavailable");
+      continue;
+    }
     const expected = options.expectedBinding;
     if (expected && (candidate.id !== expected.id || candidate.generation !== expected.generation
+      || candidate.executionEnvironmentId !== expected.executionEnvironmentId
       || candidate.runtimeSessionId !== expected.runtimeSessionId || candidate.runtimeOwnerId !== expected.runtimeOwnerId)) {
       outcomes.set(candidate.id, "invalid_binding");
       continue;
@@ -1726,6 +1735,7 @@ export async function restoreConversationBindings(
       continue;
     }
     if (leased.generation !== candidate.generation || leased.state !== candidate.state
+      || !sameExecutionTarget(leased, candidate)
       || (leased.state === "paused" && !options.resumePaused)) {
       await options.store.releaseBindingLease(leased.id, leased.generation, options.leaseOwner);
       outcomes.set(candidate.id, "lease_unavailable");
@@ -1786,7 +1796,7 @@ export async function restoreConversationBindings(
         activation.conversationSequenceAtActivation!,
       );
     }
-    const runtime = options.runtimes[leased.runtimeAdapter];
+    const runtime = runtimeForBinding(host, leased);
     if (!runtime) {
       outcomes.set(leased.id, "runtime_unavailable");
       await release();
@@ -2081,6 +2091,7 @@ export async function restoreConversationBindings(
       ensureAwake: connected.runtimeOwnerId ? async actorIdentityId => {
         const latest = await options.store.getBinding(connected.id);
         if (!latest || latest.generation !== connected.generation
+          || !sameExecutionTarget(latest, connected)
           || latest.runtimeSessionId !== connected.runtimeSessionId
           || latest.runtimeOwnerId !== connected.runtimeOwnerId) {
           throw new Error("Managed binding changed before wake");

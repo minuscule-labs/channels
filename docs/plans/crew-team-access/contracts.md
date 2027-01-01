@@ -14,6 +14,8 @@ The backend contract is `packages/control/src/team-access-contracts.ts`, exporte
 
 Base paths: status, setup, register, sign-in, sign-out, workspaces under `/team/api/`; invitation preview/accept use `/team/api/invitations/{preview,accept}`. Workspace member/invitation operations use encoded opaque workspace/record IDs and current owner/admin authorization; writers coordinate their exact dynamic path handlers before browser acceptance.
 
+`POST /team/api/setup/preview` checks the current setup proof without consuming it and returns `{ "valid": true }` on success. First-owner links have no time limit. Starting an unconfigured service replaces its previous link. Completing setup disables further setup. Invitation and password reset links retain their own expiration times.
+
 UI entry paths: `/team`, `/team/setup#setup=<proof>`, `/team/invite#invite=<token>`. TeamSession includes safe principal, accountName/displayName and expiresAt. TeamInvitationCreated alone returns the newly generated fragment invitationUrl once. No provider/session credential or internal email is returned. Admin/member invitation roles are server bounded (no owner invitation). Current membership policy, including admin versus owner capabilities, controls management actions.
 
 ## Denial-only account scope

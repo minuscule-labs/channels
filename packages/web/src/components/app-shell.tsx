@@ -1,9 +1,11 @@
+import { landingConversation, landingWorkspace } from "../lib/hosted-navigation";
+import { HostedSettingsContext, HostedWelcome, type HostedSection } from "./hosted-workspace";
 import {hostedPage} from "../lib/hosted-scope";
 import type { ConversationMessage, ConversationMetadata, EffectiveConversationLifecycle, Workspace } from "@minu/channels-core/types";
 import { useMutation, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { conversations, localControl } from "../lib/api";
 import { queryKeys } from "../lib/query-keys";
 import { cacheConversationMetadata, writeFolderCollapsed } from "../lib/conversation-folders";
@@ -29,7 +31,14 @@ import type { WorkspaceTabs } from "../lib/workspace-tabs";
 import { conversationDestination, layoutHome } from "../lib/conversation-layouts";
 import { optionalLocalStorage, readKnownConversations, rememberWorkspaceConversations, writeKnownConversations } from "../lib/browser-storage";
 
+const HostedSettingsDialog = lazy(() => import("./hosted-settings-dialog"));
+
 export function AppShell() {
+  const hosted = hostedPage();
+  const [accountDisplayName, setAccountDisplayName] = useState(hosted?.session.account.displayName);
+  const [destination, setDestination] = useState(hosted?.destination);
+  const [settings, setSettings] = useState<HostedSection>();
+  const [missingLink, setMissingLink] = useState(false);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const href = useRouterState({ select: (state) => state.location.href });
   const searchBar = useRef<SearchLauncher>(null);
@@ -44,7 +53,15 @@ export function AppShell() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [navigationOpen, setNavigationOpen] = useState(false);
-  useEffect(() => { setNavigationOpen(false); }, [pathname]);
+  useEffect(() => {
+    setNavigationOpen(false);
+    setSettings(undefined);
+    if (pathname !== "/") setDestination(undefined);
+  }, [pathname]);
+  const openSettings = useCallback((section: HostedSection) => {
+    setNavigationOpen(false);
+    setSettings(section);
+  }, []);
   const importedReadCursors = useRef(new Set<string>());
   const [sound, setSound] = useState<NotificationSound>("off");
   const soundedMessages = useRef(new Set<string>());
@@ -60,8 +77,7 @@ export function AppShell() {
   const routeWorkspaceId = routeParams.workspaceId;
   const settingsWorkspaceId = /^\/app\/workspaces\/[^/]+\/(?:settings|agents)(?:\/|$)/.test(pathname) ? routeWorkspaceId : undefined;
   const selectedWorkspaceId = routeWorkspaceId
-    ?? (workspaces.data ?? []).find((workspace) => workspace.id === optionalLocalStorage.getItem("minu-channels:last-workspace"))?.id
-    ?? workspaces.data?.[0]?.id;
+    ?? landingWorkspace(workspaces.data ?? [], optionalLocalStorage.getItem("minu-channels:last-workspace"), destination);
   const selectedWorkspace = (workspaces.data ?? []).find((workspace) => workspace.id === selectedWorkspaceId);
   useEffect(() => {
     if (pathname === "/app/activity" && selectedWorkspace) {
@@ -149,11 +165,9 @@ export function AppShell() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.localConversationAgents(conversationId) });
     },
   });
-  const canAdministerLifecycle = selectedWorkspaceMembers.data?.some((member) =>
-    member.identityId === currentSession.data?.identityId
-    && member.status === "active"
-    && (member.accessRole === "owner" || member.accessRole === "admin"),
-  ) ?? false;
+  const currentMember = selectedWorkspaceMembers.data?.find(member =>
+    member.identityId === currentSession.data?.identityId && member.status === "active");
+  const canAdministerLifecycle = currentMember?.accessRole === "owner" || currentMember?.accessRole === "admin";
   const canAdministerFolders = canAdministerLifecycle && selectedWorkspace?.status === "active";
   const runLifecycleChange = (
     conversationId: string,
@@ -267,15 +281,22 @@ export function AppShell() {
         await navigate({ to: "/app/workspaces/$workspaceId/activity", params: { workspaceId }, search: { view: activityView } });
         return;
       }
-      const conversationList = await conversations.listWorkspaceConversations(workspaceId);
+      const loadConversations = () => conversations.listWorkspaceConversations(workspaceId);
+      const conversationList = hosted
+        ? await queryClient.fetchQuery({ queryKey: queryKeys.workspaceConversations(workspaceId), queryFn: loadConversations, staleTime: 0, retry: false })
+        : await loadConversations();
       if (generation !== workspaceSelectionGeneration.current) return;
       const rememberedConversationId = optionalLocalStorage.getItem(`minu-channels:last-conversation:${workspaceId}`);
-      const conversation = conversationList.find(({ id }) => id === rememberedConversationId) ?? conversationList[0];
+      const target = landingConversation(workspaceId, conversationList, rememberedConversationId);
+      if (hosted) {
+        setMissingLink(false);
+        if (!target) setDestination({ workspaceId });
+      }
       // Optional persistence: a blocked write must not surface as a Workspace load failure.
       optionalLocalStorage.setItem("minu-channels:last-workspace", workspaceId);
-      await navigate(conversation
-        ? conversationDestination(workspaceId, currentSession.data?.identityId, conversation.id, layouts)
-        : returnToWorkspace ? { to: "/" } : { to: "/app/workspaces/$workspaceId/agents", params: { workspaceId } });
+      await navigate(target
+        ? conversationDestination(workspaceId, currentSession.data?.identityId, target.params.conversationId, layouts)
+        : hosted || returnToWorkspace ? { to: "/" } : { to: "/app/workspaces/$workspaceId/agents", params: { workspaceId } });
     } catch (cause) {
       if (generation !== workspaceSelectionGeneration.current) return;
       setWorkspaceSelectionError({ workspaceId, returnToWorkspace, message: cause instanceof Error ? cause.message : "Could not load Workspace." });
@@ -463,17 +484,36 @@ export function AppShell() {
   useEffect(() => {
     document.title = unreadTotal ? `(${unreadTotal}) MinuCrew` : "MinuCrew";
   }, [unreadTotal]);
+  const rememberedWorkspace = hosted ? selectedWorkspace?.id : routeWorkspaceId;
+  const rememberedConversation = hosted && !selectedConversations.data?.some(c => c.id === activeConversationId)
+    ? undefined : activeConversationId;
   useEffect(() => {
-    if (routeWorkspaceId) optionalLocalStorage.setItem("minu-channels:last-workspace", routeWorkspaceId);
-    if (routeWorkspaceId && activeConversationId) optionalLocalStorage.setItem(`minu-channels:last-conversation:${routeWorkspaceId}`, activeConversationId);
-  }, [activeConversationId, routeWorkspaceId]);
+    if (!rememberedWorkspace) return;
+    optionalLocalStorage.setItem("minu-channels:last-workspace", rememberedWorkspace);
+    if (rememberedConversation) {
+      optionalLocalStorage.setItem(`minu-channels:last-conversation:${rememberedWorkspace}`, rememberedConversation);
+    }
+  }, [rememberedWorkspace, rememberedConversation]);
   useEffect(() => {
-    if (pathname !== "/" || !selectedWorkspaceId) return;
+    if (pathname !== "/" || !selectedWorkspaceId || hosted) return;
     void selectWorkspace(selectedWorkspaceId, true);
-  // Empty Workspaces must keep the chooser outside the settings/Agents shell.
-  // Redirecting from the index only needs the current loaded Workspace set.
+  // Empty local Workspaces must keep the chooser outside the settings/Agents shell.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname, selectedWorkspaceId]);
+  }, [pathname, selectedWorkspaceId, hosted]);
+
+  // Use the current server list for both shared links and remembered locations. A stale
+  // browser hint must never open a conversation outside the signed-in workspace.
+  // During a route transition the previous workspace params can outlive its pathname.
+  const hostedHome = Boolean(hosted && pathname === "/" && !routeWorkspaceId);
+  useEffect(() => {
+    if (!hostedHome || settings || !selectedWorkspaceId || !selectedConversations.data || selectedConversations.isError || selectedConversations.isFetching) return;
+    const target = landingConversation(selectedWorkspaceId, selectedConversations.data,
+      optionalLocalStorage.getItem(`minu-channels:last-conversation:${selectedWorkspaceId}`), destination);
+    if (destination?.conversationId && (destination.workspaceId !== selectedWorkspaceId || destination.conversationId !== target?.params.conversationId)) {
+      setMissingLink(true);
+    }
+    if (target) void navigate({ to: "/app/workspaces/$workspaceId/conversations/$conversationId", ...target, replace: true });
+  }, [hostedHome, settings, selectedWorkspaceId, selectedConversations.data, selectedConversations.isError, selectedConversations.isFetching, navigate, destination]);
 
   if(hostedPage() && (/^\/app\/account\//.test(pathname)||/^\/app\/workspaces\/[^/]+\/(agents|settings)(?:\/|$)/.test(pathname)||/\/participants\/[^/]+\/diagnostics$/.test(pathname))){
     return <main className="grid min-h-screen place-items-center p-6"><div className="empty-state"><h1>Manage your hosted workspace</h1><p>Workspace agents and team access are managed in Team. Native configuration is controlled by the server operator.</p><a href="/team" className="button-primary">Open Team</a><a href="/" className="button-secondary">Back to Conversations</a></div></main>;
@@ -499,7 +539,7 @@ export function AppShell() {
       <div className="grid min-h-screen place-items-center bg-[var(--bg)] p-6">
         <div className="empty-state max-w-lg text-center">
           <h1 className="text-lg font-semibold">Welcome to MinuCrew</h1>
-          {hostedPage() ? <p>No workspace access. <a href="/team" className="underline">Open Team</a> to check your account or invitation.</p> : <p>Choose a local source folder to create your first Workspace.</p>}
+          {hostedPage() ? <><p>No workspace access. Open the invitation link shared by a workspace owner or admin.</p><a href="/team" className="button-secondary mt-3">Account settings and sign out</a></> : <p>Choose a local source folder to create your first Workspace.</p>}
         </div>
         {!hostedPage() ? <WorkspaceCreateDialog onboarding /> : null}
       </div>
@@ -532,6 +572,7 @@ export function AppShell() {
             onNavigate={() => setNavigationOpen(false)}
           /> : <NavigationSidebar
             items={navigationItems}
+            accountDisplayName={accountDisplayName}
             identityId={currentSession.data?.identityId}
             actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}
             collapsedFolders={collapsedFolders}
@@ -555,10 +596,31 @@ export function AppShell() {
           />}
         </Drawer>
   );
+  let page = <Outlet />;
+  if (hostedHome && hosted && selectedWorkspace) {
+    if (currentSession.isError || selectedConversations.isError || selectedWorkspaceMembers.isError ||
+        (selectedWorkspaceMembers.isSuccess && currentSession.isSuccess && !currentMember)) {
+      page = <div className="m-auto space-y-3 text-center" role="alert"><p>Couldn’t load the workspace.</p>
+        <button className="button-secondary" onClick={() => {
+          void workspaces.refetch();
+          if (currentSession.isError) void currentSession.refetch();
+          else void selectedWorkspaceMembers.refetch();
+          void selectedConversations.refetch();
+        }}>Retry</button>
+      </div>;
+    } else if (selectedConversations.data?.length === 0 && currentMember) {
+      page = <HostedWelcome scope={hosted} workspace={selectedWorkspace} canManage={canAdministerFolders} refresh={refreshWorkspaceNavigation} />;
+    } else page = <p className="m-auto text-sm text-[var(--muted)]" role="status">Opening Conversations…</p>;
+  }
   return (
     <ConversationLayoutsContext.Provider value={layouts}>
+    <HostedSettingsContext.Provider value={openSettings}>
     <SearchLauncherContext.Provider value={selectedWorkspace ? searchLauncher : null}>
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+      {missingLink && <div role="status" className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2 text-sm">
+        That conversation is unavailable to this account.
+        <button type="button" className="underline" onClick={() => setMissingLink(false)}>Dismiss</button>
+      </div>}
       {workspaceSelectionError ? (
         <div role="alert" className="shrink-0 border-b border-[var(--danger)] bg-[var(--panel)] px-3 py-2 text-sm">
           <span>{workspaceSelectionError.message}</span>
@@ -594,6 +656,7 @@ export function AppShell() {
         /> : <NavigationSidebar
           desktop={desktopSidebar}
           items={navigationItems}
+          accountDisplayName={accountDisplayName}
           identityId={currentSession.data?.identityId}
           actorIdentityId={canAdministerFolders ? currentSession.data?.identityId : undefined}
           collapsedFolders={collapsedFolders}
@@ -618,13 +681,19 @@ export function AppShell() {
         {import.meta.env.VITE_CHANNELS_PREVIEW === "1" && <div role="status" className="shrink-0 bg-amber-100 px-3 py-1 text-center text-xs text-amber-950">Local preview · copied data · agents disabled</div>}
         <NotificationPreferencesContext.Provider value={currentSession.data ? { identityId: currentSession.data.identityId, sound, onSoundChange: changeSound } : null}>
           <WorkspaceHeaderContext.Provider value={setWorkspaceHeader}>
-            <SearchLifecycleContext.Provider value={conversationLifecycles}><Outlet /></SearchLifecycleContext.Provider>
+            <SearchLifecycleContext.Provider value={conversationLifecycles}>{page}</SearchLifecycleContext.Provider>
           </WorkspaceHeaderContext.Provider>
         </NotificationPreferencesContext.Provider>
       </div>
       </div>
     </div>
     </SearchLauncherContext.Provider>
+    {hosted && settings && selectedWorkspace && <Suspense fallback={<div role="status" className="fixed inset-x-0 top-0 bg-[var(--panel)] p-3 text-center">Opening settings…</div>}>
+      <HostedSettingsDialog key={selectedWorkspace.id} scope={hosted} section={settings} select={setSettings} onDisplayName={setAccountDisplayName}
+        workspace={{ id: selectedWorkspace.id, name: selectedWorkspace.name, role: currentMember?.accessRole ?? "member" }}
+        close={() => setSettings(undefined)} />
+    </Suspense>}
+    </HostedSettingsContext.Provider>
     </ConversationLayoutsContext.Provider>
   );
 }

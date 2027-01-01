@@ -38,7 +38,7 @@ Relative conversation working-folder settings are retained. Missing project subf
 
 ## Recover access, then start fresh agents
 
-Restored access is deliberately reset. Old login passwords, cookies/sessions, reset and invitation proofs, and agent bearer credentials cannot authorize the restored service. Account names, IDs, memberships, roles and disabled states remain. There is no automatic login or new owner setup.
+Restored access is deliberately reset. Old login passwords, saved recovery codes, cookies/sessions, reset and invitation proofs, and agent bearer credentials cannot authorize the restored service. Restore also removes pending device proofs, enrolled execution hosts and their assignments. Each device needs fresh pairing and workspace approval. Account names, IDs, memberships, roles and disabled states remain. There is no automatic login or new owner setup.
 
 While Crew remains stopped, issue a reset for the existing active owner account:
 
@@ -46,7 +46,7 @@ While Crew remains stopped, issue a reset for the existing active owner account:
 minu-crew-hosted recover-account --data-dir /srv/minucrew/restored-state --account owner
 ```
 
-Privately give that fragment link to the account owner, then start the normal hosted command using the restored state, exact replacement source root, approved origin and installed agents/runtimes. Complete the reset and sign in. Repeat offline recovery separately for other active existing accounts when needed; disabled accounts remain disabled. Reset links expire after 15 minutes. See [account recovery](crew-account-recovery.md) for proof handling and interrupted-response behavior. Workspace admin status alone never grants global password-reset powers.
+Privately give that fragment link to the account owner, then start the normal hosted command using the restored state, exact replacement source root, approved origin and installed agents/runtimes. Complete the reset, sign in and generate a new code under **Account settings → Recovery code**. Repeat offline recovery separately for other active existing accounts when needed; disabled accounts remain disabled. Reset links expire after 15 minutes. See [account recovery](crew-account-recovery.md) for proof handling and interrupted-response behavior. Workspace admin status alone never grants global password-reset powers.
 
 After the owner signs in, review the restored members, roles and agent availability against the team you intend to allow today before issuing further account-reset links. A backup contains past permissions, including changes that may have been revoked after its cutoff.
 

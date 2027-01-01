@@ -12,3 +12,5 @@ export {
 
 export { SharedExecutionStorage } from "./shared-execution.ts";
 export { RoutineStorage, type RoutineRecord, type RoutineRunRecord } from "./routines.ts";
+export { HostEnrollmentStore, type HostRecord, type HostAssignmentRecord } from "./host-enrollment.ts";
+export { HostDeliveryStore, type HostRoute } from "./host-delivery.ts";

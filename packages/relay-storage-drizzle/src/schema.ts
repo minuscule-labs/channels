@@ -5,6 +5,58 @@ import type { AgentCredentialRecord } from "./agent-credentials.ts";
 import type { WorkspaceComposition, WorkspaceAgentConfig, AccountLibraryItem, AuthoredInvocationTarget } from "@minu/channels-relay";
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
+// Device keys and proof/credential digests stay in the private Relay database.
+export const executionHosts = sqliteTable("execution_hosts", {
+  id: text("id").primaryKey(),
+  serviceId: text("service_id").notNull(),
+  ownerIdentityId: text("owner_identity_id").notNull(),
+  ownerAccountId: text("owner_account_id").notNull(),
+  label: text("label").notNull(),
+  publicKey: text("public_key").notNull(),
+  proofHash: text("proof_hash"),
+  proofExpiresAt: integer("proof_expires_at"),
+  enrolledAt: integer("enrolled_at"),
+  lastSeenAt: integer("last_seen_at"),
+  revokedAt: integer("revoked_at"),
+}, table => [
+  uniqueIndex("execution_hosts_active_key").on(table.publicKey).where(sql`enrolled_at IS NOT NULL AND revoked_at IS NULL`),
+  index("execution_hosts_owner").on(table.ownerAccountId),
+]);
+
+export const executionHostAssignments = sqliteTable("execution_host_assignments", {
+  id: text("id").primaryKey(),
+  hostId: text("host_id").notNull().references(() => executionHosts.id),
+  workspaceId: text("workspace_id").notNull(),
+  configId: text("config_id").notNull(),
+  agentIdentityId: text("agent_identity_id").notNull(),
+  runtimeAdapter: text("runtime_adapter").notNull(),
+  policyDigest: text("policy_digest").notNull(),
+  configDigest: text("config_digest").notNull(),
+  approvedBy: text("approved_by"),
+  revokedAt: integer("revoked_at"),
+  generation: integer("generation").notNull().default(0),
+  credentialHash: text("credential_hash"),
+  credentialExpiresAt: integer("credential_expires_at"),
+}, table => [
+  uniqueIndex("execution_host_active_assignment").on(table.workspaceId, table.configId)
+    .where(sql`approved_by IS NOT NULL AND revoked_at IS NULL`),
+  index("execution_host_assignments_host").on(table.hostId),
+]);
+
+export const executionHostRoutes = sqliteTable("execution_host_routes", {
+  assignmentId: text("assignment_id").notNull().references(() => executionHostAssignments.id, { onDelete: "cascade" }),
+  conversationId: text("conversation_id").notNull(),
+  cursor: integer("cursor").notNull(),
+  stage: text("stage", { enum: ["ready", "offered", "received", "admitted", "uncertain", "committed"] }).notNull(),
+  deliveryId: text("delivery_id"),
+  messageId: text("message_id"),
+  sequence: integer("sequence"),
+  generation: integer("generation"),
+  lease: text("lease"),
+  expiresAt: integer("expires_at"),
+  responseId: text("response_id"),
+}, table => [primaryKey({ columns: [table.assignmentId, table.conversationId] })]);
+
 export const agentCredentials = sqliteTable("agent_credentials", {
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id").notNull(),

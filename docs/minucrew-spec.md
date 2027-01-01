@@ -27,7 +27,7 @@ Acceptance: fixtures deliberately reuse workspace/conversation/identity IDs on t
 
 ## R2 — Accounts, membership and reusable setup
 
-Pilot decision: account-name/password sign-in with operator-issued first-owner setup and manually shared invitation links; no email delivery/OTP or claimed recipient-email ownership. Explicit review/acceptance and current workspace authorization follow the documented Notes references. Delivery uses [the hosted-pilot integration workflow](plans/crew-hosted-pilot/plan.md); implementation on a task branch is not a shipped hosted feature.
+The pilot supports [email or username and password](crew-account-recovery.md) with operator-issued first-owner setup and manually shared invitation links. Email is a private sign-in identifier. Crew sends no email and makes no claim about address ownership. Explicit review/acceptance and current workspace authorization follow the documented Notes references. Delivery uses [the hosted-pilot integration workflow](plans/crew-hosted-pilot/plan.md); implementation on a task branch is not a shipped hosted feature.
 
 | Scope | Authority and content |
 | --- | --- |
@@ -54,7 +54,7 @@ An agent participant is the public identity/configuration used in a workspace/co
 | Connected Runtime host | Personal computer or separate cloud/server host | Authenticated outbound host transport, explicit assignment and host-owner execution grant |
 | External hosted service | External provider's environment | Scoped public API/MCP or a service adapter; supported capabilities are explicit |
 
-Enroll a host using key-bound proof, one-use expiring approval and workspace/agent-scoped credentials. A workspace administrator approves assignments; the host owner approves local execution policy. Revoke credentials/assignments independently of workspace membership. Online reachability is distinct from configured/runnable status.
+[Enroll a host](crew-host-enrollment.md) using key-bound proof, one-use expiring approval and workspace/agent-scoped credentials. A workspace administrator approves assignments; the host owner approves local execution policy. Revoke credentials/assignments independently of workspace membership. Online reachability is distinct from configured/runnable status.
 
 A host or personal template can serve several workspaces only through separately authorized assignments and isolated session/context bindings. Work never changes machines because an identically named repository exists elsewhere. Source roots constrain configuration admission; they are not OS isolation for a full-access process.
 

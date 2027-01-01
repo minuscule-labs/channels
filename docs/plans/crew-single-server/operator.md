@@ -28,15 +28,18 @@ MINU_RUNTIME_ROOT=/path/to/pinned/runtime node packages/control/dist/src/hosted-
   --data-dir /path/to/dedicated/crew-state \
   --origin https://crew.example.com \
   --cwd /path/to/intended/project \
-  --port 47415 \
-  --agent builder=codex
+  --port 47415
 ```
 
-Repeat `--agent reviewer=claude-code` or use `pi` only after installing/logging into the corresponding harness. Agent keys are stable operator slots. Removing a flag does not silently delete or disable a persisted slot. Changing the adapter of an existing slot requires an explicit new slot; ordinary agent settings remain a separate supported configuration flow. Existing disabled identity, workspace membership, configuration or availability is not reset by startup.
+With no agent flags, a fresh workspace starts empty. After saving the recovery code, the first owner can create an agent or skip this step. Owners and admins can add agents later in **Workspace settings → Workspace agents**. Install and sign in to Codex, Claude Code or Pi as the service user. Crew checks the service PATH and asks Codex and Claude Code for their login status when the form opens or refreshes. Pi requires a provider-specific check. The browser receives status labels only. The server controls the project directory and keeps credentials private.
+
+To preconfigure an agent, pass `--agent builder=codex`. Repeat the flag for other agents, such as `--agent reviewer=claude-code` or `--agent helper=pi`. A workspace with only device slots stays device-only. To allow server agents there, add a server slot explicitly.
+
+Agent keys are stable. Browser-created names become lowercase keys with spaces replaced by hyphens. Removing a flag leaves saved agents in place, including any builder from an earlier release. Choose a new key to change harnesses. Restart preserves disabled agents and their settings. Creating an agent leaves it stopped until a participant chooses **Start agent**.
 
 The listener defaults to `127.0.0.1`. Use `--host` and `--port` to control the bind address and port. Choose the public URL before first launch because the hosted profile pins it. See [ways to connect](../crew-install-https/access.md) for a disposable loopback preview, a tunnel, native `--tls-cert` and `--tls-key` flags, or a reverse proxy. Use HTTPS for every remote browser.
 
-The CLI prints a short-lived first-owner setup link when setup is incomplete. Open it from the operator terminal, create the owner account and workspace, then use the normal Team login/invitation flow. Treat the setup link as a one-time access proof; do not paste startup logs containing it into shared conversations. Invitations are shareable links, with no email delivery dependency.
+The CLI prints a private first-owner setup link when setup is incomplete. It stays valid until used or replaced on restart. Open it from the operator terminal, create the owner account and workspace, then use the normal Team login/invitation flow. Keep startup logs containing the link private. Invitations are shareable links, with no email delivery dependency.
 
 ## Operation and restart
 
@@ -51,6 +54,6 @@ Routine restart is not a consistent backup/restore proof. MC-10 must establish b
 
 ## Browser operation
 
-After signing in through Team, choose **Open Conversations**. Owners/admins create Conversations and choose workspace teammates/configured agents; active participants can send messages and use Start/Stop. Workspace agents default enabled; admins manage Enable/Disable in Team. Native source folders, provider configuration, terminals, account libraries, new workspace creation and destructive deletion remain operator/deferred functions in this V1.
+After signing in, owners and admins can create conversations and choose teammates and agents. Participants can send messages and start or stop agents. Owners and admins manage availability in **Workspace agents**. Native source folders, provider configuration, terminals, account libraries, new workspace creation and destructive deletion remain operator/deferred functions in this V1.
 
 Open Conversations stream updates immediately; inbox and background navigation refresh every30seconds and on focus. Browser caches/drafts are isolated by service/account, and switching/signing out clears the active page. For an uncertain action, inspect the existing receipt/current state instead of issuing an automatic replacement. The service process owns accepted work independently of the browser.

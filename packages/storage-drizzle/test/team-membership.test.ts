@@ -13,7 +13,7 @@ async function seed(store: ConversationStorage) {
   await store.createWorkspace({ id: "workspace", slug: "workspace", name: "Workspace", status: "active", createdAt: timestamp, updatedAt: timestamp });
   await store.addWorkspaceMember(member("owner", "owner")); await store.addWorkspaceMember(member("admin", "admin"));
 }
-function request(identityId = "human"): TeamJoinRequest { return { id: `invite-${identityId}`, issuerIdentityId: "owner", member: member(identityId), expiresAt: new Date(Date.now() + 60_000).toISOString() }; }
+function request(identityId = "human") { return { id: `invite-${identityId}`, issuerIdentityId: "owner", member: member(identityId), expiresAt: new Date(Date.now() + 60_000).toISOString() } satisfies TeamJoinRequest; }
 
 for (const kind of ["memory", "sqlite"] as const) {
   test(`${kind}: atomic join receipts preserve roles and never regrant removed membership`, async t => {
@@ -21,7 +21,12 @@ for (const kind of ["memory", "sqlite"] as const) {
     const store = kind === "memory" ? new InMemoryConversationStorage() : await DrizzleLibSqlConversationStorage.open({ url: `file:${join(directory, "public.db")}` });
     t.after(async () => { if (store instanceof DrizzleLibSqlConversationStorage) await store.close(); await rm(directory, { recursive: true, force: true }); });
     await seed(store);
-    const first = request(); assert.equal((await store.commitTeamJoin(first)).state, "joined");
+    const first = request();
+    for (const expiresAt of [undefined, "invalid", new Date(0).toISOString()]) {
+      await assert.rejects(store.commitTeamJoin({ ...first, expiresAt } as TeamJoinRequest),
+        error => error instanceof TeamJoinError && error.code === "expired");
+    }
+    assert.equal((await store.commitTeamJoin(first)).state, "joined");
     assert.equal((await store.commitTeamJoin(first)).state, "already-joined");
     const human = (await store.getWorkspaceMember("workspace", "human"))!;
     await store.updateWorkspaceMember({ ...human, status: "disabled", updatedAt: "2026-12-01T00:00:01.000Z" }, { id: "human", type: "human", status: "disabled" }, human.updatedAt, undefined, "owner");

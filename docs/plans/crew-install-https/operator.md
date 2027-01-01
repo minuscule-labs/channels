@@ -19,13 +19,12 @@ pnpm install:render \
   --crew-commit "$crew_commit" \
   --runtime-commit "$runtime_commit" \
   --project demo \
-  --agent builder=codex \
   --node-path /usr/local/bin/node \
   --pnpm-path /usr/local/bin/pnpm \
   --output install-rendered
 ```
 
-The placeholders must be replaced with actual reviewed values. The new output directory contains private-mode configuration and installation templates, with no credentials or provider keys. Existing output is refused. Keep it ignored/private and review its origin, pins, relative project path, executable paths and unique supported agent slots. Repeat `--agent reviewer=claude-code` or `--agent helper=pi` only for intended server harnesses. Agent slots do not install the harnesses.
+The placeholders must be replaced with actual reviewed values. The new output directory contains private-mode configuration and installation templates, with no credentials or provider keys. Existing output is refused. Keep it ignored/private and review its origin, pins, relative project path, executable paths and unique supported agent slots. By default the first owner can add an agent in the browser or skip setup. For an unattended installation, optionally repeat `--agent` with values such as `builder=codex`, `reviewer=claude-code` or `helper=pi`. The operator still installs the tools and signs in as the service user.
 
 Local source checks are `pnpm check:shell`, `pnpm check:install`, and `node --test test/install.test.mjs test/install-data.test.mjs`. Existing infrastructure type checks require the foundation's frozen dependency/provider initialization. Linux CI additionally verifies the actual units in a temporary systemd root and validates the rendered Caddyfile with an extracted binary, without installing/starting services.
 
@@ -109,7 +108,7 @@ Run the [end-to-end checks](access.md#verify-access) through the intended browse
 
 ## First owner, teammates and recovery
 
-The existing hosted CLI prints its short-lived first-owner setup link into the root-private application log. In the private operator session:
+The hosted CLI prints the first-owner setup link in the root-private application log. It stays valid until used or replaced on restart. Read the newest link in a private operator session.
 
 ```sh
 sudo tail -n 30 /var/log/minucrew/private.log

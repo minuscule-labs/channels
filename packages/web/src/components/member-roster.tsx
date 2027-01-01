@@ -321,6 +321,8 @@ export function MemberRoster({
             return <ParticipantSessionActionsMenu
               participantName={label}
               trigger={trigger}
+              showStartShortcut={Boolean(hostedPage()) && localStatus === "available"
+                && participant.type === "agent" && participant.status !== "disabled" && !actionUnconfirmed}
               offerRecovery={localStatus === "available" && !sessionActionNotice && !actionUnconfirmed
                 && (reviewAgentId === participant.id || participantActionErrors?.get(participant.id)?.failedStart === true)
                 && (localAgent?.state === "stopped" || localAgent?.state === "offline" || localAgent?.state === "unbound")}

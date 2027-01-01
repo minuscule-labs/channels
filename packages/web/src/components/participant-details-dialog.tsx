@@ -1,3 +1,4 @@
+import { hostedPage } from "../lib/hosted-scope";
 import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
 import { effortLabel } from "../lib/agent-profile";
 import type { LocalConversationAgent, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
@@ -69,7 +70,7 @@ export function ParticipantDetailsDialog({
           <div className="minu-scroll min-h-0 space-y-5 overflow-y-auto p-5 text-xs">
             <section aria-label="Participant information">
               <h3 className="font-semibold">Participant</h3>
-              <p className="mt-2 font-mono text-[var(--muted)]">@{participant.handle ?? participant.id} · {participant.type}</p>
+              <p className="mt-2 font-mono text-[var(--muted)]">{(participant.handle || !hostedPage()) && `@${participant.handle ?? participant.id} · `}{participant.type}</p>
               <p className="mt-1 text-[var(--muted)]">{participant.status === "disabled" ? "Disabled membership" : "Active membership"}</p>
               {participant.role ? <p className="mt-2 font-medium">{participant.role}</p> : null}
               {participant.profile ? <p className="mt-1 whitespace-pre-wrap leading-5 text-[var(--muted)]">{participant.profile}</p> : null}

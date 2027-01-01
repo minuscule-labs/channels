@@ -98,7 +98,7 @@ function CreateConversationForm({ workspaceId, participants, humanId, initialFol
     </fieldset>
     {mutation.error ? <ErrorNotice onDismiss={mutation.reset}>{mutation.error.message} <button type="button" className="underline" onClick={() => { setId(createResourceId("conversation")); mutation.reset(); }}>Start a new draft</button></ErrorNotice> : null}
     <EditorActions>
-      {returnConversation ? <Link to="/app/workspaces/$workspaceId/conversations/$conversationId" params={{ workspaceId, conversationId: returnConversation.id }} className="button-secondary">Cancel</Link> : <Link to="/app/workspaces/$workspaceId/agents" params={{ workspaceId }} className="button-secondary">Cancel</Link>}
+      {returnConversation ? <Link to="/app/workspaces/$workspaceId/conversations/$conversationId" params={{ workspaceId, conversationId: returnConversation.id }} className="button-secondary">Cancel</Link> : hostedPage() ? <Link to="/" className="button-secondary">Cancel</Link> : <Link to="/app/workspaces/$workspaceId/agents" params={{ workspaceId }} className="button-secondary">Cancel</Link>}
       <button type="submit" className="button-primary" disabled={!ready || busy || folders.isError}><Plus className="h-4 w-4" />{mutation.isPending ? "Creating…" : "Create Conversation"}</button>
     </EditorActions>
   </form>;

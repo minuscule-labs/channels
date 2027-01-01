@@ -1,3 +1,4 @@
+import { HostedSettingsContext } from "./hosted-workspace";
 import {hostedPage} from "../lib/hosted-scope";
 import { DeleteConversationDialog } from "./delete-conversation-dialog";
 import type { ConversationFolder, ConversationLifecycleState, ConversationMetadata, Workspace } from "@minu/channels-core/types";
@@ -292,6 +293,7 @@ function WorkspaceHeaderActions({ workspace, activeAgents, onNavigate, sound, on
   onSoundChange?(sound: NotificationSound): void;
   actorIdentityId?: string;
 }) {
+  const openSettings = useContext(HostedSettingsContext);
   const [menuOpen, setMenuOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -330,14 +332,16 @@ function WorkspaceHeaderActions({ workspace, activeAgents, onNavigate, sound, on
               type="button"
               onClick={() => {
                 setMenuOpen(false);
-                if(hostedPage()){window.location.assign("/team");return;}
+                if (hostedPage()) { openSettings("members"); return; }
                 setFocusName(false);
                 setSettingsOpen(true);
               }}
             >
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" /> Settings
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" /> {hostedPage() ? "Members & invitations" : "Settings"}
             </button>
-            {hostedPage() ? <a href="/team" className="block rounded px-2 py-1.5 text-sm hover:bg-[var(--hover)]">Workspace agents & team</a> : <Popover.Close asChild>
+            {hostedPage() ? <button type="button" onClick={() => { setMenuOpen(false); openSettings("agents"); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]">
+              <Bot className="h-3.5 w-3.5" aria-hidden="true" /> Workspace agents
+            </button> : <Popover.Close asChild>
               <Link
                 to="/app/workspaces/$workspaceId/agents"
                 params={{ workspaceId: workspace.id }}
@@ -373,6 +377,7 @@ function WorkspaceHeaderActions({ workspace, activeAgents, onNavigate, sound, on
 export function NavigationSidebar({
   desktop,
   items,
+  accountDisplayName,
   identityId,
   actorIdentityId,
   collapsedFolders,
@@ -396,6 +401,7 @@ export function NavigationSidebar({
 }: {
   desktop?: DesktopSidebar;
   items: WorkspaceNavigationItem[];
+  accountDisplayName?: string;
   identityId?: string;
   actorIdentityId?: string;
   collapsedFolders: Readonly<Record<string, boolean>>;
@@ -432,6 +438,7 @@ export function NavigationSidebar({
   }
   const unreadMessage = unreadStatus === "loading" ? "Loading unread counts…"
     : unreadStatus === "stale" ? "Unread counts may be outdated." : "Unread counts unavailable.";
+  const openSettings = useContext(HostedSettingsContext);
   const [snoozedOpen, setSnoozedOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [movingConversation, setMovingConversation] = useState<ConversationMetadata>();
@@ -568,10 +575,10 @@ export function NavigationSidebar({
           conversations={routineWorkspace.conversations} initialConversationId={routine.conversation.id} close={() => setRoutine(undefined)}
           onCloseAutoFocus={event => { event.preventDefault(); routine.trigger?.focus(); }} />
       </Suspense>}
-      {hostedPage() || identityId ? <div className={`flex min-h-12 items-center border-t border-[var(--border)] text-sm text-[var(--muted)] hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`}>
-        {hostedPage() ? <a href="/team" title="Team & sign out" className="flex min-w-0 items-center gap-2 px-4 py-3">
-          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" /><span className={collapsed ? "sr-only" : "truncate"}>@{hostedPage()!.session.account.accountName} · Team & sign out</span>
-        </a> : <Link to="/app/account/settings" title="Account settings" onClick={onNavigate} className={`flex items-center gap-2 py-3 ${collapsed ? "justify-center" : "px-5"} w-full`}>
+      {accountDisplayName || identityId ? <div className={`flex min-h-12 items-center border-t border-[var(--border)] text-sm text-[var(--muted)] hover:bg-[var(--hover)] ${collapsed ? "justify-center" : ""}`}>
+        {accountDisplayName ? <button type="button" aria-label={`Account settings for ${accountDisplayName}`} title="Account settings" onClick={() => openSettings("account")} className={`flex w-full min-w-0 items-center gap-2 py-3 text-left text-[var(--text)] ${collapsed ? "justify-center" : "px-5"}`}>
+          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" /><span className={collapsed ? "sr-only" : "truncate"}>{accountDisplayName}</span>
+        </button> : <Link to="/app/account/settings" title="Account settings" onClick={onNavigate} className={`flex items-center gap-2 py-3 ${collapsed ? "justify-center" : "px-5"} w-full`}>
           <Settings className="h-4 w-4" aria-hidden="true" /><span className={collapsed ? "sr-only" : undefined}>Account settings</span>
         </Link>}
       </div> : null}

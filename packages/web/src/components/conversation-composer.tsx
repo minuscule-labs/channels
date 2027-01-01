@@ -1,7 +1,7 @@
 import {useImageContent} from "../lib/image-content";
 import {hostedPage} from "../lib/hosted-scope";
 import {optionalLocalStorage as localStorage} from "../lib/browser-storage";
-import type { LocalAgentProfileSummary } from "@minu/channels-control/contracts";
+import type { LocalAgentProfileSummary, LocalConversationAgent } from "@minu/channels-control/contracts";
 import { agentProfileLabel } from "../lib/agent-profile";
 import type { ConversationMessage, Participant } from "@minu/channels-core/types";
 import { hasChannelMentionCollision, mentionHandles } from "@minu/channels-core/mentions";
@@ -28,8 +28,9 @@ import { ErrorNotice } from "./ui/error-notice";
 import { SkillPicker } from "./skill-picker";
 import { createSkillRequest, inspectSkillRequest, publishSkillRequest, readSkillChoice, readSkillRequest, skillAvailability, skillPickerEntries, skillsCommand, submitSkillRequest, type SkillChoice, type SkillRequest } from "../lib/skills";
 import { participantHandle } from "../lib/participants";
+import { hostedDraftAgentNotice } from "../lib/participant-status";
 import { isMacPlatform } from "../lib/search";
-import { attemptUnresolved, composerEnterAction, composerSteering, opensPendingEdit, parseSteeringAttempt, steerShortcutLabel, steeringBlockMessage, workingTarget, type AgentActivityState, type SteeringAttempt } from "../lib/steering";
+import { attemptUnresolved, composerEnterAction, composerSteering, opensPendingEdit, parseSteeringAttempt, steerShortcutLabel, steeringBlockMessage, workingTarget, type SteeringAttempt } from "../lib/steering";
 import { lookupSteering, performSteering, type SteeringControl } from "../lib/steering-control";
 import { lookupFeedback, receiptFeedback, SendSplitControl, SteeringFeedbackNotice, steeringFeedback, useSteeringEligibility, type SteeringFeedback } from "./steering-controls";
 
@@ -73,7 +74,7 @@ export function ConversationComposer({
   currentHumanIdentityId?: string;
   identityStatus: "loading" | "ready" | "unavailable";
   agentProfiles?: ReadonlyMap<string, LocalAgentProfileSummary>;
-  agents?: ReadonlyArray<AgentActivityState>;
+  agents?: readonly LocalConversationAgent[];
 
   activity?: ReactNode;
   readOnlyReason?: string;
@@ -167,6 +168,8 @@ export function ConversationComposer({
     : addressed ? `Message ${addressed} in ${destination}` : `Message ${destination}`;
   const sendDestination = recipientInvalid ? "Check the recipients before sending"
     : `${addressed ? `to ${addressed} ` : ""}in ${destination}`;
+  const agentNotice = hostedPage() && authorReady && !readOnlyReason && !recipientInvalid && (body.trim() || imageDraft.images.length)
+    ? hostedDraftAgentNotice(targets, participants, agents) : undefined;
   const steeringKey = `${storageKey}.steering`;
   const currentSteeringKey = useRef(steeringKey);
   currentSteeringKey.current = steeringKey;
@@ -276,7 +279,7 @@ export function ConversationComposer({
         label: "Everyone allowed by wake policy",
       },
       ...participants
-        .filter((participant) => participant.status !== "disabled")
+        .filter(participant => participant.status !== "disabled" && (!hostedPage() || participant.handle))
         .map((participant) => ({
           id: participant.id,
           handle: participant.handle ?? participant.id,
@@ -755,7 +758,10 @@ export function ConversationComposer({
             </div>
           </div>
         </div>
-        <div className="min-h-5 pt-1">{activity}</div>
+        <div className="min-h-5 pt-1">
+          {agentNotice && <p role="status" className="break-words px-1 text-xs text-[var(--muted)]">{agentNotice}</p>}
+          {activity}
+        </div>
         {imageDraft.error ? <ErrorNotice className="mt-2" dismissLabel="Dismiss image error" onDismiss={imageDraft.dismissError}>{imageDraft.error}</ErrorNotice> : null}
         {mutation.error && !errorDismissed ? (
           <ErrorNotice

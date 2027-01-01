@@ -5,6 +5,8 @@ import { ChevronDown, LoaderCircle } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { MAX_MESSAGE_BYTES, messageByteLength } from "../lib/composer";
 import { participantHandle } from "../lib/participants";
+import { hostedPage } from "../lib/hosted-scope";
+import { hostedQueueStatus } from "../lib/participant-status";
 import { queryKeys } from "../lib/query-keys";
 import {
   editDraftKey,
@@ -255,7 +257,9 @@ export function MessageDeliveryControls({ message, context, row }: { message: De
   }, [context.editRequest?.nonce]);
 
   // Feedback outlives the status it came from: a rejected conversion may leave a delivered message.
-  if (view.kind === "none" && !edit && !attempt && !feedback && !busy) return row.render({});
+  const hosted = hostedPage();
+  const queue = hosted ? hostedQueueStatus(message, context.participants, context.agents) : undefined;
+  if (view.kind === "none" && !queue && !edit && !attempt && !feedback && !busy) return row.render({});
 
   const run = async (kind: NonNullable<typeof busy>, task: () => Promise<void>) => {
     if (busyRef.current) return;
@@ -330,7 +334,10 @@ export function MessageDeliveryControls({ message, context, row }: { message: De
   });
 
   const badge = view.kind === "canceled" ? { label: "Canceled", tone: "muted" as const, detail: undefined }
-    : view.kind === "queued" ? { label: "Queued", tone: "muted" as const, detail: "Waiting to be delivered" }
+    : queue === "uncertain" ? { label: "Result unconfirmed", tone: "muted" as const, detail: "The device may have started this work. Check its result before retrying." }
+    : queue === "waiting" ? { label: "Waiting for agent", tone: "muted" as const, detail: "Message saved. An addressed agent is offline." }
+    : view.kind === "queued" && (!hosted || queue === "queued")
+      ? { label: hosted ? "Queued for agent" : "Queued", tone: "muted" as const, detail: hosted ? "Waiting for an agent to pick up this message" : "Waiting to be delivered" }
       : view.kind === "steering" && view.receipt ? receiptLabel(view.receipt)
         : view.kind === "steering" ? { label: "Steering", tone: "muted" as const, detail: undefined } : undefined;
   const editTooLarge = edit ? messageByteLength(edit.body) > MAX_MESSAGE_BYTES : false;
