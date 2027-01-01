@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.0.73
+
+See [Background routines and last-run status](docs/releases/v0.0.73.md).
+
+- Monitor a goal in the agent’s existing session. Keep routine prompts out of chat and pause the schedule after the agent posts a verified completion report.
+- Show the last attempt and outcome on each routine card, and show model and effort when choosing an agent.
+- Default new routines to a 10-minute interval. Preserve existing message schedules and history.
+- Support background mode through the Agent API and MCP using existing routine permissions.
+- Simplify conversation actions and improve keyboard focus in the routine editor.
+
 ## 0.0.72
 
 See [Native tool IDs, routines and agent recovery](docs/releases/v0.0.72.md). Includes the improvements prepared for the unpublished 0.0.70 and 0.0.71 drafts; their existing tags and assets are unchanged.
