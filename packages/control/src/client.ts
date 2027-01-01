@@ -35,7 +35,7 @@ import type {
   LocalConversationWorkingFolders,
   LocalConversationWorkingFolderPreview,
   LocalTerminalSession,
-  LocalTerminalSessions,
+  LocalTerminalSessions, TerminalShare, TerminalShareDecision,
   LocalConversationTurnFailuresResponse,
   LocalControlCapabilities,
   LocalControlHealth,
@@ -304,6 +304,15 @@ export class LocalControlClient {
       `/local/conversations/${encodeURIComponent(conversationId)}/working-folders`,
       { method: "PUT", body: JSON.stringify(input) },
     );
+  }
+
+  async terminalShares(conversationId: string): Promise<{ shares: TerminalShare[] }> {
+    return this.get(`/local/conversations/${encodeURIComponent(conversationId)}/terminals/sharing`);
+  }
+
+  async decideTerminalShare(conversationId: string, id: string, decision: TerminalShareDecision): Promise<void> {
+    await this.request(`/local/conversations/${encodeURIComponent(conversationId)}/terminals/sharing`,
+      { method: "POST", body: JSON.stringify({ id, decision }) });
   }
 
   async listTerminalSessions(conversationId: string): Promise<LocalTerminalSessions> {

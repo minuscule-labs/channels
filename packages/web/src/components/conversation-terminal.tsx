@@ -1,11 +1,12 @@
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
-import type { LocalTerminalSession } from "@minu/channels-control/contracts";
+import type { LocalTerminalSession, TerminalShare } from "@minu/channels-control/contracts";
 import { localControl } from "../lib/api";
 import { useSurfaceSocket } from "../lib/work-surface-socket";
 import { attachedTerminalCursor } from "../lib/work-surfaces";
 
-export function ConversationTerminal({ conversationId, session, active, onSession, onGap, onError }: {
+export function ConversationTerminal({ conversationId, session, active, onSession, onGap, onError, share }: {
+  share?: TerminalShare;
   conversationId: string; session: LocalTerminalSession; active: boolean;
   onSession(session: LocalTerminalSession): void; onGap(): void; onError(message: string): void;
 }) {
@@ -14,11 +15,13 @@ export function ConversationTerminal({ conversationId, session, active, onSessio
   const visible = useRef(active); visible.current = active;
   const cursor = useRef({ epoch: "", after: 0 });
   const [ready, setReady] = useState(false);
+  const [awaitingHandback, setAwaitingHandback] = useState(false);
   const resizeCurrent = useRef<(() => void) | undefined>(undefined);
   const transport = useSurfaceSocket(() => {
     const url = new URL(localControl.surfaceSocketUrl(conversationId, "terminals", session.id, window.location.href));
     url.searchParams.set("epoch", cursor.current.epoch); url.searchParams.set("after", String(cursor.current.after)); return url.href;
   }, ready, value => {
+    if (value.type === "control") setAwaitingHandback(value.awaitingHandback === true);
     if (value.type === "attached") {
       if (cursor.current.epoch && (value.gap || cursor.current.epoch !== value.session.epoch)) { terminal.current?.reset(); onGap(); }
       cursor.current = attachedTerminalCursor(cursor.current, value.session.epoch); onSession(value.session);
@@ -57,8 +60,13 @@ export function ConversationTerminal({ conversationId, session, active, onSessio
     }).catch(() => onError("Terminal could not be loaded"));
     return () => { disposed = true; clearTimeout(inputTimer); inputBuffer = ""; resizeCurrent.current = undefined; observer?.disconnect(); terminal.current?.dispose(); terminal.current = undefined; };
   }, [session.id, onError]);
+  const actor = transport.controller?.actor;
+  const controlStatus = actor?.kind === "agent"
+    ? `Agent controls terminal (${share?.id === actor.id ? share.agentName : actor.id.slice(-6)})`
+    : actor ? "Human terminal control"
+    : share && awaitingHandback ? "Agent input paused until you release control" : "Input available";
   return <div className="flex h-full min-h-0 flex-col">
-    <div className="work-footnote flex flex-wrap items-center gap-2"><span role="status">{transport.connection} · {transport.controller?.actor.kind === "agent" ? `Agent controls terminal (${transport.controller.actor.id.slice(-6)})` : "Human terminal control"}{session.attachmentState ? " · attachment unavailable; Stop remains available" : ""}{session.persistent ? " · survives Crew host restart (tmux)" : ""}</span>
+    <div className="work-footnote flex flex-wrap items-center gap-2"><span role="status">{transport.connection} · {controlStatus}{session.attachmentState ? " · attachment unavailable; Stop remains available" : ""}{session.persistent ? " · survives Crew host restart (tmux)" : ""}</span>
       <button type="button" className="work-stop whitespace-nowrap" aria-label="Take terminal control" onClick={() => { transport.takeover(); terminal.current?.focus(); }}>Take control</button><button type="button" className="work-stop whitespace-nowrap" aria-label="Release terminal control" onClick={transport.release}>Release control</button></div>
     <div ref={host} className="min-h-0 flex-1 bg-[#0d1117] p-1" aria-label="Interactive terminal" />
   </div>;

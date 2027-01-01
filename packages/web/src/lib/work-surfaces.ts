@@ -1,5 +1,9 @@
 import type { LocalTerminalSession } from "@minu/channels-control/contracts";
 
+export function sharedTerminalTab(conversationId: string, agentName: string, sessionId: string) {
+  return { kind: "terminal" as const, id: `terminal:${sessionId}`, conversationId, sessionId, title: `Terminal · ${agentName}` };
+}
+
 export function attachedTerminalCursor(previous: { epoch: string; after: number }, epoch: string) {
   return { epoch, after: previous.epoch === epoch ? previous.after : 0 };
 }

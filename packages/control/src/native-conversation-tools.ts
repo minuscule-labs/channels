@@ -1,3 +1,4 @@
+import { TERMINAL_TOOL } from "./native-terminal-tools.ts";
 import { NATIVE_COLLABORATION_OPERATIONS } from "./native-collaboration-tools.ts";
 import type { AgentContextInput } from "@minu/channels-core";
 import { nativeConversationArguments, nativeConversationIdSchema as conversationId } from "./native-conversation-ids.ts";
@@ -47,7 +48,7 @@ export function nativeHostCall(value: unknown): NativeHostCall {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid native tool call");
   const input = value as Record<string, unknown>;
   if (Object.keys(input).some(key => !["toolName", "toolCallId", "operationId", "arguments"].includes(key))
-    || typeof input.toolName !== "string" || (input.toolName !== "channels_delegate_task" && !Object.hasOwn(operations, input.toolName) && !Object.hasOwn(NATIVE_COLLABORATION_OPERATIONS, input.toolName))
+    || typeof input.toolName !== "string" || (input.toolName !== "channels_delegate_task" && input.toolName !== TERMINAL_TOOL.name && !Object.hasOwn(operations, input.toolName) && !Object.hasOwn(NATIVE_COLLABORATION_OPERATIONS, input.toolName))
     || typeof input.operationId !== "string" || !input.operationId || input.operationId.length > 700
     || typeof input.toolCallId !== "string" || !input.toolCallId || input.toolCallId.length > 200
     || !input.arguments || typeof input.arguments !== "object" || Array.isArray(input.arguments)) throw new Error("Invalid native tool call");

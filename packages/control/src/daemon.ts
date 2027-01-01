@@ -1,3 +1,4 @@
+import { NativeTerminalTools } from "./native-terminal-tools.ts";
 import { BrowserSessions } from "./browser-sessions.ts";
 import { AgentWorkSurfaces } from "./agent-work-surfaces.ts";
 import { deleteConversationSessions, retryConversationDeletions } from "./conversation-deletion.ts";
@@ -44,6 +45,7 @@ import { TerminalSessions, TerminalSessionError } from "./terminal-sessions.ts";
 
 export interface LocalControlDaemonOptions {
   currentHumanIdentityId: string;
+  isInteractiveRequest?(conversationId: string, identityId: string, ids: readonly string[]): Promise<boolean>;
   conversationsEndpoint?: string;
   conversationsServiceToken?: string;
   /** Available only when the Conversation service is owned by this process. */
@@ -131,7 +133,20 @@ export async function createLocalControlDaemon(
         diagnostics = new DiagnosticRecorder({ path: join(dirname(databasePath), journalName), now: options.now });
       } catch { /* Optional diagnostics cannot fail startup. */ }
     }
+    const configuration = new LocalAgentHostConfiguration({
+      client,
+      store,
+      runtimes: options.runtimes ?? {},
+      now: options.now,
+      onAudit: options.onAudit,
+    });
+    const terminalTools = options.isInteractiveRequest ? new NativeTerminalTools(terminalSessions,
+      (id, humanId) => configuration.resolveConversationWorkingDirectory(id, humanId)) : undefined;
     agentHost = new LocalAgentHost({
+      nativeTerminals: terminalTools && options.isInteractiveRequest ? {
+        tools: terminalTools, humanId: options.currentHumanIdentityId, isInteractiveRequest: options.isInteractiveRequest,
+        resolveScope: (id, humanId) => configuration.resolveConversationResourceScope(id, humanId),
+      } : undefined,
       client,
       store,
       runtimes: options.runtimes ?? {},
@@ -143,14 +158,7 @@ export async function createLocalControlDaemon(
       onDiagnostic: options.onDiagnostic,
     });
     await agentHost.restore();
-    const sessionInspections = new LocalAgentSessionInspections({ client, store, runtimes: options.runtimes ?? {}, now: options.now });
-    const configuration = new LocalAgentHostConfiguration({
-      client,
-      store,
-      runtimes: options.runtimes ?? {},
-      now: options.now,
-      onAudit: options.onAudit,
-    });
+    const sessionInspections = new LocalAgentSessionInspections({ terminalTools: !!terminalTools, client, store, runtimes: options.runtimes ?? {}, now: options.now });
     const service = new LocalControlService({
       conversations: client,
       withConversationMessageAdmission: options.withConversationMessageAdmission,
@@ -225,7 +233,7 @@ export async function createLocalControlDaemon(
         resolveScope: resolveSurfaceScope,
         agents: new AgentWorkSurfaces({ credentials: agentCredentials, conversations: client,
           resolveScope: resolveSurfaceScope }) },
-      terminalSessions,
+      terminalSessions, terminalTools,
       resolveTerminalScope: (conversationId, identityId) => configuration.resolveConversationResourceScope(conversationId, identityId),
       resolveTerminalDirectory: (conversationId, identityId) => configuration.resolveConversationWorkingDirectory(conversationId, identityId),
       routines,

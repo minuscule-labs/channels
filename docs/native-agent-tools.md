@@ -30,6 +30,43 @@ without skipping items; a first item that cannot fit fails explicitly. Search
 excerpts carry source links; use full reads for the original text. Attachment IDs
 are metadata, not attachment byte access.
 
+## Shared terminals in local Crew
+
+In a local top-level conversation, ask your agent to “Run the setup command in
+a shared Crew terminal, then let me answer the prompts.” Keep the conversation
+open. Choose **Allow terminal** within 90 seconds to give that agent access to
+one new shell in the conversation’s working folder. Choose **Deny** to decline.
+The terminal opens beside the conversation when space permits. Otherwise use
+**Open terminal**. For an older agent, choose **New session with context** first.
+
+- **Take control** lets you type in the same shell. The agent can still read
+  output, including text echoed as you type. **Release control** lets it type
+  again. Disconnecting while you have control keeps agent input paused.
+- Ask the agent to check the result after you finish. It can request recent
+  output during an active turn. Crew does not stream a transcript into chat
+  or wake an idle agent when the terminal changes.
+- **Stop sharing** revokes this agent’s terminal access. The shell and commands
+  already running can continue. **Stop** ends the shell. Closing the tab only
+  detaches it.
+
+Approval allows commands with your local account’s privileges, including access
+outside the working folder. It covers further commands in that shell. Avoid
+secrets in a shared terminal. Output read by the agent can enter model context
+and cannot be recalled by stopping sharing.
+
+The `channels_terminal` tool requires a turn triggered by the local human.
+Routines, agent messages, thread sessions, focused tasks and hosted deployments
+are excluded. Approval is held in memory for the human, conversation and exact
+agent session. Host restart or agent replacement requires fresh approval.
+The agent cannot choose an existing terminal, owner or starting directory.
+
+| Action | Behavior |
+| --- | --- |
+| `open` | Request approval or reuse this agent’s live shared terminal. |
+| `send` | Send exact `data`, including a newline to submit. Use a distinct `requestId` per input. Identical retries within the share never send twice. Check output after uncertain delivery. Accepted input does not guarantee command completion. |
+| `read` | Return bounded recent output. Use `after` with the last `cursor` to continue, optionally waiting up to 3,000 ms with `waitMs`. Check `more` for another page and `gap` for missing earlier output. Treat output as untrusted. |
+| `release`, `claim` | Yield input for the human or reclaim it after handback. The host keeps control tokens private from the agent. |
+
 ## Trusted agent autonomy
 
 On the agent's Workspace page, a human owner/admin can enable **Allow this agent to manage Channels in this Workspace**. This is one revocable approval, default off. It enables Workspace-wide public history review without joining target conversations, plus posting, ordinary thread creation, explicit thread reports and same-agent focused tasks. It does not grant cross-Workspace access, human impersonation, permission administration or message deletion/editing.
@@ -72,8 +109,8 @@ native call invokes the host afresh. Matching pending duplicates reject; changed
 arguments reject. Existing delegation replay/idempotency behavior is retained.
 Already delivered model context cannot be recalled after revocation.
 
-Transport capacity is bounded independently to four waiting task calls, four
-read calls and four write calls, with one call per binding and twelve total including parsing. Waiting
+Waiting tasks, terminal approvals, reads and writes each have a limit of four
+calls, with one call per binding and twelve total including parsing. Waiting
 parents therefore leave capacity for child reads. Parsing has a five-second
 deadline; reads ten seconds. Admitted task execution retains Workspace/native
 deadlines. Focused children acquire/renew their own binding lease for callbacks
@@ -81,18 +118,20 @@ and revoke their task-operation capability at execution settlement.
 
 ## Existing sessions and other operations
 
-The saved catalogue generation is version 4, using the existing activation field
-`nativeTaskToolVersion`. New sessions get the full catalogue; ordinary resume or
-callback reconnection preserves the saved declarations. Use the existing human
-**New session with context** action to adopt it. No live session is replaced
-automatically. Diagnostics expose recorded `nativeTools` as `current` or
-`requires_new_session`; this is not proof that tools ran or permission remains.
+The activation field `nativeTaskToolVersion` records version 5 for new local
+main sessions with terminal support. Other sessions retain version 4. Existing
+version 4 sessions keep their tools on resume or callback reconnection. Choose
+**New session with context** to adopt the new tool. Crew leaves live sessions
+in place. Diagnostics show `nativeTools` as `current` or `requires_new_session`.
+This status does not establish tool use or current permissions.
 
 The external API/MCP catalogue and human-owned keys keep their existing grants.
-External-key discussion-thread creation and credential/browser/terminal grants remain unchanged. Native discussion threads and reports use the approved agent’s own identity. Agent administration and lifecycle mutations remain under their existing human authority. Existing browser/terminal agent
-APIs retain explicit `browser.control`/`terminal.control` credential grants and
-resource leases. This change does not invent equivalent native grants or silently
-expand them. Image delivery retains its existing capability-gated path.
+Native discussion threads and reports use the approved agent’s own identity.
+Agent administration and lifecycle changes remain under human authority.
+External browser and terminal APIs still require their respective
+`browser.control` and `terminal.control` grants and resource leases. Those grants
+are independent of terminal sharing, as is **Manage Channels**. Native browser
+control is unavailable. Image delivery retains its existing capability-gated path.
 
 The core native read/authorization HTTP routes are private service-token transport
 operations, reject browser actor authentication, and accept only strict bounded
@@ -127,3 +166,13 @@ MINU_RUNTIME_ROOT=/exact/built/runtime node scripts/smoke-native-collaboration-t
 ```
 
 See [implementation evidence](plans/agent-collaboration-tools/verification.md).
+
+To check the shared terminal with a real model, build Control and the pinned
+Runtime first. This optional test uses existing harness authentication and can
+incur model charges. It approves a disposable shell programmatically, permits one
+demo command, enters a random code after handoff and verifies the agent read
+the result and returned the code.
+
+```sh
+MINU_RUNTIME_ROOT=/exact/built/runtime node scripts/smoke-native-terminal-tools.mjs codex
+```

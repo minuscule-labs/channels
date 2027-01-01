@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { LocalTerminalSession, LocalTerminalSupport, LocalManagedBrowser } from "@minu/channels-control/contracts";
+import { useQuery } from "@tanstack/react-query";
+import type { LocalTerminalSession, LocalTerminalSupport, LocalManagedBrowser, TerminalShare, TerminalShareDecision } from "@minu/channels-control/contracts";
 import { ArrowRight, ExternalLink, Globe, Monitor, Plus, RefreshCw, Square, Terminal as TerminalIcon } from "lucide-react";
 import { localControl } from "../lib/api";
-import { MAX_WORK_TABS, previewSandbox, SessionListRequests, validatePreviewUrl, workTabTitle, type PreviewWorkTab, type WorkTab, type ThreadWorkTab } from "../lib/work-surfaces";
+import { MAX_WORK_TABS, sharedTerminalTab, previewSandbox, SessionListRequests, validatePreviewUrl, workTabTitle, type PreviewWorkTab, type WorkTab, type ThreadWorkTab } from "../lib/work-surfaces";
 import type { Pane, ToolTab } from "../lib/workspace-tabs";
 import { ErrorNotice } from "./ui/error-notice";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -13,7 +14,8 @@ const ConversationTerminal = lazy(() => import("./conversation-terminal").then(m
 
 // One session list per owning conversation, even when two different owners
 // share the split. Both launchers can target that same owner.
-export function ConversationTools({ conversationId, ownerName, tabs, opened, launchers, full, openTool, update, visible, renderPanel }: {
+export function ConversationTools({ conversationId, identityId, shareBar, revealShared, ownerName, tabs, opened, launchers, full, openTool, update, visible, renderPanel }: {
+  identityId: string; shareBar: HTMLElement | null; revealShared(tab: ToolTab): void;
   conversationId: string; ownerName: string; tabs: ToolTab[]; opened: ReadonlySet<string>; launchers: { element: HTMLElement; side: Pane }[]; full: boolean;
   openTool(tab: ToolTab, side: Pane): void; update(tab: ToolTab): void;
   visible(id: string): boolean; renderPanel(tab: ToolTab, content: ReactNode): ReactNode;
@@ -33,6 +35,28 @@ export function ConversationTools({ conversationId, ownerName, tabs, opened, lau
     sessionLists.current.setActive(true);
     return () => { alive.current = false; sessionLists.current.setActive(false); };
   }, []);
+  const [decisionPending, setDecisionPending] = useState(false);
+  const [approved, setApproved] = useState<string>();
+  const sharing = useQuery({
+    queryKey: ["local", "terminal-sharing", identityId, conversationId],
+    queryFn: () => localControl.terminalShares(conversationId),
+    enabled: launchers.length > 0,
+    refetchInterval: query => query.state.status === "error" ? 15_000 : approved ? 400 : 2_500,
+    retry: false,
+  });
+  const shares = sharing.data?.shares ?? [];
+  async function decide(share: TerminalShare, decision: TerminalShareDecision) {
+    setDecisionPending(true);
+    setError(undefined);
+    try {
+      await localControl.decideTerminalShare(conversationId, share.id, decision);
+      if (decision === "approve" && alive.current) setApproved(share.id);
+    } catch { if (alive.current) setError("Couldn’t update terminal sharing. Check the current request and try again."); }
+    finally {
+      if (alive.current) { setDecisionPending(false); void sharing.refetch(); }
+    }
+  }
+
   const reopenable = sessions.filter(session => (session.state === "running" || (session.persistent && session.state !== "stopped")) && !opened.has(`terminal:${session.id}`));
 
   const refreshSessions = useCallback(() => sessionLists.current.load(
@@ -44,6 +68,19 @@ export function ConversationTools({ conversationId, ownerName, tabs, opened, lau
     },
     cause => setError(cause instanceof Error ? cause.message : "Terminals unavailable"),
   ), [conversationId]);
+  // Only the browser that approved may reveal once. Background polls must never reopen a dismissed tab.
+  useEffect(() => {
+    if (!approved) return;
+    const request = shares.find(share => share.id === approved);
+    if (request?.sessionId) {
+      const tab = sharedTerminalTab(conversationId, request.agentName, request.sessionId);
+      setApproved(undefined);
+      if (launchers.length && !full && !opened.has(tab.id) && !document.hidden) revealShared(tab);
+    } else if (!request || !launchers.length) {
+      setApproved(undefined);
+      if (!request && launchers.length) setError("The shared terminal could not be opened. Check the working folder and agent session.");
+    }
+  }, [approved, shares, launchers.length, full, opened, revealShared, conversationId]);
   const browserLists = useRef(new SessionListRequests());
   useEffect(() => { browserLists.current.setActive(true); return () => browserLists.current.setActive(false); }, []);
   const refresh = useCallback(() => {
@@ -51,8 +88,8 @@ export function ConversationTools({ conversationId, ownerName, tabs, opened, lau
     void browserLists.current.load(() => localControl.browserRequest<{ sessions: LocalManagedBrowser[]; support: LocalTerminalSupport }>(conversationId, { operation: "list" }),
       result => { setBrowsers(result.sessions); setBrowserSupport(result.support); }, () => undefined);
   }, [refreshSessions, conversationId]);
-  const hasTerminal = tabs.some(tab => tab.kind === "terminal");
-  useEffect(() => { if (hasTerminal) void refreshSessions(); }, [hasTerminal, refreshSessions]);
+  const terminalIds = tabs.filter(tab => tab.kind === "terminal").map(tab => tab.sessionId).join(",");
+  useEffect(() => { if (terminalIds) void refreshSessions(); }, [terminalIds, refreshSessions]);
   const updateSession = useCallback((next: LocalTerminalSession) => {
     sessionLists.current.invalidate();
     setSessions(current => current.some(session => session.id === next.id)
@@ -100,6 +137,27 @@ export function ConversationTools({ conversationId, ownerName, tabs, opened, lau
   }
 
   return <>
+    {shareBar && launchers.length > 0 ? createPortal(shares.map(share => {
+      const tab = share.sessionId && sharedTerminalTab(conversationId, share.agentName, share.sessionId);
+      if (tab && visible(tab.id)) return null;
+      return <section key={share.id} className="work-toolbar flex-wrap" aria-label={tab ? "Shared terminal" : "Terminal access request"}>
+        <TerminalIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+        <div className="min-w-40 flex-1 text-xs">
+          <strong className="break-words">{tab ? `Terminal shared with ${share.agentName}` : `Allow ${share.agentName} to open a terminal?`}</strong>
+          <p className="mt-0.5 break-words text-[var(--muted)]">{ownerName} · {tab
+            ? "The agent can read output while you type."
+            : "The agent can run commands on this computer and read output in the new terminal until you stop sharing."}</p>
+        </div>
+        {tab ? <>
+          <button type="button" className="work-stop" disabled={full && !opened.has(tab.id)} onClick={() => openTool(tab, launchers[0].side)}>Open terminal</button>
+          <button type="button" className="work-stop" disabled={decisionPending} onClick={() => void decide(share, "revoke")}>Stop sharing</button>
+        </> : approved === share.id ? <span role="status" className="text-xs">Opening terminal…</span> : <>
+          <button type="button" className="work-stop" disabled={decisionPending} onClick={() => void decide(share, "deny")}>Deny</button>
+          <button type="button" className="button-primary text-xs" disabled={decisionPending || !!approved || full}
+            title={full ? "Close a work tab first" : undefined} onClick={() => void decide(share, "approve")}>Allow terminal</button>
+        </>}
+      </section>;
+    }), shareBar) : null}
     {launchers.map(({ element, side }) => createPortal(
       <DropdownMenu onOpenChange={opened => { if (opened) refresh(); }}>
         <DropdownMenuTrigger asChild><button type="button" className="work-chrome-button" aria-label="Add work tab" title="Add work tab"><Plus aria-hidden="true" /></button></DropdownMenuTrigger>
@@ -126,14 +184,16 @@ export function ConversationTools({ conversationId, ownerName, tabs, opened, lau
     {tabs.map(tab => renderPanel(tab, <>
       {tab.kind === "browser" ? <Suspense fallback={<p>Loading managed browser…</p>}><ConversationBrowser conversationId={conversationId} sessionId={tab.sessionId} active={visible(tab.id)} onSession={updateBrowser} /></Suspense>
         : tab.kind === "preview" ? <PreviewTab tab={tab} onChange={next => update({ ...next, conversationId })} />
-        : <TerminalTab ownerName={ownerName} conversationId={conversationId} session={sessions.find(session => session.id === tab.sessionId)}
+        : <TerminalTab share={shares.find(s => s.sessionId === tab.sessionId)} stopSharing={share => void decide(share, "revoke")}
+          ownerName={ownerName} conversationId={conversationId} session={sessions.find(session => session.id === tab.sessionId)}
           active={visible(tab.id)} loaded={loaded} onSession={updateSession} />}
     </>))}
     {launchers.length && error ? <ErrorNotice className="absolute inset-x-0 top-0 z-10 bg-[var(--panel)] p-3" dismissLabel="Dismiss work pane error" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
   </>;
 }
 
-function TerminalTab({ ownerName, conversationId, session, active, loaded, onSession }: {
+function TerminalTab({ ownerName, conversationId, session, active, loaded, onSession, share, stopSharing }: {
+  share?: TerminalShare; stopSharing(share: TerminalShare): void;
   ownerName: string; conversationId: string; session?: LocalTerminalSession; active: boolean; loaded: boolean; onSession(session: LocalTerminalSession): void;
 }) {
   const [pending, setPending] = useState(false);
@@ -155,10 +215,14 @@ function TerminalTab({ ownerName, conversationId, session, active, loaded, onSes
       <button type="button" className="work-stop" disabled={pending || !session || (session.state !== "running" && !(session.persistent && session.state !== "stopped"))} onClick={() => void stop()}><Square aria-hidden="true" />Stop</button>
     </div>
     {error ? <ErrorNotice className="px-3 py-2" dismissLabel="Dismiss terminal error" onDismiss={() => setError(undefined)}>{error}</ErrorNotice> : null}
+    {share && session?.state !== "stopped" ? <div className="work-footnote flex flex-wrap items-center gap-2">
+      <span>{share.agentName} can read terminal output, even when you take control.</span>
+      <button type="button" className="work-stop" onClick={() => stopSharing(share)}>Stop sharing</button>
+    </div> : null}
     {gap ? <p role="status" className="px-3 py-2 text-xs text-[var(--warning)]">Earlier terminal output is no longer available.</p> : null}
     <div className="min-h-0 flex-1">
       {session ? <Suspense fallback={<p className="p-4 text-sm text-[var(--muted)]">Loading terminal…</p>}>
-        <ConversationTerminal conversationId={conversationId} session={session} active={active} onSession={onSession} onGap={onGap} onError={onError} />
+        <ConversationTerminal conversationId={conversationId} session={session} active={active} share={share} onSession={onSession} onGap={onGap} onError={onError} />
       </Suspense> : <p className="p-4 text-sm text-[var(--muted)]">{loaded ? "This session is unavailable. Choose a running terminal from +." : "Connecting to the local host…"}</p>}
     </div>
     <p className="work-footnote">Closing this tab detaches. Use Stop to end the process.</p>

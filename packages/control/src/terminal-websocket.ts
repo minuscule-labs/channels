@@ -57,7 +57,7 @@ export function createSurfaceSockets(host: WorkSurfaceHost) {
           const pause = () => { if (!pausedAt) { host.terminals.pause(scope, id, true); pausedBy.set(id, attachmentId); pausedAt = Date.now(); } };
           const send = (value: unknown) => { if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 1536 * 1024) { close(1013); return; } ws.send(JSON.stringify(value)); };
           const stop = () => { if (ended) return; ended = true; connections--; clearInterval(timer); detached?.(); if (terminal) resume();
-            if (lease && control.state()?.token === lease.token) { try { control.release(actor, lease.token, lease.epoch); } catch {} } };
+            if (lease && control.state()?.token === lease.token) { try { control.release(actor, lease.token, lease.epoch, true); } catch {} } };
           const close = (code: number) => { ws.close(code); stop(); const timeout = setTimeout(() => ws.terminate(), 500); timeout.unref(); };
           ws.on("close", stop); ws.on("error", stop);
           const fail = () => { send({ type: "error", message: "Work surface connection or control unavailable; reconnect or take control." }); };
@@ -92,7 +92,7 @@ export function createSurfaceSockets(host: WorkSurfaceHost) {
                   send({ type: "output", ...item, epoch });
                 }
                 if (endedSession) { send({ type: "ended", session: endedSession }); endedSession = undefined; }
-                send({ type: "control", lease: control.state() });
+                send({ type: "control", lease: control.state(), awaitingHandback: control.awaitingHandback });
                 // Only the acknowledged human controller can backpressure the producer.
                 const current = control.state();
                 if (pausedAt && current?.token !== lease?.token) resume();
@@ -141,7 +141,7 @@ export function createSurfaceSockets(host: WorkSurfaceHost) {
                 lease = control.claim(actor, command.takeover === true);
                 if (terminal && pausedBy.has(id)) { host.terminals.pause(scope, id, false); pausedBy.delete(id); pausedAt = 0; }
                 send({ type: "lease", lease }); return; }
-              if (command.type === "release") { if (!lease) throw new Error(); control.release(actor, lease.token, lease.epoch); lease = undefined; send({ type: "control", lease: undefined }); return; }
+              if (command.type === "release") { control.handBack(actor, lease); lease = undefined; send({ type: "control", lease: undefined }); return; }
             })().catch(fail).finally(() => queued--);
           });
           void pump();

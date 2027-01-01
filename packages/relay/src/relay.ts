@@ -201,7 +201,7 @@ export interface AgentConversationBinding {
   /** Persist idle-policy timing only after the turn has fully settled. */
   onTurnSettled?(): Promise<void>;
   /** Trusted turn admission, distinct from observational tool activity. */
-  prepareNativeTurn?(trigger: ConversationMessage | undefined, operationId: string, verifyExecution?: () => Promise<void>): Promise<void>;
+  prepareNativeTurn?(trigger: ConversationMessage | undefined, operationId: string, verifyExecution?: () => Promise<void>, requestIds?: readonly string[]): Promise<void>;
   /** Final new-execution admission. Unlike tool preparation, rejection is permanent. */
   authorizeExecution?(actorIdentityId: string): Promise<void>;
   clearNativeTurn?(): void;
@@ -2254,7 +2254,7 @@ export class ConversationRuntimeRelay {
     this.assertBeforeDeadline(deadline);
     if (binding.runtime.startTurn && binding.runtime.turn) {
       const turnId = `conversation:${this.options.conversationId}:${binding.participantId}:${trigger.id}`;
-      await binding.prepareNativeTurn?.(trigger, turnId);
+      await binding.prepareNativeTurn?.(trigger, turnId, undefined, state.activeBatch?.requestIds ?? [trigger.id]);
       let turn = await this.awaitRuntime(
         binding.runtime.turn(binding.sessionId, turnId),
         `read turn for ${binding.participantId}`,

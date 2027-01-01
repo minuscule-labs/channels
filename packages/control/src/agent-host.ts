@@ -53,6 +53,7 @@ import { fileURLToPath } from "node:url";
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import { LocalControlService, type LocalControlRuntimePort } from "./server.ts";
 import { AgentStatusInspection } from "./agent-inspection-status.ts";
+import { TERMINAL_TOOL, TERMINAL_TOOL_VERSION, type NativeTerminalTools } from "./native-terminal-tools.ts";
 import { NATIVE_CONVERSATION_TOOLS, nativeConversationInput, type NativeHostToolDefinition, type NativeHostCall } from "./native-conversation-tools.ts";
 import { LOCAL_CONTROL_PROTOCOL_VERSION } from "./contracts.ts";
 import type {
@@ -114,8 +115,8 @@ export interface LocalManagedRuntimePort extends LocalControlRuntimePort, Partia
 }
 
 /** Native read tools are independent of focused-task eligibility and native wait limits. */
-function nativeToolOptions(runtime: LocalManagedRuntimePort, delegation: boolean): { hostTools: NativeHostToolDefinition[] } {
-  return { hostTools: [...(delegation ? nativeTaskToolOptions(runtime).hostTools ?? [] : []), ...NATIVE_CONVERSATION_TOOLS, ...NATIVE_COLLABORATION_TOOLS] };
+function nativeToolOptions(runtime: LocalManagedRuntimePort, delegation: boolean, terminal = false): { hostTools: NativeHostToolDefinition[] } {
+  return { hostTools: [...(delegation ? nativeTaskToolOptions(runtime).hostTools ?? [] : []), ...NATIVE_CONVERSATION_TOOLS, ...NATIVE_COLLABORATION_TOOLS, ...(terminal ? [TERMINAL_TOOL] : [])] };
 }
 
 interface BulkLifecycleTarget {
@@ -205,6 +206,12 @@ interface ConversationRunner {
 }
 
 export interface LocalAgentHostOptions {
+  nativeTerminals?: {
+    tools: NativeTerminalTools;
+    humanId: string;
+    isInteractiveRequest(conversationId: string, identityId: string, ids: readonly string[]): Promise<boolean>;
+    resolveScope(conversationId: string, humanId: string): Promise<{ workspaceId: string; conversationId: string; executionAllowed: boolean }>;
+  };
   /** Server composition only. Absence preserves standalone local execution. */
   executionPolicy?: SharedExecutionPolicy;
   /** Trusted server-only Core port; callbacks never cross HTTP or native tool input. */
@@ -420,7 +427,7 @@ export class LocalAgentHost {
   private readonly conversationAdmissionFences = new Map<string, number>();
   private readonly startingBindings = new Set<string>();
   private nativeTools?: ReturnType<typeof createNativeThreadTools>;
-  private readonly nativeScopes = new Map<string, { operationId: string; trigger: ConversationMessage | undefined; verifyExecution?: () => Promise<void>; leaseOwner?: string; leaseExpiresAt?: string }>();
+  private readonly nativeScopes = new Map<string, { operationId: string; trigger: ConversationMessage | undefined; requestIds?: readonly string[]; verifyExecution?: () => Promise<void>; leaseOwner?: string; leaseExpiresAt?: string }>();
   private readonly focusedRuns = new Map<string, Promise<ThreadExecutionReceipt>>();
   private readonly recoveryBackoffMs: readonly number[];
   private readonly startedSessions = new Map<string, {
@@ -1094,7 +1101,7 @@ export class LocalAgentHost {
               : {}),
             ...(agentConfig.reasoningLevel ? { reasoningLevel: agentConfig.reasoningLevel } : {}),
             ...(agentConfig.skillIds !== undefined ? { skillIds: [...agentConfig.skillIds] } : {}),
-            ...(runtime.configureHostTools && runtime.startManaged ? nativeToolOptions(runtime, !conversation.thread) : {}),
+            ...(runtime.configureHostTools && runtime.startManaged ? this.conversationTools(runtime, conversation) : {}),
           }, runtimeOwnerId, { observation });
           session = started.session;
           sessionOwnerId = started.runtimeOwnerId;
@@ -1109,7 +1116,7 @@ export class LocalAgentHost {
             conversationSequenceAtActivation: conversationSequence,
             contextMode,
             authoredContext: authored.snapshot,
-            nativeTaskToolVersion: sessionOwnerId && runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
+            nativeTaskToolVersion: sessionOwnerId && runtime.configureHostTools ? this.catalogueVersion(conversation) : undefined,
             origin: "started",
             sessionMarker: this.sessionMarkerActivation(marker, contextMode === "fresh" ? "fresh" : "new_session",
               contextMode === "fresh" ? "excluded" : conversation.thread?.context.length ? "included" : "available"),
@@ -1298,7 +1305,7 @@ export class LocalAgentHost {
           ...(context.agentConfig.skillIds !== undefined
             ? { skillIds: [...context.agentConfig.skillIds] }
             : {}),
-          ...(runtime.configureHostTools && runtime.startManaged ? nativeToolOptions(runtime, !context.conversation.thread) : {}),
+          ...(runtime.configureHostTools && runtime.startManaged ? this.conversationTools(runtime, context.conversation) : {}),
         }, runtimeOwnerId, { observation });
         session = started.session;
         sessionOwnerId = started.runtimeOwnerId;
@@ -1312,7 +1319,7 @@ export class LocalAgentHost {
           conversationSequenceAtActivation: conversationSequence,
           contextMode,
           authoredContext: authored.snapshot,
-          nativeTaskToolVersion: sessionOwnerId && runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
+          nativeTaskToolVersion: sessionOwnerId && runtime.configureHostTools ? this.catalogueVersion(context.conversation) : undefined,
           origin: "started",
           sessionMarker: this.sessionMarkerActivation(marker, contextMode === "fresh" ? "fresh" : "new_session",
             contextMode === "fresh" ? "excluded" : handoffBrief || context.conversation.thread?.context.length ? "included" : "available", Boolean(handoffBrief)),
@@ -2006,7 +2013,7 @@ export class LocalAgentHost {
           ? { model: { provider: context.agentConfig.modelProvider, id: context.agentConfig.modelId } } : {}),
         ...(context.agentConfig.reasoningLevel ? { reasoningLevel: context.agentConfig.reasoningLevel } : {}),
         ...(context.agentConfig.skillIds !== undefined ? { skillIds: [...context.agentConfig.skillIds] } : {}),
-        ...(context.runtime.configureHostTools ? nativeToolOptions(context.runtime, !context.conversation.thread) : {}),
+        ...(context.runtime.configureHostTools ? this.conversationTools(context.runtime, context.conversation) : {}),
       }, ownerId, { observation });
       session = started.session;
       observation?.event("launch_requested", "confirmed");
@@ -2019,7 +2026,7 @@ export class LocalAgentHost {
         origin: "started", recoveryLeaseOwner: previous.leaseOwner,
         sessionMarker: this.sessionMarkerActivation(marker, "recovered", handoff ? "included" : activation.contextMode === "fresh" ? "excluded"
           : context.conversation.thread?.context.length ? "included" : "available"),
-        nativeTaskToolVersion: context.runtime.configureHostTools ? NATIVE_TASK_TOOL_VERSION : undefined,
+        nativeTaskToolVersion: context.runtime.configureHostTools ? this.catalogueVersion(context.conversation) : undefined,
       });
       committed = true;
       observation?.correlate({ targetBinding: { id: replaced.id, generation: replaced.generation } });
@@ -2224,6 +2231,15 @@ export class LocalAgentHost {
     });
   }
 
+  private catalogueVersion(conversation: ConversationMetadata) {
+    return !conversation.thread && !this.options.executionPolicy && this.options.nativeTerminals
+      ? TERMINAL_TOOL_VERSION : NATIVE_TASK_TOOL_VERSION;
+  }
+
+  private conversationTools(runtime: LocalManagedRuntimePort, conversation: ConversationMetadata) {
+    return nativeToolOptions(runtime, !conversation.thread, this.catalogueVersion(conversation) === TERMINAL_TOOL_VERSION);
+  }
+
   private async nativeBindingAuthority(record: ConversationAgentBindingRecord, operationId: string) {
     const scope = this.nativeScopes.get(`${record.id}:${record.generation}`);
     const current = await this.options.store.getBinding(record.id);
@@ -2270,7 +2286,32 @@ export class LocalAgentHost {
     return trigger;
   }
 
+  private async invokeTerminal(record: ConversationAgentBindingRecord, call: NativeHostCall, signal: AbortSignal) {
+    const port = this.options.nativeTerminals;
+    const turn = await this.nativeBindingAuthority(record, call.operationId);
+    if (!port || this.options.executionPolicy || turn.verifyExecution || !turn.trigger || turn.trigger.participantId !== port.humanId
+      || turn.trigger.conversationId !== record.conversationId || !turn.requestIds?.includes(turn.trigger.id)
+      || !await port.isInteractiveRequest(record.conversationId, port.humanId, turn.requestIds)) throw new Error("Interactive request required");
+    const conversation = await this.options.client.getConversation(record.conversationId);
+    const agent = conversation.participants.find(p => p.id === record.agentIdentityId);
+    if (conversation.thread || !agent || agent.type !== "agent") throw new Error("Only local conversations support terminal sharing");
+    const scope = { workspaceId: record.workspaceId, conversationId: record.conversationId, identityId: port.humanId };
+    const authorize = async () => {
+      signal.throwIfAborted();
+      const resource = await port.resolveScope(record.conversationId, port.humanId);
+      if (!resource.executionAllowed || resource.workspaceId !== scope.workspaceId || resource.conversationId !== scope.conversationId) {
+        throw new Error("Terminal scope unavailable");
+      }
+      await this.nativeReadAuthority(record, call.operationId);
+      if (await this.nativeBindingAuthority(record, call.operationId) !== turn) throw new Error("Turn unavailable");
+      signal.throwIfAborted();
+    };
+    return port.tools.invoke({ scope, binding: JSON.stringify([record.id, record.generation, record.runtimeSessionId, record.runtimeOwnerId]),
+      agentId: record.agentIdentityId, agentName: agent.handle ? `@${agent.handle}` : agent.displayName || agent.id, authorize, signal }, call.arguments);
+  }
+
   private async invokeNativeTool(record: ConversationAgentBindingRecord, call: NativeHostCall, signal: AbortSignal) {
+    if (call.toolName === TERMINAL_TOOL.name) return this.invokeTerminal(record, call, signal);
     if (call.toolName === "channels_delegate_task") {
       const runtime = this.options.runtimes[record.runtimeAdapter];
       if (!runtime || !nativeTaskToolOptions(runtime).hostTools?.length) throw new Error("Native delegation unavailable for this harness");
@@ -2673,6 +2714,7 @@ export class LocalAgentHost {
     if (this.closed) return;
     this.closed = true;
     this.nativeScopes.clear();
+    this.options.nativeTerminals?.tools.close();
     for (const { relay } of this.runners.values()) relay.quiesce();
     await (await this.nativeTools?.catch(() => undefined))?.close();
     await Promise.allSettled([...this.focusedRuns.values()]);
@@ -3667,12 +3709,14 @@ export class LocalAgentHost {
       const nativeRuntime = this.options.runtimes[recoveryRecord.runtimeAdapter];
       if (recoveryRecord.runtimeOwnerId && nativeRuntime?.configureHostTools) {
         const { activation } = await this.options.store.getSessionInspectionRecords(conversation.workspaceId, conversationId, recoveryRecord.agentIdentityId);
+        // Existing v4 workers retain their own catalogue and may continue using those tools.
+        const terminalDeclared = activation?.nativeTaskToolVersion === TERMINAL_TOOL_VERSION && this.catalogueVersion(conversation) === TERMINAL_TOOL_VERSION;
         const currentContract = activation?.bindingId === recoveryRecord.id && activation.bindingGeneration === recoveryRecord.generation
           && activation.managedSessionId === recoveryRecord.runtimeSessionId && activation.runtimeOwnerId === recoveryRecord.runtimeOwnerId
-          && activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION;
+          && (activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION || terminalDeclared);
         const nativeKey = `${recoveryRecord.id}:${recoveryRecord.generation}`;
         let nativeBridge: Awaited<ReturnType<typeof createNativeThreadTools>> | undefined;
-        binding.prepareNativeTurn = async (trigger, operationId, verifyExecution) => {
+        binding.prepareNativeTurn = async (trigger, operationId, verifyExecution, requestIds) => {
           try {
             if (this.closed || this.quiescing) return;
             const tools = await (this.nativeTools ??= createNativeThreadTools());
@@ -3681,7 +3725,8 @@ export class LocalAgentHost {
             await nativeRuntime.configureHostTools!(recoveryRecord.runtimeSessionId, recoveryRecord.runtimeOwnerId!, target);
             await verifyExecution?.();
             if (this.closed || this.quiescing) { tools.revoke(nativeKey); return; }
-            this.nativeScopes.set(nativeKey, { trigger, operationId, verifyExecution });
+            this.nativeScopes.set(nativeKey, { trigger, operationId, verifyExecution,
+              requestIds: terminalDeclared && trigger && !verifyExecution ? requestIds : undefined });
           } catch { this.nativeScopes.delete(nativeKey); }
         };
         binding.clearNativeTurn = () => { this.nativeScopes.delete(nativeKey); nativeBridge?.revoke(nativeKey); };
@@ -3967,6 +4012,7 @@ export class LocalAgentHost {
   }
 
   private async retireBinding(conversationId: string, participantId: string): Promise<void> {
+    this.options.nativeTerminals?.tools.retire(conversationId, participantId);
     const lockKey = `relay:${conversationId}`;
     const ownership = await this.exclusive(lockKey, async () => {
       const runner = this.runners.get(conversationId);

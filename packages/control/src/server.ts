@@ -1682,6 +1682,7 @@ export interface LocalControlHttpServerOptions {
   agentRoutines?: AgentRoutines;
   workSurfaces?: WorkSurfaceHost;
   terminalSessions?: TerminalSessions;
+  terminalTools?: import("./native-terminal-tools.ts").NativeTerminalTools;
   resolveTerminalDirectory?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
   resolveTerminalScope?(conversationId: string, identityId: string): Promise<TerminalConversationScope>;
 }
@@ -1829,7 +1830,7 @@ export async function createLocalControlHttpServer(
       || /^\/local\/workspaces\/[^/]+\/authored-documents$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/working-folders\/preview$/.test(requestPath)
       || /^\/local\/conversations\/[^/]+\/browsers$/.test(requestPath)
-      || /^\/local\/conversations\/[^/]+\/terminals(?:\/[^/]+\/(?:input|resize|stop))?$/.test(requestPath)
+      || /^\/local\/conversations\/[^/]+\/terminals(?:\/sharing|\/[^/]+\/(?:input|resize|stop))?$/.test(requestPath)
     );
     const isAllowedDelete = request.method === "DELETE" && (
       /^\/local\/workspaces\/[^/]+\/conversation-presets\/[^/]+$/.test(requestPath)
@@ -1875,7 +1876,7 @@ export async function createLocalControlHttpServer(
       })) return;
       if (browserSession && options.terminalSessions && options.resolveTerminalScope
         && await handleTerminalHttp(request, response, browserSession.identityId, {
-          sessions: options.terminalSessions, resolveScope: options.resolveTerminalScope, resolveDirectory: options.resolveTerminalDirectory, origin,
+          sessions: options.terminalSessions, terminalTools: options.terminalTools, resolveScope: options.resolveTerminalScope, resolveDirectory: options.resolveTerminalDirectory, origin,
           authenticated: () => options.browserSessions?.authenticate(request.headers.cookie)?.identityId === browserSession.identityId,
         })) return;
       if (path === "/local/session" && request.method === "GET") {

@@ -10,6 +10,9 @@ import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { InMemoryRelayBindingStore, type RuntimePortTurn } from "@minu/channels-relay";
 import { LocalAgentHost, type LocalManagedRuntimePort, type ManagedRuntimeStartConfig } from "../src/agent-host.ts";
 import { NATIVE_CONVERSATION_TOOLS, nativeHostCall, nativeConversationInput } from "../src/native-conversation-tools.ts";
+import { NativeTerminalTools } from "../src/native-terminal-tools.ts";
+import { TerminalSessions } from "../src/terminal-sessions.ts";
+import { createLocalProductApp } from "../src/local.ts";
 import { LocalAgentSessionInspections } from "../src/agent-session-inspection.ts";
 
 async function until(check: () => boolean | Promise<boolean>) {
@@ -17,30 +20,12 @@ async function until(check: () => boolean | Promise<boolean>) {
   while (!await check()) { assert.ok(Date.now() < end, "native condition timed out"); await new Promise(resolve => setTimeout(resolve, 10)); }
 }
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
-async function fixture(options:{shared?:boolean;nativePort?:"same"|"missing"|"foreign"}={}) {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), "native-context-")));
-  const server = await createConversationHttpServer({ port: 0 });
-  const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
-  const store = new InMemoryRelayBindingStore();
-  const owner = await client.createIdentity({ type: "human" });
-  const agent = await client.createIdentity({ type: "agent" });
-  const workspace = await client.createWorkspace({ slug: "native-context", name: "Native context" });
-  await client.addWorkspaceMember(workspace.id, { identityId: owner.id, mentionHandle: "owner", accessRole: "owner" });
-  await client.addWorkspaceMember(workspace.id, { identityId: agent.id, mentionHandle: "agent" });
-  const parent = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id, agent.id], name: "Caller" });
-  const other = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id, agent.id], name: "AT-1654 prior discussion" });
-  const denied = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id], name: "DENIED_NAME_SENTINEL" });
-  const answer = await client.postMessage(other.id, { participantId: owner.id, to: [], body: "AT-1654 ACTUAL_HISTORY_ANSWER" });
-  await client.postMessage(denied.id, { participantId: owner.id, to: [], body: "AT-1654 DENIED_BODY_SENTINEL" });
+function scriptedRuntime() {
   const now = new Date().toISOString();
-  await store.putWorkspaceConfig({ workspaceId: workspace.id, rootUri: directory, createdAt: now, updatedAt: now });
-  const config = { id: "native-config", workspaceId: workspace.id, agentIdentityId: agent.id, runtimeAdapter: "fake", status: "active" as const, createdAt: now, updatedAt: now };
-  await store.putAgentConfig(config);
   const starts: ManagedRuntimeStartConfig[] = [];
   const sessions = new Map<string, { ownerId: string; status: "idle" | "working" | "offline" }>();
   const turns = new Map<string, { sessionId: string; turn: RuntimePortTurn }>();
   const targets = new Map<string, { origin: string; token: string }>();
-  const errors: Error[] = [];
   const runtime: LocalManagedRuntimePort = {
     async startManaged(input, ownerId) { starts.push(input); const id = `session-${starts.length}`; sessions.set(id, { ownerId, status: "idle" }); return { id, ownerId }; },
     async start(input) { return this.startManaged!(input, "legacy"); },
@@ -59,29 +44,189 @@ async function fixture(options:{shared?:boolean;nativePort?:"same"|"missing"|"fo
       turns.set(operationId, { sessionId, turn }); sessions.get(sessionId)!.status = "working"; return turn;
     },
   };
-  const privateStore=options.shared?await DrizzleLibSqlRelayStorage.open({url:localRelayLibSqlUrl(join(directory,"private.db"))}):undefined;
-  const grants=privateStore?.sharedExecution;
-  const policy=options.shared?await createSharedExecutionPolicy({client,bindingStore:store,store:grants!,resources:server.service.storage,
-    profiles:[{workspace:(await store.getWorkspaceConfig(workspace.id))!,agent:config,cwd:directory,label:"Builder"}]}):undefined;
-  const native=options.nativePort==="foreign"?new ConversationService():options.nativePort==="missing"?undefined:server.service;
-  const host = new LocalAgentHost({ client, store, runtimes: { fake: runtime }, executionPolicy:policy,nativeConversationService:native,onError: error => errors.push(error) });
   async function invoke(sessionId: string, operationId: string, toolName: string, args: Record<string, unknown>, callId = "native-read") {
     const target = targets.get(sessionId)!;
     const response = await fetch(target.origin + "/invoke", { method: "POST", headers: { authorization: `Bearer ${target.token}`, "content-type": "application/json" },
       body: JSON.stringify({ toolName, operationId, toolCallId: callId, arguments: args }) });
     return { status: response.status, body: await response.json() as any };
   }
+  return { starts, sessions, turns, targets, runtime, invoke };
+}
+
+async function fixture(options:{terminals?:boolean;shared?:boolean;nativePort?:"same"|"missing"|"foreign"}={}) {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "native-context-")));
+  const server = await createConversationHttpServer({ port: 0 });
+  const client = new ConversationClient(server.endpoint, { serviceToken: server.serviceToken });
+  const store = new InMemoryRelayBindingStore();
+  const owner = await client.createIdentity({ type: "human" });
+  const agent = await client.createIdentity({ type: "agent" });
+  const workspace = await client.createWorkspace({ slug: "native-context", name: "Native context" });
+  await client.addWorkspaceMember(workspace.id, { identityId: owner.id, mentionHandle: "owner", accessRole: "owner" });
+  await client.addWorkspaceMember(workspace.id, { identityId: agent.id, mentionHandle: "agent" });
+  const parent = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id, agent.id], name: "Caller" });
+  const other = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id, agent.id], name: "AT-1654 prior discussion" });
+  const denied = await client.createConversation({ workspaceId: workspace.id, participantIds: [owner.id], name: "DENIED_NAME_SENTINEL" });
+  const answer = await client.postMessage(other.id, { participantId: owner.id, to: [], body: "AT-1654 ACTUAL_HISTORY_ANSWER" });
+  await client.postMessage(denied.id, { participantId: owner.id, to: [], body: "AT-1654 DENIED_BODY_SENTINEL" });
+  const now = new Date().toISOString();
+  await store.putWorkspaceConfig({ workspaceId: workspace.id, rootUri: directory, createdAt: now, updatedAt: now });
+  const config = { id: "native-config", workspaceId: workspace.id, agentIdentityId: agent.id, runtimeAdapter: "fake", status: "active" as const, createdAt: now, updatedAt: now };
+  await store.putAgentConfig(config);
+  const errors: Error[] = [];
+  const { starts, sessions, turns, targets, runtime, invoke } = scriptedRuntime();
+  const privateStore=options.shared?await DrizzleLibSqlRelayStorage.open({url:localRelayLibSqlUrl(join(directory,"private.db"))}):undefined;
+  const grants=privateStore?.sharedExecution;
+  const policy=options.shared?await createSharedExecutionPolicy({client,bindingStore:store,store:grants!,resources:server.service.storage,
+    profiles:[{workspace:(await store.getWorkspaceConfig(workspace.id))!,agent:config,cwd:directory,label:"Builder"}]}):undefined;
+  const native=options.nativePort==="foreign"?new ConversationService():options.nativePort==="missing"?undefined:server.service;
+  const sessionsForTools = new TerminalSessions();
+  const terminalTools = new NativeTerminalTools(sessionsForTools, async () => ({ workspaceId: workspace.id, conversationId: parent.id, cwd: directory }));
+  const terminalScope = { identityId: owner.id, workspaceId: workspace.id, conversationId: parent.id };
+  const nativeTerminals = options.terminals ? {
+    humanId: owner.id, tools: terminalTools,
+    async isInteractiveRequest(_conversation: string, _human: string, ids: readonly string[]) { return ids.length === 1; },
+    async resolveScope() { return { ...terminalScope, executionAllowed: true }; },
+  } : undefined;
+  const host = new LocalAgentHost({ client, store, nativeTerminals, runtimes: { fake: runtime }, executionPolicy:policy,nativeConversationService:native,onError: error => errors.push(error) });
   async function begin(conversationId = parent.id) {
     await host.startConversationAgent(conversationId, agent.id, owner.id);
     await client.postMessage(conversationId, { participantId: owner.id, to: [agent.id], body: "Find the prior AT-1654 discussion" });
     await until(() => [...turns.values()].some(value => value.turn.id.startsWith(`conversation:${conversationId}:`)));
     return [...turns.values()].find(value => value.turn.id.startsWith(`conversation:${conversationId}:`))!;
   }
-  return { directory, client, store, grants, server, owner, agent, workspace, parent, other, denied, answer, config, runtime, host, starts, sessions, turns, targets, errors, invoke, begin,
+  return { terminalTools, terminalScope, nativeTerminals, directory, client, store, grants, server, owner, agent, workspace, parent, other, denied, answer, config, runtime, host, starts, sessions, turns, targets, errors, invoke, begin,
     complete(id: string, body = "Native context complete") { const value = turns.get(id)!; value.turn.status = "completed"; value.turn.response = { role: "assistant", content: body }; sessions.get(value.sessionId)!.status = "idle"; },
-    async close() { for (const value of turns.values()) { if (value.turn.status === "running") value.turn.status = "interrupted"; } await host.close(); await server.close(); await privateStore?.close(); await rm(directory, { recursive: true, force: true }); },
+    async close() { for (const value of turns.values()) { if (value.turn.status === "running") value.turn.status = "interrupted"; } await host.close(); await sessionsForTools.close(); await server.close(); await privateStore?.close(); await rm(directory, { recursive: true, force: true }); },
   };
 }
+
+test("saved local human conversation can approve a native terminal in the product daemon", { timeout: 15000 }, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "terminal-product-")));
+  const { runtime, turns, invoke } = scriptedRuntime();
+  const origin = "http://127.0.0.1:5199";
+  const app = await createLocalProductApp({ dataDirectory: join(directory, "data"), workspaceRoot: directory,
+    conversationsPort: 0, controlPort: 0, runtimeAdapter: "pi", runtime, webUrl: origin + "/" });
+  t.after(async () => {
+    for (const { turn } of turns.values()) turn.status = "interrupted";
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const client = new ConversationClient(app.conversationsEndpoint, { serviceToken: app.conversationsServiceToken });
+  const agent = (await client.listIdentities()).find(i => i.type === "agent")!.id;
+  const conversation = app.conversationId!;
+  const launch = await fetch(app.issueBrowserLaunchUrl(), { redirect: "manual" });
+  const cookie = launch.headers.get("set-cookie")!.split(";", 1)[0]!;
+  const request = (path: string, body?: object) => fetch(app.controlEndpoint + "/local/conversations/" + conversation + path, {
+    method: body ? "POST" : "GET", headers: { cookie, origin, "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const started = await request(`/agents/${agent}/start`, {});
+  assert.equal(started.status, 201, await started.text());
+  await client.postMessage(conversation, { participantId: app.humanIdentityId!, to: [agent], body: "Open a shared terminal" });
+  await until(() => turns.size === 1);
+  const [{ sessionId, turn }] = [...turns.values()];
+  const pending = invoke(sessionId, turn.id, "channels_terminal", { action: "open" });
+  const shares = async () => (await (await request("/terminals/sharing")).json()).shares;
+  await until(async () => (await shares()).length === 1);
+  const [share] = await shares();
+  assert.equal(share.sessionId, undefined);
+  const approved = await request("/terminals/sharing", { id: share.id, decision: "approve" });
+  assert.equal(approved.status, 200);
+  assert.deepEqual((await pending).body, { opened: true });
+  const [session] = (await (await request("/terminals")).json()).sessions;
+  assert.equal((await shares())[0].sessionId, session.id);
+  assert.equal(session.state, "running");
+});
+
+test("local terminal callback checks the trigger source and waits for private human approval", async t => {
+  const f = await fixture({ terminals: true }); t.after(() => f.close());
+  const current = await f.begin();
+  const declarations = f.starts[0].hostTools!;
+  assert.equal(declarations.length, 10);
+  assert.ok(Buffer.byteLength(JSON.stringify(declarations)) <= 16384);
+  const tool = declarations.find(d => d.name === "channels_terminal")!;
+  assert.equal(tool.replayPolicy, "revalidate");
+  assert.doesNotMatch(JSON.stringify(tool.inputSchema), /conversationId|agentId|sessionId|token|cwd/);
+  const call = () => f.invoke(current.sessionId, current.turn.id, tool.name, { action: "open" });
+  const interactive = f.nativeTerminals!.isInteractiveRequest;
+  f.nativeTerminals!.isInteractiveRequest = async () => false;
+  assert.equal((await call()).status, 503);
+  assert.deepEqual(f.terminalTools.list(f.terminalScope), []);
+  f.nativeTerminals!.isInteractiveRequest = interactive;
+  const pending = call();
+  await until(() => f.terminalTools.list(f.terminalScope).length === 1);
+  const request = f.terminalTools.list(f.terminalScope)[0];
+  assert.equal(request.agentName, "@agent");
+  assert.equal(request.sessionId, undefined);
+  f.terminalTools.decide(f.terminalScope, request.id, "deny", () => true);
+  assert.match((await pending).body.error, /declined/);
+  f.complete(current.turn.id);
+});
+
+test("a background routine cannot use an approved terminal in the same agent session", { timeout: 15000 }, async t => {
+  const f = await fixture({ terminals: true }); t.after(() => f.close());
+  const human = await f.begin();
+  const opening = f.invoke(human.sessionId, human.turn.id, "channels_terminal", { action: "open" });
+  await until(() => f.terminalTools.list(f.terminalScope).length === 1);
+  const request = f.terminalTools.list(f.terminalScope)[0];
+  f.terminalTools.decide(f.terminalScope, request.id, "approve", () => true);
+  assert.deepEqual((await opening).body, { opened: true });
+  const [share] = f.terminalTools.list(f.terminalScope);
+  assert.ok(share.sessionId);
+  f.complete(human.turn.id);
+  await until(() => f.host.agentWorkSnapshot(f.parent.id, f.agent.id)?.activeTurns === 0);
+
+  const dispatch = t.mock.method(f.terminalTools, "invoke");
+  const result = f.host.checkRoutine({
+    id: "check", requestId: "scheduled", workspaceId: f.workspace.id, conversationId: f.parent.id,
+    ownerIdentityId: f.owner.id, agentIdentityId: f.agent.id, kind: "prompt", mode: "background",
+    instructions: "Check for updates", name: "Check", revision: 1, paused: false, rrule: "", tzid: "UTC",
+    firstDueAtMs: 0, nextDueAtMs: 0, endsAtMs: null, delegation: null,
+  }, AbortSignal.timeout(10000), async () => {}, true);
+  await until(() => f.turns.size === 2);
+  const routine = [...f.turns.values()][1];
+  assert.equal(routine.sessionId, human.sessionId);
+  const allowed = await f.invoke(routine.sessionId, routine.turn.id, "channels_read_messages", { conversationId: f.other.id });
+  assert.equal(allowed.body.messages[0].body, f.answer.body);
+  for (const action of ["open", "read", "claim", "release", "send"]) {
+    const args = action === "send" ? { action, data: "echo unexpected\n", requestId: "unexpected" } : { action };
+    const denied = await f.invoke(routine.sessionId, routine.turn.id, "channels_terminal", args, "routine-" + action);
+    assert.equal(denied.status, 503, action);
+    assert.equal(denied.body.error, "terminal_unavailable");
+  }
+  assert.equal(dispatch.mock.callCount(), 0);
+  assert.deepEqual(f.terminalTools.list(f.terminalScope), [share]);
+  f.complete(routine.turn.id, `NO_UPDATE\nEND ${routine.turn.id.split("routine-").at(-1)}`);
+  assert.deepEqual(await result, { kind: "quiet" });
+
+  await f.client.postMessage(f.parent.id, { participantId: f.owner.id, to: [f.agent.id], body: "Check the shared terminal" });
+  await until(() => f.turns.size === 3);
+  const followup = [...f.turns.values()][2];
+  assert.equal(followup.sessionId, human.sessionId);
+  const read = await f.invoke(followup.sessionId, followup.turn.id, "channels_terminal", { action: "read" });
+  assert.equal(read.body.state, "running");
+  assert.deepEqual(f.terminalTools.list(f.terminalScope), [share]);
+  f.complete(followup.turn.id);
+});
+
+test("a saved v4 session keeps existing tools and requires explicit replacement for terminal access", async t => {
+  const f = await fixture({ terminals: true }); t.after(() => f.close());
+  const inspect = f.store.getSessionInspectionRecords.bind(f.store);
+  f.store.getSessionInspectionRecords = async (...args) => {
+    const records = await inspect(...args);
+    if (records.activation) records.activation.nativeTaskToolVersion = 4;
+    return records;
+  };
+  const current = await f.begin();
+  const inspector = new LocalAgentSessionInspections({ client: f.client, store: f.store, runtimes: { fake: f.runtime }, terminalTools: true });
+  const { recorded } = await inspector.read(f.parent.id, f.agent.id, f.owner.id);
+  assert.equal(recorded?.nativeTools, "requires_new_session");
+  assert.equal(recorded?.delegation, "current");
+  const read = await f.invoke(current.sessionId, current.turn.id, "channels_read_messages", { conversationId: f.other.id });
+  assert.equal(read.body.messages[0].body, f.answer.body);
+  assert.equal((await f.invoke(current.sessionId, current.turn.id, "channels_terminal", { action: "read" })).status, 503);
+  assert.equal(f.starts.length, 1);
+  f.complete(current.turn.id);
+});
 
 test("native main discovers, searches, reads and inspects with agent permissions while delegation is disabled", { timeout: 15000 }, async t => {
   const f = await fixture(); t.after(() => f.close());
@@ -219,11 +364,12 @@ test("authority rejects a turn retired during the final binding read even when t
 });
 
 test("ordinary thread sessions receive read tools, retain their own turn scope and lose callbacks after Stop", { timeout: 15000 }, async t => {
-  const f = await fixture(); t.after(() => f.close());
+  const f = await fixture({ terminals: true }); t.after(() => f.close());
   const root = await f.client.postMessage(f.parent.id, { participantId: f.owner.id, to: [], body: "Thread root" });
   const thread = await f.client.createThread(f.parent.id, { actorIdentityId: f.owner.id, rootMessageId: root.id });
   const current = await f.begin(thread.id);
   assert.equal(f.starts[0].hostTools?.length, 8); assert.ok(!f.starts[0].hostTools?.some(tool => tool.name === "channels_delegate_task"));
+  assert.equal((await f.invoke(current.sessionId, current.turn.id, "channels_terminal", { action: "open" })).status, 503);
   const result = await f.invoke(current.sessionId, current.turn.id, "channels_read_messages", { conversationId: f.other.id });
   assert.equal(result.status, 200); assert.equal(result.body.messages[0].body, f.answer.body);
   const inspection = new LocalAgentSessionInspections({ client: f.client, store: f.store, runtimes: { fake: f.runtime } });

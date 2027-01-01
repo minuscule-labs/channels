@@ -4,10 +4,10 @@ import type { LocalAgentSessionInspection } from "@minu/channels-control/contrac
 import { SessionContextInspection } from "../src/components/session-context-inspection";
 import type { DiagnosticSurface, DiagnosticSurfaceState } from "../src/lib/operation-diagnostics";
 
-const render = (updatedAt: string | undefined, commandIds = ["skill:review"], adapter = "pi", delegation?: "current" | "requires_new_session") => {
+const render = (updatedAt: string | undefined, commandIds = ["skill:review"], adapter = "pi", delegation?: "current" | "requires_new_session", nativeTools?: "current" | "requires_new_session") => {
   const inspection: LocalAgentSessionInspection = { protocolVersion: 25, conversationId: "conversation", participantIdentityId: "agent",
     capturedAt: "2026-10-01T10:00:00.000Z", availability: "available",
-    recorded: { bindingState: "connected", origin: "started", adapter: "pi", activatedAt: "2026-10-01T09:00:00.000Z", ...(delegation ? { delegation } : {}) },
+    recorded: { nativeTools, bindingState: "connected", origin: "started", adapter: "pi", activatedAt: "2026-10-01T09:00:00.000Z", ...(delegation ? { delegation } : {}) },
     running: { status: "available", profile: { version: 1, capturedAt: "2026-10-01T10:00:00.000Z", model: { status: "not_verified" },
       reasoning: { status: "not_verified" }, skills: { status: "verified", commandIds, complete: true } } },
     saved: { status: "available", profile: { ...(updatedAt ? { updatedAt } : {}), adapter,
@@ -18,6 +18,12 @@ const render = (updatedAt: string | undefined, commandIds = ["skill:review"], ad
 };
 
 describe("saved skills missing from a running session", () => {
+  it("offers new conversation tools without claiming current delegation is stale", () => {
+    const html = render(undefined, undefined, undefined, "current", "requires_new_session");
+    expect(html).toContain("shared terminals");
+    expect(html).not.toContain("older delegation tools");
+    expect(render(undefined, undefined, undefined, "current", "current")).not.toContain("shared terminals");
+  });
   it("explains explicit replacement for older delegation tools only", () => {
     const html = render(undefined, undefined, undefined, "requires_new_session");
     expect(html).toContain("New session with context");

@@ -40,6 +40,12 @@ test("real PTY accepts input, resize, bounded replay, scope checks, and explicit
   await waitFor(() => sessions.list(scope)[0]!.firstSequence > 1);
   const replay = sessions.attach(scope, created.id, 0, () => undefined);
   assert.equal(replay.gap, true);
+  const page = sessions.readOutput(scope, created.id, 0);
+  assert.equal(page.gap, true);
+  assert.equal(page.more, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(page)) < 65536);
+  assert.ok(sessions.readOutput(scope, created.id, page.cursor).cursor > page.cursor);
+  assert.throws(() => sessions.readOutput(scope, created.id, Number.MAX_SAFE_INTEGER), /cursor/);
   assert.ok(replay.replay.reduce((sum, item) => sum + Buffer.byteLength(item.data), 0) <= TERMINAL_REPLAY_BYTES);
   replay.detach();
 
