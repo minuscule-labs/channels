@@ -1,3 +1,6 @@
+import type { RoutineRecord } from "@minu/channels-relay-storage-drizzle";
+import { parseBackgroundResult, routineCheckInput, type BackgroundResult } from "./routine-background.ts";
+import { RelayPrivateTurnError } from "@minu/channels-relay";
 import { publicSessionMarker, SESSION_MARKER_RETENTION, type SessionMarkerRecord, type SessionMarkerIntent, type SessionMarkerEffect, type SessionMarkerContext,
   type SessionMarkerActivation, type SessionMarkerQuery } from "@minu/channels-relay";
 import { sharedExecutionAuthority, SharedExecutionDeniedError, type SharedExecutionPolicy, type SharedExecutionAdmission } from "./shared-execution.ts";
@@ -417,7 +420,7 @@ export class LocalAgentHost {
   private readonly conversationAdmissionFences = new Map<string, number>();
   private readonly startingBindings = new Set<string>();
   private nativeTools?: ReturnType<typeof createNativeThreadTools>;
-  private readonly nativeScopes = new Map<string, { operationId: string; trigger: ConversationMessage; verifyFocused?: () => Promise<void>; leaseOwner?: string; leaseExpiresAt?: string }>();
+  private readonly nativeScopes = new Map<string, { operationId: string; trigger: ConversationMessage | undefined; verifyExecution?: () => Promise<void>; leaseOwner?: string; leaseExpiresAt?: string }>();
   private readonly focusedRuns = new Map<string, Promise<ThreadExecutionReceipt>>();
   private readonly recoveryBackoffMs: readonly number[];
   private readonly startedSessions = new Map<string, {
@@ -478,6 +481,33 @@ export class LocalAgentHost {
       queuedTurnsExact: relays.every((relay) => relay.queuedTurnsExact),
       pendingLifecycle: this.pending.size,
     };
+  }
+
+  /** A background delivery uses only the participating agent's existing Relay/session. */
+  async checkRoutine(row: RoutineRecord, signal: AbortSignal, admit: (executing?: boolean) => Promise<void>, scheduled = false): Promise<BackgroundResult> {
+    const runner = this.runners.get(row.conversationId);
+    if (this.closed || this.quiescing || !runner || runner.readiness !== "ready" || !runner.restored.has(row.agentIdentityId)) {
+      throw new RelayPrivateTurnError("agent_unavailable");
+    }
+    let history: Awaited<ReturnType<ConversationClient["readAgentContext"]>> | undefined;
+    const runId = randomUUID();
+    const turn = await runner.relay.runPrivateTurn(row.agentIdentityId, {
+      id: runId, actorIdentityId: row.ownerIdentityId, signal, admit,
+      input: async () => {
+        await this.assertConversationAdmission(row.conversationId);
+        const [messages, threads] = await Promise.all([
+          this.options.client.readAgentContext(row.workspaceId, row.agentIdentityId, { operation: "messages", conversationId: row.conversationId, limit: 20 }, { signal }),
+          this.options.client.readAgentContext(row.workspaceId, row.agentIdentityId, { operation: "threads", conversationId: row.conversationId, limit: 20 }, { signal }),
+        ]);
+        history = messages;
+        return routineCheckInput(row, messages, threads, scheduled, runId);
+      },
+    });
+    const result = parseBackgroundResult(turn.response!.content, runId);
+    if (result.kind === "report" && result.summary.includes(row.instructions.trim())) throw new Error("Routine prompt echoed");
+    if (result.kind === "report" && history?.messages?.some(message => message.participantId === row.agentIdentityId
+      && message.body === `Routine · ${row.name}\n\n${result.summary}`)) return { kind: "quiet" };
+    return result;
   }
 
   /** Read only Relay-owned turns; never probe or start a Runtime for navigation. */
@@ -2198,7 +2228,7 @@ export class LocalAgentHost {
     const scope = this.nativeScopes.get(`${record.id}:${record.generation}`);
     const current = await this.options.store.getBinding(record.id);
     if (this.closed || this.quiescing || !scope || scope.operationId !== operationId
-      || (!scope.verifyFocused && operationId !== `conversation:${record.conversationId}:${record.agentIdentityId}:${scope.trigger.id}`)
+      || (!scope.verifyExecution && (!scope.trigger || operationId !== `conversation:${record.conversationId}:${record.agentIdentityId}:${scope.trigger.id}`))
       || !current || current.state !== "connected" || current.generation !== record.generation
       || current.workspaceId !== record.workspaceId || current.conversationId !== record.conversationId || current.agentIdentityId !== record.agentIdentityId
       || current.runtimeAdapter !== record.runtimeAdapter || current.runtimeSessionId !== record.runtimeSessionId || current.runtimeOwnerId !== record.runtimeOwnerId
@@ -2208,10 +2238,10 @@ export class LocalAgentHost {
     return scope;
   }
 
-  private async nativeReadAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
+  private async nativeReadAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage | undefined> {
     const scope = await this.nativeBindingAuthority(record, operationId);
-    await scope.verifyFocused?.();
-    await this.assertConversationAdmission(record.conversationId, { allowRunningTask: Boolean(scope.verifyFocused) });
+    await scope.verifyExecution?.();
+    await this.assertConversationAdmission(record.conversationId, { allowRunningTask: Boolean(scope.verifyExecution) });
     const conversation = await this.options.client.getConversation(record.conversationId);
     const parent = conversation.thread ? await this.options.client.getConversation(conversation.thread.parentConversationId) : conversation;
     const [identity, members, configuration, workspace] = await Promise.all([
@@ -2230,7 +2260,7 @@ export class LocalAgentHost {
     return scope.trigger;
   }
 
-  private async nativeTaskAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage> {
+  private async nativeTaskAuthority(record: ConversationAgentBindingRecord, operationId: string): Promise<ConversationMessage | undefined> {
     const trigger = await this.nativeReadAuthority(record, operationId);
     const parent = await this.options.client.getConversation(record.conversationId);
     const member = (await this.options.client.listWorkspaceMembers(record.workspaceId)).find(m => m.identityId === record.agentIdentityId);
@@ -2311,10 +2341,12 @@ export class LocalAgentHost {
   private async invokeNativeTask(record: ConversationAgentBindingRecord, call: NativeTaskCall, signal: AbortSignal) {
     const guard = async () => { signal.throwIfAborted(); await this.nativeTaskAuthority(record, call.operationId); signal.throwIfAborted(); };
     const trigger = await this.nativeTaskAuthority(record, call.operationId); signal.throwIfAborted();
+    const rootMessageId = call.rootMessageId ?? trigger?.id;
+    if (!rootMessageId) throw new Error("A background task requires an explicit root message for delegation");
     const admitted = await this.exclusive("focused-task-admission",async () => {
       await guard(); if (this.focusedRuns.size >= 4) throw new Error("Focused task capacity reached");
       const child = await this.options.client.createFocusedTask(record.conversationId, { actorIdentityId: record.agentIdentityId,
-        agentIdentityId: record.agentIdentityId, rootMessageId: call.rootMessageId ?? trigger.id, requestId: call.requestId, ...(call.title === undefined ? {} : { title: call.title }) });
+        agentIdentityId: record.agentIdentityId, rootMessageId, requestId: call.requestId, ...(call.title === undefined ? {} : { title: call.title }) });
       const progress = async () => { signal.throwIfAborted(); await this.nativeBindingAuthority(record,call.operationId); signal.throwIfAborted(); };
       return { completion:this.runFocusedTask(child,guard,signal,progress) };
     });
@@ -2553,7 +2585,7 @@ export class LocalAgentHost {
         const target = focusedNativeBridge.register(focusedRegistrationKey, (call, signal) => this.invokeNativeTool(owned, call, signal), !currentContract);
         const trigger = child.thread.context.find(message => message.id === task.inputMessageId);
         if (!trigger) throw new Error("Task root unavailable");
-        this.nativeScopes.set(focusedNativeKey, { operationId: turnId, trigger, verifyFocused: current, leaseOwner: focusedLeaseOwner });
+        this.nativeScopes.set(focusedNativeKey, { operationId: turnId, trigger, verifyExecution: current, leaseOwner: focusedLeaseOwner });
         await worker.configureHostTools(owned.runtimeSessionId, owned.runtimeOwnerId!, target);
       }
       // Pin the workspace's normal turn budget for this execution, just as Relay does.
@@ -3640,15 +3672,16 @@ export class LocalAgentHost {
           && activation.nativeTaskToolVersion === NATIVE_TASK_TOOL_VERSION;
         const nativeKey = `${recoveryRecord.id}:${recoveryRecord.generation}`;
         let nativeBridge: Awaited<ReturnType<typeof createNativeThreadTools>> | undefined;
-        binding.prepareNativeTurn = async (trigger, operationId) => {
+        binding.prepareNativeTurn = async (trigger, operationId, verifyExecution) => {
           try {
             if (this.closed || this.quiescing) return;
             const tools = await (this.nativeTools ??= createNativeThreadTools());
             nativeBridge = tools;
             const target = tools.register(nativeKey, (call, signal) => this.invokeNativeTool(recoveryRecord, call, signal), !currentContract);
             await nativeRuntime.configureHostTools!(recoveryRecord.runtimeSessionId, recoveryRecord.runtimeOwnerId!, target);
+            await verifyExecution?.();
             if (this.closed || this.quiescing) { tools.revoke(nativeKey); return; }
-            this.nativeScopes.set(nativeKey, { trigger, operationId });
+            this.nativeScopes.set(nativeKey, { trigger, operationId, verifyExecution });
           } catch { this.nativeScopes.delete(nativeKey); }
         };
         binding.clearNativeTurn = () => { this.nativeScopes.delete(nativeKey); nativeBridge?.revoke(nativeKey); };

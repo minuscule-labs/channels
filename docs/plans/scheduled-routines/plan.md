@@ -6,25 +6,33 @@
 
 Open **Workspace Settings → Routines** in local Crew as an active human owner or admin. Each person manages their own routines.
 
-1. Choose **Create routine**, name it, select an agent and write the prompt. Crew posts the routine name and prompt under your name, addressed to that agent. Everyone with access to the conversation can read it.
+1. Choose **Create routine**, name it, select an agent and write the prompt. The agent picker shows the observed model and effort or the saved launch settings when available. In **Message** mode, Crew posts the prompt under your name and addresses the agent. Choose **Background task** to send the instructions to the same agent without posting them in chat.
 2. **New conversation** adds you and the agent. Open the conversation from the saved routine and start the agent before the first run. For an existing conversation, choose one you participate in and select a participating agent.
-3. Choose a start time, repeat pattern and time zone. Optionally set **Ends** in the same zone as the start. Preview up to two future runs. New routines default to **On**. A past start makes the latest missed occurrence eligible immediately. Choose **Off** before saving to start later.
+3. Choose a start time, repeat pattern and time zone. Optionally set **Ends** in the same zone as the start. Preview up to two future runs. New routines default to **On**, starting in 10 minutes and repeating every 10 minutes. A past start makes the latest missed occurrence eligible immediately. Choose **Off** before saving to start later.
 4. **Off** stops scheduled sends. **On** resumes at the next future occurrence. **Run now** makes one immediate attempt even while off, leaving the switch and next scheduled time unchanged. At the end time, **Ended** replaces the switch and Run now is unavailable.
-5. Open **Runs** for your latest 50 attempts across the workspace. Filter by routine, or choose **View runs** on a card for that routine’s latest 50 attempts. **Run now** shows a brief result and leaves you on the list. **Prompt sent** means the conversation accepted the message. Select the routine name in **Runs** to check the conversation for a response or verify an unconfirmed delivery.
+5. Each card shows when the latest attempt started and its outcome, even if newer runs from other routines fill the history. Open **Runs** for your latest 50 attempts across the workspace. Filter by routine, or choose **View runs** on a card for that routine’s latest 50 attempts. **Run now** shows a brief result and leaves you on the list. **Prompt sent** means the conversation accepted the message. Select the routine name in **Runs** to check the conversation for a response or verify an unconfirmed delivery.
 6. Editing keeps the destination and switch unchanged, except that extending or clearing an expired deadline leaves the routine **Off** until you turn it back on. Renaming a routine leaves the conversation name intact. **Edit → Delete routine** removes the routine and history after confirmation. Messages stay in the conversation. Deleting a conversation also removes its routines.
+
+## Monitor a goal
+
+Select the participating agent that already has the context and tools for the job. The agent works in its usual Crew session. The prompt stays out of the chat timeline, but the agent can remember it and people with access to the routine can read it.
+
+Give the agent a clear goal. For example, “Check the release build. Flag any new blocker. When the release is published, post the release link and stop monitoring.” The scheduled agent can stop its own routine by confirming completion. Crew switches the schedule off after the final report is posted and keeps the history. An authorized coordinator can also turn the routine off. Set **Ends** to bound the monitoring period even if the goal is never met.
+
+In **Runs**, **Running** indicates an outstanding check. **No update** means it finished quietly. **Update posted** means Crew published a report. Check the switch to see whether monitoring has stopped. A skipped or failed run gives no assurance about the goal.
 
 ## Delivery
 
-The [local daemon](../../../packages/control/src/daemon.ts) checks on startup and every 15 seconds, one pass at a time. It can run with the browser closed. The [routine service](../../../packages/control/src/routines.ts) sends only the newest due occurrence through the [conversation message path](../../../packages/core/src/conversation-service.ts).
+The [local daemon](../../../packages/control/src/daemon.ts) checks on startup and every 15 seconds, one pass at a time. It can run with the browser closed. The [routine service](../../../packages/control/src/routines.ts) processes only the newest due occurrence and sends visible messages through the [conversation message path](../../../packages/core/src/conversation-service.ts).
 
 - Crew checks the owner's current access, both participants, conversation state and [agent availability](../../agent-idle-sleep.md). A sleeping agent can wake for a direct message. A routine never starts a stopped or unbound agent.
 - Busy, muted or unavailable agents and snoozed or settled conversations skip that occurrence. Loss of access turns the routine off. Turning off cannot recall a message already sent.
-- The integrated app repeats these checks before the message commits. The standalone control CLI checks before the HTTP request.
+- The integrated app repeats these checks before the message commits. The standalone control CLI can send scheduled messages. Background tasks require the integrated app so Crew can recheck access as it posts a report.
 - Existing dry-run routines upgrade to **Off**. Review the prompt and destination before turning one on. Existing playbook and workflow drafts keep their type and text and cannot run.
 
 ## Execution policy and temporary monitoring
 
-See the [execution contract and agent-created routine proposal](execution-policy.md). Human-owned routines may have a fixed deadline. Native agents cannot create schedules. External integrations can use [explicit, scoped routine grants](../../agent-api-credentials.md#delegated-routines) through the Agent API and MCP. Use an existing completion signal or a short bounded script for a mechanical check. Reserve a routine for repeated judgment or monitoring that must survive a restart.
+See the [execution contract and agent-created routine proposal](execution-policy.md). Human-owned routines may have a fixed deadline. Coordinators can create and manage schedules using [explicit, scoped routine grants](../../agent-api-credentials.md#delegated-routines) through the Agent API and MCP. Use an existing completion signal or a short bounded script for a mechanical check. Reserve a routine for repeated judgment or monitoring that must survive a restart.
 
 ## Workflows
 
@@ -85,15 +93,17 @@ The [storage adapter](../../../packages/relay-storage-drizzle/src/routines.ts) r
 - [Migration 0038](../../../packages/relay-storage-drizzle/drizzle/0038_routine_delivery.sql) turns old schedules off, preserves dry-run history and adds unique delivery keys. Update the local app and daemon together.
 - [Migration 0039](../../../packages/relay-storage-drizzle/drizzle/0039_routine_expiry.sql) adds a nullable end time. Existing schedules keep their switch, timing and history with no deadline.
 - [Migration 0040](../../../packages/relay-storage-drizzle/drizzle/0040_routine_delegation.sql) stores an optional integration ID and required capability, not the key secret. Existing routines remain human-authorized.
+- [Migration 0041](../../../packages/relay-storage-drizzle/drizzle/0041_background_routines.sql) keeps existing schedules in message mode and preserves past runs.
 
 ## Focused verification
 
-From the worktree root, run the following checks. The [service tests](../../../packages/control/test/routines.test.ts) use temporary databases and the [Chromium tests](../../../packages/web/test-browser/routines.spec.ts) use the local fixture.
+From the worktree root, run the following checks. The [service tests](../../../packages/control/test/routines.test.ts) use temporary databases. The [browser tests](../../../packages/web/test-browser/routines-background.spec.ts) use simulated model responses.
 
 ```sh
 pnpm exec tsc -b packages/control
+node --test packages/relay/dist/test/private-turn.test.js packages/control/dist/test/routine-background.test.js
 node --test packages/control/dist/test/routine-schedule.test.js packages/control/dist/test/routine-calendar.test.js packages/control/dist/test/routines.test.js packages/control/dist/test/agent-routines.test.js
 node --test --test-name-pattern="HTML page navigations" packages/core/dist/test/browser-urls.test.js
 pnpm web:check
-pnpm --filter @minu/channels-web test:browser routines.spec.ts
+pnpm web:test:browser routines.spec.ts routines-background.spec.ts
 ```

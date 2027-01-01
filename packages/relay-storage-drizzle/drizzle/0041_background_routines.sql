@@ -1,0 +1,26 @@
+ALTER TABLE routines ADD COLUMN mode text NOT NULL DEFAULT 'message' CHECK (mode IN ('message', 'background'));
+--> statement-breakpoint
+CREATE TABLE routine_runs_background (
+  id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+  routine_id text NOT NULL REFERENCES routines(id) ON DELETE CASCADE,
+  revision integer NOT NULL,
+  due_at_ms integer,
+  observed_at_ms integer NOT NULL,
+  skipped_count integer NOT NULL CHECK (skipped_count >= 0),
+  delivery_key text,
+  outcome text NOT NULL CHECK (outcome IN ('dry_run', 'access_revoked', 'conversation_inactive',
+    'sent', 'delivery_unknown', 'agent_busy', 'agent_unavailable', 'agent_muted', 'canceled', 'failed',
+    'running', 'quiet', 'reported'))
+);
+--> statement-breakpoint
+INSERT INTO routine_runs_background SELECT * FROM routine_runs;
+--> statement-breakpoint
+DROP TABLE routine_runs;
+--> statement-breakpoint
+ALTER TABLE routine_runs_background RENAME TO routine_runs;
+--> statement-breakpoint
+CREATE UNIQUE INDEX routine_runs_occurrence_idx ON routine_runs(routine_id, revision, due_at_ms);
+--> statement-breakpoint
+CREATE UNIQUE INDEX routine_runs_delivery_idx ON routine_runs(delivery_key);
+--> statement-breakpoint
+CREATE INDEX routine_runs_history_idx ON routine_runs(routine_id, id);

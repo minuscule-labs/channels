@@ -288,6 +288,13 @@
       "when": 1799539200027,
       "tag": "0040_routine_delegation",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1799539200028,
+      "tag": "0041_background_routines",
+      "breakpoints": true
     }
   ]
 }

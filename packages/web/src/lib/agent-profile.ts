@@ -5,7 +5,7 @@ export function effortLabel(level?: LocalReasoningLevel): string {
 }
 
 /** Never fill gaps in an observed profile with future launch settings. */
-export function agentProfileLabel(profile: LocalAgentProfileSummary | undefined, presentation: "summary" | "mention" = "summary"): string {
+export function agentProfileLabel(profile: Partial<LocalAgentProfileSummary> | undefined, presentation: "summary" | "mention" = "summary"): string {
   if (!profile) return "Model & effort unavailable";
   if (profile.running) {
     const model = profile.running.model.status === "verified" ? profile.running.model.id : "Model unverified";

@@ -275,8 +275,8 @@ test("focused admission joins the single renewal and cannot outlive a refused pr
     });
     await until(() => entered && renewals === 1);
     const binding = (await f.store.listConversationBindings(child.id))[0];
-    const scopes = (f.host as unknown as { nativeScopes: Map<string, { verifyFocused?: () => Promise<void> }> }).nativeScopes;
-    const verify = scopes.get(`${binding.id}:${binding.generation}`)!.verifyFocused!;
+    const scopes = (f.host as unknown as { nativeScopes: Map<string, { verifyExecution?: () => Promise<void> }> }).nativeScopes;
+    const verify = scopes.get(`${binding.id}:${binding.generation}`)!.verifyExecution!;
     // Past half-life, the old eager path could launch competing renewals here.
     await new Promise(resolve => setTimeout(resolve, 200));
     const joined = Promise.allSettled([verify(), verify()]);

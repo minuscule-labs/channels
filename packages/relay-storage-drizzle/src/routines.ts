@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import * as schema from "./schema.ts";
 
@@ -18,7 +18,13 @@ export class RoutineStorage {
   constructor(private readonly db: LibSQLDatabase<typeof schema>) {}
 
   list(workspaceId: string, ownerIdentityId: string) {
-    return this.db.select().from(routines).where(owned(workspaceId, ownerIdentityId)).orderBy(routines.name, routines.id);
+    // Use the same insertion order as history, even after a clock rollback.
+    return this.db.select({
+      ...getTableColumns(routines),
+      lastRun: { observedAtMs: routineRuns.observedAtMs, outcome: routineRuns.outcome },
+    }).from(routines).leftJoin(routineRuns, eq(routineRuns.id, sql`(
+      SELECT id FROM routine_runs AS latest WHERE latest.routine_id = ${routines.id} ORDER BY id DESC LIMIT 1
+    )`)).where(owned(workspaceId, ownerIdentityId)).orderBy(routines.name, routines.id);
   }
 
   page(workspaceId: string, ownerIdentityId: string, conversationId: string, after: string | undefined, limit: number) {
@@ -38,7 +44,7 @@ export class RoutineStorage {
   }
 
   async update(row: RoutineRecord, changes: { paused: true } | {
-    delegation: RoutineRecord["delegation"]; paused: boolean; name: string; kind: RoutineRecord["kind"]; instructions: string;
+    delegation: RoutineRecord["delegation"]; paused: boolean; name: string; kind: RoutineRecord["kind"]; mode: RoutineRecord["mode"]; instructions: string;
     firstDueAtMs: number; endsAtMs: number | null; rrule: string; tzid: string; nextDueAtMs: number;
   }) {
     const [updated] = await this.db.update(routines).set({ ...changes, revision: row.revision + 1 })
@@ -77,6 +83,18 @@ export class RoutineStorage {
       .orderBy(desc(routineRuns.id)).limit(50);
   }
 
+  /** Startup never replays a private check whose result was lost with its process. */
+  async recoverRunning() {
+    await this.db.update(routineRuns).set({ outcome: "delivery_unknown" }).where(eq(routineRuns.outcome, "running"));
+  }
+
+  async hasRunning(row: RoutineRecord) {
+    const rows = await this.db.select({ id: routineRuns.id }).from(routineRuns)
+      .innerJoin(routines, eq(routines.id, routineRuns.routineId))
+      .where(and(eq(routines.workspaceId, row.workspaceId), eq(routines.agentIdentityId, row.agentIdentityId), eq(routineRuns.outcome, "running"))).limit(1);
+    return rows.length > 0;
+  }
+
   /** Claim before publication. A repeated manual request or a stale scheduler cannot send again. */
   async record(row: RoutineRecord, run: Pick<RoutineRunRecord, "observedAtMs" | "outcome"> & { deliveryKey: string } & (
     | { dueAtMs: number; skippedCount: number; nextDueAtMs: number }
@@ -90,8 +108,11 @@ export class RoutineStorage {
     const [, inserted] = await this.db.batch([
       this.db.update(routines).set({
         nextDueAtMs: scheduled ? run.nextDueAtMs : routines.nextDueAtMs,
-        ...(run.outcome === "access_revoked" ? { paused: true, revision: row.revision + 1 } : {}),
-      }).where(condition),
+        ...(scheduled && run.outcome === "access_revoked" ? { paused: true, revision: row.revision + 1 } : {}),
+      }).where(and(condition, run.outcome === "running" ? sql`NOT EXISTS (
+        SELECT 1 FROM routine_runs AS active_run JOIN routines AS active_routine ON active_routine.id = active_run.routine_id
+        WHERE active_run.outcome = 'running' AND active_routine.workspace_id = ${row.workspaceId}
+          AND active_routine.agent_identity_id = ${row.agentIdentityId})` : undefined)),
       this.db.run(sql`INSERT INTO routine_runs
         (routine_id, revision, due_at_ms, observed_at_ms, skipped_count, outcome, delivery_key)
         SELECT ${row.id}, ${row.revision}, ${run.dueAtMs}, ${run.observedAtMs},
@@ -101,12 +122,17 @@ export class RoutineStorage {
     return inserted.rowsAffected === 1;
   }
 
-  async finish(row: RoutineRecord, deliveryKey: string, outcome: RoutineRunRecord["outcome"]) {
+  async finish(row: RoutineRecord, deliveryKey: string, outcome: RoutineRunRecord["outcome"], pause = false) {
     const update = this.db.update(routineRuns).set({ outcome }).where(and(
-      eq(routineRuns.deliveryKey, deliveryKey), eq(routineRuns.outcome, "delivery_unknown"),
+      eq(routineRuns.deliveryKey, deliveryKey), inArray(routineRuns.outcome, ["delivery_unknown", "running"]),
     ));
-    if (outcome === "access_revoked") {
-      await this.db.batch([update, this.db.update(routines).set({ paused: true, revision: row.revision + 1 }).where(current(row))]);
+    if (outcome === "access_revoked" || pause) {
+      // Pause only when this batch won the finish of a scheduled occurrence. Never mutate
+      // a schedule for a manual run, duplicate finish, or a newer routine revision.
+      await this.db.batch([update, this.db.update(routines).set({ paused: true, revision: row.revision + 1 })
+        .where(and(current(row), sql`changes() = 1`, sql`EXISTS (
+          SELECT 1 FROM routine_runs WHERE delivery_key = ${deliveryKey} AND routine_id = ${row.id}
+            AND revision = ${row.revision} AND due_at_ms IS NOT NULL)`))]);
     } else {
       await update;
     }

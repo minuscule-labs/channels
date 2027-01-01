@@ -10,9 +10,12 @@ export const routinesPath = "/app/workspaces/$workspaceId/settings/routines";
 
 export const outcomes: Record<RoutineRun["outcome"], { label: string; detail?: string }> = {
   sent: { label: "Prompt sent" },
+  running: { label: "Running" },
+  quiet: { label: "No update" },
+  reported: { label: "Update posted" },
   dry_run: { label: "Dry run recorded" },
   delivery_unknown: { label: "Delivery unconfirmed", detail: "Check the conversation before running again." },
-  failed: { label: "Couldn’t send the prompt" },
+  failed: { label: "Run failed" },
   canceled: { label: "Canceled before sending" },
   agent_busy: { label: "Skipped", detail: "Agent busy" },
   agent_unavailable: { label: "Skipped", detail: "Agent unavailable" },
@@ -28,7 +31,7 @@ function Outcome({ outcome }: Pick<RoutineRun, "outcome">) {
   const { label, detail } = outcomes[outcome];
   return <div>
     <span className="inline-flex items-center gap-1.5 font-medium">
-      {outcome === "sent" ? <CircleCheck aria-hidden className="size-4 shrink-0 text-[var(--success)]" />
+      {outcome === "sent" || outcome === "reported" ? <CircleCheck aria-hidden className="size-4 shrink-0 text-[var(--success)]" />
         : outcome === "failed" || outcome === "delivery_unknown" || outcome === "access_revoked"
           ? <CircleAlert aria-hidden className="size-4 shrink-0 text-[var(--danger)]" />
           : <CircleMinus aria-hidden className="size-4 shrink-0 text-[var(--muted)]" />}

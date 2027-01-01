@@ -7,12 +7,14 @@ import { creation, identifier, mutation, routinePageSize } from "./routine-contr
 import { LocalConfigurationRequestError } from "./configuration.ts";
 import type { LocalConversationAgent, LocalRoutine, RoutineDefinition, RoutineRun } from "./contracts.ts";
 import { routineSchedule, sameSchedule } from "./routine-calendar.ts";
+import { DEFAULT_TURN_TIMEOUT_MS, RelayPrivateTurnError } from "@minu/channels-relay";
+import { abortable, type BackgroundResult, type RoutineBackground } from "./routine-background.ts";
 
 export interface RoutineAccess {
   conversationId: string;
   credentialId: string;
   displayName: string;
-  verify(): Promise<void>;
+  verify(continuing?: boolean): Promise<void>;
 }
 
 type Resources = Pick<ConversationClient, "getIdentity" | "getWorkspace" | "listWorkspaceMembers"
@@ -59,9 +61,17 @@ export class RoutineService {
     agentStatus(conversation: ConversationMetadata, identityId: string): Promise<Pick<LocalConversationAgent, "state" | "wakePolicy">>;
     createMessage: ConversationService["createMessage"];
     delegatedName?(row: RoutineRecord): Promise<string | undefined>;
+    background?: RoutineBackground;
+    resolveTurnTimeoutMs?(workspaceId: string): Promise<number | undefined>;
   }) {}
 
   private creationGeneration = 0;
+  private readonly stopping = new AbortController();
+  private readonly backgroundTasks = new Set<Promise<void>>();
+  private readonly backgroundAgents = new Set<string>();
+
+  async waitForBackground() { await Promise.all([...this.backgroundTasks]); }
+  async close() { this.stopping.abort(); await this.waitForBackground(); }
 
   // A deletion can finish while a create is waiting for its final metadata read. Only creates
   // can bring back a purged row. All other writes require a matching existing revision.
@@ -84,7 +94,7 @@ export class RoutineService {
     return members;
   }
 
-  private async checkTarget(row: RoutineRecord, forDelivery = false): Promise<RoutineRun["outcome"] | undefined> {
+  private async checkTarget(row: RoutineRecord, forDelivery = false, executing = false): Promise<RoutineRun["outcome"] | undefined> {
     const { client } = this.options;
     const { workspaceId, ownerIdentityId, conversationId, agentIdentityId } = row;
     try {
@@ -103,7 +113,9 @@ export class RoutineService {
         return "access_revoked";
       }
       if ((await client.getConversationLifecycle(conversationId)).state !== "active") return "conversation_inactive";
-      if (!forDelivery) return;
+      // Once the normal Relay owns the slot it verifies its own lease/Stop/wake policy.
+      // The public status projection deliberately calls that reserved preflight uncertain.
+      if (!forDelivery || executing) return;
       const { state, wakePolicy } = await this.options.agentStatus(conversation, agentIdentityId);
       if (state === "running" || state === "starting" || state === "waking") return "agent_busy";
       if (state !== "idle" && state !== "sleeping") return "agent_unavailable";
@@ -125,7 +137,7 @@ export class RoutineService {
     await this.authorize(workspaceId, actor);
     const rows = await this.options.store.list(workspaceId, actor);
     const now = this.now();
-    return rows.map(row => summary(row, now));
+    return rows.map(({ lastRun, ...row }) => ({ ...summary(row, now), ...(lastRun && { lastRun }) }));
   }
 
   async page(workspaceId: string, actor: string, conversationId: string, after?: string) {
@@ -164,6 +176,7 @@ export class RoutineService {
       ...input, id: randomUUID(), workspaceId, ownerIdentityId: actor,
       delegation: access ? { credentialId: access.credentialId, capability: "routine.create" } : null,
       revision: 1, nextDueAtMs: input.firstDueAtMs, endsAtMs: input.endsAtMs ?? null,
+      mode: input.mode ?? "message",
     };
     const generation = this.creationGeneration;
     await this.requireTarget(row);
@@ -202,9 +215,11 @@ export class RoutineService {
         if (change.action === "turn_on" && (!row.paused || row.kind !== "prompt")) conflict();
         if (change.action === "edit" && change.definition.kind !== row.kind) invalid();
         await this.requireTarget(row);
-        const { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs = row.endsAtMs } =
+        const { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs = row.endsAtMs,
+          mode = row.mode } =
           change.action === "edit" ? change.definition : row;
-        const def = { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs };
+        const def = { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs, mode };
+        if (mode === "background" && kind !== "prompt") invalid();
         if (access) await access.verify();
         const now = this.now();
         const next = future(def, now);
@@ -230,13 +245,41 @@ export class RoutineService {
     // Manual runs use the caller's authority, not the recurring schedule's grant.
     const delegated = occurrence.dueAtMs !== null && row.delegation !== null;
     const via = delegated ? await this.options.delegatedName?.(row) : access?.displayName;
-    const skip = delegated && !via ? "access_revoked" : await this.checkTarget(row);
+    let skip = delegated && !via ? "access_revoked" as const : await this.checkTarget(row);
+    let turnTimeoutMs = DEFAULT_TURN_TIMEOUT_MS;
+    const backgroundKey = `${workspaceId}:${agentIdentityId}`;
+    if (!skip && row.mode === "background") {
+      if (!this.options.background) skip = "agent_unavailable";
+      else if (await store.hasRunning(row)) skip = "agent_busy";
+      else turnTimeoutMs = await this.options.resolveTurnTimeoutMs?.(workspaceId) ?? DEFAULT_TURN_TIMEOUT_MS;
+    }
     if (access) await access.verify();
-    if (signal?.aborted || ended(row, this.now())) return false;
+    if (signal?.aborted || this.stopping.signal.aborted || ended(row, this.now())) return false;
     requireSession?.();
-    // Claim before sending. A crash or lost receipt leaves an uncertain run, never a new send.
-    if (!await store.record(row, { ...occurrence, observedAtMs, deliveryKey, outcome: skip ?? "delivery_unknown" })) return false;
-    if (skip) return skip;
+    // Reserve synchronously after authorization, before the asynchronous database claim.
+    // Count reservations too: concurrent requests must not all pass the capacity/agent checks.
+    let reserved = false;
+    if (!skip && row.mode === "background") {
+      if (this.backgroundAgents.has(backgroundKey) || this.backgroundAgents.size >= 4) skip = "agent_busy";
+      else { this.backgroundAgents.add(backgroundKey); reserved = true; }
+    }
+    try {
+      // Claim before sending. A crash or lost receipt leaves an uncertain run, never a new send.
+      if (!await store.record(row, { ...occurrence, observedAtMs, deliveryKey,
+        outcome: skip ?? (row.mode === "background" ? "running" : "delivery_unknown") })) return false;
+      if (skip) return skip;
+      if (row.mode === "background") {
+        const backgroundSignal = AbortSignal.any([this.stopping.signal, ...(signal ? [signal] : []),
+          ...(turnTimeoutMs === 0 ? [] : [AbortSignal.timeout(turnTimeoutMs)])]);
+        const task = this.runBackground(row, deliveryKey, backgroundSignal, occurrence.dueAtMs !== null, delegated, requireSession, access)
+          .catch(() => undefined).finally(() => { this.backgroundTasks.delete(task); this.backgroundAgents.delete(backgroundKey); });
+        this.backgroundTasks.add(task);
+        reserved = false; // The task now owns the reservation until it settles.
+        return "running";
+      }
+    } finally {
+      if (reserved) this.backgroundAgents.delete(backgroundKey);
+    }
 
     // The local message service repeats admission under its conversation lock immediately before commit.
     const admit = async () => {
@@ -266,6 +309,56 @@ export class RoutineService {
     }
     await store.finish(row, deliveryKey, outcome);
     return outcome;
+  }
+
+  private async runBackground(row: RoutineRecord, deliveryKey: string, signal: AbortSignal, scheduled: boolean, delegated: boolean,
+    requireSession?: () => void, access?: RoutineAccess) {
+    const { store, createMessage } = this.options;
+    const admit = async (executing = false) => {
+      if (signal.aborted) throw new SkipDelivery("canceled");
+      const unavailable = await this.checkTarget(row, true, executing);
+      if (unavailable) throw new SkipDelivery(unavailable);
+      if (delegated && !await this.options.delegatedName?.(row)) throw new SkipDelivery("access_revoked");
+      if (access) {
+        try { await access.verify(true); } catch { throw new SkipDelivery(scheduled ? "access_revoked" : "canceled"); }
+      }
+      const current = await store.get(row.workspaceId, row.ownerIdentityId, row.id);
+      if (current?.revision !== row.revision || signal.aborted || ended(current, this.now())) throw new SkipDelivery("canceled");
+      requireSession?.();
+    };
+    let publishing = false;
+    let checking: Promise<BackgroundResult> | undefined;
+    let outcome: RoutineRun["outcome"];
+    let complete = false;
+    let cleanupUnconfirmed = false;
+    try {
+      await abortable(admit(), signal);
+      checking = this.options.background!.check(row, signal, admit, scheduled);
+      const result = await abortable(checking, signal);
+      await abortable(admit(), signal);
+      if (result.kind === "quiet") outcome = "quiet";
+      else {
+        publishing = true;
+        // Explicit empty recipients suppress mention routing and never wake peers.
+        await abortable(createMessage(row.conversationId, { participantId: row.agentIdentityId, to: [],
+          body: `Routine · ${row.name}\n\n${result.summary}` }, deliveryKey, admit), signal);
+        outcome = "reported";
+        complete = result.complete;
+      }
+    } catch (error) {
+      if (error instanceof SkipDelivery) outcome = error.reason;
+      else if (error instanceof RelayPrivateTurnError) { outcome = error.reason; cleanupUnconfirmed = error.reason === "delivery_unknown"; }
+      else if (signal.aborted && !publishing) outcome = "canceled";
+      else outcome = publishing ? "delivery_unknown" : "failed";
+    }
+    // Allow the normal Relay's bounded interrupt/settlement before closing daemon storage.
+    if (signal.aborted && checking) {
+      const error = await abortable(checking.then(() => undefined, error => error), AbortSignal.timeout(5_500)).catch(() => undefined);
+      if (error instanceof RelayPrivateTurnError && error.reason === "delivery_unknown") { outcome = "delivery_unknown"; cleanupUnconfirmed = true; }
+    }
+    // Only scheduled runs may change the schedule. Finish history and the exact-revision
+    // pause together; manual credential revocation or COMPLETE must never adopt the schedule.
+    await store.finish(row, deliveryKey, outcome, scheduled && ((complete && outcome === "reported") || cleanupUnconfirmed));
   }
 
   async tick(signal?: AbortSignal) {

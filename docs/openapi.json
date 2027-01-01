@@ -822,7 +822,7 @@
         ],
         "operationId": "listRoutineRuns",
         "summary": "List recent runs",
-        "description": "Requires routine.read, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. Latest 50 attempts, optionally filtered by routineId. Sent means message acceptance, not completion.",
+        "description": "Requires routine.read, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. Latest 50 attempts, optionally filtered by routineId. A sent prompt was accepted. Background runs can be running, quiet or reported. Check the actual goal before stopping.",
         "security": [
           {
             "AgentApiKey": []
@@ -893,7 +893,7 @@
         ],
         "operationId": "createRoutine",
         "summary": "Create a prompt routine",
-        "description": "Requires routine.create, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. One participating agent, immutable destination. A fresh UUID requestId deduplicates creation while the routine exists. Active schedules may post as the human owner. Returns only the new reference.",
+        "description": "Requires routine.create, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. One participating agent, immutable destination. A fresh UUID requestId deduplicates creation while the routine exists. Message mode posts as the human owner. Background mode keeps the prompt out of chat and can post a report as the selected agent. Returns only the new reference.",
         "security": [
           {
             "AgentApiKey": []
@@ -967,7 +967,7 @@
         ],
         "operationId": "changeRoutine",
         "summary": "Change or run a routine",
-        "description": "Requires routine.manage, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. Supply expectedRevision. Edit replaces the definition; omit endsAtMs to preserve, null to clear. Extending an expired routine leaves it off. turn_on resumes, turn_off pauses, delete removes history, run_now uses a fresh UUID and can post even while off. Only run_now returns outcome. Check history on uncertainty.",
+        "description": "Requires routine.manage, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. Supply expectedRevision. Edit preserves omitted mode and endsAtMs. Set endsAtMs to null to clear it. Extending an expired routine leaves it off. turn_on resumes, turn_off pauses, delete removes history, run_now uses a fresh UUID and can post even while off. Only run_now returns outcome. Check history on uncertainty.",
         "security": [
           {
             "AgentApiKey": []
@@ -2639,6 +2639,11 @@
                     "workflow"
                   ]
                 },
+                "mode": {
+                  "type": "string",
+                  "enum": ["message", "background"],
+                  "description": "Post as the owner or run a background task in the selected agent’s normal session. The agent can stop its own schedule on verified completion. Omit on creation for message mode. Omit on edit to keep the current mode."
+                },
                 "instructions": {
                   "type": "string",
                   "minLength": 1,
@@ -2699,6 +2704,7 @@
               "required": [
                 "name",
                 "kind",
+                "mode",
                 "instructions",
                 "firstDueAtMs",
                 "endsAtMs",
@@ -2794,6 +2800,9 @@
                     "access_revoked",
                     "conversation_inactive",
                     "sent",
+                    "running",
+                    "quiet",
+                    "reported",
                     "delivery_unknown",
                     "agent_busy",
                     "agent_unavailable",
@@ -2834,6 +2843,11 @@
           "kind": {
             "type": "string",
             "const": "prompt"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["message", "background"],
+            "description": "Post as the owner or run a background task in the selected agent’s normal session. The agent can stop its own schedule on verified completion. Omit on creation for message mode. Omit on edit to keep the current mode."
           },
           "instructions": {
             "type": "string",
@@ -2965,6 +2979,11 @@
                           "workflow"
                         ]
                       },
+                      "mode": {
+                        "type": "string",
+                        "enum": ["message", "background"],
+                        "description": "Post as the owner or run a background task in the selected agent’s normal session. The agent can stop its own schedule on verified completion. Omit on creation for message mode. Omit on edit to keep the current mode."
+                      },
                       "instructions": {
                         "type": "string",
                         "minLength": 1,
@@ -3093,6 +3112,9 @@
               "access_revoked",
               "conversation_inactive",
               "sent",
+              "running",
+              "quiet",
+              "reported",
               "delivery_unknown",
               "agent_busy",
               "agent_unavailable",

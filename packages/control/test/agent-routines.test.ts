@@ -16,7 +16,8 @@ import { createMcpInspectionFixture } from "./fixtures/agent-mcp.ts";
 type Operation = keyof typeof routinePaths;
 async function setup(t: test.TestContext) {
   let now = Date.now();
-  const f = await createMcpInspectionFixture({ capabilities: ["routine.read", "routine.create", "routine.manage"], now: () => new Date(now) });
+  const f = await createMcpInspectionFixture({
+    capabilities: ["routine.read", "routine.create", "routine.manage"], now: () => new Date(now) });
   t.after(f.close);
   const conversationId = f.conversation.id;
   const definition = { name: "Check", kind: "prompt", instructions: "Check progress.", firstDueAtMs: now + 60_000,
@@ -67,6 +68,7 @@ test("routine MCP and OpenAPI: full lifecycle through the real Agent API, revisi
   const { endsAtMs, ...edit } = definition;
   await change("edit", 3, { definition: { ...edit, name: "Updated" } });
   const [row] = routineResults.list.parse(await invoke("list", {})).routines;
+  assert.equal(row.mode, "message");
   assert.equal(row.name, "Updated"); assert.equal(row.endsAtMs, endsAtMs); assert.equal(row.paused, true);
   const manual = { requestId: randomUUID() };
   assert.equal(routineResults.change.parse(await change("run_now", 4, manual)).outcome, "agent_unavailable");
@@ -81,6 +83,19 @@ test("routine MCP and OpenAPI: full lifecycle through the real Agent API, revisi
   await change("turn_on", 5);
   await change("delete", 6);
   assert.deepEqual(routineResults.runs.parse(await invoke("runs", {})).runs, []);
+  // A monitoring agent can use its returned reference to stop, then explicitly remove, just its check.
+  const monitor = routineResults.create.parse(await invoke("create", {
+    ...f.create, requestId: randomUUID(), mode: "background", paused: false,
+    firstDueAtMs: endsAtMs + 60_000, endsAtMs: endsAtMs + 3_600_000,
+  }));
+  const ref = { routineId: monitor.routineId };
+  await invoke("change", { ...ref, change: { action: "turn_off", expectedRevision: monitor.revision } });
+  const [stopped] = routineResults.list.parse(await invoke("list", {})).routines;
+  assert.equal(stopped.id, monitor.routineId);
+  assert.equal(stopped.mode, "background");
+  assert.equal(stopped.paused, true);
+  await invoke("change", { ...ref, change: { action: "delete", expectedRevision: stopped.revision } });
+  assert.deepEqual(routineResults.list.parse(await invoke("list", {})).routines, []);
   await f.revoke(); await invoke("list", {}, "unauthenticated");
 });
 

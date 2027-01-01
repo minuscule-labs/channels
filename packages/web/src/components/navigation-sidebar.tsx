@@ -5,7 +5,7 @@ import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Popover from "@radix-ui/react-popover";
 import { lazy, Suspense, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Archive, Bell, Bot, CalendarClock, ChevronDown, ChevronRight, Clock3, EllipsisVertical, Folder as FolderIcon, Hash, LoaderCircle, MessageSquare, Pencil, RefreshCw, Settings, SquarePen, X } from "lucide-react";
+import { Archive, Bell, Bot, CalendarClock, ChevronDown, ChevronRight, CircleCheck, Clock3, EllipsisVertical, Folder as FolderIcon, FolderInput, Hash, LoaderCircle, MessageSquare, Pencil, RefreshCw, RotateCcw, Settings, SquareArrowOutUpRight, SquarePen, Trash2, X } from "lucide-react";
 import { folderCollapseKey, folderUnread, groupConversationFolders, readFolderCollapsed, type ConversationFolderGroup } from "../lib/conversation-folders";
 import { ConversationFolderDialog, MoveConversationFolderDialog } from "./conversation-folder-dialog";
 import type { NotificationSound } from "../lib/conversation-notifications";
@@ -61,6 +61,8 @@ export interface WorkspaceNavigationItem {
   unread?: ReadonlyMap<string, NavigationUnread>;
   workingConversations?: ReadonlySet<string>;
 }
+
+const conversationAction = "flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left hover:bg-[var(--hover)] [&>svg]:size-3.5 [&>svg]:shrink-0";
 
 function ConversationNavigationLink({
   conversation,
@@ -159,18 +161,18 @@ function ConversationNavigationLink({
             </button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content side="right" align="start" sideOffset={4} collisionPadding={12} className="z-[60] w-40 rounded-md border border-[var(--border)] bg-[var(--panel)] p-1 shadow-xl outline-none">
-              {activeConversationId && !active ? <button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]"
-                onClick={() => { setMenuOpen(false); selectConversation(conversation, true); }}>Open in new tab</button> : null}
+            <Popover.Content side="right" align="start" sideOffset={4} collisionPadding={12} className="z-[60] w-48 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-1 text-[13px] leading-5 shadow-lg outline-none">
+              {activeConversationId && !active ? <button type="button" className={conversationAction}
+                onClick={() => { setMenuOpen(false); selectConversation(conversation, true); }}><SquareArrowOutUpRight aria-hidden="true" /> Open in new tab</button> : null}
               {lifecycleState === "active" ? <>
                 <Popover.Root open={snoozeOpen} onOpenChange={setSnoozeOpen}>
                   <Popover.Trigger asChild>
-                    <button className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button">Snooze <span className="text-[var(--muted)]">›</span></button>
+                    <button className={conversationAction} type="button"><Clock3 aria-hidden="true" /> Snooze <ChevronRight className="ml-auto text-[var(--muted)]" aria-hidden="true" /></button>
                   </Popover.Trigger>
                   <Popover.Portal>
-                    <Popover.Content side="right" align="start" sideOffset={4} collisionPadding={12} className="z-[61] w-56 rounded-md border border-[var(--border)] bg-[var(--panel)] p-1 shadow-xl outline-none">
+                    <Popover.Content side="right" align="start" sideOffset={4} collisionPadding={12} className="z-[61] w-56 rounded-md border border-[var(--border)] bg-[var(--panel)] p-1 text-[13px] leading-5 shadow-lg outline-none">
                       {snoozePresets.map(([label, snoozedUntil]) => (
-                        <button key={label as string} className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" disabled={pendingLifecycle} onClick={() => onLifecycleChange(conversation.id, { state: "snoozed", snoozedUntil: snoozedUntil as string })}>{label as string}</button>
+                        <button key={label as string} className={conversationAction} type="button" disabled={pendingLifecycle} onClick={() => onLifecycleChange(conversation.id, { state: "snoozed", snoozedUntil: snoozedUntil as string })}>{label as string}</button>
                       ))}
                       <form className="mt-1 border-t border-[var(--border)] px-2 pt-2" onSubmit={(event) => {
                         event.preventDefault();
@@ -183,19 +185,19 @@ function ConversationNavigationLink({
                     </Popover.Content>
                   </Popover.Portal>
                 </Popover.Root>
-                <button className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" disabled={pendingLifecycle} onClick={() => onLifecycleChange(conversation.id, { state: "settled" })}>Settled</button>
+                <button className={conversationAction} type="button" disabled={pendingLifecycle} onClick={() => onLifecycleChange(conversation.id, { state: "settled" })}><CircleCheck aria-hidden="true" /> Settled</button>
               </> : (
-                <button className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" disabled={pendingLifecycle} onClick={() => onLifecycleChange(conversation.id, { state: "active" })}>Reopen Conversation</button>
+                <button className={conversationAction} type="button" disabled={pendingLifecycle} onClick={() => onLifecycleChange(conversation.id, { state: "active" })}><RotateCcw aria-hidden="true" /> Reopen Conversation</button>
               )}
               {lifecycleState !== "settled" ? (
                 <div className="mt-1 border-t border-[var(--border)] pt-1">
-                  {onCreateRoutine && <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]"
+                  {onCreateRoutine && <button type="button" className={conversationAction}
                     disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); onCreateRoutine(actionsRef.current); }}>
-                    <CalendarClock className="size-3.5" aria-hidden="true" /> Create routine…
+                    <CalendarClock aria-hidden="true" /> Create routine…
                   </button>}
-                  {onMove ? <button className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]" type="button" disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); onMove(conversation); }}>Move</button> : null}
+                  {onMove ? <button className={conversationAction} type="button" disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); onMove(conversation); }}><FolderInput aria-hidden="true" /> Move</button> : null}
                   <button
-                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)]"
+                    className={conversationAction}
                     type="button"
                     disabled={pendingLifecycle}
                     onClick={() => {
@@ -203,11 +205,11 @@ function ConversationNavigationLink({
                       setSettingsOpen(true);
                     }}
                   >
-                    <Settings className="h-3.5 w-3.5" aria-hidden="true" /> Settings
+                    <Settings aria-hidden="true" /> Settings
                   </button>
                 </div>
               ) : null}
-              {!hostedPage() ? <div className="mt-1 border-t border-[var(--border)] pt-1"><button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--danger)] hover:bg-[var(--hover)]" disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); setDeleteOpen(true); }}>Delete conversation…</button></div> : null}
+              {!hostedPage() ? <div className="mt-1 border-t border-[var(--border)] pt-1 text-[var(--danger)]"><button type="button" className={conversationAction} disabled={pendingLifecycle} onClick={() => { setMenuOpen(false); setDeleteOpen(true); }}><Trash2 aria-hidden="true" /> Delete</button></div> : null}
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>

@@ -748,6 +748,8 @@ export interface RoutineSchedule {
 }
 
 export interface RoutineDefinition extends RoutineSchedule {
+  /** Omit on create for message delivery; omit on edit to preserve the stored mode. */
+  mode?: "message" | "background";
   /** Exclusive deadline. Omit to preserve on edit; null explicitly removes it. */
   endsAtMs?: number | null;
   name: string;
@@ -763,6 +765,7 @@ export interface CreateRoutineInput extends RoutineDefinition {
 }
 
 export interface LocalRoutine extends CreateRoutineInput {
+  lastRun?: Pick<RoutineRun, "observedAtMs" | "outcome">;
   id: string;
   endsAtMs: number | null;
   ended: boolean;
@@ -784,5 +787,5 @@ export interface RoutineRun {
   observedAtMs: number;
   skippedCount: number;
   outcome: "dry_run" | "access_revoked" | "conversation_inactive" | "sent" | "delivery_unknown"
-    | "agent_busy" | "agent_unavailable" | "agent_muted" | "canceled" | "failed";
+    | "agent_busy" | "agent_unavailable" | "agent_muted" | "canceled" | "failed" | "running" | "quiet" | "reported";
 }

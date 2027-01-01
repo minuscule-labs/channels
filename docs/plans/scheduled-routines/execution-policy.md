@@ -1,8 +1,8 @@
 # Routines: delivery and temporary monitoring
 
-## Current contract — local prompt delivery
+## Scheduled messages
 
-The [current implementation](../../../packages/control/src/routines.ts) schedules **a message**, not an isolated job. This distinction matters when deciding whether to ask an agent to monitor something.
+The [routine service](../../../packages/control/src/routines.ts) defaults to a scheduled message. Existing routines keep this behavior.
 
 | Decision | Behavior |
 | --- | --- |
@@ -14,11 +14,17 @@ The [current implementation](../../../packages/control/src/routines.ts) schedule
 
 [Service tests](../../../packages/control/test/routines.test.ts) cover the permission boundary, claims, stop/off races, lost receipts, and manual and restart delivery through a fake managed agent. They do not use a provider or prove that a model follows a monitoring prompt.
 
+## Background tasks
+
+Crew uses the same schedule, ownership, expiry, delivery keys and history. A background task runs in the selected agent’s conversation session, with that agent’s tools and permissions. The scheduler keeps the prompt out of the public timeline. It can still appear in session context and routine settings. Only schedule work you would entrust to the agent directly. Turning off chat delivery does not restrict the actions its tools can take.
+
+Each dispatched check uses a model turn even if nothing is posted. Crew runs up to four background checks at once, with one per workspace agent. If the agent is busy, Crew skips that occurrence. A message arriving during a check waits for the agent to finish. A quiet result only updates history. A report goes to the conversation under the agent’s identity with an empty recipient list. A delivery key guards against repeating the same occurrence. Turning off the schedule prevents future checks. It cannot undo work the agent has already done.
+
 ## Choose the simplest tool
 
 1. **Existing completion signal:** use the job's notification, a focused task's [automatic report](../../native-thread-workflow.md), or a command that waits for completion. Don't poll for an event Crew already receives.
 2. **Short mechanical wait:** if a process can stay attached, run a bounded script or CLI watcher with a deadline and stop on success, failure or cancellation. Example: wait for CI to finish, then ask an agent to diagnose a failure once. No agent turn per poll. Don't install a persistent background process to emulate scheduling.
-3. **Temporary routine:** consider this when the session may end and repeated checks require judgment, e.g. deciding whether a stalled investigation needs human input. A prompt every 15 minutes still produces up to 96 visible prompts per day. “Only alert on trouble” in the prompt does not suppress those messages or model costs.
+3. **Temporary routine:** consider this when the session may end and repeated checks require judgment, e.g. deciding whether a stalled investigation needs human input. At a 15-minute interval, message mode can produce 96 visible prompts per day. Background checks can keep chat quiet at the same cadence.
 
 ## Human-set expiry
 
@@ -28,17 +34,9 @@ The daemon excludes ended routines from due scans, checks again before claiming 
 
 An ended routine keeps its history. Extending or clearing an expired deadline leaves it Off. Reactivation requires an explicit action by the owner or a granted integration with `routine.manage`. The [service tests](../../../packages/control/test/routines.test.ts) cover the deadline boundary, restart, admission races, manual and resume attempts, deletion and migration. [Browser tests](../../../packages/web/test-browser/routines.spec.ts) exercise a deadline across a daylight-saving transition, blocked controls after expiry and explicit reactivation after extension.
 
-## Proposal — finish only the current monitor (not implemented)
+## Stop on completion
 
-[OpenBot’s completion tool](https://github.com/nightly-labs/openbot/blob/5d2f9660bdeedbd158f00e8c1c7bac2ba2a168fb/src/backend/agent/routine-scheduler.ts#L1524-L1540) accepts a routine ID, checks the sending agent and rejects routines without an end time. It distinguishes `done` from `cutoff`; a repeated completion does nothing. Its [tests](https://github.com/nightly-labs/openbot/blob/5d2f9660bdeedbd158f00e8c1c7bac2ba2a168fb/scripts/routine-end-time-e2e.ts#L426-L438) cover that distinction.
-
-Crew can be narrower. For a deployment monitor, the owner could explicitly allow the target agent to stop future checks once the deployment reaches a terminal state. This would not certify that the deployment succeeded. The deadline would remain the fallback if no agent responds.
-
-- Offer a **finish current monitor** action with no caller-selected routine ID. Require an opted-in, active, unexpired schedule and an authorized native turn. No permission to list, create, extend, resume, delete or finish a different routine.
-- The [agent host](../../../packages/control/src/agent-host.ts) knows the turn’s trigger message. The [routine claim](../../../packages/relay-storage-drizzle/src/routines.ts) stores a delivery key, not the message ID. Before enabling this action, link a scheduled claim to its exact trigger using a server-generated message ID reserved before dispatch. [Core](../../../packages/core/src/conversation-service.ts) accepts a caller-stable message ID with an idempotency key. Never match by prompt text, title, conversation alone or an agent-supplied identifier.
-- Verify the current workspace, owner, target agent, conversation, most recent scheduled run and routine revision at the write. Reject ordinary, manual, stale, revoked or unrelated turns. A missing or uncertain link must not authorize completion. Record completion once, keep history and prevent subsequent sends. Test concurrent expiry, edits and duplicate requests before exposing any tool.
-
-Until then, **Off** is the human-controlled early stop. No new agent permission is implied by expiry.
+Every scheduled background task can end its own schedule. After the agent verifies the goal and Crew confirms the final report was posted, Crew pauses the matching revision and records the result together. A manual run, quiet result, ordinary update or lost delivery receipt cannot signal completion. A coordinator with the scoped `routine.manage` grant can also turn off the schedule. Deletion is separate and removes run history.
 
 ## Proposal — agent drafts, human starts (not implemented)
 
