@@ -149,9 +149,9 @@ test("owner setup, invitation link review, account switch, membership removal an
   const revokedContext = await browser.newContext();
   try {
     const teammate = await teammateContext.newPage();
-    // Install before UI timers exist; keep polling out of the controlled removal ordering.
+    // Install before the app creates timers. Keep time moving through onboarding
+    // so the second tab can render an empty workspace list after a delayed fetch.
     await teammate.clock.install();
-    await teammate.clock.pauseAt(Date.now() + 1000);
     await teammate.goto(inviteUrl);
     await expect(teammate).toHaveURL(/\/team\/invite$/);
     await expect(teammate.getByRole("heading", { name: "You’re invited", exact: true })).toBeVisible();
@@ -188,6 +188,9 @@ test("owner setup, invitation link review, account switch, membership removal an
     expect(forbidden.status()).toBe(403);
     expect(await teammate.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }))).not.toContain(new URL(inviteUrl).hash.slice(8));
 
+    // The clock covers every tab in this context. Only the member-removal race
+    // needs polling paused while we control the order of the two responses.
+    await teammate.clock.pauseAt(Date.now() + 1000);
     await focus(page);
     await expect(page.getByRole("button", { name: "Remove Teammate", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Remove Teammate", exact: true }).click();
