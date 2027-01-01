@@ -499,3 +499,75 @@ test("three independent devices and a server agent share one conversation while 
     }
     assert.deepEqual(f.counts(), { starts: 1, dispatches: 1 });
   });
+
+test("server agent setup starts empty, checks access and harnesses, and persists one agent across retries and restart", async t => {
+  const f = await fixture(t);
+  const probes: string[] = [];
+  const options: Partial<HostedProductOptions> = {
+    agents: [], runtimes: { codex: f.options.runtimes.fake!, pi: f.options.runtimes.fake! },
+    probeHarness: async harness => { probes.push(harness); return harness === "codex" ? "signed-in" : "missing"; },
+  };
+  const app = await f.open(options), owner = await f.bootstrap(app);
+  const workspaceId = owner.workspace.id, { memberHeaders } = await registerMember(f, workspaceId, owner.headers);
+  const path = "/api/crew/workspaces/" + workspaceId + "/workspace-agents";
+  const catalog = async () => (await f.call(path, undefined, owner.headers)).json();
+  const input = { name: "Code Helper", harness: "codex" };
+  assert.deepEqual(await catalog(), { agents: [], role: "owner", canCreateServerAgent: true });
+  assert.equal((await f.call(path + "/harnesses", undefined, memberHeaders)).status, 403);
+  assert.equal((await f.call(path, input, memberHeaders)).status, 403);
+  assert.equal((await f.call(path, input, { ...owner.headers, origin: "https://other.test" })).status, 403);
+  for (const change of [{ cwd: "/" }, { connectedOnly: true }, { harness: "claude-code" }, { harness: "other" }, { name: "../invalid" }]) {
+    assert.equal((await f.call(path, { ...input, ...change }, owner.headers)).status, 400);
+  }
+  assert.deepEqual(probes, []);
+  assert.deepEqual(await (await f.call(path + "/harnesses", undefined, owner.headers)).json(), {
+    harnesses: [{ harness: "codex", status: "signed-in" }, { harness: "pi", status: "missing" }],
+  });
+  assert.equal((await f.call(path, { ...input, harness: "pi" }, owner.headers)).status, 422);
+  const results = await Promise.all([input, input].map(body => f.call(path, body, owner.headers)));
+  assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+  const before = await catalog();
+  assert.equal(before.agents.length, 1);
+  assert.equal(before.agents[0].label, "Code Helper");
+  assert.equal(before.agents[0].state, "enabled");
+  assert.equal((await f.call(path, { ...input, name: "code-helper" }, owner.headers)).status, 409);
+  await app.close();
+  await assert.rejects(f.open({ ...options, agents: [{ key: "Code-Helper", adapter: "codex", label: "Conflict" }] }), /new slot/);
+  const restarted = await f.open(options);
+  assert.equal(restarted.setupUrl, undefined);
+  assert.deepEqual(await catalog(), before);
+  assert.deepEqual(f.counts(), { starts: 0, dispatches: 0 });
+  const profile = JSON.parse(await readFile(join(f.data, "hosted-profile.json"), "utf8"));
+  const conversationId = createResourceId("conversation"), agentId = profile.slots[0].identityId;
+  assert.equal((await f.call("/api/crew/workspaces/" + workspaceId + "/conversations", {
+    id: conversationId, name: "Work", participantIds: [owner.session.principal.identityId, agentId],
+  }, owner.headers)).status, 201);
+  assert.equal((await f.action(conversationId, agentId, owner.headers, "start")).state, "succeeded");
+  assert.equal(f.counts().starts, 1);
+});
+
+test("server agent setup rechecks the pinned login after a slow harness check", async t => {
+  const f = await fixture(t);
+  let release!: () => void, checking = false;
+  const app = await f.open({
+    agents: [], runtimes: { codex: f.options.runtimes.fake! },
+    probeHarness: async () => { checking = true; await new Promise<void>(resolve => { release = resolve; }); return "signed-in"; },
+  });
+  const owner = await f.bootstrap(app);
+  const result = f.call("/api/crew/workspaces/" + owner.workspace.id + "/workspace-agents", { name: "Builder", harness: "codex" }, owner.headers);
+  await until(() => checking);
+  try { assert.equal((await f.call("/team/api/sign-out", {}, owner.headers)).status, 200); }
+  finally { release(); }
+  assert.equal((await result).status, 401);
+  assert.deepEqual(JSON.parse(await readFile(join(f.data, "hosted-profile.json"), "utf8")).slots, []);
+});
+
+test("server agent setup stays unavailable for device-only installations", async t => {
+  const f = await fixture(t);
+  const app = await f.open({ agents: [{ key: "laptop", label: "Laptop", adapter: "codex", connectedOnly: true }],
+    runtimes: { codex: f.options.runtimes.fake! }, probeHarness: async () => "signed-in" });
+  const owner = await f.bootstrap(app);
+  const path = "/api/crew/workspaces/" + owner.workspace.id + "/workspace-agents";
+  assert.equal((await (await f.call(path, undefined, owner.headers)).json()).canCreateServerAgent, undefined);
+  assert.equal((await f.call(path, { name: "Builder", harness: "codex" }, owner.headers)).status, 404);
+});

@@ -1,6 +1,6 @@
 import type { HostManagementInput, HostManagementResult, OwnedDevices, WorkspaceAssignments } from "@minu/channels-control/host-enrollment-contracts";
 import type { HostedPageScope } from "./hosted-scope";
-import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
+import type { CreateServerAgentInput, ServerHarnessStatus, WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
 import type { TeamRoleChangeInput, TeamOwnerTransferInput, TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamRegistrationResult, TeamRecoveryInput, TeamRecoveryResult, TeamSetupInput, TeamSetupPreview, TeamSetupResult, TeamSignInResult, TeamStatus, TeamSignInInput, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
 
 /** Proofs stay in this page's memory, never query parameters or persistent browser storage. */
@@ -97,6 +97,8 @@ export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "a
     workspaceAssignments: (workspaceId: string, signal?: AbortSignal) => request<WorkspaceAssignments>(`workspaces/${id(workspaceId)}/execution-hosts`, { signal, headers }, "/api/crew"),
     manageDevice: (body: HostManagementInput) => request<HostManagementResult>("execution-hosts", { method: "POST", body, headers }, "/api/crew"),
     workspaceAgents: (workspaceId: string, signal?: AbortSignal) => request<WorkspaceAgentCatalog>(`workspaces/${id(workspaceId)}/workspace-agents`, { signal, headers }, "/api/crew"),
+    serverHarnesses: (workspaceId: string, signal: AbortSignal) => request<{ harnesses: ServerHarnessStatus[] }>(`workspaces/${id(workspaceId)}/workspace-agents/harnesses`, { signal, headers }, "/api/crew"),
+    createServerAgent: (workspaceId: string, body: CreateServerAgentInput) => request<{ created: true }>(`workspaces/${id(workspaceId)}/workspace-agents`, { method: "POST", body, headers }, "/api/crew"),
     changeWorkspaceAgent: (workspaceId: string, configId: string, body: WorkspaceAgentAvailabilityInput) => request<{ changed: true }>(`workspaces/${id(workspaceId)}/workspace-agents/${id(configId)}/availability`, { method:"POST", body, headers }, "/api/crew"),
     account: (signal?: AbortSignal) => request<{ account: TeamAccount }>("account", { signal, headers }),
     saveProfile: (displayName: string) => request<{ account: TeamAccount }>("account/profile", { method: "POST", body: { displayName }, headers }),

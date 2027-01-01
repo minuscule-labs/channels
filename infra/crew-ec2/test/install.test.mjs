@@ -24,6 +24,8 @@ test("rendered install validates authority inputs and refuses existing output", 
   try {
     for (const delta of [{ origin: "http://crew.example.com" }, { origin: "https://crew.example.com/path" }, { origin: "https://crew.example.com:8443" }, { project: "../escape" }, { agents: ["same=codex", "same=pi"] }, { nodePath: "/bin/node;echo" }, { providerKey: "never serialize" }]) assert.throws(() => validateInstallConfig({ ...configuration, ...delta }));
     assert.throws(() => renderInstall({ ...configuration, runtimeCommit: "f".repeat(40) }, join(root, "bad")));
+    renderInstall({ ...configuration, agents: [] }, join(root, "empty"));
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "empty/app.json"))).agents, []);
     renderInstall(configuration, join(root, "bundle"));
     assert.equal(JSON.parse(readFileSync(join(root, "bundle/app.json"))).ingress, "external");
     assert.equal(existsSync(join(root, "bundle/Caddyfile")), false);

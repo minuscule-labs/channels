@@ -24,8 +24,8 @@ export function containerConfig(env = process.env, root = DATA_ROOT) {
   const stateName = env.CREW_STATE ?? "state";
   if (!/^state(?:-restored-[A-Za-z0-9][A-Za-z0-9_-]{0,48})?$/.test(stateName)) throw new Error("Use default state or an explicitly staged restored state");
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(project) || project.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Use a relative persistent project path");
-  const agents = JSON.parse(env.CREW_AGENTS ?? '["builder=codex"]'), seen = new Set();
-  if (!Array.isArray(agents) || agents.length < 1 || agents.length > 12) throw new Error("Configure 1–12 supported agent slots");
+  const agents = JSON.parse(env.CREW_AGENTS ?? "[]"), seen = new Set();
+  if (!Array.isArray(agents) || agents.length > 12) throw new Error("Configure up to 12 supported agent slots");
   for (const value of agents) { const match = typeof value === "string" && /^([A-Za-z0-9_-]{1,48})=(codex|claude-code|pi)$/.exec(value); if (!match || seen.has(match[1])) throw new Error("Use unique supported agent slots"); seen.add(match[1]); }
   const projects = realpathSync(resolve(root, "projects")), cwd = realpathSync(resolve(projects, project)), suffix = relative(projects, cwd), info = lstatSync(cwd);
   if (!suffix || suffix === ".." || suffix.startsWith("../") || isAbsolute(suffix) || !info.isDirectory() || info.isSymbolicLink()) throw new Error("Project escapes persistent project storage");

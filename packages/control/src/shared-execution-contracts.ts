@@ -14,6 +14,16 @@ export interface WorkspaceAgentAvailability {
 export interface WorkspaceAgentCatalog {
   agents: WorkspaceAgentAvailability[];
   role: "owner" | "admin" | "member";
+  canCreateServerAgent?: boolean;
+}
+export type ServerHarness = "codex" | "claude-code" | "pi";
+export interface ServerHarnessStatus {
+  harness: ServerHarness;
+  status: "missing" | "signed-in" | "signed-out" | "unknown";
+}
+export interface CreateServerAgentInput {
+  name: string;
+  harness: ServerHarness;
 }
 export interface WorkspaceAgentAvailabilityInput {
   expectedRevision: number;

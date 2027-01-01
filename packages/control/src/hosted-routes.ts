@@ -1,4 +1,5 @@
 import {hostedAppRoute} from "./hosted-app-routes.ts";
+import { serverHarnesses } from "./hosted-harnesses.ts";
 import type { WorkspaceAgentAvailabilityInput } from "./shared-execution-contracts.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_IMAGE_BYTES, type CreateConversationInput, type CreateMessageInput } from "@minu/channels-core";
@@ -66,12 +67,39 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         });
         await scope.check();sendJson(response,{receipt},202);return;
       }
-      const sharing = /^\/workspaces\/([^/]+)\/workspace-agents(?:\/([^/]+)\/availability)?$/.exec(path);
+      const sharing = /^\/workspaces\/([^/]+)\/workspace-agents(?:\/([^/]+)\/availability|\/(harnesses))?$/.exec(path);
       if (sharing) {
         if (!options.sharedExecution) throw new TeamAccessError("not-found",404,"Workspace agents are unavailable.");
         queryFields(url,[]);
         const workspaceId = decodeURIComponent(sharing[1]!), configId = sharing[2] ? decodeURIComponent(sharing[2]) : undefined;
         const guard = await scope.workspace(workspaceId,"read");
+        const setup = options.agentSetup;
+        if (sharing[3] || (request.method === "POST" && !configId)) {
+          const checkAdmin = async () => {
+            const { role } = await guard.check();
+            if (role !== "owner" && role !== "admin") throw new AccountAccessError("forbidden");
+          };
+          if (!setup?.available(workspaceId)) throw new TeamAccessError("not-found",404,"Server agent setup unavailable.");
+          await checkAdmin();
+          if (sharing[3]) {
+            if (request.method !== "GET") throw new TeamAccessError("invalid-input",405,"Method not allowed.");
+            const harnesses = await setup.harnesses();
+            await checkAdmin();
+            sendJson(response, { harnesses });
+          } else {
+            const body = await readObject(request);
+            onlyFields(body, ["name", "harness"]);
+            const name = typeof body.name === "string" ? body.name.trim() : "";
+            const harness = serverHarnesses.find(value => value === body.harness);
+            if (!harness || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,47}$/.test(name)) {
+              throw new TeamAccessError("invalid-input",400,"Choose a supported harness and a valid agent name.");
+            }
+            await setup.create(workspaceId, { name, harness }, admission(guard, true));
+            await checkAdmin();
+            sendJson(response, { created: true }, 201);
+          }
+          return;
+        }
         if (request.method === "GET" && !configId) {
           const agents = await options.sharedExecution.policy.catalog(workspaceId,actor);
           for (const agent of agents) {
@@ -80,7 +108,8 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
             }
           }
           const access = await guard.check();
-          sendJson(response,{agents:access.role === "member" ? agents.filter(agent=>agent.state === "enabled") : agents,role:access.role}); return;
+          sendJson(response,{agents:access.role === "member" ? agents.filter(agent=>agent.state === "enabled") : agents,role:access.role,
+            ...(access.role !== "member" && setup?.available(workspaceId) ? { canCreateServerAgent: true } : {})}); return;
         }
         if (request.method === "POST" && configId) {
           const body = await readObject(request); onlyFields(body,["expectedRevision","enabled"]);

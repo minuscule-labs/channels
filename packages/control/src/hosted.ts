@@ -13,12 +13,14 @@ import { DrizzleLibSqlRelayStorage, localRelayLibSqlUrl } from "@minu/channels-r
 import { LocalAgentHost, type LocalManagedRuntimePort } from "./agent-host.ts";
 import { acquireConversationsDataDirectoryLock, prepareConversationsDataDirectory } from "./local-paths.ts";
 import { loadBrowserSessionKey } from "./session-key.ts";
-import { TeamAuth } from "./team-auth.ts";
+import { TeamAuth, TeamAccessError } from "./team-auth.ts";
 import { TeamMembership } from "./team-membership.ts";
 import { createSharedExecutionPolicy } from "./shared-execution.ts";
 import { HostedSharedExecution } from "./hosted-shared-execution.ts";
 import { HostedAgentActions } from "./hosted-agent-actions.ts";
-import { createHostedServer, hostedBindAddress, type HostedBindAddress } from "./hosted-server.ts";
+import { probeServerHarness, serverHarnesses, type HarnessProbe } from "./hosted-harnesses.ts";
+import type { ServerHarness } from "./shared-execution-contracts.ts";
+import { createHostedServer, hostedBindAddress, type HostedBindAddress, type HostedServerOptions } from "./hosted-server.ts";
 
 export interface HostedAgentSpec { key:string; label:string; adapter:string; connectedOnly?:boolean }
 interface HostedSlot extends HostedAgentSpec { identityId:string; configId:string }
@@ -50,6 +52,7 @@ export interface HostedProductOptions {
   webDirectory:string;
   agents:readonly HostedAgentSpec[];
   runtimes:Readonly<Record<string,LocalManagedRuntimePort>>;
+  probeHarness?: HarnessProbe;
   host?:HostedBindAddress;
   tlsCert?:string;
   tlsKey?:string;
@@ -69,6 +72,17 @@ function specification(value:HostedAgentSpec):HostedAgentSpec {
     || /[\u0000-\u001f\u007f]/.test(value.label) || typeof value.adapter!=="string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(value.adapter))throw new Error("Invalid hosted agent specification");
   if (value.connectedOnly !== undefined && typeof value.connectedOnly !== "boolean") throw new Error("Invalid hosted agent placement");
   return {key:value.key,label:value.label.trim(),adapter:value.adapter,...(value.connectedOnly ? {connectedOnly:true} : {})};
+}
+// Crew normalizes mention handles to lowercase. Reject collisions before
+// persisting a slot that could never be added to the workspace on restart.
+function withAgentSlot(slots: HostedSlot[], item: HostedAgentSpec, createOnly = false): HostedSlot[] {
+  const previous = slots.find(slot => slot.key.toLowerCase() === item.key.toLowerCase());
+  if (!previous) return [...slots, { ...item, identityId: createResourceId("identity"), configId: createResourceId("config") }];
+  if (createOnly) throw new TeamAccessError("conflict", 409, "This agent name is already in use.");
+  if (previous.key !== item.key || previous.adapter !== item.adapter || !!previous.connectedOnly !== !!item.connectedOnly) {
+    throw new Error("Changing an operator Runtime assignment requires an explicit new slot");
+  }
+  return slots.map(slot => slot === previous ? { ...slot, label: item.label } : slot);
 }
 class HostedTlsError extends Error {}
 
@@ -110,7 +124,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
   if(!(await stat(root)).isDirectory())throw new Error("Hosted workspace root must be a directory");
   const specs=options.agents.map(specification);
   const installed = (adapter: string) => Object.hasOwn(options.runtimes, adapter) && Boolean(options.runtimes[adapter]);
-  if(new Set(specs.map(item=>item.key)).size!==specs.length || specs.some(item=>!item.connectedOnly && !installed(item.adapter)))throw new Error("Hosted agents require unique keys and installed Runtime adapters");
+  if(new Set(specs.map(item=>item.key.toLowerCase())).size!==specs.length || specs.some(item=>!item.connectedOnly && !installed(item.adapter)))throw new Error("Hosted agents require unique keys and installed Runtime adapters");
   await mkdir(directory,{recursive:true,mode:0o700});const metadata=await lstat(directory);
   if(!metadata.isDirectory() || metadata.isSymbolicLink() || (process.getuid && metadata.uid!==process.getuid()))throw new Error("Hosted data directory must be owned by the service user");
   await prepareConversationsDataDirectory(directory, "hosted");const lock=await acquireConversationsDataDirectoryLock(directory);
@@ -141,9 +155,8 @@ export async function createHostedProductApp(options:HostedProductOptions){
       if((await readdir(directory)).some(name=>name!=="run"))throw new Error("A dedicated empty hosted directory is required for initialization");
       profile={kind:"minucrew-hosted",version:1,origin:options.origin,workspaceRoot:root,slots:[]};
     }
-    const persist=async()=>{const temporary=profilePath+`.${randomUUID()}.tmp`;await writeFile(temporary,JSON.stringify(profile,null,2)+"\n",{mode:0o600});await rename(temporary,profilePath);};
-    for(const item of specs){const prior=profile.slots.find(slot=>slot.key===item.key);if(prior){if(prior.adapter!==item.adapter || !!prior.connectedOnly!==!!item.connectedOnly)throw new Error("Changing an operator Runtime assignment requires an explicit new slot");prior.label=item.label;}
-      else profile.slots.push({...item,identityId:createResourceId("identity"),configId:createResourceId("config")});}
+    const persist=async(value = profile)=>{const temporary=profilePath+`.${randomUUID()}.tmp`;await writeFile(temporary,JSON.stringify(value,null,2)+"\n",{mode:0o600});await rename(temporary,profilePath);};
+    for (const item of specs) profile.slots = withAgentSlot(profile.slots, item);
     // Stable IDs/marker precede public/private provisioning effects and survive interrupted startup.
     await persist();const secret=(await loadBrowserSessionKey(secretPath)).toString("base64url");
     for(const path of [publicPath,privatePath])if(await exists(path))await ownedFile(path);
@@ -167,12 +180,19 @@ export async function createHostedProductApp(options:HostedProductOptions){
     const hostEnrollment = new HostEnrollment(auth, connectedOnly);
     const hostDelivery = new HostDelivery(hostEnrollment, service, connectedOnly);
     const sharing=new HostedSharedExecution(auth,policy),actions=new HostedAgentActions(service,sharing,host,hostDelivery);
-    const reconcile=()=>{
-      if(closed)throw new Error("Hosted app is closed");
-      const next=reconciliation.then(async()=>{
+    const serialize = (operation: () => Promise<void>) => {
+      if (closed) throw new Error("Hosted app is closed");
+      const next = reconciliation.then(operation);
+      reconciliation = next.catch(() => undefined);
+      return next;
+    };
+    const syncWorkspace = async () => {
         const bootstrap=await privateStore!.teamAuth.bootstrap();if(!bootstrap?.complete || !bootstrap.workspaceId)return;
         if(profile.workspaceId && profile.workspaceId!==bootstrap.workspaceId)throw new Error("Hosted bootstrap workspace mismatch");
-        profile.workspaceId=bootstrap.workspaceId;await persist();
+        if (!profile.workspaceId) {
+          await persist({ ...profile, workspaceId: bootstrap.workspaceId });
+          profile.workspaceId = bootstrap.workspaceId;
+        }
         const workspace=await publicStore!.getWorkspace(bootstrap.workspaceId);if(!workspace || workspace.status!=="active")throw new Error("Hosted bootstrap workspace is unavailable");
         const now=new Date().toISOString();
         const configured=await privateStore!.getWorkspaceConfig(workspace.id);
@@ -197,11 +217,52 @@ export async function createHostedProductApp(options:HostedProductOptions){
           return {workspace:source,agent,cwd:root,connectedOnly:slot?.connectedOnly,label:slot?.label??identity.displayName??"Workspace agent"};
         }));
         await policy.replaceProfiles(profiles);
-      });
-      reconciliation=next.catch(()=>undefined);return next;
+    };
+    const reconcile = () => serialize(syncWorkspace);
+    const supported = serverHarnesses.filter(installed);
+    // An installation configured solely for connected devices must stay device-only.
+    const available = (workspaceId: string) => profile.workspaceId === workspaceId && supported.length > 0
+      && (!profile.slots.length || profile.slots.some(slot => !slot.connectedOnly));
+    const probes = new Map<ServerHarness, ReturnType<HarnessProbe>>();
+    const inspect = (harness: ServerHarness) => {
+      let pending = probes.get(harness);
+      if (!pending) {
+        pending = (options.probeHarness ?? probeServerHarness)(harness).finally(() => probes.delete(harness));
+        probes.set(harness, pending);
+      }
+      return pending;
+    };
+    const registerAgent = (value: HostedAgentSpec, browser?: { workspaceId: string; admit(): Promise<void> }) => serialize(async () => {
+      const item = specification(value);
+      if (!item.connectedOnly && !installed(item.adapter)) throw new Error("Runtime adapter unavailable");
+      const slots = withAgentSlot(profile.slots, item, Boolean(browser));
+      if (browser) {
+        if (!available(browser.workspaceId)) throw new TeamAccessError("forbidden", 403, "Server agents unavailable.");
+        const members = await service.listWorkspaceMembers(browser.workspaceId);
+        if (members.some(member => member.mentionHandle.toLowerCase() === "agent_" + item.key)) {
+          throw new TeamAccessError("conflict", 409, "This agent name is already in use.");
+        }
+        // Revalidate the pinned login and role after queueing and before durable admission.
+        await browser.admit();
+      }
+      // Commit stable IDs before provisioning either database. Restart completes an interrupted write.
+      await persist({ ...profile, slots });
+      profile.slots = slots;
+      await syncWorkspace();
+    });
+    const agentSetup: HostedServerOptions["agentSetup"] = {
+      available,
+      harnesses: () => Promise.all(supported.map(async harness => ({ harness, status: await inspect(harness) }))),
+      async create(workspaceId, { name, harness }, admit) {
+        if (!supported.includes(harness)) throw new TeamAccessError("invalid-input", 400, "Unsupported harness.");
+        const status = await inspect(harness);
+        if (status === "missing" || status === "signed-out") throw new TeamAccessError("unavailable", 422, "Check the harness on the server.");
+        const key = name.toLowerCase().replace(/ +/g, "-");
+        await registerAgent({ key, label: name, adapter: harness }, { workspaceId, admit });
+      },
     };
     await reconcile();await host.restore();
-    server=await createHostedServer({service,auth,hostEnrollment,hostDelivery,membership:new TeamMembership(auth),sharedExecution:sharing,agentActions:actions,origin:options.origin,
+    server=await createHostedServer({service,auth,agentSetup,hostEnrollment,hostDelivery,membership:new TeamMembership(auth),sharedExecution:sharing,agentActions:actions,origin:options.origin,
       webDirectory:options.webDirectory,host:options.host,port:options.port,tls,afterSetup:async()=>{await reconcile();}});
     const setupUrl=!(await privateStore.teamAuth.bootstrap())?.complete?`${options.origin}/team/setup#setup=${(await auth.issueSetupProof()).token}`:undefined;
     emit({category:"hosted",outcome:"ready"});
@@ -209,19 +270,8 @@ export async function createHostedProductApp(options:HostedProductOptions){
       endpoint:server.endpoint,origin:options.origin,setupUrl,
       // Private connector entry point. No device credential exchange over the browser API.
       exchangeHostCredential: hostEnrollment.exchange.bind(hostEnrollment),
-      /** Trusted server composition refresh after admin config creation; no root/harness browser claims. */
-      refreshWorkspaceAgents:reconcile,
-      async registerAgent(value:HostedAgentSpec){
-        const saved=reconciliation.then(async()=>{
-          if(closed)throw new Error("Hosted app is closed");
-          const item=specification(value);if(!item.connectedOnly && !installed(item.adapter))throw new Error("Runtime adapter unavailable");
-          const previous=profile.slots.find(slot=>slot.key===item.key);
-          if(previous){if(previous.adapter!==item.adapter || !!previous.connectedOnly!==!!item.connectedOnly)throw new Error("Runtime reassignment requires a new slot");previous.label=item.label;}
-          else profile.slots.push({...item,identityId:createResourceId("identity"),configId:createResourceId("config")});
-          await persist();
-        });
-        reconciliation=saved.catch(()=>undefined);await saved;await reconcile();
-      },
+      refreshWorkspaceAgents: reconcile,
+      registerAgent: (value: HostedAgentSpec) => registerAgent(value),
       async close(){if(closed)return;await cleanup();},
     };
   }catch(error){

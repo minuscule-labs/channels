@@ -58,10 +58,11 @@ export function HostedWelcome({ scope, workspace, canManage, refresh }: {
             : agents.some(agent => agent.device === "unavailable" && agent.enabled) ? <>Open <button className="font-medium text-[var(--accent)]" onClick={() => open("devices")}>Devices</button> to pair a computer and request an agent.</>
             : agents.some(agent => agent.state === "disabled") ? (canManage ? "Enable an agent before using it in a conversation." : "Ask a workspace admin to enable an agent.")
             : agents.length ? "The configured agents are unavailable. Ask the server operator to check them."
+            : catalog.data?.canCreateServerAgent ? "Add a server agent whenever you’re ready. You can start a conversation without one."
             : "An operator can configure agents on the server. You can work with teammates in the meantime."}
         </p>
         {catalog.isError ? <button className="button-secondary mt-3" onClick={() => void catalog.refetch()}>Retry</button>
-          : agents.length > 0 && <button className="mt-3 text-sm font-medium text-[var(--accent)] hover:underline" onClick={() => open("agents")}>{canManage ? "Manage workspace agents" : "View workspace agents"}</button>}
+          : (agents.length > 0 || catalog.data?.canCreateServerAgent) && <button className="mt-3 text-sm font-medium text-[var(--accent)] hover:underline" onClick={() => open("agents")}>{canManage ? "Manage workspace agents" : "View workspace agents"}</button>}
       </section>
     </div>
   </main>;

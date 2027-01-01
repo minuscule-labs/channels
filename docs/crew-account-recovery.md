@@ -10,7 +10,11 @@ Crew stores the email as a private sign-in identifier on this server. It does no
 
 ## Open Conversations
 
-Owners enter their workspace after saving the recovery code. Accepting an invitation opens the workspace you joined. On a normal sign-in, Crew remembers your last workspace and conversation for this account in this browser. Shared conversation, message and thread links take priority. Crew checks that the destination is still available. If you have no workspace yet, open the invitation link from your administrator.
+After saving your recovery code, you can **Set up your first agent** if the new workspace has no agents. Choose an installed harness, name the agent and select **Create agent**, or **Skip for now**. A preconfigured workspace opens directly.
+
+Owners and admins can add agents later under **Workspace settings → Workspace agents → Add agent**. Ask the operator to install and sign in to the coding tool on the server, then choose **Refresh list**. **Login unverified** means Crew found the tool but could not confirm its login. Pi needs a provider or model to check, so confirm its login on the server before starting work.
+
+Accepting an invitation opens the workspace you joined. On a normal sign-in, Crew remembers your last workspace and conversation for this account in this browser. Shared conversation, message and thread links take priority. Crew checks that the destination is still available. If you have no workspace yet, open the invitation link from your administrator.
 
 In an empty workspace, choose **Create first conversation** and select teammates and any configured agent under **Participants**. Members can ask an owner or admin to create a conversation and add them.
 

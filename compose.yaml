@@ -10,7 +10,7 @@ services:
       - "127.0.0.1:${CREW_PORT:-47415}:47415"
     environment:
       CREW_ORIGIN: "http://localhost:${CREW_PORT:-47415}"
-      CREW_AGENTS: '${CREW_AGENTS:-["builder=codex"]}'
+      CREW_AGENTS: '${CREW_AGENTS:-[]}'
       CREW_PROJECT: "${CREW_PROJECT:-workspace}"
       CREW_STATE: "${CREW_STATE:-state}"
     volumes:

@@ -3,6 +3,7 @@ import { RecoverAccount, SaveRecoveryCode } from "./team-recovery";
 import { AccountForm, OwnerSetup, SetupLinkHelp, type AccountSubmission } from "./team-account-form";
 import { AccountSettings, ResetAccount } from "./team-account-settings";
 import { WorkspaceAgentAccess } from "./shared-agent-access";
+import { ServerAgentForm } from "./server-agent-form";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TeamInvitation, TeamInvitationCreated, TeamInvitationPreview, TeamMember, TeamSession, TeamStatus, TeamWorkspace } from "@minu/channels-control/team-access-contracts";
 import { loadTeamInvitation, scopedTeamAccess, TeamInvitationCreation, teamAccessApi as api, TeamAccessError, type ScopedTeamAccess, type TeamAccessProof } from "../lib/team-access";
@@ -27,6 +28,7 @@ export function TeamAccessApp({ initialProof, initialIntent, destination }: { de
   const [entering, setEntering] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>();
+  const [firstAgent, setFirstAgent] = useState<"checking" | ScopedTeamAccess>();
   const generation = useRef(0), statusRequest = useRef(0), actionRequest = useRef(0);
   const scope = useRef("");
   const actionBusy = useRef(false);
@@ -36,7 +38,7 @@ export function TeamAccessApp({ initialProof, initialIntent, destination }: { de
 
   const applyStatus = useCallback((next: TeamStatus | undefined) => {
     const nextScope = accountKey(next?.session);
-    if (scope.current !== nextScope) { generation.current++; scope.current = nextScope; setSelectedWorkspace(undefined); setRecoveryCode(undefined); setRecovering(false); }
+    if (scope.current !== nextScope) { generation.current++; scope.current = nextScope; setSelectedWorkspace(undefined); setRecoveryCode(undefined); setRecovering(false); setFirstAgent(undefined); }
     setCurrent(next);
   }, []);
 
@@ -99,6 +101,23 @@ export function TeamAccessApp({ initialProof, initialIntent, destination }: { de
     window.location.replace("/" + destinationHash(target));
   }
 
+  // Only a newly bootstrapped owner goes through this step. Existing accounts
+  // and invitations have their own destinations, even in an empty workspace.
+  async function finishOwnerSetup(session: TeamSession, workspaceId: string) {
+    const start = generation.current;
+    setFirstAgent("checking");
+    try {
+      const client = scopedTeamAccess(session.principal);
+      const catalog = await client.workspaceAgents(workspaceId, AbortSignal.timeout(5000));
+      if (!alive.current || generation.current !== start) return;
+      if (catalog.role === "owner" && catalog.canCreateServerAgent && !catalog.agents.length) {
+        setFirstAgent(client);
+        return;
+      }
+    } catch { /* Optional setup must never block access to an existing workspace. */ }
+    if (alive.current && generation.current === start) enterCrew({ workspaceId });
+  }
+
   function authenticated(session: TeamSession, code?: string) {
     statusAbort.current?.abort(); statusRequest.current++;
     applyStatus({ setupRequired: false, session });
@@ -123,7 +142,7 @@ export function TeamAccessApp({ initialProof, initialIntent, destination }: { de
     });
     if (submission.mode === "setup" && proof?.kind === "setup") return action("authenticate", () => api.setup({ ...submission.input, proof: proof.token }), result => {
       authenticated(result.session, result.recoveryCode); setProof(undefined); setIntent(undefined); setSelectedWorkspace(result.workspace.id);
-      if (!result.recoveryCode) enterCrew({ workspaceId: result.workspace.id });
+      if (!result.recoveryCode) void finishOwnerSetup(result.session, result.workspace.id);
       else window.history.replaceState(null, "", "/team");
     });
     if (submission.mode === "register" && proof?.kind === "invite") return action("authenticate", () => api.register({ ...submission.input, token: proof.token }), result => authenticated(result.session, result.recoveryCode));
@@ -139,9 +158,14 @@ export function TeamAccessApp({ initialProof, initialIntent, destination }: { de
     ? <OwnerSetup proof={proof.token} busy={Boolean(busy)} error={error && <ErrorNotice>{error}</ErrorNotice>} onSubmit={authenticate} />
     : initialProof?.kind === "setup" ? <SetupLinkHelp /> : <><h1 className="text-xl font-semibold">Set up your team</h1><p className="mt-3 text-[var(--muted)]">Open the latest private setup link from the person running MinuCrew.</p></>}</Card>;
   else if (current.session && recoveryCode) content = <Card><SaveRecoveryCode code={recoveryCode} onHide={() => setRecoveryCode(undefined)} onDone={() => {
-    if (selectedWorkspace && !proof) enterCrew({ workspaceId: selectedWorkspace });
+    if (selectedWorkspace && !proof) void finishOwnerSetup(current.session!, selectedWorkspace);
     setRecoveryCode(undefined);
   }} /></Card>;
+  else if (firstAgent && selectedWorkspace && current.session) content = <Card>{firstAgent === "checking"
+    ? <p role="status">Checking workspace agents…</p>
+    : <ServerAgentForm first workspaceId={selectedWorkspace} client={firstAgent}
+        onUnauthorized={unauthorized} onCancel={() => enterCrew({ workspaceId: selectedWorkspace })}
+        onCreated={() => enterCrew({ workspaceId: selectedWorkspace })} />}</Card>;
   else if (!current.session && recovering) content = <Card><RecoverAccount onBack={() => setRecovering(false)} /></Card>;
   else if (intent === "reset" || proof?.kind === "reset") content = <Card><ResetAccount token={proof?.kind === "reset" ? proof.token : undefined} accountName={current.session?.account.accountName} onReset={() => { setProof(undefined); void refresh(); channel.current?.postMessage("changed"); }} onSignOut={signOut} onComplete={() => {
     setProof(undefined); setIntent(undefined); window.history.replaceState(null, "", "/team/sign-in");

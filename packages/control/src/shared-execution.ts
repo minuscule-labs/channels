@@ -111,7 +111,7 @@ export async function createSharedExecutionPolicy(options: {
   const safe = async <T>(operation:()=>Promise<T>):Promise<T> => {try{return await operation();}catch{return deny();}};
   const policy = {
     client,bindingStore,
-    /** Trusted in-process operator configuration only; no browser can supply a root or adapter. */
+    /** Trusted in-process profiles only. The host resolves the root and runtime assignment. */
     async replaceProfiles(values: readonly SharedExecutionProfile[]) {
       const next=await Promise.all(values.map(prepare));
       const map=new Map(next.map(profile=>[key(profile.workspace.workspaceId,profile.agent.id),profile]));

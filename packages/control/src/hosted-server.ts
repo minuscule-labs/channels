@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {isBrowserNavigation} from "@minu/channels-core/browser-urls";
 import { HostedAgentActions } from "./hosted-agent-actions.ts";
 import { HostedSharedExecution } from "./hosted-shared-execution.ts";
+import type { CreateServerAgentInput, ServerHarnessStatus } from "./shared-execution-contracts.ts";
 import { createServer, type RequestListener } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -26,6 +27,11 @@ export interface HostedServerOptions extends Omit<TeamAccessServerOptions, "host
   tls?: { cert: Buffer; key: Buffer };
   service: ConversationService;
   sharedExecution?: HostedSharedExecution;
+  agentSetup?: {
+    available(workspaceId: string): boolean;
+    harnesses(): Promise<ServerHarnessStatus[]>;
+    create(workspaceId: string, input: CreateServerAgentInput, admit: () => Promise<void>): Promise<void>;
+  };
   agentActions?: HostedAgentActions;
   hostEnrollment?: HostEnrollment;
   hostDelivery?: HostDelivery;

@@ -73,7 +73,7 @@ async function main(){
     .option("--tls-cert <path>","native HTTPS certificate chain in PEM format (requires --tls-key)")
     .option("--tls-key <path>","native HTTPS private key in PEM format (requires --tls-cert)")
     .option("--web-dir <path>","built web assets")
-    .option("--agent <key=adapter>","operator-configured workspace agent; repeat for multiple agents",collect,[])
+    .option("--agent <key=adapter>","optional preconfigured agent; omit to set up agents in the browser",collect,[])
     .option("--connected-agent <key=adapter>","device-only agent with explicit approval and no local fallback",collect,[])
     .option("--runtime-module <path>","operator Pi Runtime module override")
     .option("--codex-runtime-module <path>","operator Codex Runtime module override")
@@ -83,7 +83,7 @@ async function main(){
   command.addHelpText("after", "\nConnect a personal device: minu-crew-hosted connect --help\n");
   command.parse(process.argv);
   const options=command.opts<{dataDir:string;origin:string;cwd:string;port:number;host:ReturnType<typeof hostedBindAddress>;tlsCert?:string;tlsKey?:string;webDir?:string;agent:string[];connectedAgent:string[];runtimeModule?:string;codexRuntimeModule?:string;claudeCodeRuntimeModule?:string}>();
-  const local = options.agent.length || options.connectedAgent.length ? options.agent : ["builder=codex"];
+  const local = options.agent;
   const agents=[...local,...options.connectedAgent].map((value,index)=>{
     const match=/^([A-Za-z0-9_-]{1,48})=([A-Za-z0-9_-]{1,80})$/.exec(value);if(!match)throw new Error("Agents must use key=adapter");return{key:match[1]!,adapter:match[2]!,label:match[1]!,connectedOnly:index>=local.length};
   });

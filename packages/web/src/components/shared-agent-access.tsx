@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog } from "@minu/channels-control/shared-execution-contracts";
 import { WorkspaceAgentAvailabilityChange, TeamAccessError, type ScopedTeamAccess } from "../lib/team-access";
+import { ServerAgentForm } from "./server-agent-form";
 
 export function WorkspaceAgentAccess({workspaceId,client,onUnauthorized,onAccessChanged,onAvailabilityChanged}: {
   workspaceId:string; client:ScopedTeamAccess; onUnauthorized():void; onAccessChanged():void; onAvailabilityChanged?():void;
@@ -9,6 +10,7 @@ export function WorkspaceAgentAccess({workspaceId,client,onUnauthorized,onAccess
   const [catalog,setCatalog] = useState<WorkspaceAgentCatalog>(), [error,setError] = useState(""), [notice,setNotice] = useState("");
   const [busy,setBusy] = useState(false), [unavailable,setUnavailable] = useState(false);
   const [reconciled,setReconciled] = useState(false);
+  const [adding, setAdding] = useState(false);
   const alive = useRef(true), generation = useRef(0), reading = useRef<AbortController | undefined>(undefined), mutating = useRef(false);
   const read = useCallback(async()=>{
     if (mutating.current) return;
@@ -56,10 +58,21 @@ export function WorkspaceAgentAccess({workspaceId,client,onUnauthorized,onAccess
     }
   }
   const admin=catalog?.role==="owner"||catalog?.role==="admin";
+  if (adding && catalog?.canCreateServerAgent && admin && !unavailable) return <ServerAgentForm
+    workspaceId={workspaceId} client={client} onUnauthorized={onUnauthorized} onCancel={() => setAdding(false)}
+    onCreated={() => {
+      setAdding(false);
+      setNotice("Agent created. Add it to a conversation and choose Start agent in Participants.");
+      onAvailabilityChanged?.();
+      onAccessChanged();
+      void read();
+    }} />;
   if (unavailable) return <p className="text-sm text-[var(--muted)]">No workspace agents are configured. Ask the server operator to add an agent.</p>;
   return <section aria-label="Workspace agents" className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Workspace agents</h2><button className="button-secondary" disabled={busy} onClick={()=>void read()}>Refresh availability</button></div>
     <p className="mt-2 text-sm text-[var(--muted)]">Use an enabled workspace agent in conversations.</p>
+    {admin && catalog.canCreateServerAgent && <button type="button" className="button-primary mt-3 text-[var(--panel)]!"
+      disabled={busy || Boolean(change.pending)} onClick={() => { setNotice(""); setAdding(true); }}>Add agent</button>}
     {error && <p role="alert" className="mt-3 text-sm text-[var(--danger)]">{error}</p>}
     {notice && <p role="status" className="mt-3 text-sm">{notice}</p>}
     {change.pending && <div className="mt-3 space-y-2"><p role="status" className="text-sm">An availability change needs confirmation. Check its current state before continuing.</p>{reconciled && admin && <button className="button-secondary" disabled={busy} onClick={()=>void mutate()}>Retry pending change</button>}</div>}
