@@ -67,6 +67,10 @@ export async function openDevice(directory: string) {
   return {
     origin: local.origin, adapter: local.adapter, cwd: local.cwd, assertRoot,
     lock: () => acquireConversationsDataDirectoryLock(directory),
+    policy() {
+      if (!local.hostId || !local.serviceId) throw new Error("Pair this device first");
+      return { hostId: local.hostId, policyDigest, adapter: local.adapter };
+    },
     async prove(value: unknown) {
       const proof = challenge.parse(value);
       if (local.publicKey !== proof.publicKey || proof.expiresAt <= Date.now()) throw new Error("Challenge unavailable");
@@ -74,7 +78,7 @@ export async function openDevice(directory: string) {
       try {
         await save(join(directory, "device.json"), { ...local, serviceId: proof.serviceId, hostId: proof.hostId });
         return { complete: { action: "complete", hostId: proof.hostId, challenge: proof.challenge,
-          signature: signature(enrollmentPayload(proof)) }, policyDigest };
+          signature: signature(enrollmentPayload(proof)) }, policyDigest, adapter: local.adapter };
       } finally { await lock.release(); }
     },
     bind(value: unknown) {

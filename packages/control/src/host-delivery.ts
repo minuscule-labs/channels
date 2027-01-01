@@ -53,8 +53,15 @@ export class HostDelivery {
       await routes.start(assignment.id, conversationId, head?.sequence ?? 0);
     });
   }
+  async availability(workspaceId: string, configId: string): Promise<"online" | "offline" | "unavailable"> {
+    try {
+      return await this.enrollment.withAssignment(workspaceId, configId, async (_, assignment) =>
+        this.live.get(assignment.id)?.generation === assignment.generation ? "online" as const : "offline" as const);
+    } catch { return "unavailable"; }
+  }
   async status(workspaceId: string, configId: string, conversationId: string): Promise<{
     state: LocalConversationAgentState; assignmentId?: string; waitingAfterSequence?: number;
+    cursor?: number; turnSequence?: number;
   }> {
     try {
       return await this.enrollment.withAssignment(workspaceId, configId, async (routes, assignment) => {
@@ -65,9 +72,9 @@ export class HostDelivery {
         if (started(route)) {
           const active = online && route.stage === "admitted" && route.generation === assignment.generation
             && (route.expiresAt ?? 0) > this.now();
-          return { state: active ? "running" as const : "uncertain" as const };
+          return { state: active ? "running" as const : "uncertain" as const, cursor: route.cursor, turnSequence: route.sequence ?? undefined };
         }
-        return online ? { state: "idle" as const } : { state: "offline" as const, waitingAfterSequence: route.cursor };
+        return online ? { state: "idle" as const, cursor: route.cursor } : { state: "offline" as const, cursor: route.cursor, waitingAfterSequence: route.cursor };
       });
     } catch { return { state: "offline" }; }
   }

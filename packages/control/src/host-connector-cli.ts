@@ -18,6 +18,11 @@ export async function hostConnectorCli(args: string[]) {
       const request = await device.prove(JSON.parse(await readFile(options.challenge, "utf8")));
       process.stdout.write(JSON.stringify(request) + "\n");
     });
+  program.command("policy").requiredOption("--data-dir <path>")
+    .action(async options => {
+      const device = await openDevice(options.dataDir);
+      process.stdout.write(JSON.stringify(device.policy()) + "\n");
+    });
   program.command("run").requiredOption("--data-dir <path>").requiredOption("--assignment <file>")
     .option("--allow-full-access", "allow this approved assignment to use the service user's file and command access")
     .action(async options => {

@@ -14,13 +14,13 @@ On the device, use a dedicated OS account with access only to the files and tool
    minu-crew-hosted connect init --data-dir "$HOME/.crew-laptop" --origin https://crew.example.org --cwd "$HOME/project" --adapter codex --label Laptop
    ```
 
-2. Send the request through the management flow below. Save the returned `enrollment` object as `challenge.json`, then run the following on the device.
+2. Open **Workspace settings → Devices → Pair device**, paste the public request and choose **Create challenge**. Download `challenge.json`, then run the following on the device.
 
    ```sh
    minu-crew-hosted connect prove --data-dir "$HOME/.crew-laptop" --challenge challenge.json
    ```
 
-3. Submit the printed `complete` request. Use the printed `policyDigest` to request the matching agent. After workspace approval, save the approved `assignment` object as `assignment.json`. Keep the private device directory on this machine.
+3. Paste the entire printed proof into **Device proof** and choose **Verify device**. Select a matching workspace agent and request an assignment. If you closed settings, choose **Assign an agent** and paste the output of `minu-crew-hosted connect policy --data-dir "$HOME/.crew-laptop"`. Ask a workspace admin to confirm the owner and policy fingerprint, then approve the assignment. The device owner can now download `assignment.json`. Keep the private device directory on this machine.
 4. Run one connector for this directory. The explicit flag acknowledges full OS account access.
 
    ```sh

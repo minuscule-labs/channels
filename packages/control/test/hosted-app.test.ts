@@ -343,11 +343,14 @@ test("connected Codex slot carries addressed turns across a hosted restart witho
     assert.equal(response.status, 200, await response.clone().text());
     return response.json();
   };
+  const catalog = async () => (await (await f.call("/api/crew/workspaces/" + workspaceId + "/workspace-agents", undefined, owner.headers)).json()).agents[0];
+  assert.equal((await catalog()).device, "unavailable");
   const begin = await initDevice(data, f.origin, project, "codex", "Laptop");
   assert.equal((await stat(join(data, "device.json"))).mode & 0o077, 0);
   const { enrollment } = await manage(begin);
   const proof = await (await openDevice(data)).prove(enrollment);
   await manage(proof.complete);
+  assert.deepEqual((await openDevice(data)).policy(), { hostId: enrollment.hostId, policyDigest: proof.policyDigest, adapter: "codex" });
   const proposal = await manage({ action: "request-assignment", hostId: enrollment.hostId, workspaceId, configId,
     policyDigest: proof.policyDigest });
   const { assignment } = await manage({ action: "approve-assignment", workspaceId, assignmentId: proposal.assignment.assignmentId });
@@ -357,9 +360,11 @@ test("connected Codex slot carries addressed turns across a hosted restart witho
   assert.equal(created.status, 201);
   const path = "/api/crew/conversations/" + conversationId;
   const status = async () => (await (await f.call(path + "/agents/" + identityId, undefined, owner.headers)).json()).agent;
+  assert.equal((await catalog()).device, "offline");
   assert.equal((await status()).capabilities.start, true);
   assert.equal((await f.action(conversationId, identityId, owner.headers, "start")).state, "succeeded");
   assert.equal((await status()).state, "offline");
+  assert.equal((await status()).device.cursor, 0);
   const send = async (body: string) => {
     const response = await f.call(path + "/messages", { body, to: [identityId] },
       { ...owner.headers, "idempotency-key": randomUUID() });

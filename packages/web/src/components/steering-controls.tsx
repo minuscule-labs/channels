@@ -334,6 +334,7 @@ export function MessageDeliveryControls({ message, context, row }: { message: De
   });
 
   const badge = view.kind === "canceled" ? { label: "Canceled", tone: "muted" as const, detail: undefined }
+    : queue === "uncertain" ? { label: "Result unconfirmed", tone: "muted" as const, detail: "The device may have started this work. Check its result before retrying." }
     : queue === "waiting" ? { label: "Waiting for agent", tone: "muted" as const, detail: "Message saved. An addressed agent is offline." }
     : view.kind === "queued" && (!hosted || queue === "queued")
       ? { label: hosted ? "Queued for agent" : "Queued", tone: "muted" as const, detail: hosted ? "Waiting for an agent to pick up this message" : "Waiting to be delivered" }

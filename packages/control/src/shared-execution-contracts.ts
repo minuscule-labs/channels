@@ -4,6 +4,8 @@ export interface WorkspaceAgentAvailability {
   workspaceId: string;
   label: string;
   adapter: string;
+  /** Present only for slots that can run on an approved device. */
+  device?: "online" | "offline" | "unavailable";
   revision: number;
   enabled: boolean;
   available: boolean;

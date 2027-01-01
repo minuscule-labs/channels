@@ -50,6 +50,21 @@ describe("hosted agent status", () => {
     expect(hostedQueueStatus(pending, removed, agents)).toBeUndefined();
   });
 
+  it("separates unassigned devices, waiting work and uncertain turns from new queued messages", () => {
+    const message = { participantId: "member", to: ["agent"], sequence: 4,
+      delivery: { kind: "queued", state: "pending", revision: 1, editable: true } as const };
+    const device = { ...agent("offline"), device: {} };
+    expect(runtimeStateLabel(device)).toBe("Device unavailable");
+    expect(hostedQueueStatus(message, participants, [device])).toBeUndefined();
+    expect(hostedDraftAgentNotice(["agent"], participants, [device])).toContain("approved device");
+    const remote = { ...agent("uncertain"), device: { cursor: 3, turnSequence: 4 } };
+    expect(runtimeStateLabel(remote)).toBe("Result unconfirmed");
+    expect(hostedQueueStatus(message, participants, [remote])).toBe("uncertain");
+    expect(hostedQueueStatus({ ...message, sequence: 3 }, participants, [remote])).toBeUndefined();
+    expect(hostedQueueStatus({ ...message, sequence: 5 }, participants, [remote])).toBe("queued");
+    expect(hostedQueueStatus(message, participants, [{ ...remote, state: "offline", waitingAfterSequence: 3 }])).toBe("waiting");
+  });
+
   it("suggests Start only when the target can be started", () => {
     expect(hostedDraftAgentNotice(["agent"], participants, [builder])).toContain("Builder isn’t running. Choose Start agent");
     expect(hostedDraftAgentNotice(["review"], participants, [reviewer])).toBe("Reviewer isn’t running and can’t be started here.");

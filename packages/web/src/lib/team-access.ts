@@ -1,3 +1,4 @@
+import type { HostManagementInput, HostManagementResult, OwnedDevices, WorkspaceAssignments } from "@minu/channels-control/host-enrollment-contracts";
 import type { HostedPageScope } from "./hosted-scope";
 import type { WorkspaceAgentAvailability, WorkspaceAgentCatalog, WorkspaceAgentAvailabilityInput } from "@minu/channels-control/shared-execution-contracts";
 import type { TeamRoleChangeInput, TeamOwnerTransferInput, TeamAccount, TeamAcceptResult, TeamInvitationCreated, TeamInvitationList, TeamInvitationPreview, TeamMemberList, TeamRegisterInput, TeamRegistrationResult, TeamRecoveryInput, TeamRecoveryResult, TeamSetupInput, TeamSetupPreview, TeamSetupResult, TeamSignInResult, TeamStatus, TeamSignInInput, TeamWorkspaceList, TeamPrincipal, TeamInvitationCreateInput, TeamSession } from "@minu/channels-control/team-access-contracts";
@@ -92,6 +93,9 @@ export function scopedTeamAccess(principal: Pick<TeamPrincipal, "serviceId" | "a
     return result;
   };
   return {
+    devices: (signal?: AbortSignal) => request<OwnedDevices>("execution-hosts", { signal, headers }, "/api/crew"),
+    workspaceAssignments: (workspaceId: string, signal?: AbortSignal) => request<WorkspaceAssignments>(`workspaces/${id(workspaceId)}/execution-hosts`, { signal, headers }, "/api/crew"),
+    manageDevice: (body: HostManagementInput) => request<HostManagementResult>("execution-hosts", { method: "POST", body, headers }, "/api/crew"),
     workspaceAgents: (workspaceId: string, signal?: AbortSignal) => request<WorkspaceAgentCatalog>(`workspaces/${id(workspaceId)}/workspace-agents`, { signal, headers }, "/api/crew"),
     changeWorkspaceAgent: (workspaceId: string, configId: string, body: WorkspaceAgentAvailabilityInput) => request<{ changed: true }>(`workspaces/${id(workspaceId)}/workspace-agents/${id(configId)}/availability`, { method:"POST", body, headers }, "/api/crew"),
     account: (signal?: AbortSignal) => request<{ account: TeamAccount }>("account", { signal, headers }),

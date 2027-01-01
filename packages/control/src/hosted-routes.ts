@@ -74,6 +74,11 @@ export function createHostedRoutes(options: HostedServerOptions & { policy: Host
         const guard = await scope.workspace(workspaceId,"read");
         if (request.method === "GET" && !configId) {
           const agents = await options.sharedExecution.policy.catalog(workspaceId,actor);
+          for (const agent of agents) {
+            if (options.hostDelivery?.connectedOnly(agent.configId)) {
+              agent.device = agent.state === "enabled" ? await options.hostDelivery.availability(workspaceId, agent.configId) : "unavailable";
+            }
+          }
           const access = await guard.check();
           sendJson(response,{agents:access.role === "member" ? agents.filter(agent=>agent.state === "enabled") : agents,role:access.role}); return;
         }

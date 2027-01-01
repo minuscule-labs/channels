@@ -6,7 +6,7 @@ import type { Workspace } from "@minu/channels-core/types";
 import type { HostedPageScope } from "../lib/hosted-scope";
 import { scopedTeamAccess, TeamAccessError } from "../lib/team-access";
 
-export type HostedSection = "account" | "members" | "agents";
+export type HostedSection = "account" | "members" | "agents" | "devices";
 export const HostedSettingsContext = createContext<(section: HostedSection) => void>(() => {});
 
 export function HostedWelcome({ scope, workspace, canManage, refresh }: {
@@ -26,7 +26,7 @@ export function HostedWelcome({ scope, workspace, canManage, refresh }: {
     retry: false, refetchInterval: 30_000,
   });
   const agents = catalog.data?.agents ?? [];
-  const enabled = agents.filter(agent => agent.state === "enabled");
+  const enabled = agents.filter(agent => agent.state === "enabled" && agent.device !== "unavailable");
   const first = enabled[0];
   return <main className="minu-scroll min-h-0 flex-1 overflow-y-auto p-5 sm:p-10">
     <div className="mx-auto max-w-xl space-y-6 pt-4 sm:pt-[8vh]">
@@ -55,6 +55,7 @@ export function HostedWelcome({ scope, workspace, canManage, refresh }: {
         <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
           {catalog.isPending ? "Checking which agents are available…" : catalog.isError ? "Couldn’t check agent availability."
             : first ? <>{canManage ? "Select " : "Ask an admin to include "}<strong className="text-[var(--text)]">{first.label}</strong>{enabled.length > 1 ? " or another enabled agent" : ""}{canManage ? " when creating a conversation." : " in your conversation."} In Participants, choose <strong>Start agent</strong>, then type <strong>@</strong> to mention it.</>
+            : agents.some(agent => agent.device === "unavailable" && agent.enabled) ? <>Open <button className="font-medium text-[var(--accent)]" onClick={() => open("devices")}>Devices</button> to pair a computer and request an agent.</>
             : agents.some(agent => agent.state === "disabled") ? (canManage ? "Enable an agent before using it in a conversation." : "Ask a workspace admin to enable an agent.")
             : agents.length ? "The configured agents are unavailable. Ask the server operator to check them."
             : "An operator can configure agents on the server. You can work with teammates in the meantime."}

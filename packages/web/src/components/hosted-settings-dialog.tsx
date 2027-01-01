@@ -8,10 +8,11 @@ import { queryKeys } from "../lib/query-keys";
 import { scopedTeamAccess, TeamAccessError } from "../lib/team-access";
 import { AccountSettings } from "./team-account-settings";
 import { WorkspacePanel } from "./team-access-app";
+import { DeviceSettings } from "./device-settings";
 import { WorkspaceAgentAccess } from "./shared-agent-access";
 import type { HostedSection } from "./hosted-workspace";
 
-const sections = { members: "Members & invitations", agents: "Workspace agents", account: "Account settings" } as const;
+const sections = { members: "Members & invitations", agents: "Workspace agents", devices: "Devices", account: "Account settings" } as const;
 
 export default function HostedSettingsDialog({ scope, workspace, section, select, close, onDisplayName }: {
   onDisplayName(displayName: string): void;
@@ -56,13 +57,14 @@ export default function HostedSettingsDialog({ scope, workspace, section, select
               onClick={() => select(key)}>{sections[key]}</button>)}
           </nav>
         </header>
-        <div key={section} className="minu-scroll min-h-0 space-y-4 overflow-auto p-4 sm:p-5 [&_.button-primary]:text-[var(--panel)]!">
+        <div key={workspace.id + "/" + section} className="minu-scroll min-h-0 space-y-4 overflow-auto p-4 sm:p-5 [&_.button-primary]:text-[var(--panel)]!">
           {section === "account" ? <>
             <AccountSettings expanded client={client} onUnauthorized={scope.expire} onChanged={refreshMembers} onDisplayName={onDisplayName} />
             {error && <p role="alert">Sign-out could not be confirmed. Try again.</p>}
             <button className="button-secondary" disabled={signingOut} onClick={() => void signOut()}>{signingOut ? "Signing out…" : "Sign out"}</button>
           </> : section === "members"
             ? <WorkspacePanel workspace={workspace} client={client} refreshRevision={0} onUnauthorized={scope.expire} onMembershipChanged={refreshMembers} includeAgents={false} />
+            : section === "devices" ? <DeviceSettings workspace={workspace} client={client} onUnauthorized={scope.expire} onChanged={refreshAgents} />
             : <WorkspaceAgentAccess workspaceId={workspace.id} client={client} onUnauthorized={scope.expire} onAccessChanged={refreshMembers} onAvailabilityChanged={refreshAgents} />}
         </div>
       </Dialog.Content>

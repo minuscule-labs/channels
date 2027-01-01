@@ -53,3 +53,15 @@ export const deviceExchange = z.strictObject({
 export type DeviceExchange = z.infer<typeof deviceExchange>;
 export type ExecutionScope = Pick<DeviceExchange,
   "serviceId" | "hostId" | "assignmentId" | "workspaceId" | "configId" | "agentIdentityId" | "runtimeAdapter" | "policyDigest">;
+
+export interface OwnedDevices { hosts: ExecutionHostSummary[]; assignments: AssignmentSummary[] }
+export type WorkspaceAssignment = AssignmentSummary & { hostLabel: string; ownerIdentityId: string; ownerDisplayName?: string };
+export interface WorkspaceAssignments { assignments: WorkspaceAssignment[] }
+
+// Strict import formats for the browser. Never forward arbitrary pasted JSON.
+export const pairingRequest = hostManagementInput.options[0];
+export const pairingProof = z.strictObject({
+  complete: hostManagementInput.options[1], policyDigest: digest, adapter: id,
+});
+export const devicePolicy = z.strictObject({ hostId: id, policyDigest: digest, adapter: id });
+export type DevicePolicy = z.infer<typeof devicePolicy>;

@@ -56,6 +56,7 @@ export class HostedAgentActions {
         const remote = await this.delivery.status(guard.workspaceId, config.id, conversationId);
         return { workspaceId: guard.workspaceId, conversationId, identityId: item.identityId,
           state: remote.state, waitingAfterSequence: remote.waitingAfterSequence,
+          device: { cursor: remote.cursor, turnSequence: remote.turnSequence },
           capabilities: { start: participant && !!entry?.available && entry.enabled && !!remote.assignmentId,
             stop: false, replace: false, reconnect: false, steer: false, interrupt: false } };
       }
