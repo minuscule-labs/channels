@@ -48,7 +48,7 @@ export type HostManagementResult = { enrollment: EnrollmentChallenge } | { host:
 export const deviceExchange = z.strictObject({
   serviceId: id, hostId: id, assignmentId: id, workspaceId: id, configId: id, agentIdentityId: id,
   runtimeAdapter: id, policyDigest: digest, generation: z.number().int().nonnegative(),
-  issuedAt: z.number().int().positive(), credential: bytes32.optional(), signature,
+  issuedAt: z.number().int().positive(), credential: bytes32.optional(), nextCredential: bytes32.optional(), signature,
 });
 export type DeviceExchange = z.infer<typeof deviceExchange>;
 export type ExecutionScope = Pick<DeviceExchange,

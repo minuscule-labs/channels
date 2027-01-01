@@ -141,7 +141,7 @@ test("offline backup and new-directory restore preserve history while revoking a
   assert.notDeepEqual(await readFile(join(restored, "hosted-auth.key")), originalKey);
   const reset = await recoverHostedAccount(restored, "owner"), proof = new URLSearchParams(new URL(reset.resetUrl).hash.slice(1)).get("reset");
   sql(restored, "relay.db", db => {
-    for (const table of ["execution_host_assignments", "execution_hosts", "conversation_agent_bindings", "shared_execution_sessions", "pending_message_batches", "local_runtime_owners"]) assert.equal((db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as any).n, 0, table);
+    for (const table of ["execution_host_routes", "execution_host_assignments", "execution_hosts", "conversation_agent_bindings", "shared_execution_sessions", "pending_message_batches", "local_runtime_owners"]) assert.equal((db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as any).n, 0, table);
     const history = db.prepare("SELECT * FROM conversation_agent_session_history").get() as any; assert.equal(history.state, "retired"); assert.equal(history.conversation_sequence_at_retirement, backlog.sequence); assert.equal(history.cleanup_action, "none"); assert.equal(history.cleanup_status, "not_required");
     const credential = JSON.parse((db.prepare("SELECT definition FROM agent_credentials").get() as any).definition); assert.ok(credential.revokedAt); assert.notEqual(credential.secretHash, "old-secret-hash");
     assert.equal((db.prepare("SELECT content FROM authored_documents").get() as any).content, "KEEP_AUTHORED_CONTENT");

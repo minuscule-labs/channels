@@ -1,6 +1,35 @@
 # Crew execution host enrollment
 
-Crew can record a device and approve it for a specific workspace agent. The hosted service exposes authenticated management routes and an in-process credential exchange. The device connector, remote job delivery and settings screens are separate work. Approving a device does not start an agent, change the server's existing execution route or move a native session.
+Crew can deliver directly addressed text to an agent on another machine. The connector opens an outbound WebSocket to the hosted service at `/api/device/v1/connect`. Keep the service behind HTTPS with WebSocket upgrades enabled. Plain HTTP is for loopback tests only. The device needs no inbound port.
+
+## Run a device agent
+
+On the server, add `--connected-agent laptop=codex` to the normal hosted command. List any server agents explicitly with `--agent builder=codex` as well. Use a new key for each placement. Reusing a server slot as a device slot or changing its adapter is rejected. Approval never transfers an existing native session.
+
+On the device, use a dedicated OS account with access only to the files and tools you intend to share. Install the matching harness and sign in there. A workspace participant can trigger work with the permissions of that OS account. The working directory is a starting location, **not a sandbox**. The policy digest binds the configured origin, adapter, resolved directory and full-access mode.
+
+1. Initialize a fresh private directory outside the project. Give Crew only the printed public request.
+
+   ```sh
+   minu-crew-hosted connect init --data-dir "$HOME/.crew-laptop" --origin https://crew.example.org --cwd "$HOME/project" --adapter codex --label Laptop
+   ```
+
+2. Send the request through the management flow below. Save the returned `enrollment` object as `challenge.json`, then run the following on the device.
+
+   ```sh
+   minu-crew-hosted connect prove --data-dir "$HOME/.crew-laptop" --challenge challenge.json
+   ```
+
+3. Submit the printed `complete` request. Use the printed `policyDigest` to request the matching agent. After workspace approval, save the approved `assignment` object as `assignment.json`. Keep the private device directory on this machine.
+4. Run one connector for this directory. The explicit flag acknowledges full OS account access.
+
+   ```sh
+   minu-crew-hosted connect run --data-dir "$HOME/.crew-laptop" --assignment assignment.json --allow-full-access
+   ```
+
+5. Add the agent to a conversation and choose **Start**. Direct a new text message to that participant. Start sets the initial history boundary. Messages sent afterward wait while the device is offline. Broadcasts, attachments, agent handoffs, child tasks and remote stop or steering are outside this first connector.
+
+The connector sends the addressed text to the local harness. Its final answer is shared with the conversation. Avoid including secrets in either. Work that may have started is checked by its original turn ID after reconnect. Missing or ambiguous results stay uncertain and block further work on that route. Inspect the device before intervening. Crew never retries that work on another agent.
 
 ## Management API
 
@@ -22,6 +51,6 @@ These routes use the existing hosted Crew login and account and service headers.
 
 The private `exchangeHostCredential` method takes a signed request for one service, device, assignment, workspace, agent, adapter and policy. Requests must be within 60 seconds of server time. The initial claim uses generation zero. Each subsequent claim also presents the previous credential. A successful exchange replaces it with a random credential valid for 30 days and invalidates the preceding connection. The server stores a digest. The browser has no credential exchange endpoint.
 
-The connector must protect and persist the new credential, then use the returned server-side `check` with the intended execution scope before admitting work or committing a result. An approval record and a last-seen time do not establish current reachability. Crew rechecks the device, assignment, owner membership, approving administrator and current configuration. Revocation cannot undo work that has already started on a disconnected device.
+The connector saves the next credential privately before attempting rotation. A lost acknowledgement can be reconciled only when the signed proposal matches the committed successor. The server checks the current assignment, membership, administrator, configuration, generation and delivery lease before admitting work or publishing a result. A last-seen time alone cannot establish reachability. Revocation blocks future admissions and results. Work already started on the device may continue.
 
-If a credential expires, is lost during rotation, or the approved configuration changes, revoke the assignment and request a fresh approval. [Restoring a Crew backup](crew-data-recovery.md) clears all pairing and assignment records.
+If a credential expires, the private device directory is lost or the configuration changes, revoke the old assignment and request fresh approval. [Restoring a Crew backup](crew-data-recovery.md) clears enrollment, assignments and delivery routes. Re-enroll devices and start agents fresh.

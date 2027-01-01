@@ -15,6 +15,7 @@ export interface SharedExecutionProfile {
   agent: WorkspaceAgentConfig;
   cwd: string;
   label: string;
+  connectedOnly?: boolean;
 }
 export interface SharedExecutionAdmission {
   /** Immutable actual launch snapshot, not a continuing availability grant. */
@@ -119,6 +120,7 @@ export async function createSharedExecutionPolicy(options: {
     },
     authorizeLaunch:(input:{conversationId:string;actorIdentityId:string;workspace:LocalWorkspaceConfig;agent:WorkspaceAgentConfig;cwd:string})=>safe(async()=>{
       const {profile,workspace,agent}=await enabled(input.workspace.workspaceId,input.agent.id);
+      if (profile.connectedOnly) deny();
       if (canonical(input.workspace)!==canonical(workspace) || canonical(input.agent)!==canonical(agent) || input.cwd!==profile.resolvedCwd) deny();
       await participants(workspace.workspaceId,input.actorIdentityId,agent.agentIdentityId,input.conversationId);
       if(designated.get(key(workspace.workspaceId,agent.id))!==profile)deny();
@@ -133,7 +135,7 @@ export async function createSharedExecutionPolicy(options: {
       if (!session || session.runtimeAdapter!==binding.runtimeAdapter || session.sessionId!==binding.runtimeSessionId || !binding.runtimeOwnerId
         || !/^[a-f0-9]{64}$/.test(session.fingerprint) || session.ownerId!==binding.runtimeOwnerId || session.workspaceId!==binding.workspaceId || session.configId!==binding.workspaceAgentConfigId || session.conversationId!==binding.conversationId) deny();
       const {profile}=await enabled(binding.workspaceId,binding.workspaceAgentConfigId);
-      if (profile.agent.agentIdentityId!==binding.agentIdentityId || profile.agent.runtimeAdapter!==binding.runtimeAdapter
+      if (profile.connectedOnly || profile.agent.agentIdentityId!==binding.agentIdentityId || profile.agent.runtimeAdapter!==binding.runtimeAdapter
         || (session.assignmentFingerprint ? session.assignmentFingerprint!==profile.assignmentFingerprint : session.fingerprint!==profile.legacyFingerprint)) deny();
       await participants(binding.workspaceId,actorId,binding.agentIdentityId,binding.conversationId);
       if(designated.get(key(binding.workspaceId,binding.workspaceAgentConfigId))!==profile)deny();

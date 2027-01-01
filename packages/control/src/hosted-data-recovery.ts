@@ -223,7 +223,7 @@ async function sanitize(directory: string, profile: HostedProfile, workspaceRoot
     pub.exec("BEGIN IMMEDIATE"); priv.exec("BEGIN IMMEDIATE");
     for (const value of passwords) priv.prepare("UPDATE team_auth_accounts SET password=?,updated_at=? WHERE user_id=? AND provider_id='credential'").run(value.password, Date.now(), value.id);
     // A restored service must pair devices again, including pending proofs and offline hosts.
-    priv.exec("DELETE FROM execution_host_assignments; DELETE FROM execution_hosts;");
+    priv.exec("DELETE FROM execution_host_routes; DELETE FROM execution_host_assignments; DELETE FROM execution_hosts;");
     priv.exec("DELETE FROM team_auth_sessions; DELETE FROM team_auth_verifications; DELETE FROM conversation_agent_bindings; DELETE FROM shared_execution_sessions; DELETE FROM pending_message_batches; DELETE FROM local_runtime_owners;");
     priv.prepare("UPDATE team_auth_invitations SET revoked_at=?").run(now);
     for (const record of rows(priv, "SELECT id,conversation_id FROM conversation_agent_session_history WHERE state='active'")) {

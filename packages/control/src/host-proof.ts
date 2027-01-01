@@ -11,7 +11,8 @@ export function enrollmentPayload(input: EnrollmentChallenge) {
 export function exchangePayload(input: Omit<DeviceExchange, "signature">) {
   return Buffer.from(JSON.stringify(["minucrew/exchange/v1", input.serviceId, input.hostId, input.assignmentId,
     input.workspaceId, input.configId, input.agentIdentityId, input.runtimeAdapter, input.policyDigest,
-    input.generation, input.issuedAt, input.credential === undefined ? null : digest(input.credential)]));
+    input.generation, input.issuedAt, input.credential === undefined ? null : digest(input.credential),
+    ...(input.nextCredential === undefined ? [] : [digest(input.nextCredential)])]));
 }
 export function verifyDeviceProof(publicKey: string, payload: Buffer, signature: string) {
   try {

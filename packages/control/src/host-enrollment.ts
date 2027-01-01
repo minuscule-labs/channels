@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { AccountPrincipal } from "@minu/channels-core";
-import { HostEnrollmentStore, type HostRecord, type HostAssignmentRecord } from "@minu/channels-relay-storage-drizzle";
+import { HostDeliveryStore, HostEnrollmentStore, type HostRecord, type HostAssignmentRecord } from "@minu/channels-relay-storage-drizzle";
 import type { HostedRequestAuthorization } from "./hosted-authorization.ts";
 import { TeamAccessError, TEAM_AUTH_PROVIDER, type TeamAuth } from "./team-auth.ts";
 import {
@@ -34,6 +34,11 @@ function matches(scope: ExecutionScope, host: HostRecord, row: HostAssignmentRec
     && scope.assignmentId === row.id && scope.workspaceId === row.workspaceId && scope.configId === row.configId
     && scope.agentIdentityId === row.agentIdentityId && scope.runtimeAdapter === row.runtimeAdapter
     && scope.policyDigest === row.policyDigest;
+}
+
+/** Only a signed claim that names the already committed successor can get this signal. */
+export class RotationCommitted extends TeamAccessError {
+  constructor() { super("forbidden", 403, "Device credential already rotated."); }
 }
 
 export class HostEnrollment {
@@ -187,6 +192,20 @@ export class HostEnrollment {
     });
   }
 
+  /** Pin the exact approved assignment at Start, even when the device is absent. */
+  async withAssignment<T>(workspaceId: string, configId: string,
+    operation: (routes: HostDeliveryStore, row: HostAssignmentRecord) => Promise<T>) {
+    return this.transaction(async store => {
+      const routes = new HostDeliveryStore(store.storage.database);
+      const row = await routes.assignment(workspaceId, configId);
+      if (!row) deny();
+      const host = await store.host(row.hostId);
+      if (!host) deny();
+      await this.current(store, host, row);
+      return operation(routes, row);
+    });
+  }
+
   /** Connector-only. Never serialize this result through a browser management route.
    * The first signed claim uses generation zero. Each subsequent claim also consumes
    * the previous random credential, atomically invalidating the earlier connection. */
@@ -198,29 +217,37 @@ export class HostEnrollment {
     const scope = Object.freeze({ serviceId, hostId, assignmentId, workspaceId, configId, agentIdentityId, runtimeAdapter, policyDigest });
     const result = await this.transaction(async store => {
       const host = await store.host(hostId), row = await store.assignment(assignmentId);
-      if (!host || !row || !row.approvedBy || !matches(scope, host, row) || proof.generation !== row.generation
-        || (row.generation === 0 ? proof.credential !== undefined || row.credentialHash !== null
-          : !proof.credential || digest(proof.credential) !== row.credentialHash)
+      if (!host || !row || !row.approvedBy || !matches(scope, host, row)
         || !verifyDeviceProof(host.publicKey, exchangePayload(proof), proof.signature)) deny();
+      if (proof.generation + 1 === row.generation && proof.nextCredential && digest(proof.nextCredential) === row.credentialHash) {
+        throw new RotationCommitted();
+      }
+      if (proof.generation !== row.generation || (row.generation === 0 ? proof.credential !== undefined || row.credentialHash !== null
+        : !proof.credential || digest(proof.credential) !== row.credentialHash)) deny();
       await this.current(store, host, row);
       const now = this.auth.now();
       if (Math.abs(now - proof.issuedAt) > 60_000) deny();
-      const credential = secret(), expiresAt = now + credentialLifetime;
+      // A connector can persist the next secret before exchange so a lost response
+      // never strands the device. Both secrets are covered by its signature.
+      const credential = proof.nextCredential ?? secret(), expiresAt = now + credentialLifetime;
+      if (credential === proof.credential) deny();
       if (!await store.rotate(row, digest(credential), now, expiresAt)) deny();
       return { credential, expiresAt, generation: row.generation + 1 };
     });
     // The connector must recheck this handle at admission and result commit. A
     // device cannot supply a new target to a connection authenticated for another.
     const generation = result.generation;
-    return { ...result, scope, check: async (expected: ExecutionScope) => {
+    const run = async <T>(expected: ExecutionScope, operation: (routes: HostDeliveryStore) => Promise<T>) => {
       const target = { ...expected };
-      await this.transaction(async store => {
+      return this.transaction(async store => {
         const host = await store.host(hostId), row = await store.assignment(assignmentId);
         if (!host || !row || !row.approvedBy || !row.credentialHash || row.generation !== generation
           || !matches(scope, host, row) || !matches(target, host, row)) deny();
         await this.current(store, host, row);
         if (!row.credentialExpiresAt || row.credentialExpiresAt <= this.auth.now()) deny();
+        return operation(new HostDeliveryStore(store.storage.database));
       });
-    } };
+    };
+    return { ...result, scope, run, check: (expected: ExecutionScope) => run(expected, async () => {}) };
   }
 }

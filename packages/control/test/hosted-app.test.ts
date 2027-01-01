@@ -1,3 +1,7 @@
+import { initDevice, openDevice } from "../src/host-device.ts";
+import { runHostConnector } from "../src/host-connector.ts";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import {HostedAgentActions} from "../src/hosted-agent-actions.ts";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
@@ -5,7 +9,7 @@ import {createServer} from "node:net";
 import {execFileSync} from "node:child_process";
 import {request as httpsRequest} from "node:https";
 import type {AddressInfo} from "node:net";
-import {mkdir,mkdtemp,readFile,rm,stat,writeFile} from "node:fs/promises";
+import {mkdir,mkdtemp,readFile,realpath,rm,stat,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {generateKeyPairSync,randomUUID} from "node:crypto";
@@ -324,4 +328,81 @@ test("disconnect before fixed-action admission creates no receipt or native work
   // Cancellation is authoritative only once the server observes closure, before admission resumes.
   await serverClosed;release();await until(()=>settled);
   assert.equal(f.counts().starts,0);assert.equal((await f.call(`/api/crew/conversations/${conversationId}/agent-actions/${requestId}`,undefined,owner.headers)).status,404);
+});
+
+test("connected Codex slot carries addressed turns across a hosted restart without server execution", { timeout: 30_000 }, async t => {
+  const f = await fixture(t), data = join(f.directory, "device"), project = join(f.directory, "project");
+  await mkdir(project);
+  const agents = [{ key: "remote", label: "Laptop", adapter: "codex", connectedOnly: true }];
+  const app = await f.open({ agents, runtimes: {} }), owner = await f.bootstrap(app);
+  const workspaceId = owner.workspace.id;
+  const profile = JSON.parse(await readFile(join(f.data, "hosted-profile.json"), "utf8"));
+  const { identityId, configId } = profile.slots[0];
+  const manage = async (body?: unknown) => {
+    const response = await f.call("/api/crew/execution-hosts", body, owner.headers);
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const begin = await initDevice(data, f.origin, project, "codex", "Laptop");
+  assert.equal((await stat(join(data, "device.json"))).mode & 0o077, 0);
+  const { enrollment } = await manage(begin);
+  const proof = await (await openDevice(data)).prove(enrollment);
+  await manage(proof.complete);
+  const proposal = await manage({ action: "request-assignment", hostId: enrollment.hostId, workspaceId, configId,
+    policyDigest: proof.policyDigest });
+  const { assignment } = await manage({ action: "approve-assignment", workspaceId, assignmentId: proposal.assignment.assignmentId });
+  const conversationId = createResourceId("conversation");
+  const created = await f.call("/api/crew/workspaces/" + workspaceId + "/conversations",
+    { id: conversationId, name: "Device", participantIds: [owner.session.principal.identityId, identityId] }, owner.headers);
+  assert.equal(created.status, 201);
+  const path = "/api/crew/conversations/" + conversationId;
+  const status = async () => (await (await f.call(path + "/agents/" + identityId, undefined, owner.headers)).json()).agent;
+  assert.equal((await status()).capabilities.start, true);
+  assert.equal((await f.action(conversationId, identityId, owner.headers, "start")).state, "succeeded");
+  assert.equal((await status()).state, "offline");
+  const send = async (body: string) => {
+    const response = await f.call(path + "/messages", { body, to: [identityId] },
+      { ...owner.headers, "idempotency-key": randomUUID() });
+    assert.equal(response.status, 201);
+    return (await response.json()).message.id;
+  };
+  const source = resolve(process.env.MINU_RUNTIME_ROOT ?? resolve(process.cwd(), "../runtime"));
+  const { CodexAgentRuntime } = await import(pathToFileURL(join(source, "packages/codex/dist/src/index.js")).href);
+  const log = join(f.directory, "native.log");
+  const managedRoot = await realpath(await mkdtemp(join(tmpdir(), "crew-codex-device-")));
+  const runtime = new CodexAgentRuntime({ managedRoot, command: process.execPath,
+    args: [join(source, "packages/codex/dist/test/fixtures/app-server.js"), "lifecycle", log] });
+  const device = await openDevice(data);
+  const local = await device.bind(assignment).session(conversationId);
+  t.after(async () => {
+    try { for (const session of await runtime.listManagedSessions(local.ownerId)) await runtime.stop(session.id); }
+    finally { await rm(managedRoot, { recursive: true, force: true }); }
+  });
+  assert.throws(() => device.bind({ ...assignment, policyDigest: "e".repeat(64) }));
+  const run = async () => runHostConnector(await openDevice(data), assignment, runtime, { signal: t.signal, once: true });
+  const unsupported = await f.call(path + "/messages", { body: "Inspect this", attachmentIds: ["image"], to: [identityId] },
+    { ...owner.headers, "idempotency-key": randomUUID() });
+  assert.equal(unsupported.status, 400);
+  assert.match(await unsupported.text(), /without attachments/);
+  // Lose the successful exchange response before the device could acknowledge it.
+  const binding = device.bind(assignment);
+  const { proof: attempt, candidate } = await binding.prepare();
+  await binding.save({ ...candidate, attempted: true });
+  await app.exchangeHostCredential(attempt);
+  const one = await send("First device turn");
+  assert.equal(await run(), "committed");
+  await app.close();
+  await assert.rejects(f.open({ agents: [{ ...agents[0]!, connectedOnly: false }], runtimes: { codex: f.options.runtimes.fake! } }));
+  await f.open({ agents, runtimes: {} });
+  const two = await send("After restart");
+  assert.equal(await run(), "committed");
+  assert.equal(await run(), "idle");
+  const messages = (await (await f.call(path + "/messages", undefined, owner.headers)).json()).messages;
+  const results = messages.filter((m: {participantId: string}) => m.participantId === identityId);
+  assert.deepEqual(results.map((m: {replyTo: string}) => m.replyTo), [one, two]);
+  assert.ok(!JSON.stringify(messages).includes(f.directory));
+  const calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(calls.filter(call => call.method === "thread/start").length, 1);
+  assert.equal(calls.filter(call => call.method === "turn/start").length, 2);
+  assert.deepEqual(f.counts(), { starts: 0, dispatches: 0 });
 });

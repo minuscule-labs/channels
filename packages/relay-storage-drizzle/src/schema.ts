@@ -43,6 +43,20 @@ export const executionHostAssignments = sqliteTable("execution_host_assignments"
   index("execution_host_assignments_host").on(table.hostId),
 ]);
 
+export const executionHostRoutes = sqliteTable("execution_host_routes", {
+  assignmentId: text("assignment_id").notNull().references(() => executionHostAssignments.id, { onDelete: "cascade" }),
+  conversationId: text("conversation_id").notNull(),
+  cursor: integer("cursor").notNull(),
+  stage: text("stage", { enum: ["ready", "offered", "received", "admitted", "uncertain", "committed"] }).notNull(),
+  deliveryId: text("delivery_id"),
+  messageId: text("message_id"),
+  sequence: integer("sequence"),
+  generation: integer("generation"),
+  lease: text("lease"),
+  expiresAt: integer("expires_at"),
+  responseId: text("response_id"),
+}, table => [primaryKey({ columns: [table.assignmentId, table.conversationId] })]);
+
 export const agentCredentials = sqliteTable("agent_credentials", {
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id").notNull(),

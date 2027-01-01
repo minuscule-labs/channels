@@ -6,7 +6,7 @@ import { acquireConversationsDataDirectoryLock, assertNotHostedBackup } from "./
 export interface HostedProfile {
   kind: "minucrew-hosted"; version: 1; origin: string; workspaceRoot: string;
   serviceId: string; workspaceId: string;
-  slots: Array<{ key: string; label: string; adapter: string; identityId: string; configId: string }>;
+  slots: Array<{ connectedOnly?: boolean; key: string; label: string; adapter: string; identityId: string; configId: string }>;
 }
 export async function exists(path: string) {
   try { await lstat(path); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
@@ -38,7 +38,7 @@ export async function hostedProfile(directory: string): Promise<HostedProfile> {
   approvedOrigin(profile.origin);
   const keys = new Set(), configs = new Set(), identities = new Set();
   for (const slot of profile.slots) {
-    if (!slot || !/^[A-Za-z0-9_-]{1,48}$/.test(slot.key) || typeof slot.label !== "string" || !slot.label.trim() || slot.label.length > 80
+    if (!slot || (slot.connectedOnly !== undefined && typeof slot.connectedOnly !== "boolean") || !/^[A-Za-z0-9_-]{1,48}$/.test(slot.key) || typeof slot.label !== "string" || !slot.label.trim() || slot.label.length > 80
       || !/^[A-Za-z0-9_-]{1,80}$/.test(slot.adapter) || typeof slot.identityId !== "string" || !slot.identityId || typeof slot.configId !== "string" || !slot.configId
       || keys.has(slot.key) || configs.has(slot.configId) || identities.has(slot.identityId)) throw new Error("Hosted agent mapping is invalid");
     keys.add(slot.key); configs.add(slot.configId); identities.add(slot.identityId);

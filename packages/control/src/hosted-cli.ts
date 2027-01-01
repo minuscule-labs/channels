@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { hostConnectorCli } from "./host-connector-cli.ts";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,7 @@ const directory=dirname(fileURLToPath(import.meta.url));
 const packaged=(...parts:string[])=>resolve(directory,"..",...parts);
 const migrations=(kind:string)=>existsSync(packaged("assets","migrations",kind))?packaged("assets","migrations",kind):undefined;
 async function main(){
+  if (process.argv[2] === "connect") return hostConnectorCli(process.argv.slice(3));
   if(process.argv[2]==="operator-contract"){
     if(process.argv.length!==3)throw new Error("No contract arguments accepted");
     process.stdout.write(JSON.stringify({kind:"minucrew-hosted-maintenance",version:1,commands:["backup","verify-backup","restore","maintenance-lock"]})+"\n");return;
@@ -72,15 +74,18 @@ async function main(){
     .option("--tls-key <path>","native HTTPS private key in PEM format (requires --tls-cert)")
     .option("--web-dir <path>","built web assets")
     .option("--agent <key=adapter>","operator-configured workspace agent; repeat for multiple agents",collect,[])
+    .option("--connected-agent <key=adapter>","device-only agent with explicit approval and no local fallback",collect,[])
     .option("--runtime-module <path>","operator Pi Runtime module override")
     .option("--codex-runtime-module <path>","operator Codex Runtime module override")
     .option("--claude-code-runtime-module <path>","operator Claude Code Runtime module override");
   command.addHelpText("after", "\nOffline recovery: minu-crew-hosted recover-account --data-dir <existing> --account <exact-name>\nStop the hosted service first; run as its OS user. No Runtime or agent is started.\n");
   command.addHelpText("after", "\nManual data backup: minu-crew-hosted backup --data-dir <existing> --destination <new-backup>\nFresh restore: minu-crew-hosted restore --backup <backup> --data-dir <new-state> --cwd <existing-project-folder>\nRestored accounts require recover-account; agents require Enable then Start. Project files/native history are excluded.\n");
+  command.addHelpText("after", "\nConnect a personal device: minu-crew-hosted connect --help\n");
   command.parse(process.argv);
-  const options=command.opts<{dataDir:string;origin:string;cwd:string;port:number;host:ReturnType<typeof hostedBindAddress>;tlsCert?:string;tlsKey?:string;webDir?:string;agent:string[];runtimeModule?:string;codexRuntimeModule?:string;claudeCodeRuntimeModule?:string}>();
-  const agents=(options.agent.length?options.agent:["builder=codex"]).map(value=>{
-    const match=/^([A-Za-z0-9_-]{1,48})=([A-Za-z0-9_-]{1,80})$/.exec(value);if(!match)throw new Error("Agents must use key=adapter");return{key:match[1]!,adapter:match[2]!,label:match[1]!};
+  const options=command.opts<{dataDir:string;origin:string;cwd:string;port:number;host:ReturnType<typeof hostedBindAddress>;tlsCert?:string;tlsKey?:string;webDir?:string;agent:string[];connectedAgent:string[];runtimeModule?:string;codexRuntimeModule?:string;claudeCodeRuntimeModule?:string}>();
+  const local = options.agent.length || options.connectedAgent.length ? options.agent : ["builder=codex"];
+  const agents=[...local,...options.connectedAgent].map((value,index)=>{
+    const match=/^([A-Za-z0-9_-]{1,48})=([A-Za-z0-9_-]{1,80})$/.exec(value);if(!match)throw new Error("Agents must use key=adapter");return{key:match[1]!,adapter:match[2]!,label:match[1]!,connectedOnly:index>=local.length};
   });
   const runtimes=await loadLocalRuntimes({pi:options.runtimeModule,codex:options.codexRuntimeModule,claudeCode:options.claudeCodeRuntimeModule});
   const app=await createHostedProductApp({dataDirectory:options.dataDir,origin:options.origin,workspaceRoot:options.cwd,port:options.port,host:options.host,tlsCert:options.tlsCert,tlsKey:options.tlsKey,agents,runtimes,
