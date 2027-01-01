@@ -84,15 +84,22 @@ test("mistaken hosted and local startup leave the backup root and payload verifi
 test("offline backup and new-directory restore preserve history while revoking authority and require explicit fresh execution", { timeout: 30_000 }, async t => {
   const f = await fixture(t), bundle = join(f.directory, "bundle"), restored = join(f.directory, "restored");
   await assert.rejects(backupHostedData(f.data, bundle), /already using data directory/);
-  const action = async (headers: Record<string, string>, kind: "start" | "stop") => {
-    const requestId = randomUUID(), accepted = await f.call(f.path + "/agent-actions", { requestId, identityId: f.agent, action: kind }, headers); assert.equal(accepted.status, 202);
-    let result: any; await until(async () => { result = await (await f.call(f.path + `/agent-actions/${requestId}`, undefined, headers)).json(); return result.receipt.state !== "pending"; }); return result.receipt;
+  const action = async (headers: Record<string, string>, kind: "start" | "stop", path = f.path, identityId = f.agent) => {
+    const requestId = randomUUID(), accepted = await f.call(path + "/agent-actions", { requestId, identityId, action: kind }, headers); assert.equal(accepted.status, 202);
+    let result: any; await until(async () => { result = await (await f.call(path + `/agent-actions/${requestId}`, undefined, headers)).json(); return result.receipt.state !== "pending"; }); return result.receipt;
   };
   assert.equal((await action(f.headers, "start")).state, "succeeded");
   const saved = await f.call("/team/api/account/recovery-code", { currentPassword: "original owner password" }, f.headers);
   assert.equal(saved.status, 200);
   const { recoveryCode } = await saved.json();
   assert.ok(recoveryCode);
+  await f.app.registerAgent({ key: "laptop", label: "Device", adapter: "codex", connectedOnly: true });
+  const remote = JSON.parse(await readFile(join(f.data, "hosted-profile.json"), "utf8")).slots[1];
+  const remoteConversation = createResourceId("conversation"), remotePath = "/api/crew/conversations/" + remoteConversation;
+  const created = await f.call("/api/crew/workspaces/" + f.profile.workspaceId + "/conversations", {
+    id: remoteConversation, name: "Device queue", participantIds: [f.owner.principal.identityId, remote.identityId],
+  }, f.headers);
+  assert.equal(created.status, 201);
   const laptop = device(), management = async (command: unknown) => {
     const response = await f.call("/api/crew/execution-hosts", command, f.headers);
     assert.equal(response.status, 200);
@@ -100,8 +107,11 @@ test("offline backup and new-directory restore preserve history while revoking a
   };
   const { enrollment } = await management({ action: "begin", label: "Test laptop", publicKey: laptop.publicKey });
   await management(laptop.complete(enrollment));
+  const serverSlot = await f.call("/api/crew/execution-hosts", { action: "request-assignment", hostId: enrollment.hostId,
+    workspaceId: f.profile.workspaceId, configId: f.profile.slots[0].configId, policyDigest: "b".repeat(64) }, f.headers);
+  assert.equal(serverSlot.status, 403, "a server agent cannot be assigned to a personal device");
   const { assignment } = await management({ action: "request-assignment", hostId: enrollment.hostId,
-    workspaceId: f.profile.workspaceId, configId: f.profile.slots[0].configId, policyDigest: "b".repeat(64) });
+    workspaceId: f.profile.workspaceId, configId: remote.configId, policyDigest: "b".repeat(64) });
   await management({ action: "approve-assignment", workspaceId: f.profile.workspaceId, assignmentId: assignment.assignmentId });
   const { state, ...target } = assignment;
   assert.equal(state, "pending");
@@ -109,6 +119,12 @@ test("offline backup and new-directory restore preserve history while revoking a
     ...target, serviceId: enrollment.serviceId, generation: 0, issuedAt: Date.now(),
   }));
   await issued.check(issued.scope);
+  assert.equal((await action(f.headers, "start", remotePath, remote.identityId)).state, "succeeded");
+  const queued = await f.call(remotePath + "/messages", { body: "OLD_DEVICE_QUEUE", to: [remote.identityId] },
+    { ...f.headers, "idempotency-key": randomUUID() });
+  assert.equal(queued.status, 201);
+  const queuedId = (await queued.json()).message.id;
+  assert.ok(await issued.run(issued.scope, routes => routes.route(assignment.assignmentId, remoteConversation)));
   const inviteResponse = await f.call(`/team/api/workspaces/${f.profile.workspaceId}/invitations`, { requestId: randomUUID(), role: "member" }, f.headers), invite = (await inviteResponse.json()).invitationUrl;
   await f.app.close();
   const oldReset = await recoverHostedAccount(f.data, "owner");
@@ -149,6 +165,7 @@ test("offline backup and new-directory restore preserve history while revoking a
     assert.ok((db.prepare("SELECT last_processed_sequence AS n FROM agent_host_cursors WHERE participant_id=?").get(f.agent) as any).n >= backlog.sequence);
   });
   sql(restored, "channels.db", db => {
+    assert.equal((db.prepare("SELECT delivery_state FROM messages WHERE id=?").get(queuedId) as any).delivery_state, "canceled");
     const task = JSON.parse((db.prepare("SELECT focused_task_json FROM conversations WHERE id=?").get(oldTask) as any).focused_task_json); assert.equal(task.state, "blocked"); assert.equal(task.inputMessageId, oldTaskInput); assert.equal(task.resultMessageId, undefined);
     assert.equal((db.prepare("SELECT delivery_state FROM messages WHERE id=?").get(backlog.id) as any).delivery_state, "canceled");
     const intent = JSON.parse((db.prepare("SELECT record_json FROM steering_intents").get() as any).record_json); assert.equal(intent.phase, "uncertain"); assert.notEqual(intent.targetToken, "old-live-token"); assert.equal(intent.body, "KEEP_STEERING_AUDIT");
@@ -169,6 +186,9 @@ test("offline backup and new-directory restore preserve history while revoking a
   const headers = { ...f.headers, cookie: cookie(signed) }, history = await (await f.call(f.path + "/messages", undefined, headers)).json(); assert.ok(history.messages.some((message: { body: string }) => message.body === "Saved history"));
   assert.deepEqual(Buffer.from(await (await f.call(f.path + `/attachments/${f.attachment.id}/content`, undefined, headers)).arrayBuffer()), png);
   const catalogPath = `/api/crew/workspaces/${f.profile.workspaceId}/workspace-agents`, catalog = await (await f.call(catalogPath, undefined, headers)).json(); assert.equal(catalog.agents[0].state, "disabled");
+  const deviceAgent = catalog.agents.find((entry: { configId: string }) => entry.configId === remote.configId);
+  assert.equal(deviceAgent.state, "disabled");
+  assert.equal(deviceAgent.device, "unavailable");
   assert.equal(f.calls.length, 0);
   assert.equal((await f.call("/team/api/account/reset", { token: new URLSearchParams(new URL(oldReset.resetUrl).hash.slice(1)).get("reset"), newPassword: "old proof attempted password" })).status, 400);
   assert.notEqual((await f.call("/team/api/invitations/preview", { token: new URLSearchParams(new URL(invite).hash.slice(1)).get("invite") })).status, 200);

@@ -43,10 +43,12 @@ test("offline delivery after Start survives lost offer, duplicate receipt, lease
   const f = await setup(t);
   assert.equal((await f.delivery.handle(f.first, { type: "poll" })).type, "idle");
   await f.send("Work");
+  assert.equal(await f.delivery.availability(f.workspaceId, f.scope.configId), "online");
   const offered = await getLease(f.delivery, f.first);
   await assert.rejects(f.delivery.handle(f.first, { type: "admit", ...offered }));
   f.delivery.close(f.first);
   assert.equal((await f.status()).state, "offline");
+  assert.equal(await f.delivery.availability(f.workspaceId, f.scope.configId), "offline");
   const second = await f.reconnect(f.first), received = await getLease(f.delivery, second);
   assert.equal(offered.deliveryId, received.deliveryId);
   assert.notEqual(offered.lease, received.lease);

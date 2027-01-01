@@ -1,12 +1,13 @@
 import { initDevice, openDevice } from "../src/host-device.ts";
 import { runHostConnector } from "../src/host-connector.ts";
-import { pathToFileURL } from "node:url";
-import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { reviewedRuntimeRoot } from "./runtime-prerequisites.ts";
+import { promisify } from "node:util";
 import {HostedAgentActions} from "../src/hosted-agent-actions.ts";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import {createServer} from "node:net";
-import {execFileSync} from "node:child_process";
+import {execFile,execFileSync} from "node:child_process";
 import {request as httpsRequest} from "node:https";
 import type {AddressInfo} from "node:net";
 import {mkdir,mkdtemp,readFile,realpath,rm,stat,writeFile} from "node:fs/promises";
@@ -93,11 +94,11 @@ test("native HTTPS validates its identity before opening state, serves Team and 
   assert.ok(setup.cookies.some(value => /; Secure/i.test(value) && /; HttpOnly/i.test(value)));
 });
 
-async function registerMember(f: Awaited<ReturnType<typeof fixture>>, workspaceId: string, headers: Record<string, string>) {
+async function registerMember(f: Awaited<ReturnType<typeof fixture>>, workspaceId: string, headers: Record<string, string>, accountName = "member") {
   const invite = await f.call(`/team/api/workspaces/${workspaceId}/invitations`, {requestId: randomUUID(), role: "member"}, headers);
   assert.equal(invite.status, 200);
   const token = new URLSearchParams(new URL((await invite.json()).invitationUrl).hash.slice(1)).get("invite");
-  const registration = await f.call("/team/api/register", {token, accountName: "member", password: "hosted member password 123", displayName: "Member"});
+  const registration = await f.call("/team/api/register", {token, accountName, password: "hosted member password 123", displayName: "Member"});
   assert.equal(registration.status, 200);
   const member = (await registration.json()).session as TeamSession, memberHeaders = f.scope(member, f.cookie(registration));
   assert.equal((await f.call("/team/api/invitations/accept", {token}, memberHeaders)).status, 200);
@@ -331,6 +332,8 @@ test("disconnect before fixed-action admission creates no receipt or native work
 });
 
 test("connected Codex slot carries addressed turns across a hosted restart without server execution", { timeout: 30_000 }, async t => {
+  const source = reviewedRuntimeRoot(process.env);
+  if (!source) return t.skip("Set MINU_RUNTIME_ROOT to the pinned built Runtime");
   const f = await fixture(t), data = join(f.directory, "device"), project = join(f.directory, "project");
   await mkdir(project);
   const agents = [{ key: "remote", label: "Laptop", adapter: "codex", connectedOnly: true }];
@@ -371,7 +374,6 @@ test("connected Codex slot carries addressed turns across a hosted restart witho
     assert.equal(response.status, 201);
     return (await response.json()).message.id;
   };
-  const source = resolve(process.env.MINU_RUNTIME_ROOT ?? resolve(process.cwd(), "../runtime"));
   const { CodexAgentRuntime } = await import(pathToFileURL(join(source, "packages/codex/dist/src/index.js")).href);
   const log = join(f.directory, "native.log");
   const managedRoot = await realpath(await mkdtemp(join(tmpdir(), "crew-codex-device-")));
@@ -411,3 +413,89 @@ test("connected Codex slot carries addressed turns across a hosted restart witho
   assert.equal(calls.filter(call => call.method === "turn/start").length, 2);
   assert.deepEqual(f.counts(), { starts: 0, dispatches: 0 });
 });
+
+test("three independent devices and a server agent share one conversation while one laptop is offline",
+  { timeout: 60_000 }, async t => {
+    const source = reviewedRuntimeRoot(process.env);
+    if (!source) return t.skip("Set MINU_RUNTIME_ROOT to the pinned built Runtime");
+    const f = await fixture(t);
+    const agents = ["codex", "pi", "codex"].map((adapter, index) => ({
+      key: "laptop" + index, label: "Laptop " + index, adapter, connectedOnly: true,
+    }));
+    const app = await f.open({ agents: [...agents, ...f.options.agents] });
+    const owner = await f.bootstrap(app), workspaceId = owner.workspace.id;
+    const users = [{ member: owner.session, memberHeaders: owner.headers }];
+    for (const name of ["casey", "morgan"]) users.push(await registerMember(f, workspaceId, owner.headers, name));
+    const profile = JSON.parse(await readFile(join(f.data, "hosted-profile.json"), "utf8"));
+    const slots: Array<{ identityId: string; configId: string }> = profile.slots;
+    const management = async (actor: number, body: unknown) => {
+      const response = await f.call("/api/crew/execution-hosts", body, users[actor].memberHeaders);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const conversationId = createResourceId("conversation");
+    const directories: string[] = [];
+    const deviceOwners: Array<Awaited<ReturnType<typeof openDevice>>> = [];
+    for (const [index, spec] of agents.entries()) {
+      const root = await realpath(await mkdtemp(join(f.directory, "peer-")));
+      directories.push(root);
+      const data = join(root, "device"), cwd = join(root, "project");
+      await mkdir(cwd);
+      const { enrollment } = await management(index, await initDevice(data, f.origin, cwd, spec.adapter, spec.label));
+      const proof = await (await openDevice(data)).prove(enrollment);
+      await management(index, proof.complete);
+      const proposal = await management(index, { action: "request-assignment", workspaceId, hostId: enrollment.hostId,
+        configId: slots[index].configId, policyDigest: proof.policyDigest });
+      const { assignment } = await management(0, { action: "approve-assignment", workspaceId,
+        assignmentId: proposal.assignment.assignmentId });
+      await writeFile(join(root, "assignment.json"), JSON.stringify(assignment));
+      if (index) assert.throws(() => deviceOwners[0].bind(assignment));
+      deviceOwners.push(await openDevice(data));
+    }
+    const participantIds = [...users.map(user => user.member.principal.identityId), ...slots.map(slot => slot.identityId)];
+    const created = await f.call("/api/crew/workspaces/" + workspaceId + "/conversations",
+      { id: conversationId, name: "Team development", participantIds }, owner.headers);
+    assert.equal(created.status, 201);
+    for (const slot of slots) assert.equal((await f.action(conversationId, slot.identityId, owner.headers, "start")).state, "succeeded");
+    const path = "/api/crew/conversations/" + conversationId + "/messages";
+    const send = async (index: number, body = "Request for teammate " + index) => {
+      const response = await f.call(path, { body, to: [slots[index].identityId] },
+        { ...users[(index + 1) % 3].memberHeaders, "idempotency-key": randomUUID() });
+      assert.equal(response.status, 201);
+      return (await response.json()).message.id as string;
+    };
+    const triggers: string[] = [];
+    for (const i of [0, 1, 2, 3]) triggers.push(await send(i));
+    const followUp = await send(1, "Continue on Pi");
+    type Reply = { participantId: string; replyTo?: string; body: string };
+    const replies = async (actor = 0): Promise<Reply[]> => {
+      const response = await f.call(path, undefined, users[actor].memberHeaders);
+      return (await response.json()).messages.filter((m: Reply) => slots.some(slot => slot.identityId === m.participantId));
+    };
+    const run = (index: number) => promisify(execFile)(process.execPath, [
+      fileURLToPath(new URL("./host-runtime-peer.js", import.meta.url)), directories[index], conversationId,
+    ], { env: { PATH: process.env.PATH, HOME: directories[index], MINU_RUNTIME_ROOT: source, TMPDIR: tmpdir() },
+      timeout: 25_000, signal: t.signal });
+    const concurrent = await Promise.allSettled([run(0), run(1)]);
+    for (const result of concurrent) if (result.status === "rejected") throw result.reason;
+    await until(async () => (await replies()).length >= 4);
+    assert.deepEqual((await replies()).map(m => m.replyTo).sort(), [triggers[0], triggers[1], triggers[3], followUp].sort());
+    assert.deepEqual(f.counts(), { starts: 1, dispatches: 1 });
+    await run(2);
+    for (const actor of [0, 1, 2]) {
+      const visible = await replies(actor);
+      assert.equal(visible.length, 5);
+      for (const [i, slot] of slots.entries()) {
+        assert.deepEqual(visible.filter(m => m.participantId === slot.identityId).map(m => m.replyTo),
+          i === 1 ? [triggers[i], followUp] : [triggers[i]]);
+      }
+      assert.ok(!JSON.stringify(visible).includes(f.directory));
+    }
+    for (const [i, root] of directories.entries()) {
+      const inputs = await readFile(join(root, "inputs"), "utf8");
+      assert.equal(inputs.includes("Continue on Pi"), i === 1);
+      if (i === 1) assert.equal(inputs.trim().split("\n").length, 2);
+      for (const j of [0, 1, 2, 3]) assert.equal(inputs.includes("Request for teammate " + j), i === j);
+    }
+    assert.deepEqual(f.counts(), { starts: 1, dispatches: 1 });
+  });

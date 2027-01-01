@@ -1,3 +1,4 @@
+import { getManagedRuntimeSession } from "@minu/channels-relay";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
@@ -79,8 +80,14 @@ async function runStep(link: Link, device: CrewDevice, binding: Binding, runtime
     const local = await binding.session(conversationId);
     let session = local.known;
     if (session) {
-      const resumed = await runtime.connectManaged!(session.sessionId, local.ownerId);
-      if (resumed.id !== session.sessionId || resumed.ownerId !== local.ownerId) throw new Error();
+      // Some adapters (Pi) route through an owner-checked registry. Codex also
+      // needs to attach the client to its living worker. Never restart on uncertainty.
+      const current = await getManagedRuntimeSession(runtime, session.sessionId, local.ownerId);
+      if (current?.state !== "active") throw new Error();
+      if (runtime.connectManaged) {
+        const connected = await runtime.connectManaged(session.sessionId, local.ownerId);
+        if (connected.id !== session.sessionId || connected.ownerId !== local.ownerId) throw new Error();
+      }
     } else {
       if (work.type === "reconcile") throw new Error();
       const started = await runtime.startManaged!({ cwd: device.cwd }, local.ownerId);
@@ -111,7 +118,7 @@ async function runStep(link: Link, device: CrewDevice, binding: Binding, runtime
 /** A single device-initiated connection per local assignment. No inbound listener or native proxy. */
 export async function runHostConnector(device: CrewDevice, assignment: unknown, runtime: LocalManagedRuntimePort,
   options: { signal: AbortSignal; once?: boolean; onState?: (state: "connected" | "reconnecting" | "committed" | "uncertain") => void }) {
-  if (!runtime.startManaged || !runtime.connectManaged || !runtime.startTurn || !runtime.turn) throw new Error("Managed turn support required");
+  if (!runtime.startManaged || (!runtime.getManagedSession && !runtime.listManagedSessions) || !runtime.startTurn || !runtime.turn) throw new Error("Managed turn support required");
   const binding = device.bind(assignment), lock = await device.lock();
   let backoff = 500;
   try {

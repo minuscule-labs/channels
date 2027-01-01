@@ -164,7 +164,7 @@ export async function createHostedProductApp(options:HostedProductOptions){
       onError:()=>emit({category:"agent-host",outcome:"error"}),
       onAudit:event=>emit({category:event.action,outcome:event.outcome,workspaceId:event.workspaceId,conversationId:event.conversationId})});
     const connectedOnly = (configId: string) => profile.slots.some(slot => slot.configId === configId && slot.connectedOnly);
-    const hostEnrollment = new HostEnrollment(auth);
+    const hostEnrollment = new HostEnrollment(auth, connectedOnly);
     const hostDelivery = new HostDelivery(hostEnrollment, service, connectedOnly);
     const sharing=new HostedSharedExecution(auth,policy),actions=new HostedAgentActions(service,sharing,host,hostDelivery);
     const reconcile=()=>{

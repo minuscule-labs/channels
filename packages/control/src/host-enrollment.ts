@@ -42,7 +42,7 @@ export class RotationCommitted extends TeamAccessError {
 }
 
 export class HostEnrollment {
-  constructor(readonly auth: TeamAuth) {}
+  constructor(readonly auth: TeamAuth, private readonly eligible?: (configId: string) => boolean) {}
 
   private async transaction<T>(operation: (store: HostEnrollmentStore) => Promise<T>) {
     try {
@@ -80,7 +80,7 @@ export class HostEnrollment {
   }
   private async target(store: HostEnrollmentStore, host: HostRecord, workspaceId: string, configId: string) {
     const resources = this.auth.options.publicStorage;
-    if (host.revokedAt !== null || host.enrolledAt === null
+    if ((this.eligible && !this.eligible(configId)) || host.revokedAt !== null || host.enrolledAt === null
       || (await store.storage.accounts.existingServiceIdentity())?.serviceId !== host.serviceId) deny();
     await this.human(store, host.ownerIdentityId, host.ownerAccountId);
     const agent = await store.profiles.getAgentConfig(configId);
