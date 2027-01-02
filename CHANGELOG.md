@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.0.75
+
+See [Private routine checks and conversation activity](docs/releases/v0.0.75.md).
+
+- Run new and existing routines privately in the selected agent’s session. Keep earlier messages and run history.
+- Start configured agents on the first eligible check. Confirm when adding an agent to a conversation.
+- Find routines in the sidebar, expand quiet or skipped checks and open published reports from run history.
+
 ## 0.0.74
 
 See [Shared terminals for local conversations](docs/releases/v0.0.74.md).
