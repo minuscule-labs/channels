@@ -335,6 +335,7 @@ export interface LocalControlServiceOptions {
   /** Fence local terminal creation while an authorized deletion is in progress. */
   fenceConversationDeletion?(conversationIds: string[]): () => void;
   bindings: LocalControlBindingDirectory;
+  routineConversationIds?(workspaceId: string, ownerIdentityId: string): Promise<string[]>;
   runtimes: Readonly<Record<string, LocalControlRuntimePort>>;
   configuration?: LocalControlConfigurationPort;
   /** Default-disabled until the explicit publication boundary is independently approved. No UI setting. */
@@ -1260,12 +1261,15 @@ export class LocalControlService {
         const [workspace, identity, members] = await Promise.all([
           directory.getWorkspace!(workspaceId), directory.getIdentity!(actorIdentityId), directory.listWorkspaceMembers!(workspaceId),
         ]);
-        if (workspace.status === "active" && identity.type === "human" && identity.status === "active"
-          && members.some(member => member.identityId === actorIdentityId && member.status === "active")) return;
+        const member = members.find(m => m.identityId === actorIdentityId && m.status === "active");
+        if (workspace.status === "active" && identity.type === "human" && identity.status === "active" && member) {
+          return member.accessRole === "owner" || member.accessRole === "admin";
+        }
       } catch { /* Missing/revoked resources do not disclose activity. */ }
       throw new LocalConfigurationRequestError("Workspace activity unavailable", 403, "forbidden");
     };
-    await authorize();
+    const canReadRoutines = await authorize();
+    const routineConversationIds = canReadRoutines ? await this.options.routineConversationIds?.(workspaceId, actorIdentityId) : undefined;
     const working = new Set<string>();
     for (const id of new Set(this.options.lifecycle.activeConversationIds())) {
       try {
@@ -1278,8 +1282,9 @@ export class LocalControlService {
       }
     }
     // Membership can change while resolving thread parents.
-    await authorize();
-    return { protocolVersion: LOCAL_CONTROL_PROTOCOL_VERSION, workspaceId, workingConversationIds: [...working].sort() };
+    const stillAuthorized = await authorize();
+    return { protocolVersion: LOCAL_CONTROL_PROTOCOL_VERSION, workspaceId, workingConversationIds: [...working].sort(),
+      ...(stillAuthorized && routineConversationIds && { routineConversationIds }) };
   }
 
   /** Read-only inspection projection using the same state interpreter, without capability probes. */
@@ -1905,8 +1910,12 @@ export async function createLocalControlHttpServer(
         if (!browserSession || request.headers.authorization) {
           json(response, 401, { error: "Local browser session required" }, origin); return;
         }
-        if (url.search) throw new LocalConfigurationRequestError("Invalid routine query", 400, "invalid");
         const [, workspaceId, id, runs] = routineMatch;
+        const conversationId = url.searchParams.get("conversationId") ?? undefined;
+        if (url.search && ((id && !runs) || request.method !== "GET" || url.searchParams.size !== 1
+          || !conversationId || !/^[a-zA-Z0-9_-]{1,200}$/.test(conversationId))) {
+          throw new LocalConfigurationRequestError("Invalid routine query", 400, "invalid");
+        }
         const actor = browserSession.identityId;
         const requireSession = () => {
           const fresh = options.browserSessions?.authenticate(request.headers.cookie);
@@ -1916,9 +1925,9 @@ export async function createLocalControlHttpServer(
         };
         let result: unknown;
         if (request.method === "GET" && runs) {
-          result = await options.routines.history(workspaceId, actor, id);
+          result = await options.routines.history(workspaceId, actor, id, conversationId);
         } else if (request.method === "GET" && !id) {
-          result = await options.routines.list(workspaceId, actor);
+          result = await options.routines.list(workspaceId, actor, conversationId);
         } else if (request.method === "POST" && !id && !runs) {
           const body = await readJson(request);
           requireSession();

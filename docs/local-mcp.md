@@ -1,6 +1,6 @@
 # Local MCP
 
-This delivery adds a local stdio adapter to the status API shipped in v0.0.48. It works independently of hosted account/Workspace design. The small tool set maps to the same generic API: `conversation_inspect` uses `conversation.inspect`; `conversation_messages` and `conversation_search` require explicit `conversation.read`. `conversation_thread_create` independently requires `conversation.thread.create` and creates/reopens a message thread under the external-agent identity with the key owner’s authorization. Separate [routine tools](#routines) can schedule and send prompts as the human owner.
+This delivery adds a local stdio adapter to the status API shipped in v0.0.48. It works independently of hosted account/Workspace design. The small tool set maps to the same generic API: `conversation_inspect` uses `conversation.inspect`; `conversation_messages` and `conversation_search` require explicit `conversation.read`. `conversation_thread_create` independently requires `conversation.thread.create` and creates/reopens a message thread under the external-agent identity with the key owner’s authorization. Separate [routine tools](#routines) can schedule private checks and publish reports as the selected agent.
 
 ## Setup
 
@@ -95,7 +95,7 @@ admission inside the atomic create/replay transaction.
 
 Use an updated daemon and adapter. `routine_list` and `routine_runs` need `routine.read`. `routine_create` needs `routine.create`; `routine_change` needs `routine.manage` for editing, turning off/on, deleting or running now. Each requires an explicitly granted top-level Conversation where the human key owner participates. No native session gains tools or permissions.
 
-To monitor a goal, call `routine_create` with a participating agent, `kind: "prompt"`, `mode: "background"` and a specific completion condition. Save the returned routine ID and revision. Crew sends the task to the agent’s existing session without posting the instructions in chat. The agent can end the schedule with a verified completion report. Omitting the mode schedules a visible prompt as the owner.
+To monitor a goal, call `routine_create` with a participating agent, `kind: "prompt"` and a specific completion condition. Save the returned routine ID and revision. Crew starts the configured agent on the first run if it has no session, then reuses the session. The instructions stay out of chat. Routine tools cannot add participants or override Stop or mute. The agent can end the schedule with a verified completion report.
 
 If you coordinate the work and verify the goal independently, use `routine_change` with `action: "turn_off"` to stop checks and preserve history. Use `action: "delete"` only when asked to remove the routine and its history. Both actions require the current `expectedRevision`. After a conflict, read the current definition and verify it still describes the same goal before acting. Use write grants only on explicit request. After an uncertain write, check current state and history before taking further action. See the [request examples, expiry and revocation rules](agent-api-credentials.md#delegated-routines).
 

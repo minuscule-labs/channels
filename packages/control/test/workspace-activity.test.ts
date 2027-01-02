@@ -25,6 +25,11 @@ test("workspace activity is browser-authenticated, member-scoped, rolls up threa
   let active = [parent.id, thread.id, other.id];
   const service = new LocalControlService({
     conversations: client,
+    async routineConversationIds(workspaceId, actorId) {
+      assert.equal(workspaceId, workspace.id);
+      assert.equal(actorId, owner.id);
+      return [parent.id];
+    },
     bindings: { async listConversationBindings() { throw new Error("Activity must not inspect bindings"); } },
     runtimes: { private: { async status() { throw new Error("Activity must not probe Runtime"); } } },
     lifecycle: { available: true, activeConversationIds: () => active,
@@ -44,6 +49,7 @@ test("workspace activity is browser-authenticated, member-scoped, rolls up threa
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), { protocolVersion: LOCAL_CONTROL_PROTOCOL_VERSION, workspaceId: workspace.id, workingConversationIds: [parent.id] });
+  assert.deepEqual((await service.workspaceActivity(workspace.id, owner.id)).routineConversationIds, [parent.id]);
   active = [thread.id];
   assert.deepEqual((await service.workspaceActivity(workspace.id, member.id)).workingConversationIds, [parent.id]);
   active = [];

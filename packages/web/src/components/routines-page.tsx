@@ -8,8 +8,8 @@ import { conversations, localControl } from "../lib/api";
 import { hostedPage } from "../lib/hosted-scope";
 import { queryKeys } from "../lib/query-keys";
 import { isRoutineTarget } from "../lib/routine-targets";
-import { RoutineEditor, routineAgents, routineLabels, routineTime, scheduleLabel, ScheduleSwitch } from "./routine-editor";
-import { outcomes, RoutineRuns, routinesPath } from "./routine-runs";
+import { RoutineEditor, routineAgents, routineLabels, scheduleLabel, ScheduleSwitch } from "./routine-editor";
+import { outcomes, RoutineRuns, routinesPath, routineTime } from "./routine-runs";
 import { useAppToast } from "./ui/toast";
 import { ErrorNotice } from "./ui/error-notice";
 import { AdministrationState, useWorkspacePageData, WorkspaceSettingsLayout } from "./workspace-settings-page";
@@ -55,7 +55,6 @@ function RoutineRow({ routine, target, edit, now, ...scope }: Scope & {
           toggle={() => action.mutate(paused ? "turn_on" : "turn_off")} />}</div>
       </div>
       <p className="mt-1 break-words text-sm text-[var(--muted)]">
-        {routine.mode === "background" && "Background task · "}
         {routine.kind !== "prompt" && `${routineLabels[routine.kind]} · `}
         {agent && target ? <>{agent.displayName ?? agent.handle ?? agent.id} in <Link className="underline underline-offset-2"
           to="/app/workspaces/$workspaceId/conversations/$conversationId"
@@ -127,11 +126,11 @@ function RoutineList({ workspaceAgents, ...scope }: Scope & { workspaceAgents: P
         {!routines.data.length && <div className="rounded-lg border border-dashed border-[var(--border)] px-5 py-12 text-center">
           <CalendarClock aria-hidden className="mx-auto mb-3 size-7 text-[var(--accent)]" />
           <h3 className="text-sm font-semibold">No routines yet</h3>
-          <p className="mt-1 text-sm text-[var(--muted)]">Choose an agent, write a prompt, then set a schedule.</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">Choose an agent, write instructions, then set a schedule.</p>
         </div>}
         {routines.data.map(routine => <RoutineRow key={routine.id} {...scope} routine={routine} now={routines.dataUpdatedAt}
           target={targets.find(c => c.id === routine.conversationId)} edit={() => setEditor(routine)} />)}
-        <p className="text-xs leading-5 text-[var(--muted)]">Next runs and end times shown in {routineTime.resolvedOptions().timeZone}. Crew skips busy or unavailable agents. Only the latest missed run is attempted on restart.</p>
+        <p className="text-xs leading-5 text-[var(--muted)]">Next runs and end times shown in {routineTime.resolvedOptions().timeZone}. Crew starts new sessions on the first run and skips busy, stopped or muted agents. Only the latest missed run is attempted on restart.</p>
         {editor && <RoutineEditor workspaceId={workspaceId} identityId={identityId} routine={editor === "new" ? undefined : editor} targets={targets} workspaceAgents={workspaceAgents}
           close={() => setEditor(undefined)} onSaved={() => client.invalidateQueries({ queryKey })} />}
       </section>}

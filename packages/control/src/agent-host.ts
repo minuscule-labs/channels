@@ -491,7 +491,7 @@ export class LocalAgentHost {
   }
 
   /** A background delivery uses only the participating agent's existing Relay/session. */
-  async checkRoutine(row: RoutineRecord, signal: AbortSignal, admit: (executing?: boolean) => Promise<void>, scheduled = false): Promise<BackgroundResult> {
+  async checkRoutine(row: RoutineRecord, signal: AbortSignal, admit: (executing?: boolean) => Promise<void>, scheduled = false, onToolActivity?: () => void): Promise<BackgroundResult> {
     const runner = this.runners.get(row.conversationId);
     if (this.closed || this.quiescing || !runner || runner.readiness !== "ready" || !runner.restored.has(row.agentIdentityId)) {
       throw new RelayPrivateTurnError("agent_unavailable");
@@ -499,7 +499,7 @@ export class LocalAgentHost {
     let history: Awaited<ReturnType<ConversationClient["readAgentContext"]>> | undefined;
     const runId = randomUUID();
     const turn = await runner.relay.runPrivateTurn(row.agentIdentityId, {
-      id: runId, actorIdentityId: row.ownerIdentityId, signal, admit,
+      id: runId, actorIdentityId: row.ownerIdentityId, signal, admit, onToolActivity,
       input: async () => {
         await this.assertConversationAdmission(row.conversationId);
         const [messages, threads] = await Promise.all([

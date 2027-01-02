@@ -1,3 +1,4 @@
+import { useRoutineActivity } from "./routine-activity";
 import { useSessionMarkers } from "../lib/use-session-markers";
 import {hostedPage} from "../lib/hosted-scope";
 import { conversationBrowserPath } from "@minu/channels-core/browser-urls";
@@ -194,6 +195,8 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
     && (currentMembership.accessRole === "owner" || currentMembership.accessRole === "admin");
   const canUseAgents = hostedPage() ? canViewTurnFailureNotices : canManageAgents;
   const canOpenDiagnostics = !hostedPage() && canViewTurnFailureNotices && canManageAgents;
+  const routineGroups = useRoutineActivity(workspaceId, conversationId, viewerId,
+    visible && !activeThread && canOpenDiagnostics && messages.isSuccess, timelineMessages);
   const markerReadsEnabled = canViewTurnFailureNotices && metadata.data?.workspaceId === workspaceId && Boolean(localCapabilities.data?.features.sessionLifecycleMarkers) && messages.isSuccess;
   const sessionUpdates = useSessionMarkers(conversationId, currentSession.data?.identityId, markerReadsEnabled,
     messages.data?.[0]?.sequence === 1 ? 0 : messages.data?.[0]?.sequence ?? 0, messages.data?.at(-1)?.sequence ?? 0);
@@ -816,6 +819,7 @@ function ConversationPageContent({ workspaceId, conversationId, onCloseThread, o
               attributionParticipants={attributionParticipants}
               turnFailureNotices={turnFailures.data?.notices}
               sessionMarkers={sessionUpdates.markers}
+              routineGroups={routineGroups}
               conversationId={conversationId}
               canOpenIssueDetails={canOpenDiagnostics}
               onViewIssueDetails={(identityId, trigger, notice) => {

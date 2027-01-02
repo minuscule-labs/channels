@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ConversationConflictError, ConversationValidationError, type ConversationService } from "@minu/channels-core";
+import type { ConversationService } from "@minu/channels-core";
 import type { ConversationMetadata } from "@minu/channels-core/types";
 import { ConversationClientError, type ConversationClient } from "@minu/channels-core/client";
 import type { RoutineRecord, RoutineStorage } from "@minu/channels-relay-storage-drizzle";
@@ -59,6 +59,7 @@ export class RoutineService {
   constructor(private readonly options: {
     client: Resources; store: RoutineStorage; now?: () => Date;
     agentStatus(conversation: ConversationMetadata, identityId: string): Promise<Pick<LocalConversationAgent, "state" | "wakePolicy">>;
+    startUnboundAgent?(row: RoutineRecord): Promise<void>;
     createMessage: ConversationService["createMessage"];
     delegatedName?(row: RoutineRecord): Promise<string | undefined>;
     background?: RoutineBackground;
@@ -94,13 +95,13 @@ export class RoutineService {
     return members;
   }
 
-  private async checkTarget(row: RoutineRecord, forDelivery = false, executing = false): Promise<RoutineRun["outcome"] | undefined> {
+  private async checkTarget(row: RoutineRecord): Promise<{ conversation: ConversationMetadata; skip?: never } | { skip: "access_revoked" | "conversation_inactive" }> {
     const { client } = this.options;
     const { workspaceId, ownerIdentityId, conversationId, agentIdentityId } = row;
     try {
       const members = await this.authorize(workspaceId, ownerIdentityId);
       if (!members.some(m => m.workspaceId === workspaceId && m.identityId === agentIdentityId && m.status === "active")) {
-        return "access_revoked";
+        return { skip: "access_revoked" };
       }
       const [conversation, agent] = await Promise.all([
         client.getConversation(conversationId), client.getIdentity(agentIdentityId),
@@ -110,32 +111,26 @@ export class RoutineService {
         || agent.id !== agentIdentityId || agent.status !== "active" || agent.type !== "agent"
         || !conversation.participants.some(p => p.id === ownerIdentityId && p.type === "human" && p.status === "active")
         || !conversation.participants.some(p => p.id === agentIdentityId && p.type === "agent" && p.status === "active")) {
-        return "access_revoked";
+        return { skip: "access_revoked" };
       }
-      if ((await client.getConversationLifecycle(conversationId)).state !== "active") return "conversation_inactive";
-      // Once the normal Relay owns the slot it verifies its own lease/Stop/wake policy.
-      // The public status projection deliberately calls that reserved preflight uncertain.
-      if (!forDelivery || executing) return;
-      const { state, wakePolicy } = await this.options.agentStatus(conversation, agentIdentityId);
-      if (state === "running" || state === "starting" || state === "waking") return "agent_busy";
-      if (state !== "idle" && state !== "sleeping") return "agent_unavailable";
-      if (wakePolicy === "muted") return "agent_muted";
+      if ((await client.getConversationLifecycle(conversationId)).state !== "active") return { skip: "conversation_inactive" };
+      return { conversation };
     } catch (error) {
       if (error instanceof LocalConfigurationRequestError && error.status === 403
-        || error instanceof ConversationClientError && [403, 404, 410].includes(error.status)) return "access_revoked";
+        || error instanceof ConversationClientError && [403, 404, 410].includes(error.status)) return { skip: "access_revoked" };
       throw error; // Transport failures are not a revocation. Leave this occurrence pending.
     }
   }
 
   private async requireTarget(row: RoutineRecord) {
-    if (await this.checkTarget(row) === "access_revoked") {
+    if ((await this.checkTarget(row)).skip === "access_revoked") {
       throw new LocalConfigurationRequestError("Choose a conversation where you and the agent both participate.", 403, "forbidden");
     }
   }
 
-  async list(workspaceId: string, actor: string) {
+  async list(workspaceId: string, actor: string, conversationId?: string) {
     await this.authorize(workspaceId, actor);
-    const rows = await this.options.store.list(workspaceId, actor);
+    const rows = await this.options.store.list(workspaceId, actor, conversationId);
     const now = this.now();
     return rows.map(({ lastRun, ...row }) => ({ ...summary(row, now), ...(lastRun && { lastRun }) }));
   }
@@ -176,7 +171,7 @@ export class RoutineService {
       ...input, id: randomUUID(), workspaceId, ownerIdentityId: actor,
       delegation: access ? { credentialId: access.credentialId, capability: "routine.create" } : null,
       revision: 1, nextDueAtMs: input.firstDueAtMs, endsAtMs: input.endsAtMs ?? null,
-      mode: input.mode ?? "message",
+      mode: "background",
     };
     const generation = this.creationGeneration;
     await this.requireTarget(row);
@@ -215,11 +210,9 @@ export class RoutineService {
         if (change.action === "turn_on" && (!row.paused || row.kind !== "prompt")) conflict();
         if (change.action === "edit" && change.definition.kind !== row.kind) invalid();
         await this.requireTarget(row);
-        const { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs = row.endsAtMs,
-          mode = row.mode } =
+        const { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs = row.endsAtMs } =
           change.action === "edit" ? change.definition : row;
-        const def = { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs, mode };
-        if (mode === "background" && kind !== "prompt") invalid();
+        const def = { name, kind, instructions, firstDueAtMs, rrule, tzid, endsAtMs, mode: row.mode };
         if (access) await access.verify();
         const now = this.now();
         const next = future(def, now);
@@ -236,19 +229,53 @@ export class RoutineService {
     }
   }
 
+  private admission(row: RoutineRecord, scheduled: boolean, signal?: AbortSignal, requireSession?: () => void, access?: RoutineAccess) {
+    const canceled = () => signal?.aborted || this.stopping.signal.aborted;
+    const admit = async (phase: "prepare" | "deliver" | "executing" = "deliver"): Promise<void> => {
+      if (row.kind !== "prompt" || canceled()) throw new SkipDelivery("canceled");
+      const target = await this.checkTarget(row);
+      if (target.skip) throw new SkipDelivery(target.skip);
+      // Once Relay owns the slot it verifies its own lease, Stop and wake policy.
+      let needsStart = false;
+      if (phase !== "executing") {
+        const { state, wakePolicy } = await this.options.agentStatus(target.conversation, row.agentIdentityId);
+        if (state === "running" || state === "starting" || state === "waking") throw new SkipDelivery("agent_busy");
+        needsStart = phase === "prepare" && state === "unbound";
+        if (!needsStart && state !== "idle" && state !== "sleeping") throw new SkipDelivery("agent_unavailable");
+        if (wakePolicy === "muted") throw new SkipDelivery("agent_muted");
+      }
+      if (scheduled && row.delegation && !await this.options.delegatedName?.(row)) throw new SkipDelivery("access_revoked");
+      if (access) {
+        try { await access.verify(true); }
+        catch { throw new SkipDelivery(scheduled ? "access_revoked" : "canceled"); }
+      }
+      // Off, edits and deletion may race the external authorization reads.
+      const current = await this.options.store.get(row.workspaceId, row.ownerIdentityId, row.id);
+      if (current?.revision !== row.revision || canceled() || ended(current, this.now())) throw new SkipDelivery("canceled");
+      requireSession?.();
+      if (needsStart) {
+        // Launch once outside the message lock. Never restart during a turn or report.
+        if (!this.options.startUnboundAgent) throw new SkipDelivery("agent_unavailable");
+        try { await this.options.startUnboundAgent(row); }
+        catch { throw new SkipDelivery("agent_unavailable"); }
+        await admit();
+      }
+    };
+    return admit;
+  }
+
   private async run(row: RoutineRecord, occurrence: Occurrence, observedAtMs: number, signal?: AbortSignal, requireSession?: () => void, access?: RoutineAccess): Promise<RoutineRun["outcome"] | false> {
-    const { store, createMessage } = this.options;
-    const { workspaceId, ownerIdentityId, conversationId, agentIdentityId } = row;
+    const { store } = this.options;
+    const { workspaceId, agentIdentityId } = row;
     const deliveryKey = occurrence.dueAtMs === null ? `routine:${row.id}:manual:${occurrence.requestId}`
       : `routine:${row.id}:${row.revision}:${occurrence.dueAtMs}`;
     if (ended(row, this.now())) return false;
     // Manual runs use the caller's authority, not the recurring schedule's grant.
     const delegated = occurrence.dueAtMs !== null && row.delegation !== null;
-    const via = delegated ? await this.options.delegatedName?.(row) : access?.displayName;
-    let skip = delegated && !via ? "access_revoked" as const : await this.checkTarget(row);
+    let skip: RoutineRun["outcome"] | undefined = delegated && !await this.options.delegatedName?.(row) ? "access_revoked" : (await this.checkTarget(row)).skip;
     let turnTimeoutMs = DEFAULT_TURN_TIMEOUT_MS;
     const backgroundKey = `${workspaceId}:${agentIdentityId}`;
-    if (!skip && row.mode === "background") {
+    if (!skip) {
       if (!this.options.background) skip = "agent_unavailable";
       else if (await store.hasRunning(row)) skip = "agent_busy";
       else turnTimeoutMs = await this.options.resolveTurnTimeoutMs?.(workspaceId) ?? DEFAULT_TURN_TIMEOUT_MS;
@@ -259,89 +286,52 @@ export class RoutineService {
     // Reserve synchronously after authorization, before the asynchronous database claim.
     // Count reservations too: concurrent requests must not all pass the capacity/agent checks.
     let reserved = false;
-    if (!skip && row.mode === "background") {
+    if (!skip) {
       if (this.backgroundAgents.has(backgroundKey) || this.backgroundAgents.size >= 4) skip = "agent_busy";
       else { this.backgroundAgents.add(backgroundKey); reserved = true; }
     }
     try {
       // Claim before sending. A crash or lost receipt leaves an uncertain run, never a new send.
       if (!await store.record(row, { ...occurrence, observedAtMs, deliveryKey,
-        outcome: skip ?? (row.mode === "background" ? "running" : "delivery_unknown") })) return false;
+        outcome: skip ?? "running" })) return false;
       if (skip) return skip;
-      if (row.mode === "background") {
-        const backgroundSignal = AbortSignal.any([this.stopping.signal, ...(signal ? [signal] : []),
-          ...(turnTimeoutMs === 0 ? [] : [AbortSignal.timeout(turnTimeoutMs)])]);
-        const task = this.runBackground(row, deliveryKey, backgroundSignal, occurrence.dueAtMs !== null, delegated, requireSession, access)
-          .catch(() => undefined).finally(() => { this.backgroundTasks.delete(task); this.backgroundAgents.delete(backgroundKey); });
-        this.backgroundTasks.add(task);
-        reserved = false; // The task now owns the reservation until it settles.
-        return "running";
-      }
+      const backgroundSignal = AbortSignal.any([this.stopping.signal, ...(signal ? [signal] : []),
+        ...(turnTimeoutMs === 0 ? [] : [AbortSignal.timeout(turnTimeoutMs)])]);
+      const task = this.runBackground(row, deliveryKey, backgroundSignal, occurrence.dueAtMs !== null, requireSession, access)
+        .catch(() => undefined).finally(() => { this.backgroundTasks.delete(task); this.backgroundAgents.delete(backgroundKey); });
+      this.backgroundTasks.add(task);
+      reserved = false; // The task now owns the reservation until it settles.
+      return "running";
     } finally {
       if (reserved) this.backgroundAgents.delete(backgroundKey);
     }
-
-    // The local message service repeats admission under its conversation lock immediately before commit.
-    const admit = async () => {
-      if (row.kind !== "prompt" || signal?.aborted) throw new SkipDelivery("canceled");
-      const unavailable = await this.checkTarget(row, true);
-      if (unavailable) throw new SkipDelivery(unavailable);
-      if (delegated && !await this.options.delegatedName?.(row)) throw new SkipDelivery("access_revoked");
-      if (access) {
-        try { await access.verify(); } catch { throw new SkipDelivery("canceled"); }
-      }
-      // Off, edits and deletion may race the external authorization reads.
-      const current = await store.get(workspaceId, ownerIdentityId, row.id);
-      if (current?.revision !== row.revision || signal?.aborted || ended(current, this.now())) throw new SkipDelivery("canceled");
-      requireSession?.();
-    };
-    let outcome: RoutineRun["outcome"];
-    try {
-      await createMessage(conversationId, {
-        participantId: ownerIdentityId, to: [agentIdentityId], body: `Routine${via ? ` via ${via}` : ""} · ${row.name}\n\n${row.instructions}`,
-      }, deliveryKey, admit);
-      outcome = "sent";
-    } catch (error) {
-      if (error instanceof SkipDelivery) outcome = error.reason;
-      else if (error instanceof LocalConfigurationRequestError || error instanceof ConversationValidationError
-        || error instanceof ConversationConflictError || error instanceof ConversationClientError && error.status < 500) outcome = "failed";
-      else return "delivery_unknown"; // The message may already have committed.
-    }
-    await store.finish(row, deliveryKey, outcome);
-    return outcome;
   }
 
-  private async runBackground(row: RoutineRecord, deliveryKey: string, signal: AbortSignal, scheduled: boolean, delegated: boolean,
+  private async runBackground(row: RoutineRecord, deliveryKey: string, signal: AbortSignal, scheduled: boolean,
     requireSession?: () => void, access?: RoutineAccess) {
     const { store, createMessage } = this.options;
-    const admit = async (executing = false) => {
-      if (signal.aborted) throw new SkipDelivery("canceled");
-      const unavailable = await this.checkTarget(row, true, executing);
-      if (unavailable) throw new SkipDelivery(unavailable);
-      if (delegated && !await this.options.delegatedName?.(row)) throw new SkipDelivery("access_revoked");
-      if (access) {
-        try { await access.verify(true); } catch { throw new SkipDelivery(scheduled ? "access_revoked" : "canceled"); }
-      }
-      const current = await store.get(row.workspaceId, row.ownerIdentityId, row.id);
-      if (current?.revision !== row.revision || signal.aborted || ended(current, this.now())) throw new SkipDelivery("canceled");
-      requireSession?.();
-    };
+    const admit = this.admission(row, scheduled, signal, requireSession, access);
+    const started = performance.now();
+    let toolActivity: true | null = null;
+    let reportSequence: number | null = null;
     let publishing = false;
     let checking: Promise<BackgroundResult> | undefined;
     let outcome: RoutineRun["outcome"];
     let complete = false;
     let cleanupUnconfirmed = false;
     try {
-      await abortable(admit(), signal);
-      checking = this.options.background!.check(row, signal, admit, scheduled);
+      await abortable(admit("prepare"), signal);
+      checking = this.options.background!.check(row, signal, executing => admit(executing ? "executing" : "deliver"), scheduled,
+        () => { toolActivity = true; });
       const result = await abortable(checking, signal);
       await abortable(admit(), signal);
       if (result.kind === "quiet") outcome = "quiet";
       else {
         publishing = true;
         // Explicit empty recipients suppress mention routing and never wake peers.
-        await abortable(createMessage(row.conversationId, { participantId: row.agentIdentityId, to: [],
+        const report = await abortable(createMessage(row.conversationId, { participantId: row.agentIdentityId, to: [],
           body: `Routine · ${row.name}\n\n${result.summary}` }, deliveryKey, admit), signal);
+        reportSequence = report.sequence;
         outcome = "reported";
         complete = result.complete;
       }
@@ -358,7 +348,8 @@ export class RoutineService {
     }
     // Only scheduled runs may change the schedule. Finish history and the exact-revision
     // pause together; manual credential revocation or COMPLETE must never adopt the schedule.
-    await store.finish(row, deliveryKey, outcome, scheduled && ((complete && outcome === "reported") || cleanupUnconfirmed));
+    await store.finish(row, deliveryKey, outcome, scheduled && ((complete && outcome === "reported") || cleanupUnconfirmed),
+      { durationMs: Math.round(performance.now() - started), toolActivity, reportSequence });
   }
 
   async tick(signal?: AbortSignal) {

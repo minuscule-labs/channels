@@ -163,6 +163,7 @@ export async function createLocalControlDaemon(
       conversations: client,
       withConversationMessageAdmission: options.withConversationMessageAdmission,
       bindings: store,
+      routineConversationIds: store.routines.conversationIds.bind(store.routines),
       runtimes: options.runtimes ?? {},
       lifecycle: agentHost,
       fenceConversationDeletion(ids) {
@@ -196,6 +197,8 @@ export async function createLocalControlDaemon(
     const routines = new RoutineService({
       client: routineClient, store: store.routines, now: options.now,
       agentStatus: service.routineAgentStatus.bind(service),
+      // A null expected binding prevents a racing Stop or manual start from being overridden.
+      startUnboundAgent: row => agentHost!.startConversationAgent(row.conversationId, row.agentIdentityId, row.ownerIdentityId, "with_context", null),
       resolveTurnTimeoutMs: async id => (await store.getWorkspaceConfig(id))?.turnTimeoutMs,
       // Remote-only control daemons cannot atomically recheck publication under the message lock.
       background: options.createMessage ? { check: agentHost.checkRoutine.bind(agentHost) } : undefined,

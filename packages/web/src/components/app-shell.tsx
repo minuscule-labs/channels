@@ -109,6 +109,8 @@ export function AppShell() {
     staleTime: 0,
     gcTime: 0,
   });
+  const routineConversations = useMemo(() => new Set(workspaceActivity.isError ? [] : workspaceActivity.data?.routineConversationIds ?? []),
+    [workspaceActivity.data, workspaceActivity.isError]);
   const workingConversations = useMemo(() => new Set(workspaceActivity.isError ? [] : workspaceActivity.data?.workingConversationIds ?? []),
     [workspaceActivity.data, workspaceActivity.isError]);
   useEffect(() => {
@@ -244,8 +246,8 @@ export function AppShell() {
     loading: selectedConversations.isLoading,
     lifecycle: conversationLifecycles,
     unread,
-    workingConversations,
-  }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread, inbox.data, workingConversations]);
+    workingConversations, routineConversations,
+  }] : [], [conversationLifecycles, selectedConversations.data, selectedConversations.isLoading, selectedWorkspace, workspaceFolders.data, unread, inbox.data, workingConversations, routineConversations]);
 
   const workspaceSelectionGeneration = useRef(0);
   const [workspaceSelectionError, setWorkspaceSelectionError] = useState<{

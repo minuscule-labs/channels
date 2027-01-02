@@ -132,7 +132,7 @@ A one-time browser bootstrap enforces Host and Origin policy and protects direct
 
 ## Local MCP
 
-The local stdio adapter exposes status inspection, scoped message retrieval/search and delegated-human message-thread creation using keys managed in Workspace Settings → Integrations. **Read messages** is an independent opt-in permission; existing inspection keys gain no content access. **Create threads** is a separate opt-in permission requiring the key owner’s active parent participation. The tools use the same loopback API. Separate, default-off routine permissions allow listing routines and runs, scheduling prompts, or managing and running them as the human owner in selected Conversations. See [private client setup and source usage](docs/local-mcp.md). Inspection works with the v0.0.48 API; content and thread tools require the updated source API. The installed release is unchanged until a packaged update.
+The local stdio adapter exposes status inspection, scoped message retrieval/search and delegated-human message-thread creation using keys managed in Workspace Settings → Integrations. **Read messages** is an independent opt-in permission; existing inspection keys gain no content access. **Create threads** is a separate opt-in permission requiring the key owner’s active parent participation. The tools use the same loopback API. Separate, default-off routine permissions allow listing routines and runs, scheduling private agent checks, or managing and running them in selected Conversations. See [private client setup and source usage](docs/local-mcp.md). Inspection works with the v0.0.48 API; content and thread tools require the updated source API. The installed release is unchanged until a packaged update.
 
 ## Architecture
 

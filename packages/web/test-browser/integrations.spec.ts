@@ -232,7 +232,7 @@ test("API keys: opt in to routine permissions independently", async ({ page, req
   await settings.getByRole("button", { name: "Create key" }).click();
   const dialog = page.getByRole("dialog", { name: "Create API key" });
   await dialog.getByLabel("Key name").fill("Monitor");
-  for (const label of ["Read routines and run history", "Create routines that post as you", "Edit, delete and run routines as you"]) {
+  for (const label of ["Read routines and run history", "Create routines", "Edit, delete and run routines"]) {
     await expect(dialog.getByLabel(label)).not.toBeChecked();
     await dialog.getByLabel(label).check();
   }

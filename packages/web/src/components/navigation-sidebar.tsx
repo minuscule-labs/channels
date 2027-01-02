@@ -60,6 +60,7 @@ export interface WorkspaceNavigationItem {
   lifecycle?: ReadonlyMap<string, ConversationLifecycleState>;
   unread?: ReadonlyMap<string, NavigationUnread>;
   workingConversations?: ReadonlySet<string>;
+  routineConversations?: ReadonlySet<string>;
 }
 
 const conversationAction = "flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left hover:bg-[var(--hover)] [&>svg]:size-3.5 [&>svg]:shrink-0";
@@ -70,6 +71,7 @@ function ConversationNavigationLink({
   activeConversationId,
   unread,
   working = false,
+  hasRoutine = false,
   lifecycleState,
   onLifecycleChange,
   pendingLifecycle,
@@ -82,6 +84,7 @@ function ConversationNavigationLink({
   activeConversationId?: string;
   unread?: ReadonlyMap<string, NavigationUnread>;
   working?: boolean;
+  hasRoutine?: boolean;
   lifecycleState: ConversationLifecycleState;
   onLifecycleChange?(
     conversationId: string,
@@ -94,7 +97,8 @@ function ConversationNavigationLink({
 }) {
   const active = conversation.id === activeConversationId;
   const unreadState = unread?.get(conversation.id);
-  const workingDescriptionId = useId();
+  const activityDescriptionId = useId();
+  const activityDescription = [hasRoutine && "Routine attached", working && "Agents working in this conversation or its threads"].filter(Boolean).join(". ");
   const [customSnoozeUntil, setCustomSnoozeUntil] = useState(() => datetimeLocalValue(snoozeAt(60)));
   const [menuOpen, setMenuOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
@@ -125,10 +129,13 @@ function ConversationNavigationLink({
             : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
         }`}
         aria-current={active ? "page" : undefined}
-        aria-describedby={working ? workingDescriptionId : undefined}
+        aria-describedby={activityDescription ? activityDescriptionId : undefined}
       >
         <Hash className="h-3.5 w-3.5 shrink-0" />
         <span title={conversation.name} className={`min-w-0 flex-1 truncate ${unreadState?.count ? "font-medium text-[var(--text)]" : ""}`}>{conversation.name}</span>
+        {hasRoutine && <span className="inline-flex shrink-0 text-[var(--muted)]" aria-hidden="true" title="Routine attached">
+          <CalendarClock className="size-3.5" />
+        </span>}
         {working ? <span data-working-indicator className="inline-flex shrink-0 text-[var(--muted)]" aria-hidden="true" title="Agents working in this conversation or its threads">
           <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
         </span> : null}
@@ -142,7 +149,7 @@ function ConversationNavigationLink({
           </span>
         ) : null}
       </a>
-      {working ? <span id={workingDescriptionId} className="sr-only">Agents working in this conversation or its threads</span> : null}
+      {activityDescription && <span id={activityDescriptionId} className="sr-only">{activityDescription}</span>}
       {onLifecycleChange ? (
         <Popover.Root open={menuOpen} onOpenChange={(open) => {
           setMenuOpen(open);
@@ -486,7 +493,7 @@ export function NavigationSidebar({
         ) : null}
         <div className={collapsed ? "hidden" : "minu-scroll flex min-h-0 flex-1 flex-col overflow-y-auto p-3"}>
           <div className="shrink-0 space-y-5">
-            {items.map(({ workspace, conversations, folders = [], loading, lifecycle, unread, workingConversations }) => {
+            {items.map(({ workspace, conversations, folders = [], loading, lifecycle, unread, workingConversations, routineConversations }) => {
               const groups = groupConversationFolders(folders, conversations, lifecycle);
               return (
                 <section key={workspace.id}>
@@ -505,6 +512,7 @@ export function NavigationSidebar({
                     <FolderConversationGroup key={group.folder?.id ?? "unfiled"} group={group} workspace={workspace} identityId={identityId} actorIdentityId={actorIdentityId} activeConversationId={activeConversationId} unread={unread} collapsedFolders={collapsedFolders} onFolderCollapseChange={onFolderCollapseChange} onNavigate={onNavigate}>
                       {group.conversations.map(conversation => (
                         <ConversationNavigationLink selectConversation={selectConversation} key={conversation.id} conversation={conversation} workspaceId={workspace.id} activeConversationId={activeConversationId} unread={unread} working={workingConversations?.has(conversation.id)} lifecycleState="active" onLifecycleChange={onLifecycleChange} pendingLifecycle={pendingLifecycleConversationId === conversation.id} onMove={actorIdentityId ? setMovingConversation : undefined}
+                          hasRoutine={!!routineOwner && routineConversations?.has(conversation.id)}
                           onCreateRoutine={routineOwner && isRoutineTarget(conversation, routineOwner) ? trigger => setRoutine({ conversation, trigger }) : undefined} />
                       ))}
                     </FolderConversationGroup>
@@ -514,7 +522,7 @@ export function NavigationSidebar({
             })}
           </div>
           <div className="mt-auto shrink-0 space-y-5 pt-4">
-            {items.map(({ workspace, conversations, lifecycle, unread, workingConversations }) => {
+            {items.map(({ workspace, conversations, lifecycle, unread, workingConversations, routineConversations }) => {
               const snoozed = conversations.filter((conversation) => lifecycle?.get(conversation.id) === "snoozed");
               const settled = conversations.filter((conversation) => lifecycle?.get(conversation.id) === "settled");
               if (snoozed.length === 0 && settled.length === 0) return null;
@@ -527,6 +535,7 @@ export function NavigationSidebar({
                   activeConversationId={activeConversationId}
                   unread={unread}
                   working={workingConversations?.has(conversation.id)}
+                  hasRoutine={!!routineOwner && routineConversations?.has(conversation.id)}
                   lifecycleState={lifecycle?.get(conversation.id) ?? "active"}
                   onLifecycleChange={onLifecycleChange}
                   pendingLifecycle={pendingLifecycleConversationId === conversation.id}

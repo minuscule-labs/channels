@@ -7,7 +7,7 @@ const headers = { authorization: "Bearer browser-fixture-service-token" };
 
 test.use({ extraHTTPHeaders: {}, timezoneId: "UTC", locale: "en-US" });
 
-test("a new conversation survives a save retry and Run now sends once while off", async ({ page, request }) => {
+test("a new conversation survives a save retry and Run now checks privately while off", async ({ page, request }) => {
   const { workspaces } = await (await request.get(`${api}/workspaces`, { headers })).json();
   const browser = workspaces.find((w: { name: string }) => w.name === "Browser Test");
   const { members } = await (await request.get(`${api}/workspaces/${browser.id}/members`, { headers })).json();
@@ -31,7 +31,7 @@ test("a new conversation survives a save retry and Run now sends once while off"
   const target = editor.getByRole("combobox", { name: "Conversation", exact: true });
   await expect(target).toHaveValue("New conversation");
   await editor.getByLabel("Name", { exact: true }).fill("Foreman review");
-  await editor.getByRole("textbox", { name: "Prompt" }).fill("Flag blockers.");
+  await editor.getByRole("textbox", { name: "Instructions" }).fill("Flag blockers.");
   const schedule = editor.getByRole("switch", { name: "Schedule" });
   await expect(schedule).toBeChecked();
   await schedule.click();
@@ -55,13 +55,7 @@ test("a new conversation survives a save retry and Run now sends once while off"
   const history = page.getByRole("region", { name: "Run history" });
   await expect(row.getByRole("switch")).not.toBeChecked();
   await run.click();
-  await expect(page.getByRole("status")).toContainText("Skipped · Agent unavailable");
-  await expect(history).toHaveCount(0);
-  const agent = created.participants.find((p: { type: string }) => p.type === "agent");
-  const start = `/local/conversations/${created.id}/agents/${agent.id}/start`;
-  expect(await page.evaluate(async path => (await fetch(path, { method: "POST" })).status, start)).toBe(201);
-  await run.click();
-  await expect(page.getByRole("status")).toContainText("Prompt sent");
+  await expect(row).toContainText(/Last run .* · No update/);
   await expect(row.getByRole("switch")).not.toBeChecked();
   await row.getByRole("link", { name: "View runs" }).click();
   await expect(row).toHaveCount(0);
@@ -70,9 +64,8 @@ test("a new conversation survives a save retry and Run now sends once while off"
   await page.reload();
   await expect(filter.locator("option:checked")).toHaveText("Foreman review");
   const runs = history.getByRole("table", { name: "Recent runs" });
-  await expect(runs.getByRole("row")).toHaveCount(3);
-  await expect(runs.getByRole("row").nth(1)).toContainText("Prompt sent");
-  await expect(runs.getByRole("row").last()).toContainText("Agent unavailable");
+  await expect(runs.getByRole("row")).toHaveCount(2);
+  await expect(runs.getByRole("row").nth(1)).toContainText("No update");
   await filter.selectOption("");
   await expect(filter.locator("option:checked")).toHaveText("All routines");
   await expect(runs.getByRole("link", { name: "Foreman review" }).first())
@@ -89,8 +82,7 @@ test("a new conversation survives a save retry and Run now sends once while off"
   await expect(history).toContainText("No runs yet");
   expect(await conversations()).toEqual([created]);
   const { messages } = await (await request.get(`${api}/conversations/${created.id}/messages`, { headers })).json();
-  expect(messages).toHaveLength(1);
-  expect(messages[0]).toMatchObject({ to: [agent.id], body: "Routine · Foreman review\n\nFlag blockers." });
+  expect(messages).toHaveLength(0);
 });
 
 test("an ended monitor cannot run and extending it requires an explicit restart", async ({ page, request }) => {
@@ -189,11 +181,12 @@ test("pinned shortcuts and conversation actions create a routine without leaving
   await target.fill("operat");
   await editor.getByRole("option", { name: "Operations / Release checks" }).click();
   await editor.getByLabel("Name", { exact: true }).fill("Release monitor");
-  await editor.getByRole("textbox", { name: "Prompt" }).fill("Report blockers.");
+  await editor.getByRole("textbox", { name: "Instructions" }).fill("Report blockers.");
   await editor.getByRole("switch", { name: "Schedule" }).click();
   await editor.getByRole("button", { name: "Create routine" }).click();
   await expect(editor).toHaveCount(0);
   await expect(actions).toBeFocused();
+  await expect(nav.getByRole("link", { name: conversation.name, exact: true })).toHaveAccessibleDescription("Routine attached");
   expect(new URL(page.url()).pathname).toBe(destination);
   await routines.click();
   const row = page.getByRole("article", { name: "Release monitor" });
@@ -231,8 +224,8 @@ test("workspace owner can switch an existing conversation schedule off and on an
   await picker.press("Enter");
   await expect(picker).toHaveValue(target.name);
   await expect(editor.getByRole("combobox", { name: "Agent", exact: true })).toHaveValue("Builder Agent");
-  const prompt = editor.getByRole("textbox", { name: "Prompt", exact: true });
-  await prompt.fill("Check for stalled work.");
+  const instructions = editor.getByRole("textbox", { name: "Instructions", exact: true });
+  await instructions.fill("Check for stalled work.");
   await expect(editor.getByText(/Upcoming runs/)).toBeVisible();
   await editor.getByRole("button", { name: "Create routine" }).click();
   const row = page.getByRole("article", { name: "Daily project review" });
@@ -248,7 +241,7 @@ test("workspace owner can switch an existing conversation schedule off and on an
   await schedule.click();
   await expect(schedule).toBeChecked();
   await row.getByRole("button", { name: "Edit" }).click();
-  await expect(prompt).toHaveValue("Check for stalled work.");
+  await expect(instructions).toHaveValue("Check for stalled work.");
   const repeat = editor.getByRole("combobox", { name: "Repeat", exact: true });
   await repeat.selectOption("daily");
   const zone = editor.getByRole("combobox", { name: "Time zone" });
@@ -281,7 +274,7 @@ test("workspace owner can switch an existing conversation schedule off and on an
   await expect(row).toContainText(`Ends Mar ${sunday}, ${year}, 7:00 AM`);
   await page.reload();
   await row.getByRole("button", { name: "Edit" }).click();
-  await expect(prompt).toHaveValue("Check for stalled work.");
+  await expect(instructions).toHaveValue("Check for stalled work.");
   await expect(repeat).toHaveValue("weekdays");
   await expect(zone).toHaveValue("America/New_York");
   await expect(editor.getByLabel("Starts")).toHaveValue(friday);

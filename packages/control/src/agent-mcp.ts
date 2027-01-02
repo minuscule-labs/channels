@@ -119,7 +119,7 @@ export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpS
   const lifetime = new AbortController();
   let active = 0;
   const server = new McpServer({ name: "minu-channels", version: "1.3.0" }, {
-    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. Thread creation requires conversation.thread.create and the key owner’s active participation. It creates/reopens one existing message thread without starting workers. New threads are attributed to the key’s external-agent identity; the human key owner authorizes access. A failed write may have committed: retry the same parent/root. Routines can send prompts as the human owner or check progress in the background. Only write on explicit request. Never automatically retry routine writes.",
+    instructions: "Read status or message context only in explicitly permitted Conversations/threads. Message access needs conversation.read. Search pages scan bounded history: follow continuation even if a matching page is empty. Thread creation requires conversation.thread.create and the key owner’s active participation. It creates/reopens one existing message thread without starting workers. New threads are attributed to the key’s external-agent identity; the human key owner authorizes access. A failed write may have committed: retry the same parent/root. Routine checks are private. Reports appear as the selected agent. Only write on explicit request. Never automatically retry routine writes.",
     maxToolInputElements: 24,
   });
   server.server.onclose = () => lifetime.abort();
@@ -173,16 +173,16 @@ export function createAgentMcpServer(configuration: AgentMcpConfiguration): McpS
     inputSchema: routineInputs.list, annotations,
   }, (input, extra) => run(input, extra.signal, routinePaths.list, routineResults.list, routineResponseBytes, "routines_unavailable"));
   server.registerTool("routine_runs", {
-    description: "Latest 50 runs in a granted Conversation, optionally for one routine. Requires routine.read. Sent means the prompt was accepted. Check running entries again later. A quiet check had no update. Confirm the actual goal before stopping a monitor.",
+    description: "Latest 50 runs in a granted Conversation, optionally for one routine. Requires routine.read. Sent identifies a legacy public prompt. Check running entries again later. A quiet check had no update. Confirm the actual goal before stopping a monitor.",
     inputSchema: routineInputs.runs, annotations,
   }, (input, extra) => run(input, extra.signal, routinePaths.runs, routineResults.runs, routineResponseBytes, "routines_unavailable"));
   server.registerTool("routine_create", {
-    description: "Create a prompt routine for one participating agent with routine.create. Use mode background to run in the participating agent’s usual session with its normal tools and keep instructions out of chat. The agent can stop the schedule by reporting verified completion. Message (default) posts the prompt as the owner. Save the returned routineId and revision. Use a fresh UUID requestId; never change it after uncertainty. Elapsed FREQ=MINUTELY;INTERVAL=N uses UTC. FREQ=DAILY, FREQ=WEEKLY;BYDAY=MO,WE or FREQ=MONTHLY use IANA tzid and a matching minute start. Optional endsAtMs is exclusive.",
+    description: "Create a prompt routine for one participating agent with routine.create. Instructions run privately in the agent’s usual session with its normal tools. Only reports appear in chat. The agent can stop the schedule by reporting verified completion. Omit the legacy mode field. Save the returned routineId and revision. Use a fresh UUID requestId; never change it after uncertainty. Elapsed FREQ=MINUTELY;INTERVAL=N uses UTC. FREQ=DAILY, FREQ=WEEKLY;BYDAY=MO,WE or FREQ=MONTHLY use IANA tzid and a matching minute start. Optional endsAtMs is exclusive.",
     inputSchema: routineInputs.create,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, (input, extra) => run(input, extra.signal, routinePaths.create, routineResults.create, routineResponseBytes, "routines_unavailable"));
   server.registerTool("routine_change", {
-    description: "Requires routine.manage and current expectedRevision. Use turn_off when an authorized monitoring goal is met to keep history. Use delete only to remove the routine and history. Also supports turn_on, edit (omit mode or endsAtMs to preserve, null clears endsAtMs), and run_now even while off. Message mode posts as the owner. Use a fresh run_now requestId UUID; after uncertainty inspect history, never retry with a new ID.",
+    description: "Requires routine.manage and current expectedRevision. Use turn_off when an authorized monitoring goal is met to keep history. Use delete only to remove the routine and history. Also supports turn_on, edit (omit endsAtMs to preserve it, null clears endsAtMs), and run_now even while off. Checks run privately in the agent’s usual session. Use a fresh run_now requestId UUID; after uncertainty inspect history, never retry with a new ID.",
     inputSchema: routineInputs.change,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   }, (input, extra) => run(input, extra.signal, routinePaths.change, routineResults.change, routineResponseBytes, "routines_unavailable"));
@@ -200,7 +200,7 @@ CHANNELS_API_URL  Numeric-loopback control origin (default: http://127.0.0.1:474
 
 Status requires conversation.inspect; message reads/search require conversation.read.
 Thread creation requires conversation.thread.create and active owner participation. Failed writes may have committed; retry the same parent/root.
-Routine tools require routine.read, routine.create or routine.manage. Writes can send prompts as the human owner. No hosted listener.
+Routine tools require routine.read, routine.create or routine.manage. Writes can start agents and use their tools. No hosted listener.
 `;
 
 export async function runAgentInspectionMcp(args: string[]): Promise<void> {

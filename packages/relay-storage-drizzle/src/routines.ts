@@ -6,8 +6,9 @@ const { routines, routineRuns } = schema;
 export type RoutineRecord = typeof routines.$inferSelect;
 export type RoutineRunRecord = typeof routineRuns.$inferSelect;
 
-function owned(workspaceId: string, ownerIdentityId: string) {
-  return and(eq(routines.workspaceId, workspaceId), eq(routines.ownerIdentityId, ownerIdentityId));
+function owned(workspaceId: string, ownerIdentityId: string, conversationId?: string) {
+  return and(eq(routines.workspaceId, workspaceId), eq(routines.ownerIdentityId, ownerIdentityId),
+    conversationId === undefined ? undefined : eq(routines.conversationId, conversationId));
 }
 
 function current(row: RoutineRecord) {
@@ -17,19 +18,25 @@ function current(row: RoutineRecord) {
 export class RoutineStorage {
   constructor(private readonly db: LibSQLDatabase<typeof schema>) {}
 
-  list(workspaceId: string, ownerIdentityId: string) {
+  async conversationIds(workspaceId: string, ownerIdentityId: string) {
+    const rows = await this.db.selectDistinct({ id: routines.conversationId }).from(routines)
+      .where(and(owned(workspaceId, ownerIdentityId), eq(routines.kind, "prompt")));
+    return rows.map(row => row.id);
+  }
+
+  list(workspaceId: string, ownerIdentityId: string, conversationId?: string) {
     // Use the same insertion order as history, even after a clock rollback.
     return this.db.select({
       ...getTableColumns(routines),
       lastRun: { observedAtMs: routineRuns.observedAtMs, outcome: routineRuns.outcome },
     }).from(routines).leftJoin(routineRuns, eq(routineRuns.id, sql`(
       SELECT id FROM routine_runs AS latest WHERE latest.routine_id = ${routines.id} ORDER BY id DESC LIMIT 1
-    )`)).where(owned(workspaceId, ownerIdentityId)).orderBy(routines.name, routines.id);
+    )`)).where(owned(workspaceId, ownerIdentityId, conversationId)).orderBy(routines.name, routines.id);
   }
 
   page(workspaceId: string, ownerIdentityId: string, conversationId: string, after: string | undefined, limit: number) {
-    return this.db.select().from(routines).where(and(owned(workspaceId, ownerIdentityId),
-      eq(routines.conversationId, conversationId), after ? gt(routines.id, after) : undefined))
+    return this.db.select().from(routines).where(and(owned(workspaceId, ownerIdentityId, conversationId),
+      after ? gt(routines.id, after) : undefined))
       .orderBy(routines.id).limit(limit);
   }
 
@@ -77,8 +84,7 @@ export class RoutineStorage {
 
   history({ workspaceId, ownerIdentityId, id, conversationId }: { workspaceId: string; ownerIdentityId: string; id?: string; conversationId?: string }) {
     const visible = this.db.select({ id: routines.id }).from(routines)
-      .where(and(owned(workspaceId, ownerIdentityId), id === undefined ? undefined : eq(routines.id, id),
-        conversationId === undefined ? undefined : eq(routines.conversationId, conversationId)));
+      .where(and(owned(workspaceId, ownerIdentityId, conversationId), id === undefined ? undefined : eq(routines.id, id)));
     return this.db.select().from(routineRuns).where(inArray(routineRuns.routineId, visible))
       .orderBy(desc(routineRuns.id)).limit(50);
   }
@@ -122,8 +128,9 @@ export class RoutineStorage {
     return inserted.rowsAffected === 1;
   }
 
-  async finish(row: RoutineRecord, deliveryKey: string, outcome: RoutineRunRecord["outcome"], pause = false) {
-    const update = this.db.update(routineRuns).set({ outcome }).where(and(
+  async finish(row: RoutineRecord, deliveryKey: string, outcome: RoutineRunRecord["outcome"], pause = false,
+    activity?: Pick<RoutineRunRecord, "durationMs" | "toolActivity" | "reportSequence">) {
+    const update = this.db.update(routineRuns).set({ outcome, ...activity }).where(and(
       eq(routineRuns.deliveryKey, deliveryKey), inArray(routineRuns.outcome, ["delivery_unknown", "running"]),
     ));
     if (outcome === "access_revoked" || pause) {

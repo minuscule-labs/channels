@@ -81,12 +81,13 @@ export function IntegrationAccessForm({ draft, onChange, catalog, currentExpires
       </label>
       <label className="mt-3 flex items-center gap-1.5 text-xs">
         <input type="checkbox" checked={!!draft.createRoutines} onChange={event => update({ createRoutines: event.target.checked })} />
-        Create routines that post as you
+        Create routines
       </label>
       <label className="mt-3 flex items-center gap-1.5 text-xs">
         <input type="checkbox" checked={!!draft.manageRoutines} onChange={event => update({ manageRoutines: event.target.checked })} />
-        Edit, delete and run routines as you
+        Edit, delete and run routines
       </label>
+      <p className="mt-2 text-xs text-[var(--muted)]">Routines can start agents and use their tools. Reports appear in chat under the agent’s name.</p>
     </div>
 
     <div className="mt-4 rounded-md border border-[var(--border)] p-3">

@@ -104,7 +104,7 @@ export class AgentRoutines {
       result = { ...base, routineId: input.routineId, ...run };
     } else if (request.operation === "runs") {
       const runs = await routines.history(workspaceId, actor, request.input.routineId, conversationId);
-      result = { ...base, runs: runs.map(({ id, ...run }) => run) };
+      result = { ...base, runs: runs.map(({ id, durationMs, toolActivity, reportSequence, ...run }) => run) };
     } else {
       result = { ...base, ...await routines.page(workspaceId, actor, conversationId, request.input.after) };
     }

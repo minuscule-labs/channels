@@ -82,9 +82,23 @@ test("private check shares the normal session/tools, stays out of chat/cursors a
 test("private check uses the ordinary wake path and execution authorization without allocating a session", async t => {
   const f = await fixture(t);
   f.binding.isSleeping = true;
-  let actor: string | undefined, admissions = 0;
+  let actor: string | undefined, admissions = 0, toolEvents = 0;
+  f.runtime.activityEvents = async function* () {
+    await until(() => f.calls.length > 0);
+    yield { phase: "using_tools", observedAt: "2024-01-01T00:00:00Z" };
+    yield { phase: "using_tools", observedAt: new Date().toISOString() };
+  };
+  f.hold();
   f.binding.authorizeExecution = async id => { actor = id; };
-  const result = await f.run(async executing => { assert.equal(executing, true); admissions++; });
+  const checking = f.relay.runPrivateTurn("agent", {
+    id: "monitor", actorIdentityId: "human", signal: f.controller.signal, input: async () => "PRIVATE CHECK",
+    async admit(executing) { assert.equal(executing, true); admissions++; },
+    onToolActivity() { toolEvents++; },
+  });
+  await until(() => toolEvents > 0);
+  f.complete();
+  const result = await checking;
+  assert.equal(toolEvents, 1);
   assert.equal(result.response?.content, "NO_UPDATE");
   assert.equal(f.wakes(), 1);
   assert.equal(actor, "human");
