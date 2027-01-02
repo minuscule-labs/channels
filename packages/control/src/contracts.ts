@@ -532,11 +532,12 @@ export interface LocalConversationAgentsResponse {
   agents: LocalConversationAgent[];
 }
 
-/** Active turns projected onto sidebar parents; no Runtime/session details. */
+/** Sidebar indicators for current work and the viewer’s routines. */
 export interface LocalWorkspaceActivity {
   protocolVersion: typeof LOCAL_CONTROL_PROTOCOL_VERSION;
   workspaceId: string;
   workingConversationIds: string[];
+  routineConversationIds?: string[];
 }
 
 /** Minimal issue notice safe to show in a shared Conversation timeline. */
@@ -755,7 +756,7 @@ export interface RoutineSchedule {
 }
 
 export interface RoutineDefinition extends RoutineSchedule {
-  /** Omit on create for message delivery; omit on edit to preserve the stored mode. */
+  /** Legacy clients may send a mode. Prompt routines always run privately. */
   mode?: "message" | "background";
   /** Exclusive deadline. Omit to preserve on edit; null explicitly removes it. */
   endsAtMs?: number | null;
@@ -793,6 +794,9 @@ export interface RoutineRun {
   dueAtMs: number | null;
   observedAtMs: number;
   skippedCount: number;
+  durationMs?: number | null;
+  toolActivity?: boolean | null;
+  reportSequence?: number | null;
   outcome: "dry_run" | "access_revoked" | "conversation_inactive" | "sent" | "delivery_unknown"
     | "agent_busy" | "agent_unavailable" | "agent_muted" | "canceled" | "failed" | "running" | "quiet" | "reported";
 }

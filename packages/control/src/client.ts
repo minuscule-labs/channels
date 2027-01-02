@@ -621,13 +621,15 @@ export class LocalControlClient {
     return result.credential;
   }
 
-  listRoutines(workspaceId: string): Promise<LocalRoutine[]> {
-    return this.get(`/local/workspaces/${encodeURIComponent(workspaceId)}/routines`);
+  listRoutines(workspaceId: string, conversationId?: string): Promise<LocalRoutine[]> {
+    const filter = conversationId === undefined ? "" : `?conversationId=${encodeURIComponent(conversationId)}`;
+    return this.get(`/local/workspaces/${encodeURIComponent(workspaceId)}/routines${filter}`);
   }
 
-  routineHistory(workspaceId: string, id?: string): Promise<RoutineRun[]> {
+  routineHistory(workspaceId: string, id?: string, conversationId?: string): Promise<RoutineRun[]> {
     const routine = id === undefined ? "" : `/${encodeURIComponent(id)}`;
-    return this.get(`/local/workspaces/${encodeURIComponent(workspaceId)}/routines${routine}/runs`);
+    const filter = conversationId === undefined ? "" : `?conversationId=${encodeURIComponent(conversationId)}`;
+    return this.get(`/local/workspaces/${encodeURIComponent(workspaceId)}/routines${routine}/runs${filter}`);
   }
 
   createRoutine(workspaceId: string, input: CreateRoutineInput): Promise<LocalRoutine> {

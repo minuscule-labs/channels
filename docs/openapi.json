@@ -3,7 +3,7 @@
   "info": {
     "title": "Channels Agent API",
     "version": "1.3.0",
-    "description": "Loopback Agent API: status inspection and separately permissioned message retrieval/search, plus explicit delegated-human message-thread creation, scoped routine management and human-session credential administration. Existing inspection keys gain no message authority. Routines can post as the authorizing owner. The API does not expose general posting, agent lifecycle, hosted access or OAuth. Local stdio MCP calls these same operations.\n\nUse the loopback control origin, not the web SPA or internal collaboration origin. Host/Origin checks apply; query strings are rejected and responses are no-store. See docs/agent-api-credentials.md and docs/local-mcp.md for private setup and operation limits.",
+    "description": "Loopback Agent API: status inspection and separately permissioned message retrieval/search, plus explicit delegated-human message-thread creation, scoped routine management and human-session credential administration. Existing inspection keys gain no message authority. Routines can start participating agents and publish their reports. The API does not expose general posting, agent lifecycle, hosted access or OAuth. Local stdio MCP calls these same operations.\n\nUse the loopback control origin, not the web SPA or internal collaboration origin. Host/Origin checks apply; query strings are rejected and responses are no-store. See docs/agent-api-credentials.md and docs/local-mcp.md for private setup and operation limits.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -822,7 +822,7 @@
         ],
         "operationId": "listRoutineRuns",
         "summary": "List recent runs",
-        "description": "Requires routine.read, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. Latest 50 attempts, optionally filtered by routineId. A sent prompt was accepted. Background runs can be running, quiet or reported. Check the actual goal before stopping.",
+        "description": "Requires routine.read, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. Latest 50 attempts, optionally filtered by routineId. The sent outcome identifies a legacy public prompt. Checks can be running, quiet or reported. Check the actual goal before stopping.",
         "security": [
           {
             "AgentApiKey": []
@@ -893,7 +893,7 @@
         ],
         "operationId": "createRoutine",
         "summary": "Create a prompt routine",
-        "description": "Requires routine.create, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. One participating agent, immutable destination. A fresh UUID requestId deduplicates creation while the routine exists. Message mode posts as the human owner. Background mode keeps the prompt out of chat and can post a report as the selected agent. Returns only the new reference.",
+        "description": "Requires routine.create, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. One participating agent, immutable destination. A fresh UUID requestId deduplicates creation while the routine exists. Checks run privately and may post reports as the selected agent. Returns only the new reference.",
         "security": [
           {
             "AgentApiKey": []
@@ -967,7 +967,7 @@
         ],
         "operationId": "changeRoutine",
         "summary": "Change or run a routine",
-        "description": "Requires routine.manage, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. Supply expectedRevision. Edit preserves omitted mode and endsAtMs. Set endsAtMs to null to clear it. Extending an expired routine leaves it off. turn_on resumes, turn_off pauses, delete removes history, run_now uses a fresh UUID and can post even while off. Only run_now returns outcome. Check history on uncertainty.",
+        "description": "Requires routine.manage, direct top-level Conversation grant and participating human owner/admin. Only the key owner’s routines in that Conversation. Supply expectedRevision. Edit preserves omitted endsAtMs. Set endsAtMs to null to clear it. Extending an expired routine leaves it off. turn_on resumes, turn_off pauses, delete removes history, run_now uses a fresh UUID and can post even while off. Only run_now returns outcome. Check history on uncertainty.",
         "security": [
           {
             "AgentApiKey": []
@@ -1857,7 +1857,7 @@
             "routine.manage"
           ]
         },
-        "description": "Explicit capability ceiling. conversation.read permits scoped message list/search. Existing keys are not upgraded automatically; an empty array disables operations. conversation.thread.create independently permits creation/reopening of message-linked human threads as the key owner. routine.read covers definitions/history; routine.create and routine.manage independently authorize writes that can send prompts as the owner.",
+        "description": "Explicit capability ceiling. conversation.read permits scoped message list/search. Existing keys are not upgraded automatically; an empty array disables operations. conversation.thread.create independently permits creation/reopening of message-linked human threads as the key owner. routine.read covers definitions/history; routine.create and routine.manage independently authorize writes that can start agents and use their tools.",
         "uniqueItems": true
       },
       "ConversationGrant": {
@@ -2642,7 +2642,7 @@
                 "mode": {
                   "type": "string",
                   "enum": ["message", "background"],
-                  "description": "Post as the owner or run a background task in the selected agent’s normal session. The agent can stop its own schedule on verified completion. Omit on creation for message mode. Omit on edit to keep the current mode."
+                  "description": "Legacy field. Omit for new requests. Both values run privately in the agent’s usual session. The agent can stop its own schedule on verified completion."
                 },
                 "instructions": {
                   "type": "string",
@@ -2847,7 +2847,7 @@
           "mode": {
             "type": "string",
             "enum": ["message", "background"],
-            "description": "Post as the owner or run a background task in the selected agent’s normal session. The agent can stop its own schedule on verified completion. Omit on creation for message mode. Omit on edit to keep the current mode."
+            "description": "Legacy field. Omit for new requests. Both values run privately in the agent’s usual session. The agent can stop its own schedule on verified completion."
           },
           "instructions": {
             "type": "string",
@@ -2982,7 +2982,7 @@
                       "mode": {
                         "type": "string",
                         "enum": ["message", "background"],
-                        "description": "Post as the owner or run a background task in the selected agent’s normal session. The agent can stop its own schedule on verified completion. Omit on creation for message mode. Omit on edit to keep the current mode."
+                        "description": "Legacy field. Omit for new requests. Both values run privately in the agent’s usual session. The agent can stop its own schedule on verified completion."
                       },
                       "instructions": {
                         "type": "string",

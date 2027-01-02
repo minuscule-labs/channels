@@ -1,21 +1,21 @@
 # Routines in MinuCrew
 
-**Choose an agent, write a prompt, and set a schedule.** By default, Crew creates one conversation named after the routine when you save. You can also choose an existing conversation. Every run uses the same conversation.
+**Choose an agent, write instructions, and set a schedule.** By default, Crew creates one conversation named after the routine when you save. You can also choose an existing conversation. Every run uses the same conversation.
 
 ## Using routines
 
 Open **Workspace Settings → Routines** in local Crew as an active human owner or admin. Each person manages their own routines.
 
-1. Choose **Create routine**, name it, select an agent and write the prompt. The agent picker shows the observed model and effort or the saved launch settings when available. In **Message** mode, Crew posts the prompt under your name and addresses the agent. Choose **Background task** to send the instructions to the same agent without posting them in chat.
-2. **New conversation** adds you and the agent. Open the conversation from the saved routine and start the agent before the first run. For an existing conversation, choose one you participate in and select a participating agent.
+1. Choose **Create routine**, name it, select an agent and fill in **Instructions**. The agent picker shows the observed model and effort or the saved launch settings when available. Each check sends the prompt privately to that agent.
+2. **New conversation** adds you and the agent. For an existing conversation, choose one you participate in and select a workspace agent. If the agent needs to join, **Add agent and create** grants access to the conversation and its history before saving the routine. The agent stays in the conversation if saving the routine fails or you later delete the routine.
 3. Choose a start time, repeat pattern and time zone. Optionally set **Ends** in the same zone as the start. Preview up to two future runs. New routines default to **On**, starting in 10 minutes and repeating every 10 minutes. A past start makes the latest missed occurrence eligible immediately. Choose **Off** before saving to start later.
-4. **Off** stops scheduled sends. **On** resumes at the next future occurrence. **Run now** makes one immediate attempt even while off, leaving the switch and next scheduled time unchanged. At the end time, **Ended** replaces the switch and Run now is unavailable.
-5. Each card shows when the latest attempt started and its outcome, even if newer runs from other routines fill the history. Open **Runs** for your latest 50 attempts across the workspace. Filter by routine, or choose **View runs** on a card for that routine’s latest 50 attempts. **Run now** shows a brief result and leaves you on the list. **Prompt sent** means the conversation accepted the message. Select the routine name in **Runs** to check the conversation for a response or verify an unconfirmed delivery.
+4. **Off** stops scheduled checks. **On** resumes at the next future occurrence. **Run now** makes one immediate attempt even while off, leaving the switch and next scheduled time unchanged. At the end time, **Ended** replaces the switch and Run now is unavailable.
+5. Each card shows when the latest attempt started and its outcome, even if newer runs from other routines fill the history. Open **Runs** for your latest 50 attempts across the workspace. Filter by routine, or choose **View runs** on a card for that routine’s latest 50 attempts. **Run now** shows a brief result and leaves you on the list. Expand a run to inspect its details. **Open report** jumps to the published message. **Prompt sent** appears only in older history.
 6. Editing keeps the destination and switch unchanged, except that extending or clearing an expired deadline leaves the routine **Off** until you turn it back on. Renaming a routine leaves the conversation name intact. **Edit → Delete routine** removes the routine and history after confirmation. Messages stay in the conversation. Deleting a conversation also removes its routines.
 
 ## Monitor a goal
 
-Select the participating agent that already has the context and tools for the job. The agent works in its usual Crew session. The prompt stays out of the chat timeline, but the agent can remember it and people with access to the routine can read it.
+Select a workspace agent configured with the tools for the job. The agent works in its usual Crew session. The prompt stays out of the chat timeline, but the agent can remember it and people with access to the routine can read it.
 
 Give the agent a clear goal. For example, “Check the release build. Flag any new blocker. When the release is published, post the release link and stop monitoring.” The scheduled agent can stop its own routine by confirming completion. Crew switches the schedule off after the final report is posted and keeps the history. An authorized coordinator can also turn the routine off. Set **Ends** to bound the monitoring period even if the goal is never met.
 
@@ -23,11 +23,11 @@ In **Runs**, **Running** indicates an outstanding check. **No update** means it 
 
 ## Delivery
 
-The [local daemon](../../../packages/control/src/daemon.ts) checks on startup and every 15 seconds, one pass at a time. It can run with the browser closed. The [routine service](../../../packages/control/src/routines.ts) processes only the newest due occurrence and sends visible messages through the [conversation message path](../../../packages/core/src/conversation-service.ts).
+The [local daemon](../../../packages/control/src/daemon.ts) checks on startup and every 15 seconds, one pass at a time. It can run with the browser closed. The [routine service](../../../packages/control/src/routines.ts) processes only the newest due occurrence and publishes reports through the [conversation message path](../../../packages/core/src/conversation-service.ts).
 
-- Crew checks the owner's current access, both participants, conversation state and [agent availability](../../agent-idle-sleep.md). A sleeping agent can wake for a direct message. A routine never starts a stopped or unbound agent.
+- Crew checks the owner's current access, both participants, conversation state and [agent availability](../../agent-idle-sleep.md). The first eligible run starts a configured agent if it has no session in the conversation. Crew reuses existing sessions and can wake sleeping agents. An explicit Stop or mute still blocks delivery. Removing the agent from the conversation revokes access.
 - Busy, muted or unavailable agents and snoozed or settled conversations skip that occurrence. Loss of access turns the routine off. Turning off cannot recall a message already sent.
-- The integrated app repeats these checks before the message commits. The standalone control CLI can send scheduled messages. Background tasks require the integrated app so Crew can recheck access as it posts a report.
+- The integrated app rechecks access before posting a report. Standalone control cannot run private checks and skips them without posting the prompt.
 - Existing dry-run routines upgrade to **Off**. Review the prompt and destination before turning one on. Existing playbook and workflow drafts keep their type and text and cannot run.
 
 ## Execution policy and temporary monitoring
@@ -38,16 +38,13 @@ See the [execution contract and agent-created routine proposal](execution-policy
 
 Build workflows separately. Once a workflow can be started on its own, a routine can schedule it by reference. The workflow owns its steps and approvals. Prompt routines can ship independently.
 
-## First delivery tests
+## What Crew stores
 
-Use a fake agent and sample data. The [scheduler test](../../../packages/control/test/routines.test.ts) uses one agent in two conversations and sample schedules that overlap on Tuesday and Thursday.
-
-| Routine | Sample schedule | Example prompt behavior |
-| --- | --- | --- |
-| Health log | Daily | In an existing conversation, ask for today's check-in only if it is missing. An existing entry should prevent a second reminder. |
-| Workouts | Tuesday and Thursday | Reuse the dedicated conversation to show the planned workout. Wednesday should produce no workout prompt. |
-
-Tests verify separate histories, recipients, timing and duplicate suppression. A fake managed agent also receives a manual prompt while the schedule is off and, in a separate test, the latest missed scheduled prompt after restart without a browser. Manage Channels alone cannot create or operate a human’s routines. The agent handles the check-in and workout instructions.
+- **Routine definition.** Crew keeps the current name, instructions, workspace, owner, conversation and agent IDs, schedule, revision, switch, recurrence cursor and any delegated grant reference in the local Relay database.
+- **Run history.** Each attempt has an ID, routine ID, revision, due time (empty for manual runs), observation time, count of earlier missed occurrences, outcome and internal delivery key. When available, Crew also records elapsed time, a positive signal of tool use and the conversation sequence of a published report. Missing tool activity is inconclusive. History contains no tool arguments, results, model settings, transcript or prompt snapshot. Instructions are shown only for a matching revision.
+- **Conversation.** A report is an ordinary agent message with no addressed recipients. Other participants can read it without being called to reply. Explicit handoffs are separate messages. The owner sees expandable activity from this conversation’s run history. Consecutive quiet checks group together, as do consecutive skips for the same reason. A new message or a change of routine, revision or outcome starts a new group. Activity creates no messages and advances no read cursor.
+- **Agent context.** The private turn receives instructions, routine identifiers, up to 20 recent messages and up to 20 thread summaries. Crew does not duplicate this context in run history. The agent uses its usual session and its runtime may retain a transcript independently.
+- **Retention.** The latest 50 attempts are a query limit. Turning a routine off keeps history. Deleting the routine removes its history and leaves published messages in place. Deleting the conversation removes its routines.
 
 ## Another use case
 
@@ -94,6 +91,7 @@ The [storage adapter](../../../packages/relay-storage-drizzle/src/routines.ts) r
 - [Migration 0039](../../../packages/relay-storage-drizzle/drizzle/0039_routine_expiry.sql) adds a nullable end time. Existing schedules keep their switch, timing and history with no deadline.
 - [Migration 0040](../../../packages/relay-storage-drizzle/drizzle/0040_routine_delegation.sql) stores an optional integration ID and required capability, not the key secret. Existing routines remain human-authorized.
 - [Migration 0041](../../../packages/relay-storage-drizzle/drizzle/0041_background_routines.sql) keeps existing schedules in message mode and preserves past runs.
+- [Migration 0042](../../../packages/relay-storage-drizzle/drizzle/0042_routine_activity.sql) switches prompt routines to private checks and adds optional run details. Existing messages and run history stay in place.
 
 ## Focused verification
 

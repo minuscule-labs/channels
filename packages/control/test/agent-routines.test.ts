@@ -68,7 +68,7 @@ test("routine MCP and OpenAPI: full lifecycle through the real Agent API, revisi
   const { endsAtMs, ...edit } = definition;
   await change("edit", 3, { definition: { ...edit, name: "Updated" } });
   const [row] = routineResults.list.parse(await invoke("list", {})).routines;
-  assert.equal(row.mode, "message");
+  assert.equal(row.mode, "background");
   assert.equal(row.name, "Updated"); assert.equal(row.endsAtMs, endsAtMs); assert.equal(row.paused, true);
   const manual = { requestId: randomUUID() };
   assert.equal(routineResults.change.parse(await change("run_now", 4, manual)).outcome, "agent_unavailable");
@@ -137,7 +137,7 @@ test("routine API: exact owner and conversation, separate grants, no thread inhe
   assert.equal(new Set([...page.routines, ...last.routines].map(r => r.id)).size, 6);
 });
 
-test("delegated schedules retain attribution across scheduler restart and recheck revocation at message admission", async t => {
+test("delegated schedules report as the executing agent across scheduler restart and recheck revocation at message admission", async t => {
   const f = await setup(t);
   const { routineId } = routineResults.create.parse((await f.call("create", { ...f.create, paused: false })).value);
   let now = f.definition.firstDueAtMs;
@@ -145,6 +145,7 @@ test("delegated schedules retain attribution across scheduler restart and rechec
   const scheduler = new RoutineService({ client: f.client, store: f.store.routines, now: () => new Date(now),
     delegatedName: async row => delegatedRoutineName(row, await f.store.agentCredentials.get(row.delegation!.credentialId), now),
     agentStatus: async () => ({ state: "idle", wakePolicy: "mentions" }),
+    background: { check: async () => ({ kind: "report", summary: "Progress confirmed.", complete: false }) },
     createMessage: async (id, input, idempotencyKey, admit) => {
       if (revoke) await f.revoke();
       await admit!();
@@ -152,11 +153,14 @@ test("delegated schedules retain attribution across scheduler restart and rechec
     },
   });
   assert.equal(await scheduler.tick(), 0);
+  await scheduler.waitForBackground();
   const [message] = await f.client.listMessages(f.conversationId);
-  assert.equal(message.body, `Routine via ${f.issue.credential.externalAgent!.displayName} · Check\n\nCheck progress.`);
+  assert.equal(message.body, "Routine · Check\n\nProgress confirmed.");
+  assert.equal(message.participantId, f.create.agentIdentityId);
   revoke = true; now += 15 * 60_000;
   assert.equal(await scheduler.tick(), 0);
+  await scheduler.waitForBackground();
   assert.equal((await f.client.listMessages(f.conversationId)).length, 1);
   assert.equal((await scheduler.list(f.workspace.id, f.owner.id))[0].paused, true);
-  assert.deepEqual((await scheduler.history(f.workspace.id, f.owner.id, routineId)).map(r => r.outcome), ["access_revoked", "sent"]);
+  assert.deepEqual((await scheduler.history(f.workspace.id, f.owner.id, routineId)).map(r => r.outcome), ["access_revoked", "reported"]);
 });

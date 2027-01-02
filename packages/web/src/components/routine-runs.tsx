@@ -4,26 +4,26 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, CircleAlert, CircleCheck, CircleMinus, History } from "lucide-react";
 import { localControl } from "../lib/api";
 import { queryKeys } from "../lib/query-keys";
-import { routineTime } from "./routine-editor";
 
 export const routinesPath = "/app/workspaces/$workspaceId/settings/routines";
 
-export const outcomes: Record<RoutineRun["outcome"], { label: string; detail?: string }> = {
+export const outcomes: Record<RoutineRun["outcome"], { label: string; detail?: string; grouped?: string }> = {
   sent: { label: "Prompt sent" },
   running: { label: "Running" },
-  quiet: { label: "No update" },
+  quiet: { label: "No update", grouped: "checks · No updates" },
   reported: { label: "Update posted" },
   dry_run: { label: "Dry run recorded" },
   delivery_unknown: { label: "Delivery unconfirmed", detail: "Check the conversation before running again." },
   failed: { label: "Run failed" },
   canceled: { label: "Canceled before sending" },
-  agent_busy: { label: "Skipped", detail: "Agent busy" },
-  agent_unavailable: { label: "Skipped", detail: "Agent unavailable" },
-  agent_muted: { label: "Skipped", detail: "Agent muted" },
-  conversation_inactive: { label: "Skipped", detail: "Conversation snoozed or settled" },
+  agent_busy: { label: "Skipped", grouped: "checks skipped", detail: "Agent busy" },
+  agent_unavailable: { label: "Skipped", grouped: "checks skipped", detail: "Agent unavailable" },
+  agent_muted: { label: "Skipped", grouped: "checks skipped", detail: "Agent muted" },
+  conversation_inactive: { label: "Skipped", grouped: "checks skipped", detail: "Conversation snoozed or settled" },
   access_revoked: { label: "Turned off", detail: "Access changed" },
 };
 
+export const routineTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const runClock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 const runDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -39,6 +39,30 @@ function Outcome({ outcome }: Pick<RoutineRun, "outcome">) {
     </span>
     {detail && <p className="mt-0.5 text-xs text-[var(--muted)]">{detail}</p>}
   </div>;
+}
+
+export function RunDetails({ workspaceId, routine, run, inTable = false }: { workspaceId: string; routine: LocalRoutine; run: RoutineRun; inTable?: boolean }) {
+  const duration = run.durationMs == null ? "" : run.durationMs < 1000 ? "<1s" : `${Math.round(run.durationMs / 1000)}s`;
+  return <details className="text-xs leading-5 text-[var(--muted)]">
+    <summary className="cursor-pointer rounded hover:text-[var(--text)]">
+      <time dateTime={new Date(run.observedAtMs).toISOString()}>
+        {runClock.format(run.observedAtMs)}{duration && ` · ${duration}`}
+        <span className={inTable ? "block pl-3" : ""}>{!inTable && " · "}{runDate.format(run.observedAtMs)}</span>
+      </time>
+      {!inTable && (run.dueAtMs === null ? " · Manual" : " · Scheduled")}
+    </summary>
+    <div className="mt-1 space-y-1 pl-3">
+      {!inTable && <p>Revision {run.revision} · {outcomes[run.outcome].label}</p>}
+      {run.toolActivity && <p>Tool use observed</p>}
+      {!inTable && run.dueAtMs !== null && <p>Due {routineTime.format(run.dueAtMs)}{run.skippedCount > 0 && ` · ${run.skippedCount} earlier skipped`}</p>}
+      {routine.revision === run.revision
+        ? <p className="whitespace-pre-wrap [overflow-wrap:anywhere]"><strong>Instructions</strong>{"\n"}{routine.instructions}</p>
+        : <p>Instructions for this earlier revision weren’t saved.</p>}
+      {run.reportSequence != null && <Link to="/app/workspaces/$workspaceId/conversations/$conversationId"
+        params={{ workspaceId, conversationId: routine.conversationId }} hash={`message-${run.reportSequence}`}
+        className="text-[var(--accent)] hover:underline">Open report</Link>}
+    </div>
+  </details>;
 }
 
 export function RoutineRuns({ workspaceId, identityId, routines, routineId }: {
@@ -89,9 +113,7 @@ export function RoutineRuns({ workspaceId, identityId, routines, routineId }: {
                   <p className="mt-0.5 text-xs text-[var(--muted)]">Revision {run.revision}</p>
                 </td>
                 <td className="align-top tabular-nums">
-                  <time dateTime={new Date(run.observedAtMs).toISOString()}>{runClock.format(run.observedAtMs)}
-                    <span className="mt-0.5 block text-xs text-[var(--muted)]">{runDate.format(run.observedAtMs)}</span>
-                  </time>
+                  {routine ? <RunDetails workspaceId={workspaceId} routine={routine} run={run} inTable /> : routineTime.format(run.observedAtMs)}
                 </td>
                 <td className="align-top">
                   {run.dueAtMs === null ? "Manual" : <>Scheduled

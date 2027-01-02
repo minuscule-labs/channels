@@ -3,7 +3,7 @@ import type { RoutineRecord } from "@minu/channels-relay-storage-drizzle";
 
 export type BackgroundResult = { kind: "quiet" } | { kind: "report"; summary: string; complete: boolean };
 export interface RoutineBackground {
-  check(row: RoutineRecord, signal: AbortSignal, admit: (executing?: boolean) => Promise<void>, scheduled?: boolean): Promise<BackgroundResult>;
+  check(row: RoutineRecord, signal: AbortSignal, admit: (executing?: boolean) => Promise<void>, scheduled?: boolean, onToolActivity?: () => void): Promise<BackgroundResult>;
 }
 
 /** Private input to the participating agent's normal session; never a public message or cursor. */

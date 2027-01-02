@@ -207,6 +207,7 @@ const controlService = new LocalControlService({
   conversations: controlConversationDirectory,
   withConversationMessageAdmission: service.withConversationMessageAdmission.bind(service),
   bindings: fixtureBindings,
+  routineConversationIds: credentialStore.routines.conversationIds.bind(credentialStore.routines),
   runtimes: fixtureRuntimes,
   lifecycle: {
     available: true,
@@ -346,6 +347,7 @@ const localControl = await createLocalControlHttpServer({
     background: { async check() {
       return routineReport ? { kind: "report", summary: routineReport, complete: false } : { kind: "quiet" };
     } },
+    async startUnboundAgent(row) { await controlService.startConversationAgent(row.conversationId, row.agentIdentityId, row.ownerIdentityId); },
     agentStatus: controlService.routineAgentStatus.bind(controlService), createMessage: service.createMessage.bind(service) }),
   agentCredentials,
   agentThreads: new AgentThreadCreates({ credentials: agentCredentials, conversations: conversationClient,

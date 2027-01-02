@@ -74,10 +74,12 @@ test("two independent connections claim once, coalesce downtime and survive rest
   const { id } = await service.create(ws, owner, input);
   await assert.rejects(service.create(ws, owner, input), { status: 409 });
   await service.tick();
+  await service.waitForBackground();
   assert.deepEqual(await service.history(ws, owner, id), []);
   const second = await f.open();
   f.at(0);
   await Promise.all([service.tick(), second.service.tick()]);
+  await Promise.all([service.waitForBackground(), second.service.waitForBackground()]);
   assert.equal((await service.history(ws, owner, id)).length, 1);
   await f.close(f.db);
   await f.close(second.db);
@@ -87,14 +89,15 @@ test("two independent connections claim once, coalesce downtime and survive rest
   await restarted.service.tick();
   f.at(55);
   await restarted.service.tick();
+  await restarted.service.waitForBackground();
   const history = await restarted.service.history(ws, owner, id);
   assert.deepEqual(history.map(r => [r.dueAtMs, r.skippedCount, r.outcome]), [
-    [first + 60 * minute, 3, "sent"], [first, 0, "sent"],
+    [first + 60 * minute, 3, "quiet"], [first, 0, "quiet"],
   ]);
   const [saved] = await restarted.service.list(ws, owner);
   assert.equal(saved.nextDueAtMs, first + 75 * minute);
-  assert.deepEqual(saved.lastRun, { observedAtMs: first + 67 * minute, outcome: "sent" });
-  assert.equal((await f.client.listMessages(input.conversationId)).length, 2);
+  assert.deepEqual(saved.lastRun, { observedAtMs: first + 67 * minute, outcome: "quiet" });
+  assert.equal((await f.client.listMessages(input.conversationId)).length, 0);
 });
 
 test("claim failure rolls back its cursor, and a stale claim cannot survive pause, resume, edits or deletion", async t => {
@@ -108,6 +111,7 @@ test("claim failure rolls back its cursor, and a stale claim cannot survive paus
   assert.equal(await db.routines.record(row, claim), false);
   at(45);
   await service.tick();
+  await service.waitForBackground();
   assert.deepEqual(await service.history(ws, owner, id), []);
   await service.change(ws, owner, id, { action: "turn_on", expectedRevision: 2 });
   assert.equal((await service.list(ws, owner))[0].nextDueAtMs, first + 60 * minute);
@@ -118,6 +122,7 @@ test("claim failure rolls back its cursor, and a stale claim cannot survive paus
   assert.equal(await db.routines.record(resumed, claim), false);
   at(50);
   await service.tick();
+  await service.waitForBackground();
   const latest = await db.routines.get(ws, owner, id);
   assert.equal(latest.instructions, "New prompt");
   assert.equal((await service.history(ws, owner, id))[0].revision, 4);
@@ -159,6 +164,7 @@ test("expiry is exclusive, survives restart and blocks overdue, manual and resum
   const missed = await service.create(ws, owner, { ...input, requestId: randomUUID(), endsAtMs, firstDueAtMs: endsAtMs - 1 });
   at(30 - 2 / minute);
   await service.tick();
+  await service.waitForBackground();
   assert.equal((await service.history(ws, owner, id))[0].dueAtMs, first + 15 * minute);
   assert.equal((await service.list(ws, owner)).find(r => r.id === id)?.ended, false);
   await f.close(f.db);
@@ -166,16 +172,18 @@ test("expiry is exclusive, survives restart and blocks overdue, manual and resum
   const { service: restarted, db } = await f.open();
   for await (const row of db.routines.due(endsAtMs)) assert.fail(`expired routine ${row.id} was due`);
   await restarted.tick();
+  await restarted.waitForBackground();
   assert.ok((await restarted.list(ws, owner)).every(r => r.ended && r.endsAtMs === endsAtMs));
   await assert.rejects(restarted.change(ws, owner, id, { action: "run_now", requestId: randomUUID(), expectedRevision: 1 }), { status: 409 });
   await assert.rejects(restarted.change(ws, owner, paused.id, { action: "turn_on", expectedRevision: 1 }), { status: 409 });
   at(90);
   await restarted.tick();
+  await restarted.waitForBackground();
   assert.deepEqual(await restarted.history(ws, owner, missed.id), []);
   assert.equal((await restarted.history(ws, owner)).length, 1);
   await restarted.change(ws, owner, id, { action: "delete", expectedRevision: 1 });
   assert.deepEqual(await restarted.history(ws, owner), []);
-  assert.equal((await client.listMessages(input.conversationId)).length, 1);
+  assert.equal((await client.listMessages(input.conversationId)).length, 0);
 });
 
 test("omitting a deadline preserves it; explicitly reopening an ended routine leaves it off", async t => {
@@ -206,11 +214,14 @@ test("crossing the deadline in final message admission cancels both manual and s
   };
   at(0);
   await service.tick();
+  await service.waitForBackground();
   assert.equal((await service.history(ws, owner, id))[0].outcome, "canceled");
   const manual = await service.create(ws, owner, { ...input, requestId: randomUUID(), paused: true, endsAtMs: first + 2 * minute });
   delivery.agentStatus = async () => { at(2); return { state: "idle", wakePolicy: "mentions" }; };
   assert.deepEqual(await service.change(ws, owner, manual.id, { action: "run_now", requestId: randomUUID(), expectedRevision: 1 }),
-    { outcome: "canceled" });
+    { outcome: "running" });
+  await service.waitForBackground();
+  assert.equal((await service.history(ws, owner, manual.id))[0].outcome, "canceled");
   assert.deepEqual(await client.listMessages(input.conversationId), []);
 });
 
@@ -236,13 +247,16 @@ test("settled conversations skip, revoked participation pauses, conversation pur
   await client.updateConversationLifecycle(conversation.id, { state: "settled", actorIdentityId: owner });
   at(0);
   await service.tick();
+  await service.waitForBackground();
   await client.updateConversationLifecycle(conversation.id, { state: "active", actorIdentityId: owner });
   await client.updateConversationParticipants(conversation.id, { actorIdentityId: owner, participantIds: [owner, member],
     expectedRosterRevision: conversation.rosterRevision });
   at(15);
   await service.tick();
+  await service.waitForBackground();
   at(30);
   await service.tick();
+  await service.waitForBackground();
   assert.deepEqual((await service.history(ws, owner, id)).map(r => r.outcome), ["access_revoked", "conversation_inactive"]);
   const row = await db.routines.get(ws, owner, id);
   assert.equal(row.paused, true);
@@ -269,21 +283,27 @@ test("local browser routes require a session, reject bearer credentials and keep
   });
   const routine = await browser.createRoutine(ws, { ...input, paused: true });
   const manual = { action: "run_now" as const, requestId: randomUUID(), expectedRevision: 1 };
-  assert.deepEqual(await browser.changeRoutine(ws, routine.id, manual), { outcome: "sent" });
+  assert.deepEqual(await browser.changeRoutine(ws, routine.id, manual), { outcome: "running" });
+  await service.waitForBackground();
   await assert.rejects(browser.changeRoutine(ws, routine.id, manual), { status: 409 });
-  assert.deepEqual(await browser.listRoutines(ws), [{ ...routine, lastRun: { observedAtMs: first - minute, outcome: "sent" } }]);
+  assert.deepEqual(await browser.listRoutines(ws), [{ ...routine, lastRun: { observedAtMs: first - minute, outcome: "quiet" } }]);
+  assert.deepEqual(await browser.listRoutines(ws, input.conversationId), await browser.listRoutines(ws));
+  assert.deepEqual(await browser.listRoutines(ws, "another"), []);
+  await assert.rejects(browser.listRoutines(ws, ""), { status: 400 });
   const [run] = await browser.routineHistory(ws, routine.id);
   assert.equal(run.routineId, routine.id);
   assert.deepEqual(await browser.routineHistory(ws), [run]);
+  assert.deepEqual(await browser.routineHistory(ws, undefined, input.conversationId), [run]);
+  assert.deepEqual(await browser.routineHistory(ws, undefined, "another"), []);
   assert.deepEqual(await service.history(ws, admin), []);
   const other = await client.createWorkspace({ slug: "separate", name: "Separate" });
   await client.addWorkspaceMember(other.id, { identityId: owner, mentionHandle: "owner", accessRole: "owner" });
   assert.deepEqual(await browser.routineHistory(other.id), []);
   assert.equal(run.dueAtMs, null);
-  assert.equal(run.outcome, "sent");
+  assert.equal(run.outcome, "quiet");
   assert.equal("deliveryKey" in run, false);
   assert.equal((await fetch(url, { headers: { cookie } })).headers.get("cache-control"), "no-store");
-  assert.equal((await client.listMessages(input.conversationId)).length, 1);
+  assert.equal((await client.listMessages(input.conversationId)).length, 0);
 });
 
 test("local daemon checks overdue routines on startup without a browser or Runtime", async t => {
@@ -314,14 +334,14 @@ test("local daemon checks overdue routines on startup without a browser or Runti
   }
 });
 
-async function managedRoutine(t: test.TestContext, paused: boolean, mode: "message" | "background" = "message") {
+async function managedRoutine(t: test.TestContext, paused: boolean) {
   const f = await fixture(t);
   const { db, directory, ws, owner, agent, input, core, client } = f;
   const now = new Date().toISOString();
   await db.putWorkspaceConfig({ workspaceId: ws, rootUri: directory, createdAt: now, updatedAt: now });
   await db.putAgentConfig({ id: "test", workspaceId: ws, agentIdentityId: agent, runtimeAdapter: "fake",
     status: "active", createdAt: now, updatedAt: now });
-  const routine = await f.service.create(ws, owner, { ...input, name: "Health log", instructions: "Ask for a check-in.", paused, mode });
+  const routine = await f.service.create(ws, owner, { ...input, name: "Health log", instructions: "Ask for a check-in.", paused });
   if (paused) f.at(1); // Already due, but Off must prevent the startup poll from sending.
   await f.close(db);
   const prompts: string[] = [];
@@ -338,17 +358,15 @@ async function managedRoutine(t: test.TestContext, paused: boolean, mode: "messa
       replies.push({ role: "assistant", content: "Ready to check in?" });
     },
     async messages() { return [...replies]; },
-    ...(mode === "background" ? {
-      async startTurn(sessionId: string, turnId: string, input: string) {
-        assert.equal(sessionId, "fake-1");
-        prompts.push(input);
-        const turn = { id: turnId, input, status: "completed" as const, createdAt: "now", updatedAt: "now",
-          response: { role: "assistant" as const, content: input.includes("Private routine identity:") ? `${backgroundReply}\nEND ${turnId.split("routine-").at(-1)}` : "Normal chat reply." } };
-        turns.set(turnId, turn); return turn;
-      },
-      async turn(_sessionId: string, id: string) { return turns.get(id); },
-      async interrupt() {},
-    } : {}),
+    async startTurn(sessionId: string, turnId: string, input: string) {
+      assert.equal(sessionId, "fake-1");
+      prompts.push(input);
+      const turn = { id: turnId, input, status: "completed" as const, createdAt: "now", updatedAt: "now",
+        response: { role: "assistant" as const, content: input.includes("Private routine identity:") ? `${backgroundReply}\nEND ${turnId.split("routine-").at(-1)}` : "Normal chat reply." } };
+      turns.set(turnId, turn); return turn;
+    },
+    async turn(_sessionId: string, id: string) { return turns.get(id); },
+    async interrupt() {},
   };
   const start = () => createLocalControlDaemon({
     currentHumanIdentityId: owner, conversationsEndpoint: core.endpoint, conversationsServiceToken: core.serviceToken,
@@ -362,33 +380,21 @@ async function managedRoutine(t: test.TestContext, paused: boolean, mode: "messa
     const browser = new LocalControlClient(daemon.endpoint, {
       transport: (path, init) => fetch(daemon.endpoint + path, { ...init, headers: { ...init.headers, cookie } }),
     });
-    await browser.startConversationAgent(input.conversationId, agent);
+    assert.equal(starts, 0, "saving a routine does not start a session");
     assert.deepEqual(await browser.routineHistory(ws, routine.id), []);
     const checkDelivery = async () => {
       const deadline = Date.now() + 5_000;
-      while ((await client.listMessages(input.conversationId)).length < 2 && Date.now() < deadline) {
+      while ((await browser.routineHistory(ws, routine.id))[0]?.outcome !== "quiet" && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 20));
       }
       assert.equal(prompts.length, 1);
       assert.match(prompts[0], /Ask for a check-in/);
-      const messages = await client.listMessages(input.conversationId);
-      assert.deepEqual(messages.map(m => m.participantId), [owner, agent]);
-      assert.deepEqual(messages[0].to, [agent]);
+      assert.deepEqual(await client.listMessages(input.conversationId), []);
     };
     return { ...f, routine, daemon, start, browser, checkDelivery, prompts, starts: () => starts,
       backgroundReply: (value: string) => { backgroundReply = value; } };
   } catch (error) { await daemon.close(); throw error; }
 }
-
-test("Off stops the schedule and Run now delivers once through the daemon to a fake managed agent", async t => {
-  const { ws, routine, daemon, browser, checkDelivery } = await managedRoutine(t, true);
-  try {
-    await browser.changeRoutine(ws, routine.id, { action: "run_now", requestId: randomUUID(), expectedRevision: 1 });
-    assert.equal((await browser.routineHistory(ws, routine.id))[0].outcome, "sent");
-    await checkDelivery();
-    assert.deepEqual(await browser.listRoutines(ws), [{ ...routine, lastRun: { observedAtMs: first + minute, outcome: "sent" } }]);
-  } finally { await daemon.close(); }
-});
 
 test("Off while delegated Run now is rechecking admission cancels the pending message", async t => {
   const { service, input, ws, owner, client } = await fixture(t);
@@ -400,11 +406,13 @@ test("Off while delegated Run now is rechecking admission cancels the pending me
         if (++checks === 2) await service.change(ws, owner, row.id, { action: "turn_off", expectedRevision: 1 });
       },
     });
-  assert.deepEqual(outcome, { outcome: "canceled" });
+  assert.deepEqual(outcome, { outcome: "running" });
+  await service.waitForBackground();
+  assert.equal((await service.history(ws, owner, row.id))[0].outcome, "canceled");
   assert.deepEqual(await client.listMessages(input.conversationId), []);
 });
 
-test("delegated Run now sends once via the named integration without adopting the owner's schedule", async t => {
+test("delegated Run now privately checks once without adopting the owner's schedule", async t => {
   const { ws, routine, daemon, browser, checkDelivery, client } = await managedRoutine(t, true);
   try {
     const { conversationId } = routine;
@@ -416,27 +424,12 @@ test("delegated Run now sends once via the named integration without adopting th
       body: JSON.stringify({ conversationId, routineId: routine.id, change: { action: "run_now", requestId, expectedRevision: 1 } }) });
     const result = await send();
     assert.equal(result.status, 200);
-    assert.equal((await result.json()).outcome, "sent");
+    assert.equal((await result.json()).outcome, "running");
     assert.equal((await send()).status, 409);
     await checkDelivery();
-    assert.equal((await client.listMessages(conversationId))[0].body, "Routine via Monitor · Health log\n\nAsk for a check-in.");
-    assert.deepEqual(await browser.listRoutines(ws), [{ ...routine, lastRun: { observedAtMs: first + minute, outcome: "sent" } }]);
+    assert.deepEqual(await client.listMessages(conversationId), []);
+    assert.deepEqual(await browser.listRoutines(ws), [{ ...routine, lastRun: { observedAtMs: first + minute, outcome: "quiet" } }]);
   } finally { await daemon.close(); }
-});
-
-test("startup delivers only the latest missed prompt to a restored fake agent without a browser", async t => {
-  const f = await managedRoutine(t, false);
-  await f.daemon.close();
-  f.at(31);
-  const restarted = await f.start();
-  try {
-    await f.checkDelivery();
-    await restarted.waitForQuiesced();
-    const { service } = await f.open();
-    const runs = await service.history(f.ws, f.owner, f.routine.id);
-    assert.deepEqual(runs.map(r => [r.dueAtMs, r.skippedCount, r.outcome]), [[first + 30 * minute, 2, "sent"]]);
-    assert.equal((await service.list(f.ws, f.owner))[0].nextDueAtMs, first + 45 * minute);
-  } finally { await restarted.close(); }
 });
 
 test("temporary metadata failure leaves a retryable occurrence and cleanup invalidates a concurrent create", async t => {
@@ -467,10 +460,11 @@ test("busy, stopped and muted agents skip delivery, sleeping agents can receive 
     delivery.agentStatus = async () => ({ state, wakePolicy: state === "idle" ? "muted" : "mentions" });
     at(index * 15);
     assert.equal(await service.tick(), 0);
+    await service.waitForBackground();
   }
   assert.deepEqual((await service.history(ws, owner, id)).map(r => r.outcome),
-    ["sent", "agent_muted", "agent_unavailable", "agent_busy"]);
-  assert.equal((await client.listMessages(input.conversationId)).length, 1);
+    ["quiet", "agent_muted", "agent_unavailable", "agent_busy"]);
+  assert.equal((await client.listMessages(input.conversationId)).length, 0);
 });
 
 test("a stop before commit blocks the prompt and an Off request wins even after the cursor advances", async t => {
@@ -481,6 +475,7 @@ test("a stop before commit blocks the prompt and an Off request wins even after 
   delivery.agentStatus = async () => ({ state: ++reads === 1 ? "idle" : "stopped", wakePolicy: "mentions" });
   at(0);
   await service.tick();
+  await service.waitForBackground();
   assert.equal((await service.history(ws, owner, id))[0].outcome, "agent_unavailable");
   assert.deepEqual(await client.listMessages(input.conversationId), []);
   const off = await db.routines.update(before, { paused: true });
@@ -492,13 +487,16 @@ test("a lost send receipt stays uncertain across restart, and turning off during
   const f = await fixture(t);
   const { ws, owner, service, input, at, delivery, client } = f;
   const { id } = await service.create(ws, owner, input);
+  delivery.background!.check = async () => ({ kind: "report", summary: "Update", complete: false });
   const post = delivery.createMessage;
   delivery.createMessage = async (...args) => { await post(...args); throw new Error("receipt lost"); };
   at(0);
   await service.tick();
+  await service.waitForBackground();
   await f.close(f.db);
   const restarted = (await f.open()).service;
   await restarted.tick();
+  await restarted.waitForBackground();
   delivery.createMessage = post;
   let reads = 0;
   delivery.agentStatus = async () => {
@@ -507,44 +505,9 @@ test("a lost send receipt stays uncertain across restart, and turning off during
   };
   at(15);
   await restarted.tick();
+  await restarted.waitForBackground();
   assert.deepEqual((await restarted.history(ws, owner, id)).map(r => r.outcome), ["canceled", "delivery_unknown"]);
   assert.equal((await client.listMessages(input.conversationId)).length, 1);
-});
-
-test("daily health log and twice-weekly workouts keep separate histories when due together for one agent", async t => {
-  const { ws, owner, agent, client, service, input, at } = await fixture(t);
-  const workouts = await client.createConversation({ workspaceId: ws, name: "Workouts", actorIdentityId: owner,
-    participantIds: [owner, agent] });
-  const health = await service.create(ws, owner, { ...input, name: "Health log", rrule: "FREQ=DAILY",
-    instructions: "Ask for today's check-in if it is missing." });
-  const workout = await service.create(ws, owner, { ...input, requestId: randomUUID(), conversationId: workouts.id,
-    name: "Workouts", rrule: "FREQ=WEEKLY;BYDAY=TU,TH", instructions: "Show today's planned workout." });
-
-  // Both start on Tuesday. Repeat each tick to exercise duplicate suppression per routine.
-  const day = 24 * 60;
-  for (const minutes of [0, day, 2 * day]) {
-    at(minutes);
-    assert.equal(await service.tick(), 0);
-    assert.equal(await service.tick(), 0);
-  }
-  const history = async (id: string) => (await service.history(ws, owner, id)).map(run => [run.dueAtMs, run.outcome]);
-  const tuesday = [first, "sent"];
-  const wednesday = [first + day * minute, "sent"];
-  const thursday = [first + 2 * day * minute, "sent"];
-  assert.deepEqual(await history(health.id), [thursday, wednesday, tuesday]);
-  assert.deepEqual(await history(workout.id), [thursday, tuesday]);
-  const all = await service.history(ws, owner);
-  assert.deepEqual(all.map(r => r.dueAtMs), [thursday[0], thursday[0], wednesday[0], tuesday[0], tuesday[0]]);
-  assert.deepEqual(all.filter(r => r.routineId === workout.id), await service.history(ws, owner, workout.id));
-  for (const [routine, count] of [[health, 3], [workout, 2]] as const) {
-    const messages = await client.listMessages(routine.conversationId);
-    assert.equal(messages.length, count);
-    for (const message of messages) {
-      assert.equal(message.participantId, owner);
-      assert.deepEqual(message.to, [agent]);
-      assert.equal(message.body, `Routine · ${routine.name}\n\n${routine.instructions}`);
-    }
-  }
 });
 
 test("calendar runs keep local time, coalesce missed weekdays and persist the cursor across restart", async t => {
@@ -558,11 +521,13 @@ test("calendar runs keep local time, coalesce missed weekdays and persist the cu
   at("2026-03-10T13:01Z");
   const second = await f.open();
   await Promise.all([service.tick(), second.service.tick()]);
+  await Promise.all([service.waitForBackground(), second.service.waitForBackground()]);
   await f.close(f.db);
   await f.close(second.db);
   const { service: restarted } = await f.open();
   at("2026-03-09T13:01Z");
   await restarted.tick();
+  await restarted.waitForBackground();
   const [saved] = await restarted.list(ws, owner);
   assert.equal(saved.nextDueAtMs, Date.parse("2026-03-11T13:00Z"));
   assert.equal(saved.tzid, "America/New_York");
@@ -572,7 +537,7 @@ test("calendar runs keep local time, coalesce missed weekdays and persist the cu
   at("2026-03-13T14:00Z");
   await restarted.change(ws, owner, id, { action: "turn_on", expectedRevision: 2 });
   assert.equal((await restarted.list(ws, owner))[0].nextDueAtMs, Date.parse("2026-03-16T13:00Z"));
-  assert.equal((await f.client.listMessages(input.conversationId)).length, 1);
+  assert.equal((await f.client.listMessages(input.conversationId)).length, 0);
 });
 
 async function upgradeFrom(t: test.TestContext, version: 35 | 36 | 37 | 38 | 40, seed?: (legacy: DatabaseSync) => void) {
@@ -659,11 +624,11 @@ function gate<T>() {
   return { promise, resolve };
 }
 
-test("message remains the default, omitted edits preserve background mode and stopping needs no extra opt-in", async t => {
+test("default and legacy message requests run privately and stopping needs no extra opt-in", async t => {
   const f = await fixture(t);
   const original = await f.service.create(f.ws, f.owner, f.input);
-  assert.equal(original.mode, "message");
-  const background = await f.service.create(f.ws, f.owner, { ...f.input, requestId: randomUUID(), mode: "background" });
+  assert.equal(original.mode, "background");
+  const background = await f.service.create(f.ws, f.owner, { ...f.input, requestId: randomUUID(), mode: "message" });
   await f.service.change(f.ws, f.owner, background.id, { action: "edit", expectedRevision: 1, definition: f.definition });
   const updated = (await f.service.list(f.ws, f.owner)).find(r => r.id === background.id)!;
   assert.equal(updated.mode, "background");
@@ -679,7 +644,10 @@ test("background quiet is silent and reports publish once as agent without wakin
   await f.service.waitForBackground();
   assert.deepEqual(await f.client.listMessages(f.conversation.id), []);
   assert.equal((await f.service.history(f.ws, f.owner))[0].outcome, "quiet");
-  f.delivery.background!.check = async () => ({ kind: "report", summary: "@owner deployment requires attention.", complete: false });
+  f.delivery.background!.check = async (_row, _signal, _admit, _scheduled, tools) => {
+    tools?.();
+    return { kind: "report", summary: "@owner deployment requires attention.", complete: false };
+  };
   const requestId = randomUUID();
   const change = { action: "run_now", requestId, expectedRevision: 1 };
   assert.deepEqual(await f.service.change(f.ws, f.owner, routine.id, change), { outcome: "running" });
@@ -690,11 +658,32 @@ test("background quiet is silent and reports publish once as agent without wakin
   assert.equal(messages[0].participantId, f.agent);
   assert.deepEqual(messages[0].to, []);
   assert.equal(messages[0].body, "Routine · Stalled work\n\n@owner deployment requires attention.");
-  assert.equal((await f.service.history(f.ws, f.owner))[0].outcome, "reported");
+  const [reportRun] = await f.service.history(f.ws, f.owner);
+  assert.equal(reportRun.outcome, "reported");
+  assert.equal(reportRun.reportSequence, messages[0].sequence);
+  assert.equal(reportRun.toolActivity, true);
+  assert.ok(reportRun.durationMs! >= 0);
+});
+
+test("a scheduled background check starts an unbound agent without a browser or a chat prompt", async t => {
+  const f = await managedRoutine(t, false);
+  await f.daemon.close();
+  f.at(0);
+  const daemon = await f.start();
+  try {
+    const deadline = Date.now() + 5_000;
+    const { service } = await f.open();
+    const latest = async () => (await service.history(f.ws, f.owner, f.routine.id))[0]?.outcome;
+    while (await latest() !== "quiet" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(await latest(), "quiet");
+    assert.equal(f.starts(), 1);
+    assert.equal(f.prompts.length, 1);
+    assert.deepEqual(await f.client.listMessages(f.conversation.id), []);
+  } finally { await daemon.close(); }
 });
 
 test("daemon background delivery reuses the participating normal session, hides its prompt/cursor and excludes thread bodies", async t => {
-  const f = await managedRoutine(t, true, "background");
+  const f = await managedRoutine(t, true);
   const wait = async (check: () => Promise<boolean>) => {
     const deadline = Date.now() + 3_000;
     while (!await check()) {
@@ -703,6 +692,7 @@ test("daemon background delivery reuses the participating normal session, hides 
     }
   };
   try {
+    await f.browser.startConversationAgent(f.conversation.id, f.agent);
     const root = await f.client.postMessage(f.conversation.id, { participantId: f.owner, to: [], body: "Release public status." });
     const thread = await f.client.createThread(f.conversation.id, { actorIdentityId: f.owner, rootMessageId: root.id });
     await f.client.postMessage(thread.id, { participantId: f.owner, to: [], body: "PRIVATE_THREAD_BODY_MUST_NOT_BE_READ" });
@@ -732,22 +722,18 @@ test("daemon background delivery reuses the participating normal session, hides 
   } finally { await f.daemon.close(); }
 });
 
-test("private checks do not stall the poller, overlap skips and ordinary messages still deliver", async t => {
+test("a pending check does not stall the poller and overlapping checks skip", async t => {
   const f = await fixture(t);
   const pending = gate<BackgroundResult>();
   f.delivery.background!.check = () => pending.promise;
-  const background = await f.service.create(f.ws, f.owner, { ...f.input, name: "A background", mode: "background" });
-  await f.service.create(f.ws, f.owner, { ...f.input, requestId: randomUUID(), name: "B message" });
+  const routine = await f.service.create(f.ws, f.owner, f.input);
   f.at(0);
-  assert.equal(await f.service.tick(), 0);
-  assert.equal((await f.client.listMessages(f.conversation.id)).length, 1);
-  assert.equal((await f.service.history(f.ws, f.owner, background.id))[0].outcome, "running");
+  await f.service.tick();
   f.at(15);
-  assert.equal(await f.service.tick(), 0);
-  assert.equal((await f.service.history(f.ws, f.owner, background.id))[0].outcome, "agent_busy");
+  await f.service.tick();
   pending.resolve({ kind: "quiet" });
   await f.service.waitForBackground();
-  assert.equal((await f.service.history(f.ws, f.owner, background.id))[1].outcome, "quiet");
+  assert.deepEqual((await f.service.history(f.ws, f.owner, routine.id)).map(r => r.outcome), ["agent_busy", "quiet"]);
 });
 
 test("Off, lifecycle changes and expiry during private execution suppress publication", async t => {
@@ -836,7 +822,7 @@ test("an uncertain existing-session turn pauses only its scheduled revision and 
   assert.deepEqual(await f.client.listMessages(f.conversation.id), []);
 });
 
-test("0041 preserves active message schedules and legacy delivery history while defaulting mode", async t => {
+test("existing active schedules become private and retain historical messages", async t => {
   const db = await upgradeFrom(t, 40, legacy => {
     legacy.prepare(`INSERT INTO routines (id,workspace_id,owner_identity_id,request_id,conversation_id,agent_identity_id,
       name,kind,instructions,first_due_at_ms,revision,paused,next_due_at_ms,rrule,tzid)
@@ -844,7 +830,7 @@ test("0041 preserves active message schedules and legacy delivery history while 
     legacy.prepare(`INSERT INTO routine_runs VALUES (1,'r',6,?,?,0,'delivery-key','sent')`).run(first, first + 20);
   });
   const [row] = await db.routines.list("existing", "owner");
-  assert.equal(row.mode, "message");
+  assert.equal(row.mode, "background");
   assert.equal(row.paused, false);
   assert.equal(row.revision, 7);
   assert.equal(row.nextDueAtMs, first + minute);

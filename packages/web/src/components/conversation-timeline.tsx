@@ -1,3 +1,4 @@
+import { RoutineActivityRow, type RoutineGroup } from "./routine-activity";
 import { SessionMarkerRow } from "./session-marker";
 import { groupSessionMarkers, type SessionMarkerGroup } from "../lib/session-markers";
 import type { SessionMarker, LocalTurnFailureNotice } from "@minu/channels-control/contracts";
@@ -328,6 +329,7 @@ export function ConversationTimeline({
   attributionParticipants = participants,
   turnFailureNotices = [],
   sessionMarkers = [],
+  routineGroups = [],
   conversationId = messages[0]?.conversationId ?? "",
   canOpenIssueDetails = false,
   onViewIssueDetails,
@@ -354,6 +356,7 @@ export function ConversationTimeline({
   attributionParticipants?: Participant[];
   turnFailureNotices?: LocalTurnFailureNotice[];
   sessionMarkers?: readonly SessionMarker[];
+  routineGroups?: readonly RoutineGroup[];
   conversationId?: string;
   canOpenIssueDetails?: boolean;
   onViewIssueDetails?(identityId: string, trigger: HTMLButtonElement, notice: LocalTurnFailureNotice): void;
@@ -383,14 +386,19 @@ export function ConversationTimeline({
     const items: Array<
       | { kind: "row"; row: TimelineRow }
       | { kind: "session"; group: SessionMarkerGroup }
+      | { kind: "routine"; group: RoutineGroup }
       | { kind: "issue"; notice: LocalTurnFailureNotice }
       | { kind: "issue-group"; messageId: string; notices: LocalTurnFailureNotice[] }
     > = [];
-    for (const group of sessionGroups) if (group.afterSequence === 0) items.push({ kind: "session", group });
+    function addActivity(sequence: number) {
+      for (const group of sessionGroups) if (group.afterSequence === sequence) items.push({ kind: "session", group });
+      for (const group of routineGroups) if (group.afterSequence === sequence) items.push({ kind: "routine", group });
+    }
+    addActivity(0);
     for (const row of rows) {
       items.push({ kind: "row", row });
       if (row.kind !== "message") continue;
-      for (const group of sessionGroups) if (group.afterSequence === row.message.sequence) items.push({ kind: "session", group });
+      addActivity(row.message.sequence);
       const group = noticesByTrigger.get(row.message.sequence);
       if (!group?.length) continue;
       items.push(group.length === 1
@@ -398,9 +406,9 @@ export function ConversationTimeline({
         : { kind: "issue-group", messageId: row.message.id, notices: group });
     }
     return items;
-  }, [noticesByTrigger, rows, sessionGroups]);
+  }, [noticesByTrigger, rows, sessionGroups, routineGroups]);
 
-  const hasNotices = noticesByTrigger.size > 0 || sessionGroups.length > 0;
+  const hasNotices = noticesByTrigger.size > 0 || sessionGroups.length > 0 || routineGroups.length > 0;
   if (hideEmptyState && !rows.length && !hasNotices) return null;
   if (!rows.length && !hasNotices) {
     return (
@@ -421,6 +429,7 @@ export function ConversationTimeline({
           threads={item.row.kind === "message" ? threadsByRoot.get(item.row.message.id) : undefined}
           threadUnread={threadUnread}
           onOpenThread={onOpenThread} onCopy={onCopy} onStartFocusedTask={onStartFocusedTask} threadCreation={threadCreation} renderMessageDelivery={renderMessageDelivery} />
+        : item.kind === "routine" ? <RoutineActivityRow key={`routine:${item.group.runs[0].id}`} group={item.group} participants={attributionParticipants} />
         : item.kind === "session" ? <SessionMarkerRow key={`session:${item.group.id}`} group={item.group} participants={attributionParticipants} />
         : item.kind === "issue" ? <TurnFailureNoticeRow
           key={`${item.notice.participant.identityId}:${item.notice.triggerSequence}:${item.notice.failedAt}`}
@@ -435,7 +444,7 @@ export function ConversationTimeline({
           canOpenDetails={canOpenIssueDetails}
           onViewDetails={onViewIssueDetails}
         />)}
-      {!rows.length ? <div className="grid min-h-48 place-items-center p-6">
+      {!rows.length && !routineGroups.length ? <div className="grid min-h-48 place-items-center p-6">
         <div className="empty-state max-w-md text-center">
           <Menu className="mx-auto h-5 w-5" />
           <h2 className="font-semibold">No messages yet</h2>

@@ -408,6 +408,7 @@ interface BindingState {
   wakeRetryAttempt: number;
   wakeUnavailable: boolean;
   privateTurnController?: AbortController;
+  privateToolActivity?: (observedAt: string) => void;
   activeTrigger?: ConversationMessage;
   activeBatch?: PendingMessageBatch;
   startedAt?: string;
@@ -897,7 +898,7 @@ export class ConversationRuntimeRelay {
    * but never creates a public trigger, response notice, delivery record or cursor. */
   runPrivateTurn(participantId: string, options: {
     id: string; actorIdentityId: string; signal: AbortSignal;
-    input(): Promise<string>; admit(executing?: boolean): Promise<void>;
+    input(): Promise<string>; admit(executing?: boolean): Promise<void>; onToolActivity?(): void;
   }): Promise<RuntimePortTurn> {
     const state = this.states.find(candidate => candidate.binding.participantId === participantId);
     if (!state || !this.task || !this.controller || this.controller.signal.aborted || this.quiescing
@@ -947,6 +948,11 @@ export class ConversationRuntimeRelay {
         await privateTurnWait(verify(), signal);
         if (state.stopRequested || this.quiescing) throw new RelayPrivateTurnError("canceled");
         dispatched = true;
+        if (options.onToolActivity) {
+          const started = Date.now();
+          const observed = options.onToolActivity;
+          state.privateToolActivity = at => { if (Date.parse(at) >= started) observed(); };
+        }
         let turn = await privateTurnWait(binding.runtime.startTurn!(binding.sessionId, turnId, input), signal);
         while (turn.id === turnId && turn.status === "running") {
           await privateTurnWait(delay(this.options.turnPollIntervalMs ?? 250, signal), signal);
@@ -964,6 +970,7 @@ export class ConversationRuntimeRelay {
         await privateTurnWait(verify(), signal);
         return turn;
       } finally {
+        state.privateToolActivity = undefined;
         binding.clearNativeTurn?.();
         if (preparingTools && signal.aborted) {
           // A late native-tools handshake could overwrite the next turn's callbacks.
@@ -1379,6 +1386,7 @@ export class ConversationRuntimeRelay {
             if (controller.signal.aborted || !this.states.includes(state)) break;
             if (!isRuntimeActivityEvent(candidate)) continue;
             failures = 0;
+            if (candidate.phase === "using_tools") state.privateToolActivity?.(candidate.observedAt);
             if (!state.activeTrigger || state.phase === "retrying" || state.phase === "canceling") continue;
             switch (candidate.phase) {
               case "working":

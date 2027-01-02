@@ -445,6 +445,9 @@ export const routineRuns = sqliteTable("routine_runs", {
   observedAtMs: integer("observed_at_ms").notNull(),
   skippedCount: integer("skipped_count").notNull(),
   deliveryKey: text("delivery_key"),
+  durationMs: integer("duration_ms"),
+  toolActivity: integer("tool_activity", { mode: "boolean" }),
+  reportSequence: integer("report_sequence"),
   outcome: text("outcome", { enum: ["dry_run", "access_revoked", "conversation_inactive", "sent",
     "delivery_unknown", "agent_busy", "agent_unavailable", "agent_muted", "canceled", "failed", "running", "quiet", "reported"] }).notNull(),
 }, table => [

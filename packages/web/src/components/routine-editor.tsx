@@ -7,16 +7,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, X } from "lucide-react";
 import { useState } from "react";
 import { agentProfileLabel } from "../lib/agent-profile";
-import { localControl } from "../lib/api";
+import { conversations, localControl } from "../lib/api";
 import { cacheConversationMetadata } from "../lib/conversation-folders";
 import { queryKeys } from "../lib/query-keys";
 import { isRoutineTarget } from "../lib/routine-targets";
 import { RoutineConversationPicker, RoutinePicker } from "./routine-conversation-picker";
+import { routineTime } from "./routine-runs";
 import { ErrorNotice } from "./ui/error-notice";
 import { useWorkspaceParticipants, type WorkspaceParticipant } from "./workspace-participants";
 
-export const routineLabels = { prompt: "Prompt", playbook: "Playbook instructions", workflow: "Workflow reference" };
-export const routineTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+export const routineLabels = { prompt: "Instructions", playbook: "Playbook instructions", workflow: "Workflow reference" };
 
 export function ScheduleSwitch({ on, disabled, toggle }: { on: boolean; disabled?: boolean; toggle(): void }) {
   return <button type="button" role="switch" aria-label="Schedule" aria-checked={on} disabled={disabled} onClick={toggle}
@@ -94,10 +94,12 @@ export function ConversationRoutineEditor({ workspaceId, identityId, conversatio
     onSaved={() => client.invalidateQueries({ queryKey: queryKeys.routines(workspaceId, identityId) })} />;
 }
 
-function RoutineAgentPicker({ workspaceId, identityId, conversationId, agents, value, onChange, disabled }: {
-  workspaceId: string; identityId: string; conversationId: string; agents: Participant[];
+function RoutineAgentPicker({ workspaceId, identityId, target, agents, value, onChange, disabled }: {
+  workspaceId: string; identityId: string; target?: ConversationMetadata; agents: Participant[];
   value: string; onChange(id: string): void; disabled: boolean;
 }) {
+  const conversationId = target?.id ?? "";
+  const participating = new Set(target?.participants.map(p => p.id));
   const profiles = useQuery({
     queryKey: queryKeys.localConversationAgentProfiles(conversationId, identityId),
     queryFn: ({ signal }) => localControl.conversationAgentProfiles(conversationId, signal),
@@ -106,12 +108,12 @@ function RoutineAgentPicker({ workspaceId, identityId, conversationId, agents, v
   const workspace = useQuery({
     queryKey: queryKeys.workspaceConfiguration(workspaceId),
     queryFn: () => localControl.getWorkspaceConfiguration(workspaceId),
-    enabled: !conversationId, retry: false,
+    enabled: agents.some(agent => !participating.has(agent.id)), retry: false,
   });
-  const query = conversationId ? profiles : workspace;
   const options = agents.map(({ id, displayName, handle }) => {
     const config = workspace.data?.agents.find(agent => agent.identityId === id);
-    const profile = conversationId ? profiles.data?.agents.find(agent => agent.identityId === id)
+    const query = participating.has(id) ? profiles : workspace;
+    const profile = participating.has(id) ? profiles.data?.agents.find(agent => agent.identityId === id)
       : config?.configured ? { saved: config } : undefined;
     return { id, label: displayName ?? handle ?? id,
       detail: query.isPending ? "Loading model and effort…" : agentProfileLabel(query.isError ? undefined : profile) };
@@ -131,7 +133,6 @@ export function RoutineEditor({ workspaceId, identityId, targets, workspaceAgent
   const [paused, setPaused] = useState(!!(routine?.paused || routine?.ended));
   // Preserve the type of drafts saved before the editor was simplified.
   const kind = routine?.kind ?? "prompt";
-  const [mode, setMode] = useState<"message" | "background">(routine?.mode ?? "message");
   const [instructions, setInstructions] = useState(routine?.instructions ?? "");
   const [conversationId, setConversationId] = useState(routine?.conversationId ?? initialConversationId ?? "");
   const destinationFixed = !!routine || conversationId === draftId;
@@ -140,8 +141,14 @@ export function RoutineEditor({ workspaceId, identityId, targets, workspaceAgent
     const target = targets.find(c => c.id === id);
     return workspaceAgents.filter(agent => target?.participants.some(p => p.id === agent.id && p.status === "active"));
   }
-  const agents = agentsFor(conversationId);
-  const [agentIdentityId, setAgent] = useState(routine?.agentIdentityId ?? (agents.length === 1 ? agents[0].id : ""));
+  const target = targets.find(c => c.id === conversationId);
+  const participants = agentsFor(conversationId);
+  // The roster API replaces the whole list. Never reactivate or drop disabled participants here.
+  const agents = destinationFixed || !target || target.participants.some(p => p.status !== "active")
+    ? participants : workspaceAgents;
+  const [agentIdentityId, setAgent] = useState(routine?.agentIdentityId ?? (participants.length === 1 ? participants[0].id : ""));
+  const addedAgent = target && !participants.some(p => p.id === agentIdentityId)
+    ? agents.find(a => a.id === agentIdentityId) : undefined;
   const pattern = routine && repeatPattern(routine.rrule);
   const calendar = routine && pattern?.kind !== "interval" ? routine : undefined;
   const [start, setStart] = useState(() => calendar ? wallTime(calendar.firstDueAtMs, calendar.tzid)
@@ -163,7 +170,7 @@ export function RoutineEditor({ workspaceId, identityId, targets, workspaceAgent
         return localControl.changeRoutine(workspaceId, routine.id, { action: "delete", expectedRevision: routine.revision });
       }
       if (!times) throw new Error("Invalid schedule");
-      const definition = { name, kind, mode, instructions, ...times.schedule };
+      const definition = { name, kind, instructions, ...times.schedule };
       if (routine) {
         await localControl.changeRoutine(workspaceId, routine.id, { action: "edit", expectedRevision: routine.revision, definition });
       } else {
@@ -177,18 +184,37 @@ export function RoutineEditor({ workspaceId, identityId, targets, workspaceAgent
           cacheConversationMetadata(client, created);
           setConversationId(created.id);
           void client.invalidateQueries({ queryKey: queryKeys.workspaceConversations(workspaceId), exact: true });
+        } else if (target && addedAgent) {
+          const updated = await conversations.updateConversationParticipants(target.id, {
+            actorIdentityId: identityId, expectedRosterRevision: target.rosterRevision,
+            participantIds: [...target.participants.map(p => p.id), addedAgent.id],
+          });
+          cacheConversationMetadata(client, updated);
+          void client.invalidateQueries({ queryKey: queryKeys.localConversationAgents(target.id) });
+          void client.invalidateQueries({ queryKey: queryKeys.localConversationAgentProfiles(target.id, identityId) });
         }
-        await localControl.createRoutine(workspaceId, { ...definition, requestId, conversationId: targetId, agentIdentityId, paused });
+        try {
+          await localControl.createRoutine(workspaceId, { ...definition, requestId, conversationId: targetId, agentIdentityId, paused });
+        } catch (error) {
+          if (addedAgent) throw new Error("The agent joined the conversation, but Crew couldn’t confirm the routine was saved. Check your routines before retrying.");
+          throw error;
+        }
       }
     },
-    onSuccess: async () => { await onSaved(); close(); },
+    onSuccess: async () => {
+      void client.invalidateQueries({ queryKey: queryKeys.workspaceActivity(workspaceId, identityId) });
+      await onSaved();
+      close();
+    },
     onError: () => { void onSaved(); },
   });
   const title = deleting ? "Delete routine" : routine ? "Edit routine" : "Create routine";
+  const description = deleting ? `Delete “${routine?.name}” and its run history? Messages stay in the conversation.`
+    : kind !== "prompt" ? "This saved draft cannot run yet." : undefined;
   return <Dialog.Root open onOpenChange={open => { if (!open && !save.isPending) close(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[70] bg-black/55" />
-      <Dialog.Content onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => {
+      <Dialog.Content {...(!description ? { "aria-describedby": undefined } : {})} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => {
         // Radix handles Escape during capture, before the open combobox can dismiss its list.
         if (event.target instanceof Element && event.target.matches('[role="combobox"][aria-expanded="true"]')) event.preventDefault();
       }} className="minu-scroll fixed left-1/2 top-1/2 z-[71] max-h-[calc(100dvh-2rem)] w-[min(37rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 text-sm shadow-2xl">
@@ -196,18 +222,10 @@ export function RoutineEditor({ workspaceId, identityId, targets, workspaceAgent
           <Dialog.Title className="text-lg font-semibold">{title}</Dialog.Title>
           <Dialog.Close disabled={save.isPending} aria-label="Close editor" className="header-icon-button -my-1 -mr-2"><X aria-hidden="true" /></Dialog.Close>
         </div>
-        <Dialog.Description className="mt-1 mb-4 break-words text-[var(--muted)]">
-          {deleting ? `Delete “${routine?.name}” and its run history? Messages stay in the conversation.`
-            : kind !== "prompt" ? "This saved draft cannot run yet."
-            : mode === "background" ? "The agent uses its usual tools. Only updates appear in chat. The agent can stop the schedule when the goal is met."
-            : "Each run posts the prompt under your name, addressed to the agent. Everyone in the conversation can read it."}
-        </Dialog.Description>
-        <form onSubmit={event => { event.preventDefault(); if (!save.isPending && (deleting || valid)) save.mutate(); }}>
-          {!deleting && <fieldset className="grid min-w-0 gap-3" disabled={save.isPending}>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label>Name<input autoFocus required maxLength={100} className="settings-input mt-1" placeholder="Daily project review" value={name} onChange={e => setName(e.target.value)} /></label>
-              {kind === "prompt" && <label>Mode<select className="settings-input mt-1" value={mode} onChange={e => setMode(e.target.value as "message" | "background")}><option value="message">Message</option><option value="background">Background task</option></select></label>}
-            </div>
+        {description && <Dialog.Description className="mt-1 break-words text-[var(--muted)]">{description}</Dialog.Description>}
+        <form className="mt-3" onSubmit={event => { event.preventDefault(); if (!save.isPending && (deleting || valid)) save.mutate(); }}>
+          {!deleting && <fieldset className="grid min-w-0 gap-3 [@media(max-height:760px)]:gap-2" disabled={save.isPending}>
+            <label>Name<input autoFocus required maxLength={100} className="settings-input mt-1" placeholder="Daily project review" value={name} onChange={e => setName(e.target.value)} /></label>
             <div className="grid gap-3 sm:grid-cols-2">
               {destinationFixed ? <label className="min-w-0">Conversation<select disabled className="settings-input mt-1" value={conversationId}>
                 <option value={conversationId}>{targets.find(c => c.id === conversationId)?.name ?? "Unavailable"}</option>
@@ -216,10 +234,11 @@ export function RoutineEditor({ workspaceId, identityId, targets, workspaceAgent
                 const available = agentsFor(id);
                 setAgent(available.length === 1 ? available[0].id : "");
               }} />}
-              <RoutineAgentPicker workspaceId={workspaceId} identityId={identityId} conversationId={conversationId}
+              <RoutineAgentPicker workspaceId={workspaceId} identityId={identityId} target={target}
                 agents={agents} value={agentIdentityId} onChange={setAgent} disabled={destinationFixed} />
             </div>
-            {!conversationId && <p className="text-xs text-[var(--muted)]">Crew creates one conversation named after this routine. Open it and start the agent before the first run.</p>}
+            {!conversationId && <p className="text-xs text-[var(--muted)]">Crew creates a conversation named after this routine and starts the agent on the first run.</p>}
+            {addedAgent && <p className="text-xs leading-5 text-[var(--muted)]">Saving adds <strong>{addedAgent.displayName ?? addedAgent.handle ?? addedAgent.id}</strong> to this conversation with access to its history.</p>}
             {conversationId === draftId && !save.isPending && <p role="status">The conversation was created. Retrying will use it again.</p>}
             {destinationFixed && !agents.some(agent => agent.id === agentIdentityId) && <p role="alert">The destination is no longer available. Restore participation to edit this routine.</p>}
             <label>{routineLabels[kind]}
@@ -264,11 +283,11 @@ export function RoutineEditor({ workspaceId, identityId, targets, workspaceAgent
             </div>
           </fieldset>}
           {save.error && <ErrorNotice className="mt-3" onDismiss={save.reset}>{save.error.message}</ErrorNotice>}
-          <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
             {routine && !deleting && <button type="button" className="mr-auto text-xs font-medium text-[var(--danger)]" disabled={save.isPending} onClick={() => { save.reset(); setDeleting(true); }}>Delete routine</button>}
             <button type="button" className="button-secondary" disabled={save.isPending} onClick={() => deleting ? setDeleting(false) : close()}>Cancel</button>
             <button type="submit" className="button-primary" disabled={save.isPending || (!deleting && !valid)}>
-              {deleting ? "Confirm deletion" : routine ? "Save changes" : "Create routine"}
+              {deleting ? "Confirm deletion" : routine ? "Save changes" : addedAgent ? "Add agent and create" : "Create routine"}
             </button>
           </div>
         </form>
